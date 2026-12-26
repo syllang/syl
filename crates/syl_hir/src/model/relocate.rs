@@ -141,6 +141,7 @@ impl Relocate for MirPattern {
             Self::Wildcard(s)
             | Self::Ident(_, s)
             | Self::Int(_, s)
+            | Self::NegativeInt(_, s)
             | Self::Bool(_, s)
             | Self::Path(_, s)
             | Self::Unsupported(s) => s.relocate(map),

@@ -23,7 +23,10 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         let item = EirItem::MemoryDecl {
             name: name_physical.clone(),
             elem_width: self.width_bound(env.owner, elem),
-            depth: EirBound::new(self.array_len_key(len), self.array_len_expr(len)),
+            depth: EirBound::new(
+                self.array_len_key(env.owner, len),
+                self.array_len_expr(env.owner, len),
+            ),
             origin: env.origin(span).with_field(name),
         };
         env.insert(name, EirExpr::ident(name_physical), ty);

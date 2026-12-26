@@ -366,7 +366,7 @@ fn rejects_bool_match_pattern_before_eir_lowering() {
 cell Bad(sel: in Bit, y: out Bit) {
     y := match sel {
         true => 1,
-        default => 0,
+        _ => 0,
     }
 }
 "#,
@@ -385,7 +385,7 @@ map choose(sel: UInt<2>) -> UInt<4> =
     match sel {
         0 => 1,
         1 => 2,
-        default => 3,
+        _ => 3,
     }
 
 cell Good(sel: in UInt<2>, y: out UInt<4>) {

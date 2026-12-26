@@ -14,6 +14,7 @@ use syl_syntax::BinaryOp;
 pub(in crate::tir) mod compat;
 mod const_term;
 mod id;
+mod kind;
 mod reset;
 mod table;
 pub use reset::{TirResetMode, TirResetPolarity};
@@ -377,7 +378,10 @@ impl TypePhaseChecker {
                     self.infer_index_type(owner, base)
                 }
             }
-            HirExprNode::Unary { expr, .. } => self.infer_expr_type(owner, expr),
+            HirExprNode::Unary { op, expr } => match self.infer_expr_type(owner, expr) {
+                TirType::Reset { .. } if *op == syl_syntax::UnaryOp::NotWord => TirType::Bit,
+                ty => ty,
+            },
             HirExprNode::Binary { op, left, .. } if self.binary_returns_bool(*op) => {
                 let _left_type = self.infer_expr_type(owner, left);
                 TirType::Bool
@@ -386,7 +390,14 @@ impl TypePhaseChecker {
                 let _left_type = self.infer_expr_type(owner, left);
                 TirType::Bit
             }
-            HirExprNode::Binary { left, .. } => self.infer_expr_type(owner, left),
+            HirExprNode::Binary { left, right, op } => match self.infer_expr_type(owner, left) {
+                TirType::Nat
+                    if compat::is_int_literal(left) && !matches!(op, syl_syntax::BinaryOp::Shl) =>
+                {
+                    self.infer_expr_type(owner, right)
+                }
+                ty => ty,
+            },
             HirExprNode::Place { callee, .. } => self
                 .callee_root(callee)
                 .and_then(|root| self.hir.expr_resolution(owner, root).ok().flatten())
@@ -435,29 +446,29 @@ impl TypePhaseChecker {
             if base.type_name() == Some("Reset") {
                 return self.parse_reset_type_ref(owner, ty);
             }
-            if base.type_name() == Some("Clock") {
-                let domain = ty
-                    .args()
-                    .and_then(|args| args.first())
-                    .and_then(|arg| self.type_from_mir_type_ref(owner, arg).ok())
-                    .map(Box::new);
-                return match base.type_name() {
-                    Some("Clock") => Ok(TirType::Clock { domain }),
-                    _ => Ok(TirType::Unknown),
+            if let Some(kind @ ("Clock" | "UInt" | "Bits" | "SInt")) = base.type_name() {
+                let [arg] = ty.args().unwrap_or_default() else {
+                    return Err(CompileError::lowering_at(
+                        TirError::TypeMismatch {
+                            expected: format!("one generic argument for {kind}"),
+                            actual: ty.args().unwrap_or_default().len().to_string(),
+                        },
+                        ty.span(),
+                    ));
                 };
-            }
-            if matches!(base.type_name(), Some("UInt" | "Bits" | "SInt")) {
-                let width = ty
-                    .args()
-                    .and_then(|args| args.first())
-                    .map(|arg| const_terms.resolve_mir_type_ref(arg))
-                    .unwrap_or(TirConstTerm::NatLiteral(1));
-                return match base.type_name() {
-                    Some("UInt") => Ok(TirType::UInt { width }),
-                    Some("Bits") => Ok(TirType::Bits { width }),
-                    Some("SInt") => Ok(TirType::SInt { width }),
-                    _ => Ok(TirType::Unknown),
-                };
+                if kind == "Clock" {
+                    self.check_kind(owner, arg, "Domain")?;
+                    return Ok(TirType::Clock {
+                        domain: Some(Box::new(self.type_from_mir_type_ref(owner, arg)?)),
+                    });
+                }
+                self.check_kind(owner, arg, "nat")?;
+                let width = const_terms.resolve_mir_type_ref(arg);
+                return Ok(match kind {
+                    "UInt" => TirType::UInt { width },
+                    "Bits" => TirType::Bits { width },
+                    _ => TirType::SInt { width },
+                });
             }
             let base_ty = self.type_from_mir_type_ref(owner, base)?;
             let args = self.generic_args_from_mir_type_refs(
@@ -547,50 +558,35 @@ impl TypePhaseChecker {
         base: &TirType,
         args: &[MirTypeRef],
     ) -> Result<Vec<TirGenericArg>, CompileError> {
-        let base_def = base.definition();
+        let formals = base
+            .definition()
+            .map(|def| self.signature_generics(def))
+            .unwrap_or_default();
         args.iter()
             .enumerate()
             .map(|(index, arg)| {
-                if self.generic_param_expects_const(base_def, index) {
-                    Ok(TirGenericArg::Const(
-                        TirConstTermResolver::new(self, owner).resolve_mir_type_ref(arg),
-                    ))
-                } else {
-                    self.type_from_mir_type_ref(owner, arg)
+                let formal = formals.get(index).ok_or_else(|| {
+                    CompileError::lowering_at(
+                        TirError::TypeMismatch {
+                            expected: format!("{} generic arguments", formals.len()),
+                            actual: args.len().to_string(),
+                        },
+                        arg.span(),
+                    )
+                })?;
+                if formal.kind.is_none()
+                    && base
+                        .definition()
+                        .is_some_and(|def| self.hir.structs().contains_key(&def))
+                {
+                    return self
+                        .type_from_mir_type_ref(owner, arg)
                         .map(Box::new)
-                        .map(TirGenericArg::Type)
+                        .map(TirGenericArg::Type);
                 }
+                self.checked_generic_arg(owner, formal, arg)
             })
             .collect()
-    }
-
-    pub(super) fn generic_param_expects_const(
-        &self,
-        base_def: Option<DefId>,
-        index: usize,
-    ) -> bool {
-        let Some(base_def) = base_def else {
-            return false;
-        };
-        self.hir
-            .bundles()
-            .get(&base_def)
-            .and_then(|item| item.generics.get(index))
-            .or_else(|| {
-                self.hir
-                    .structs()
-                    .get(&base_def)
-                    .and_then(|item| item.generics.get(index))
-            })
-            .or_else(|| {
-                self.hir
-                    .interfaces()
-                    .get(&base_def)
-                    .and_then(|item| item.generics.get(index))
-            })
-            .and_then(|generic| generic.kind.as_ref())
-            .and_then(|kind| self.mir_type_kind(kind))
-            .is_some()
     }
 
     fn infer_field_expr_type(
@@ -633,6 +629,17 @@ impl TypePhaseChecker {
     }
 
     fn infer_call_type(&self, owner: DefId, callee: &HirBodyExpr) -> TirType {
+        if let HirExprNode::GenericApp { args, .. } = &callee.node
+            && matches!(
+                super::BuiltinResolver::new(&self.hir, Some(owner)).resolve_call_callee(callee),
+                Some(super::BuiltinIntrinsic::HighZ | super::BuiltinIntrinsic::Zero)
+            )
+            && let [ty] = args.as_slice()
+        {
+            return self
+                .type_from_mir_type_ref(owner, ty)
+                .unwrap_or(TirType::Unknown);
+        }
         let extension = self.extension_method_call(owner, callee);
         if let Some(call) = &extension
             && let Some(item) = self.hir.fns().get(&call.method)

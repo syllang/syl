@@ -181,32 +181,8 @@ impl TypePhaseChecker {
             }
             HirExprNode::Match { expr: target, arms } => {
                 let target_ty = self.check_fn_expr(target, env, errors)?;
-                if arms.is_empty() {
-                    errors.push(CompileError::lowering_at(
-                        TirError::MatchRequiresArm,
-                        expr.span(),
-                    ));
-                }
+                self.check_patterns(&target_ty, arms, expr.span(), errors);
                 for arm in arms {
-                    use crate::ir::mir::MirPattern;
-                    let pattern_ty = match &arm.pattern {
-                        MirPattern::Bool(_, _) => TirType::Bool,
-                        MirPattern::Int(_, _) => TirType::Nat,
-                        _ => TirType::Unknown,
-                    };
-                    if !self.types_compatible_for_return(
-                        &target_ty,
-                        &pattern_ty,
-                        matches!(arm.pattern, MirPattern::Int(_, _)),
-                    ) {
-                        errors.push(CompileError::lowering_at(
-                            TirError::TypeMismatch {
-                                expected: target_ty.label(),
-                                actual: pattern_ty.label(),
-                            },
-                            expr.span(),
-                        ));
-                    }
                     self.check_fn_expr(&arm.value, env, errors)?;
                 }
                 self.check_branch_types(arms.iter().map(|arm| &arm.value), errors);

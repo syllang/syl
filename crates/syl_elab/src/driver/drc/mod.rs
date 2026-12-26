@@ -2,6 +2,7 @@ mod activity;
 mod bounds;
 mod cdc;
 mod checker;
+mod comb;
 mod coverage;
 mod guard;
 mod guard_coverage;

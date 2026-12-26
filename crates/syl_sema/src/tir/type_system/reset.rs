@@ -47,12 +47,10 @@ impl TypePhaseChecker {
             let parsed = self.type_from_mir_type_ref(owner, arg)?;
             let is_domain = match &parsed {
                 TirType::Named {
-                    generic: Some(id), ..
-                } => self
-                    .binding_types
-                    .get(&super::BindingRef::Local(*id))
-                    .and_then(|id| self.type_table.get(*id))
-                    .is_some_and(|t| matches!(t, TirType::Domain)),
+                    name,
+                    generic: Some(_),
+                    ..
+                } => self.generic_kind(owner, name) == Some("Domain"),
                 TirType::Domain => true,
                 _ => false,
             };

@@ -185,7 +185,7 @@ enum Right {
 map is_left_same(x: Left) -> Bit =
     match x {
         .Left.Same => 1,
-        default => 0,
+        _ => 0,
     }
 
 cell Top(x: in Left, y: out Bit) {
@@ -209,7 +209,7 @@ enum State {
 map is_idle(x: State) -> Bit =
     match x {
         .Idle => 1,
-        default => 0,
+        _ => 0,
     }
 
 cell Top(x: in State, y: out Bit) {
@@ -233,7 +233,7 @@ enum State {
 cell Top(x: in State, y: out Bit) {
     y := match x {
         .Idle => 1,
-        default => 0,
+        _ => 0,
     }
 }
 "#])

@@ -339,6 +339,10 @@ where
             .ty
             .unwrap_or_else(|| MirTypeRef::path_type(vec!["nat".to_string()], request.span));
         let physical_name = env.local_name(request.name);
+        if let EirExpr::Str(text) = self.elab_expr(request.value, env) {
+            env.insert(request.name, EirExpr::Str(text), ty);
+            return Ok(Vec::new());
+        }
         let regular_value = self.elab_const_value(request.value, env)?;
         let numbering_value = Self::numbering_value_for_const_expr(request.value, env);
         let effective_value = match (&regular_value, numbering_value) {
@@ -351,6 +355,12 @@ where
             ConstValue::Unknown(_) => EirExpr::ident(&physical_name),
             _ => EirExpr::unsupported("unsupported const value"),
         };
+        if let EirExpr::Int(n) = code {
+            env.type_replacements.insert(
+                request.name.into(),
+                MirTypeRef::path_type(vec![n.to_string()], request.span),
+            );
+        }
         env.insert_with_numbering(request.name, code, ty, numbering_value);
         if matches!(regular_value, ConstValue::Unknown(_))
             && !matches!(effective_value, ConstValue::Nat(_) | ConstValue::Bool(_))

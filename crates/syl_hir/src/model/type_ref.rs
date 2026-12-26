@@ -123,6 +123,7 @@ impl From<SelectMode> for MirSelectMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MirPattern {
+    NegativeInt(u64, Span),
     Wildcard(Span),
     Ident(String, Span),
     Int(u64, Span),
@@ -136,6 +137,7 @@ impl From<&Pattern> for MirPattern {
         match pattern {
             Pattern::Wildcard(span) => Self::Wildcard(*span),
             Pattern::Ident(name, span) => Self::Ident(name.clone(), *span),
+            Pattern::NegativeInt(n, s) => Self::NegativeInt(*n, *s),
             Pattern::Int(value, span) => Self::Int(*value, *span),
             Pattern::Bool(value, span) => Self::Bool(*value, *span),
             Pattern::Path(path, span) => Self::Path(path.clone(), *span),

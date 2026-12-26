@@ -259,6 +259,23 @@ impl Parser {
                 ..
             }) => Ok(Pattern::Int(v, span)),
             Some(Token {
+                kind: TokenKind::Minus,
+                span,
+                ..
+            }) => {
+                if let Some(Token {
+                    kind: TokenKind::Int(v),
+                    span: end,
+                    ..
+                }) = self.bump()
+                {
+                    Ok(Pattern::NegativeInt(v, span.join(end)))
+                } else {
+                    self.error(span, "expected integer after - in pattern");
+                    Err(std::mem::take(&mut self.diagnostics))
+                }
+            }
+            Some(Token {
                 kind: TokenKind::Bool(v),
                 span,
                 ..

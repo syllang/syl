@@ -128,6 +128,11 @@ impl TypePhaseChecker {
                         self.record_decl_local_type(name, *id, *span, inferred)?;
                     }
                     Self::record_recoverable(errors, self.record_phase(value, Phase::Const));
+                    if let Some(id) = local_id
+                        && let Some(n) = env.const_nat_value(value, self)
+                    {
+                        self.local_nats.insert(id, n);
+                    }
                     if let Some(kind) = ty.as_ref().and_then(|ty| self.mir_type_kind(ty))
                         && let Some(local_id) = local_id
                     {
@@ -168,6 +173,9 @@ impl TypePhaseChecker {
                         }
                         Self::record_recoverable(errors, self.record_phase(value, Phase::Hardware));
                         self.check_let_binding_expr(name, value, &env, errors)?;
+                        if ty.is_some() {
+                            self.check_local_value(*id, value, errors);
+                        }
                     }
                 }
                 HirStmt::Signal {
@@ -195,6 +203,16 @@ impl TypePhaseChecker {
                     if let Some(value) = value {
                         Self::record_recoverable(errors, self.record_phase(value, Phase::Hardware));
                         self.check_signal_initializer_expr(value, errors)?;
+                        if ty.is_none() {
+                            self.record_decl_local_type(
+                                name,
+                                *id,
+                                *span,
+                                self.infer_expr_type(self.current_owner()?, value),
+                            )?;
+                        } else {
+                            self.check_local_value(*id, value, errors);
+                        }
                     }
                 }
                 HirStmt::Mem { .. } => {
@@ -225,23 +243,29 @@ impl TypePhaseChecker {
                     if let Some(reset) = reset {
                         if let Some(domain) = &reset.domain {
                             self.check_hardware_value_expr(domain, errors)?;
+                            let actual = self.infer_expr_type(self.current_owner()?, domain);
+                            if !matches!(actual, crate::tir::TirType::Reset { .. }) {
+                                errors.push(CompileError::lowering_at(
+                                    crate::TirError::UnsafeResetDrive {
+                                        expected: "Reset".into(),
+                                        actual: actual.label(),
+                                    },
+                                    domain.span(),
+                                ));
+                            }
                         }
                         self.check_hardware_value_expr(&reset.value, errors)?;
+                        self.check_local_value(*id, &reset.value, errors);
                     }
                 }
                 HirStmt::Next { name, value, span } => {
-                    if self
-                        .hir
-                        .locals()
-                        .iter()
-                        .rev()
-                        .find(|l| {
-                            l.owner == self.current_owner.unwrap()
-                                && l.name == *name
-                                && l.span.start <= span.start
-                        })
-                        .is_some_and(|l| matches!(l.kind, HirLocalKind::Mem))
-                    {
+                    let local = self.hir.locals().iter().rev().find(|l| {
+                        l.owner == self.current_owner.unwrap()
+                            && l.name == *name
+                            && l.span.start <= span.start
+                    });
+                    self.check_local_value(local.map(|l| l.id), value, errors);
+                    if local.is_some_and(|l| matches!(l.kind, HirLocalKind::Mem)) {
                         errors.push(CompileError::lowering_at(
                             EirError::DirectDriveTargetIsMem { name: name.clone() },
                             *span,
@@ -252,7 +276,14 @@ impl TypePhaseChecker {
                 }
                 HirStmt::Drive { target, value, .. } => {
                     self.check_hardware_drive_target(target, errors)?;
+                    let expected = self.infer_expr_type(self.current_owner()?, target);
                     self.check_hardware_value_expr(value, errors)?;
+                    if !self.is_synchronized_reset_output(target, &expected, value) {
+                        Self::record_recoverable(
+                            errors,
+                            self.check_hardware_type(&expected, value),
+                        );
+                    }
                 }
                 HirStmt::Assign {
                     target,

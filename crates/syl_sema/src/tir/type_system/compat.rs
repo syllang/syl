@@ -9,6 +9,10 @@ use syl_hir::{DefId, LocalId};
 pub(in crate::tir) fn is_int_literal(expr: &HirBodyExpr) -> bool {
     match &expr.node {
         crate::hir::HirExprNode::Int(_) => true,
+        crate::hir::HirExprNode::Unary {
+            op: syl_syntax::UnaryOp::Neg,
+            expr,
+        } => is_int_literal(expr),
         crate::hir::HirExprNode::Group(inner) => is_int_literal(inner),
         crate::hir::HirExprNode::Match { arms, .. } => {
             !arms.is_empty() && arms.iter().all(|arm| is_int_literal(&arm.value))
@@ -160,11 +164,17 @@ impl TypePhaseChecker {
         let a = self.evaluated_const_term(a);
         let b = self.evaluated_const_term(b);
         a == b
-            || matches!(a, TirConstTerm::Unknown | TirConstTerm::Expr { .. })
-            || matches!(b, TirConstTerm::Unknown | TirConstTerm::Expr { .. })
     }
 
-    fn evaluated_const_term(&self, term: &TirConstTerm) -> TirConstTerm {
+    pub(in crate::tir) fn evaluated_const_term(&self, term: &TirConstTerm) -> TirConstTerm {
+        if let TirConstTerm::Named {
+            resolution: Some(TirConstResolution::Local(id)),
+            ..
+        } = term
+            && let Some(n) = self.local_nats.get(id)
+        {
+            return TirConstTerm::NatLiteral(*n);
+        }
         if let TirConstTerm::Named {
             resolution: Some(TirConstResolution::Def(def)),
             ..
@@ -223,6 +233,12 @@ impl TypePhaseChecker {
 
     pub(in crate::tir) fn field_type_for(&self, base: &TirType, field: &str) -> Option<TirType> {
         use crate::hir::view::HirDesignViewExt;
+        if let TirType::Array { len, elem } = base {
+            return Some(TirType::Array {
+                len: len.clone(),
+                elem: Box::new(self.field_type_for(elem, field)?),
+            });
+        }
         let def = base.definition()?;
         let field_ty = self
             .hir

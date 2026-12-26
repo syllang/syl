@@ -307,13 +307,15 @@ where
                 if let Some(arg) = args.get(idx) {
                     let owner = env.owner.or(Some(def));
                     if generic.kind.is_none() {
-                        let arg = self.canonicalize_callsite_type(owner, arg);
+                        let arg = self
+                            .canonicalize_callsite_type(owner, &arg.subst(&env.type_replacements));
                         out.push(EirParamBind::new(
                             format!("{}_WIDTH", generic.name),
                             self.width(owner, &arg),
                         ));
                     } else {
-                        let arg = self.canonicalize_callsite_type(owner, arg);
+                        let arg = self
+                            .canonicalize_callsite_type(owner, &arg.subst(&env.type_replacements));
                         out.push(EirParamBind::new(
                             &generic.name,
                             self.type_value_in_env(owner, &arg, env),
@@ -343,7 +345,10 @@ where
                 _ => name.to_string(),
             };
         }
-        self.generic_arg_value(owner, ty)
+        if let Some(EirExpr::Str(text)) = ty.path_name().and_then(|n| env.var(n)).map(|v| &v.code) {
+            return format!("{text:?}");
+        }
+        self.type_value(owner, ty)
     }
 
     pub(in crate::eir::build) fn callable_result_for(
@@ -387,6 +392,7 @@ where
     ) -> Option<crate::mir::MirTypeRef> {
         let def = self.callee_def_from_elab(callee, env)?;
         self.callable_result_type_for_elab_def(def, callee)
+            .map(|ty| ty.subst(&env.type_replacements))
     }
 
     pub(in crate::eir::build) fn callable_result_type_for_elab_def(
@@ -404,8 +410,9 @@ where
         def: DefId,
         callee: &ElabExpr,
     ) -> crate::mir::MirTypeRef {
-        let ElabExprNode::GenericApp { args, .. } = &callee.node else {
-            return ty.clone();
+        let args = match &callee.node {
+            ElabExprNode::GenericApp { args, .. } => args.as_slice(),
+            _ => &[],
         };
         let Some(callable) = self.program.callable_by_def(def) else {
             return ty.clone();
@@ -414,6 +421,14 @@ where
         for (idx, generic) in callable.generics().iter().enumerate() {
             if let Some(arg) = args.get(idx) {
                 replacements.insert(generic.name.clone(), arg.clone());
+            } else if let Some(default) = &generic.default
+                && let Ok(crate::const_eval::ConstValue::Nat(n)) =
+                    self.elab_const_value(default, &Env::with_owner(def))
+            {
+                replacements.insert(
+                    generic.name.clone(),
+                    crate::mir::MirTypeRef::path_type(vec![n.to_string()], default.span()),
+                );
             }
         }
         self.subst_type_vars(ty, &replacements)

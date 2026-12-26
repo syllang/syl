@@ -3,7 +3,9 @@ mod cdc_attr;
 mod cycles;
 mod expr;
 mod fn_body;
+mod hardware;
 mod memory;
+mod pattern;
 
 use super::consts::TirConstEnv;
 use super::enum_layout;
@@ -256,7 +258,9 @@ impl TypePhaseChecker {
                 .and_then(|id| self.type_table.get(*id))
         {
             let actual = self.infer_expr_type(owner, &map.body);
-            if !self.expr_compatible_for_return(expected, &map.body) {
+            if self.expr_compatible_for_return(expected, &map.body) {
+                Self::record_recoverable(errors, self.check_hardware_type(expected, &map.body));
+            } else {
                 errors.push(CompileError::lowering_at(
                     crate::TirError::ReturnTypeMismatch {
                         expected: expected.label(),

@@ -109,12 +109,9 @@ impl TypePhaseChecker {
         if let TirType::Array { elem, .. } = self.infer_expr_type(owner, mem) {
             let target = &args[4].value;
             let actual = self.infer_expr_type(owner, target);
-            let valid = if read {
-                actual == *elem
-            } else {
-                self.expr_compatible_for_return(&elem, target)
-            };
-            if !valid {
+            if !read {
+                Self::record_recoverable(errors, self.check_hardware_type(&elem, target));
+            } else if !self.types_compatible_for_return(&elem, &actual, false) {
                 errors.push(CompileError::lowering_at(
                     TirError::TypeMismatch {
                         expected: elem.label(),

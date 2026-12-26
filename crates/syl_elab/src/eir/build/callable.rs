@@ -21,6 +21,7 @@ where
     pub(crate) const_elaborator: &'a C,
     pub(crate) map_ir: &'a MapIrProgram,
     pub(crate) program: &'a ElabProgram,
+    pub(super) constant_error: RefCell<Option<CompileError>>,
     /// Const item defs currently being inlined. A repeat is a language cycle.
     pub(super) const_cycle: RefCell<BTreeSet<DefId>>,
     /// Map defs currently being inlined. A repeat is a language cycle.
@@ -81,6 +82,7 @@ where
             const_elaborator,
             map_ir,
             program,
+            constant_error: RefCell::default(),
             const_cycle: RefCell::new(BTreeSet::new()),
             map_cycle: RefCell::new(BTreeSet::new()),
         }
@@ -115,10 +117,14 @@ where
         owner: DefId,
         callable: &ElabCallable,
     ) -> Result<EirModule, CompileError> {
-        match callable {
+        let module = match callable {
             ElabCallable::Cell(item) => self.build_callable(owner, item),
             ElabCallable::Extern(item) => self.build_extern(owner, item),
+        };
+        if let Some(error) = self.constant_error.take() {
+            return Err(error);
         }
+        module
     }
 
     fn build_callable(
@@ -232,14 +238,27 @@ where
                 );
                 continue;
             }
-            let default_expr = param
-                .default
-                .as_ref()
-                .map(|e| (self.elab_expr(e, env), e.span()));
+            let default_expr = param.default.as_ref().map(|e| {
+                let value = match self.elab_const_value(e, env) {
+                    Ok(crate::const_eval::ConstValue::Nat(n)) => crate::eir::EirExpr::Int(n),
+                    Ok(crate::const_eval::ConstValue::Bool(b)) => crate::eir::EirExpr::Bool(b),
+                    _ => self.elab_expr(e, env),
+                };
+                (value, e.span())
+            });
             let default = default_expr
                 .as_ref()
                 .map(|(e, _)| e.fact_key())
-                .unwrap_or_else(|| "1".into());
+                .unwrap_or_else(|| {
+                    if matches!(
+                        param.kind.as_ref().and_then(|k| k.path_name()),
+                        Some("string" | "Str")
+                    ) {
+                        "\"\"".into()
+                    } else {
+                        "1".into()
+                    }
+                });
             let mut formal = EirParam::new(&param.name, default).with_doc(param.doc.clone());
             formal.default_expr = default_expr;
             formal.is_bool =
@@ -258,7 +277,10 @@ where
 
     pub(crate) fn insert_generic(&self, env: &mut Env, param: &ElabSignatureGenericParam) {
         if let Some(kind) = &param.kind
-            && matches!(self.static_type_name(kind), Some("nat" | "bool"))
+            && matches!(
+                self.static_type_name(kind),
+                Some("nat" | "bool" | "string" | "Str")
+            )
         {
             env.insert(
                 &param.name,

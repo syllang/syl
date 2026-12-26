@@ -62,11 +62,11 @@ fn local_direct_and_multihop_crossing_keep_source_origin() {
 }
 
 const STAGES: &str = r#"
-cell Producer(clk: in Clock, rst: in Reset, x: in Bit) -> y: Bit {
+cell Producer<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, x: in Bit) -> y: Bit {
     reg q: Bit reset(rst, 0) next q := x y := q
 }
 cell Pass(x: in Bit) -> y: Bit { y := x }
-cell Consumer(clk: in Clock, rst: in Reset, x: in Bit) -> y: Bit {
+cell Consumer<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, x: in Bit) -> y: Bit {
     reg q: Bit reset(rst, 0) next q := x y := q
 }
 "#;
@@ -74,7 +74,7 @@ cell Consumer(clk: in Clock, rst: in Reset, x: in Bit) -> y: Bit {
 fn hierarchical_launch_sample_and_comb_child_propagate() {
     for value in ["p", "passthrough"] {
         let source = format!(
-            "{STAGES} cell Top{DUAL} {{ let p = place Producer(clk: ca, rst: ra, x: x) let passthrough = place Pass(x: p) let c = place Consumer(clk: cb, rst: rb, x: {value}) y := c }}"
+            "{STAGES} cell Top{DUAL} {{ let p = place Producer<A>(clk: ca, rst: ra, x: x) let passthrough = place Pass(x: p) let c = place Consumer<B>(clk: cb, rst: rb, x: {value}) y := c }}"
         );
         let out = rejects(&source, "E_MIDDLE_CDC_VIOLATION");
         assert_eq!(out.diagnostics().len(), 1, "{:?}", out.diagnostics());
@@ -82,19 +82,22 @@ fn hierarchical_launch_sample_and_comb_child_propagate() {
 }
 const BRIDGE: &str = r#"
 @cdc_sync(a, b, clk)
-cell Bridge(clk: in Clock, rst: in Reset, a: in Bit) -> b: Bit {
+cell Bridge<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, a: in Bit) -> b: Bit {
     reg one: Bit reset(rst, 0) reg two: Bit reset(rst, 0)
     next one := a next two := one b := two
 }
 "#;
 #[test]
 fn source_bridge_switches_domain_and_rejects_return_to_source_domain() {
-    let body = "let p = place Producer(clk: ca, rst: ra, x: x) let bridge = place Bridge(clk: cb, rst: rb, a: p) let c = place Consumer(clk: cb, rst: rb, x: bridge) y := c";
+    let body = "let p = place Producer<A>(clk: ca, rst: ra, x: x) let bridge = place Bridge<B>(clk: cb, rst: rb, a: p) let c = place Consumer<B>(clk: cb, rst: rb, x: bridge) y := c";
     accepts(&format!("{STAGES} {BRIDGE} cell Top{DUAL} {{ {body} }}"));
     rejects(
         &format!(
             "{STAGES} {BRIDGE} cell Top{DUAL} {{ {} }}",
-            body.replace("Consumer(clk: cb, rst: rb", "Consumer(clk: ca, rst: ra")
+            body.replace(
+                "Consumer<B>(clk: cb, rst: rb",
+                "Consumer<A>(clk: ca, rst: ra"
+            )
         ),
         "E_MIDDLE_CDC_VIOLATION",
     );
@@ -109,7 +112,7 @@ fn source_bridge_switches_domain_and_rejects_return_to_source_domain() {
 #[test]
 fn host_summary_marks_extern_bridge_without_source_attribute() {
     let source = format!(
-        "{STAGES} extern cell Vendor(clk: in Clock, a: in Bit) -> b: Bit cell Top{DUAL} {{ let p = place Producer(clk: ca, rst: ra, x: x) let bridge = place Vendor(clk: cb, a: p) let c = place Consumer(clk: cb, rst: rb, x: bridge) y := c }}"
+        "{STAGES} extern cell Vendor<D: Domain>(clk: in Clock<D>, a: in Bit) -> b: Bit cell Top{DUAL} {{ let p = place Producer<A>(clk: ca, rst: ra, x: x) let bridge = place Vendor<B>(clk: cb, a: p) let c = place Consumer<B>(clk: cb, rst: rb, x: bridge) y := c }}"
     );
     rejects(&source, "E_MIDDLE_CDC_VIOLATION");
     let mut summaries = OpaqueSummaryTable::new();
@@ -125,7 +128,10 @@ fn host_summary_marks_extern_bridge_without_source_attribute() {
         output.diagnostics()
     );
     let reverse = compile(
-        &source.replace("Consumer(clk: cb, rst: rb", "Consumer(clk: ca, rst: ra"),
+        &source.replace(
+            "Consumer<B>(clk: cb, rst: rb",
+            "Consumer<A>(clk: ca, rst: ra",
+        ),
         summaries,
     );
     assert!(
@@ -149,7 +155,7 @@ fn reset_domain_conflicts_and_single_clock_compatibility() {
         "cell Good(clk: in Clock, rst: in Reset, x: in Bit) -> y: Bit { reg q: Bit reset(rst, 0) next q := x y := q }",
     );
     accepts(
-        "cell Good<D: Domain>(clk: in Clock<D>, rst: in Reset, x: in Bit) -> y: Bit { reg q: Bit reset(rst, 0) next q := x y := q }",
+        "cell Good<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, x: in Bit) -> y: Bit { reg q: Bit reset(rst, 0) next q := x y := q }",
     );
 }
 #[test]
@@ -162,7 +168,7 @@ fn clocked_assertions_and_reset_values_sample_data_domains() {
     );
     rejects(
         &format!(
-            "{STAGES} cell Check(clk: in Clock, x: in Bit) {{ assert(x); }} cell Top{DUAL} {{ let p = place Producer(clk: ca, rst: ra, x: x) let check = place Check(clk: cb, x: p) y := p }}"
+            "{STAGES} cell Check<D: Domain>(clk: in Clock<D>, x: in Bit) {{ assert(x); }} cell Top{DUAL} {{ let p = place Producer<A>(clk: ca, rst: ra, x: x) let check = place Check<B>(clk: cb, x: p) y := p }}"
         ),
         "E_MIDDLE_CDC_VIOLATION",
     );

@@ -112,12 +112,14 @@ impl<'checker> TirConstTermResolver<'checker> {
         if let Some(name) = expr.ident() {
             return TirConstTerm::Named {
                 name: name.to_string(),
-                resolution: self.resolve_owner_generic_or_param(name).or_else(|| {
-                    self.checker
-                        .hir
-                        .resolve_def_id(self.owner, name)
-                        .map(TirConstResolution::Def)
-                }),
+                resolution: self
+                    .resolve_owner_generic_or_param(name, expr.span().start)
+                    .or_else(|| {
+                        self.checker
+                            .hir
+                            .resolve_def_id(self.owner, name)
+                            .map(TirConstResolution::Def)
+                    }),
             };
         }
         TirConstTerm::Expr {
@@ -131,12 +133,14 @@ impl<'checker> TirConstTermResolver<'checker> {
         ty: &MirTypeRef,
     ) -> Option<TirConstResolution> {
         match path {
-            [name] => self.resolve_owner_generic_or_param(name).or_else(|| {
-                self.checker
-                    .hir
-                    .resolve_def_id(self.owner, name)
-                    .map(TirConstResolution::Def)
-            }),
+            [name] => self
+                .resolve_owner_generic_or_param(name, ty.span().start)
+                .or_else(|| {
+                    self.checker
+                        .hir
+                        .resolve_def_id(self.owner, name)
+                        .map(TirConstResolution::Def)
+                }),
             _ => self
                 .checker
                 .hir
@@ -145,15 +149,24 @@ impl<'checker> TirConstTermResolver<'checker> {
         }
     }
 
-    fn resolve_owner_generic_or_param(&self, name: &str) -> Option<TirConstResolution> {
+    fn resolve_owner_generic_or_param(&self, name: &str, at: usize) -> Option<TirConstResolution> {
         self.checker
             .hir
             .locals()
             .iter()
+            .rev()
             .find(|local| {
                 local.owner == self.owner
                     && local.name == name
-                    && matches!(local.kind, HirLocalKind::Generic | HirLocalKind::Param)
+                    && (local.span.start <= at || matches!(local.kind, HirLocalKind::Generic))
+                    && matches!(
+                        local.kind,
+                        HirLocalKind::Generic
+                            | HirLocalKind::Param
+                            | HirLocalKind::Const
+                            | HirLocalKind::Loop
+                            | HirLocalKind::Var
+                    )
             })
             .map(|local| TirConstResolution::Local(local.id))
     }

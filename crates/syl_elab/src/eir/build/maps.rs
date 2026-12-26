@@ -377,6 +377,7 @@ where
                 .and_then(|owner| self.program.enum_variant_value_by_name(Some(owner), name))
                 .map(EirExpr::Int)
                 .unwrap_or_else(|| EirExpr::ident(name)),
+            MapPattern::NegativeInt(n) => EirExpr::unary(EirUnaryOp::Neg, EirExpr::Int(*n)),
             MapPattern::Int(value) => EirExpr::Int(*value),
             MapPattern::Bool(value) => EirExpr::Bool(*value),
             MapPattern::Wildcard => EirExpr::unsupported("wildcard is not a condition"),

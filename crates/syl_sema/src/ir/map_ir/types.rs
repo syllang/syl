@@ -556,6 +556,7 @@ impl From<&TirGenericArg> for MapGenericArg {
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MapPattern {
+    NegativeInt(u64),
     Wildcard,
     Ident(String),
     Int(u64),
@@ -569,6 +570,7 @@ impl From<&MirPattern> for MapPattern {
         match pattern {
             MirPattern::Wildcard(_) => Self::Wildcard,
             MirPattern::Ident(name, _) => Self::Ident(name.clone()),
+            MirPattern::NegativeInt(n, _) => Self::NegativeInt(*n),
             MirPattern::Int(value, _) => Self::Int(*value),
             MirPattern::Bool(value, _) => Self::Bool(*value),
             MirPattern::Path(path, _) => Self::Path(path.clone()),
