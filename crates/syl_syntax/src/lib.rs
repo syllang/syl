@@ -9,6 +9,8 @@
 mod ast;
 mod build;
 mod dump;
+mod format;
+pub use format::format_source;
 mod lossless;
 mod node_index;
 

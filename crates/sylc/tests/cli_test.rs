@@ -751,3 +751,88 @@ fn standard_library_discovery_and_isolation() {
         Some(&p.0.join("missing")),
     ));
 }
+
+#[test]
+fn new_and_init_are_offline_and_refuse_overwrites() {
+    for args in [&["init"][..], &["new", "demo"]] {
+        let p = TestProject::new();
+        let cwd = args.get(1).copied().unwrap_or(".");
+        success(&p.run("", args));
+        success(&p.run(cwd, &["check"]));
+        success(&p.run(cwd, &["fmt", "--check"]));
+        let test = p.run(cwd, &["test"]);
+        success(&test);
+        assert!(String::from_utf8_lossy(&test.stdout).contains("PASS TestCounter"));
+        failure(&p.run("", args));
+    }
+}
+
+#[test]
+fn recursive_format_check_is_read_only_and_idempotent() {
+    let p = TestProject::new();
+    let file = p.write("src/nested/one.syl", CLEAN);
+    p.write("two.syl", "cell   B( ) { }");
+    failure(&p.run("", &["fmt", "--check", "src", "two.syl"]));
+    assert_eq!(fs::read_to_string(&file).unwrap(), CLEAN);
+    success(&p.run("", &["fmt", "src", "two.syl"]));
+    success(&p.run("", &["fmt", "--check"]));
+    assert!(fs::read_to_string(file).unwrap().contains("\n    y := a\n"));
+}
+
+#[test]
+fn hardware_tests_run_all_cases_and_capture_logs_and_failure_cycles() {
+    let p = TestProject::new();
+    p.write(
+        "cases.syl",
+        r#"cell TestOk(clk: in Clock, rst: in Reset) { log("ok") }
+cell test_bad(clk: in Clock, rst: in Reset) {
+    reg count: UInt<8> reset(rst, 0)
+    next count := count + 1
+    assert(not (count eq 1), "bad {count:#x}")
+}
+cell TestInput(clk: in Clock, a: in Bit) {}
+cell Other(clk: in Clock) { log("skip") }
+"#,
+    );
+    let output = p.run(
+        "",
+        &[
+            "test",
+            "cases.syl",
+            "--cycles",
+            "3",
+            "--reset-cycles",
+            "2",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let result: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+    assert_eq!(result["passed"], 1, "{result}");
+    assert_eq!(result["failed"], 2, "{result}");
+    let case = |name: &str| {
+        result["tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap()
+    };
+    assert_eq!(case("TestOk")["cycles"], 5);
+    assert!(!case("TestOk")["logs"].as_array().unwrap().is_empty());
+    assert_eq!(case("test_bad")["failure_cycle"], 4);
+    assert!(
+        case("test_bad")["message"]
+            .as_str()
+            .unwrap()
+            .contains("bad 0x01")
+    );
+    assert!(
+        case("TestInput")["message"]
+            .as_str()
+            .unwrap()
+            .contains("undriven")
+    );
+    success(&p.run("", &["test", "--filter", "Ok", "cases.syl"]));
+}

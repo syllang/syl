@@ -45,11 +45,46 @@ pub(crate) struct SylcApp {
 pub(crate) enum SylcCommand {
     /// Type-check and run elaboration DRC without emitting SystemVerilog.
     Check(CheckArgs),
+    /// Create a project in the current directory or at PATH.
+    Init {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Create a project at PATH.
+    New { path: PathBuf },
+    /// Format Syl sources recursively.
+    Fmt {
+        #[arg(long)]
+        check: bool,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Simulate self-contained Test* and test_* cells.
+    Test {
+        #[command(flatten)]
+        options: TestOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
     /// Simulate a single trace or a deterministic batch.
     Sim(SimArgs),
     /// Check and emit SystemVerilog to stdout or --out.
     Emit(EmitArgs),
 }
+#[derive(Debug, PartialEq, Eq, Args)]
+pub(crate) struct TestOptions {
+    /// Clock cycles after reset.
+    #[arg(long, default_value_t = 16, value_parser=clap::value_parser!(u64).range(1..))]
+    pub cycles: u64,
+    #[arg(long, default_value_t = 1)]
+    pub reset_cycles: u64,
+    /// Only run cells whose names contain this substring.
+    #[arg(long)]
+    pub filter: Option<String>,
+    #[arg(long)]
+    pub json: bool,
+}
+
 fn cpu_mode_parser() -> impl TypedValueParser<Value = syl_sim::CpuSimdMode> {
     PossibleValuesParser::new(["auto", "batch", "family"]).map(|name| match name.as_str() {
         "batch" => syl_sim::CpuSimdMode::Batch,
@@ -165,6 +200,9 @@ impl OutputArgs {
 }
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RunMode {
+    Init(PathBuf),
+    Fmt(bool),
+    Test(TestOptions),
     Check,
     Emit(OutputArgs),
     Sim(SimArgs),
@@ -198,7 +236,24 @@ impl SylcApp {
     }
 
     pub(crate) fn into_invocation(self) -> Result<CliInvocation, String> {
+        if matches!(
+            self.command,
+            Some(
+                SylcCommand::Init { .. }
+                    | SylcCommand::New { .. }
+                    | SylcCommand::Fmt { .. }
+                    | SylcCommand::Test { .. }
+            )
+        ) && (self.legacy.output != OutputArgs::default() || !self.legacy.inputs.is_empty())
+        {
+            return Err("unexpected emit arguments before subcommand".into());
+        }
         let (mode, inputs) = match self.command {
+            Some(SylcCommand::Init { path } | SylcCommand::New { path }) => {
+                (RunMode::Init(path), Vec::new())
+            }
+            Some(SylcCommand::Fmt { check, files }) => (RunMode::Fmt(check), files.inputs),
+            Some(SylcCommand::Test { options, files }) => (RunMode::Test(options), files.inputs),
             Some(SylcCommand::Sim(args)) => {
                 if self.legacy.output != OutputArgs::default() || !self.legacy.inputs.is_empty() {
                     return Err("unexpected emit arguments before sim".into());

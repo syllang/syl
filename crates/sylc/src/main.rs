@@ -1,6 +1,8 @@
 mod cli;
 mod diagnostics;
+mod runner;
 mod sim;
+mod workflow;
 
 use cli::{CliInvocation, RunMode, SylcApp};
 use diagnostics::{DiagnosticRenderer, project_error};
@@ -56,6 +58,9 @@ impl Report {
 }
 
 fn run(invocation: CliInvocation, cwd: &Path, report: &mut Report) -> Result<(), Box<Diagnostic>> {
+    if let RunMode::Init(path) = &invocation.mode {
+        return workflow::init(path);
+    }
     let manifest = resolve_manifest(&invocation, cwd)?;
     let mut config = manifest.as_ref().map_or_else(
         || ProjectConfig::new().with_workspace_root(cwd.into()),
@@ -77,6 +82,8 @@ fn run(invocation: CliInvocation, cwd: &Path, report: &mut Report) -> Result<(),
         invocation.inputs
     } else if let Some(manifest) = &manifest {
         manifest.workspace_roots().to_vec()
+    } else if matches!(invocation.mode, RunMode::Fmt(_)) {
+        vec![cwd.to_owned()]
     } else {
         Vec::new()
     };
@@ -85,6 +92,9 @@ fn run(invocation: CliInvocation, cwd: &Path, report: &mut Report) -> Result<(),
             "E_CLI",
             "no input files specified and no workspace roots available; pass FILE_OR_DIR or configure syl.toml",
         ));
+    }
+    if let RunMode::Fmt(check) = invocation.mode {
+        return workflow::format(&inputs, check);
     }
     let mut host = AnalysisHost::with_config(config);
     if let Some(manifest) = &manifest {
@@ -106,6 +116,16 @@ fn run(invocation: CliInvocation, cwd: &Path, report: &mut Report) -> Result<(),
             "clean analysis snapshot did not produce a hardware graph",
         )
     })?;
+    if let RunMode::Test(options) = invocation.mode {
+        return runner::run(
+            &options,
+            hwir.modules()
+                .iter()
+                .filter(|m| !m.is_extern())
+                .map(|m| m.name()),
+            |name| syl_sim::SimDesign::from_hwir(hwir, name, &Default::default()),
+        );
+    }
     let protected = snapshot
         .files()
         .iter()
