@@ -641,6 +641,15 @@ impl<'a> SvPrinter<'a> {
                 self.expr(&args[1]);
                 self.out.push(')');
             }
+            SvExpr::Call { name, args }
+                if name == "$clog2" && self.parameter_default && args.len() == 1 =>
+            {
+                // $clog2 always returns a signed 32-bit integer, even when
+                // nested in a 65-bit natural parameter expression.
+                self.out.push_str("65'($clog2(");
+                self.expr(&args[0]);
+                self.out.push_str("))");
+            }
             SvExpr::Call { name, args } => {
                 self.out.push_str(name);
                 self.out.push('(');

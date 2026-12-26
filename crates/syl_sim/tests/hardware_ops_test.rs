@@ -396,3 +396,57 @@ fn partial_overruns_match_icarus_x_and_verilator_zero() {
         simulate_rtl(&rtl, four_state, !four_state);
     }
 }
+
+#[test]
+fn clog2_parameter_defaults_and_wide_literals_pass_strict_lint() {
+    let rtl = sv(
+        "cell Dimension<D:nat=8, AW:nat=clog2(D), BW:nat=max(1,clog2(D))>(x:in UInt<AW>,y:in UInt<BW>,q:out UInt<128>){q:=0x1_0000_0000_0000_0000_0000}",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("test.sv"), &rtl).unwrap();
+    if Command::new("verilator").arg("--version").output().is_ok() {
+        check(Command::new("verilator").current_dir(dir.path()).args([
+            "--lint-only",
+            "--sv",
+            "test.sv",
+        ]));
+    }
+    if Command::new("iverilog").arg("-V").output().is_ok() {
+        check(
+            Command::new("iverilog")
+                .current_dir(dir.path())
+                .args(["-g2012", "-tnull", "test.sv"]),
+        );
+    }
+    if Command::new("yosys").arg("-V").output().is_ok() {
+        check(Command::new("yosys").current_dir(dir.path()).args([
+            "-q",
+            "-p",
+            "read_verilog -sv test.sv; synth -top Dimension",
+        ]));
+    }
+}
+
+#[test]
+fn symbolic_mask_and_dimension_infer_one_block_per_fpga() {
+    if Command::new("yosys").arg("-V").output().is_err() {
+        return;
+    }
+    let src = r#"cell Masked<K:nat=9,W:nat=32,L:nat=4>(clk:in Clock,en:in Bit,
+        mask:in Bits<L>,addr:in UInt<max(1,clog2(pow2(K)))>,d:in UInt<W>)->q:UInt<W>{
+        @sv_attr("ram_style","block")
+        mem m:[pow2(K)] UInt<W>
+        mem_write_masked(m,clk,en,mask,addr,d)
+        mem_read_sync(m,clk,1,addr,q)
+    }"#;
+    let d = support::lower(&support::compile(&[("masked", src)]), "Masked", 1);
+    trace::check_trace("Masked", &d, 12, None);
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("test.sv"), sv(src)).unwrap();
+    for (command, primitive) in [
+        ("synth_xilinx -family xc7", "RAMB18E1"),
+        ("synth_ecp5", "DP16KD"),
+    ] {
+        check(Command::new("yosys").current_dir(dir.path()).args(["-q","-p",&format!("read_verilog -sv test.sv; {command} -top Masked; select -assert-count 1 t:{primitive}")]));
+    }
+}

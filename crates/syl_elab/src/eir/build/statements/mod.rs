@@ -305,7 +305,7 @@ where
             } else {
                 items.push(EirItem::Drive {
                     lhs: EirPlace::Ident(physical_name.clone()),
-                    rhs: self.elab_expr(value, env),
+                    rhs: self.drive_value(value, Some(request.name), env)?,
                     reads: self.elab_read_places(value, env),
                     origin: env.origin(value.span()),
                 });
@@ -646,7 +646,7 @@ where
                 ),
             _ => Ok(vec![EirItem::Drive {
                 lhs: self.place_expr(target, env)?,
-                rhs: self.elab_expr(value, env),
+                rhs: self.drive_value(value, target.wire_name(), env)?,
                 reads: self.elab_read_places(value, env),
                 origin: env.origin(span),
             }]),

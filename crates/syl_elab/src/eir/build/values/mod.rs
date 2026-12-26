@@ -236,6 +236,37 @@ where
         }
     }
 
+    pub(super) fn drive_value(
+        &self,
+        value: &ElabExpr,
+        target: Option<&str>,
+        env: &Env,
+    ) -> Result<EirExpr, CompileError> {
+        let rhs = self.elab_expr(value, env);
+        // Unlike a decimal literal, a concatenation of wide literal limbs
+        // is self-sized. Give it the destination width explicitly.
+        if let ElabExprNode::Int(n) = value.node
+            && n > u128::from(u64::MAX)
+            && let Some(var) = target.and_then(|name| env.var(name))
+        {
+            let width = self.width_expr(env.owner, &var.ty);
+            let required = 128 - n.leading_zeros();
+            if let Some(w) = Self::eval_local_nat_expr(&width, env)
+                && w < u64::from(required)
+            {
+                return Err(CompileError::lowering_at(
+                    crate::TirError::TypeMismatch {
+                        expected: format!("literal fitting {w} bits"),
+                        actual: format!("{required}-bit literal"),
+                    },
+                    value.span(),
+                ));
+            }
+            return Ok(EirExpr::call("$resize", vec![width, rhs]));
+        }
+        Ok(rhs)
+    }
+
     pub(super) fn elab_expr(&self, expr: &ElabExpr, env: &Env) -> EirExpr {
         match &expr.node {
             ElabExprNode::Ident(name) => self.elab_ident(name, env),

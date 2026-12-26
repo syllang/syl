@@ -420,6 +420,10 @@ fn wide_radix_literals_and_negative_images_have_separate_limits() {
         "constant word",
     );
     reject("const N:nat=18446744073709551616", "64-bit nat");
+    reject(
+        "cell G()->q:UInt<64>{q:=0x1_0000_0000_0000_0000}",
+        "literal fitting 64 bits",
+    );
 }
 
 #[test]
