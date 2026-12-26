@@ -589,7 +589,16 @@ where
         Some(self.subst_interface_field_type(owner, base, &field_decl.ty))
     }
 
-    pub(super) fn elab_index_expr(&self, base: &ElabExpr, index: &ElabExpr, env: &Env) -> EirExpr {
+    pub(super) fn elab_index_expr(
+        &self,
+        mut base: &ElabExpr,
+        index: &ElabExpr,
+        env: &Env,
+    ) -> EirExpr {
+        // Parentheses preserve whether the base is an unpacked memory.
+        while let ElabExprNode::Group(inner) = &base.node {
+            base = inner;
+        }
         let base_code = self.elab_expr(base, env);
         if let ElabExprNode::Range { start, end } = &index.node {
             let bound = |e| {

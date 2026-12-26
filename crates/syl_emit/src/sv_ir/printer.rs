@@ -405,6 +405,31 @@ impl<'a> SvPrinter<'a> {
         }
     }
 
+    // Flatten packed projections onto a single base. SV forbids selecting a
+    // part-select again, and a cast/shift can only be used on a read.
+    fn projection_base(&mut self, value: &SvExpr) -> bool {
+        match value {
+            SvExpr::Ident(name) => {
+                self.out.push_str(name);
+                self.out.push('[');
+            }
+            SvExpr::Slice { value, low, .. } if self.projection_base(value) => {
+                self.out.push_str(&format!("({low}) + "));
+            }
+            SvExpr::IndexedPartSelect {
+                value,
+                index,
+                width,
+            } if self.projection_base(value) => {
+                self.out.push('(');
+                self.expr(index);
+                self.out.push_str(&format!(")*({width}) + "));
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn expr(&mut self, expr: &SvExpr) {
         match expr {
             SvExpr::Ident(name) => self.out.push_str(name),
@@ -510,6 +535,9 @@ impl<'a> SvPrinter<'a> {
                 if matches!(value.as_ref(), SvExpr::Ident(_)) {
                     self.expr(value);
                     self.out.push_str(&format!("[{high}:{low}]"));
+                } else if self.projection_base(value) {
+                    self.out
+                        .push_str(&format!("({low}) +: (({high})-({low})+1)]"));
                 } else {
                     // A packed expression (including another part-select) cannot
                     // be followed by a Verilog part-select in all backends.
@@ -523,9 +551,7 @@ impl<'a> SvPrinter<'a> {
                 index,
                 width,
             } => {
-                if matches!(value.as_ref(), SvExpr::Ident(_)) {
-                    self.expr(value);
-                    self.out.push('[');
+                if self.projection_base(value) {
                     self.expr(index);
                     self.out.push_str(&format!("*({width}) +: ({width})]"));
                 } else {
@@ -537,9 +563,7 @@ impl<'a> SvPrinter<'a> {
                 }
             }
             SvExpr::Index { value, index } => {
-                if matches!(value.as_ref(), SvExpr::Ident(_)) {
-                    self.expr(value);
-                    self.out.push('[');
+                if self.projection_base(value) {
                     self.expr(index);
                     self.out.push(']');
                 } else {
@@ -551,9 +575,7 @@ impl<'a> SvPrinter<'a> {
                 }
             }
             SvExpr::Call { name, args } if name == "$part_select" && args.len() == 3 => {
-                if matches!(&args[0], SvExpr::Ident(_)) {
-                    self.expr(&args[0]);
-                    self.out.push('[');
+                if self.projection_base(&args[0]) {
                     self.expr(&args[1]);
                     self.out.push_str(" +: ");
                     self.expr(&args[2]);

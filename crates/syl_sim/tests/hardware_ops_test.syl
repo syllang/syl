@@ -11,7 +11,7 @@ cell Ops(clk: in Clock, x: in SInt<8>, y: in SInt<8>, u: in UInt<8>, sh: in UInt
          logical: out UInt<8>, arithmetic: out SInt<8>, forced: out UInt<8>,
          lt: out Bit, le: out Bit, gt: out Bit, ge: out Bit, same: out Bit, different: out Bit,
          wide: out SInt<16>, zeroed: out SInt<16>, resized: out SInt<16>, narrow: out UInt<4>,
-         nibble: out UInt<4>, field: out SInt<4>, packed_word: out Bits<bits_of<Pair>()>,
+         swapped: out [2] UInt<4>, nibble: out UInt<4>, field: out SInt<4>, packed_word: out Bits<bits_of<Pair>()>,
          upper: out UInt<4>, part: out UInt<4>, lane: out UInt<8>,
          word: out [4] UInt<8>, old: out [4] UInt<8>, literal: out SInt<8>) {
     const LO: nat = 2
@@ -32,6 +32,11 @@ cell Ops(clk: in Clock, x: in SInt<8>, y: in SInt<8>, u: in UInt<8>, sh: in UInt
     zeroed := zext<16>(x)
     resized := resize<16>(x)
     narrow := truncate<4>(u)
+    swapped[0][0] := u[4]
+    swapped[0][1] := u[5]
+    swapped[0][2] := u[6]
+    swapped[0][3] := u[7]
+    swapped[1] := u[3:0]
     nibble := unpack<Packet>(truncate<16>(pack(data))).pairs[sh[0]]
     field := unpack<Pair>(as_bits(u)).high
     packed_word := pack(unpack<Pair>(as_bits(u)))
