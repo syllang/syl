@@ -2,7 +2,10 @@
 #include <queue>
 #include <random>
 
-#ifdef TEST_STREAM
+#ifdef TEST_PACKET
+#include "VPacketFifo.h"
+using Dut = VPacketFifo;
+#elif defined(TEST_STREAM)
 #include "VStreamSyncFifo.h"
 using Dut = VStreamSyncFifo;
 #else
@@ -98,7 +101,7 @@ int main() {
     while (!expected.empty()) step(false, true, 0);
     step(false, true, 0);
     SIM_CHECK(writes > 8 * depth && reads == writes, "multiple complete pointer wraps");
-    SIM_CHECK(both >= 64, "sustained simultaneous read/write coverage");
+    SIM_CHECK(depth == 1 ? both == 0 : both >= 64, "sustained simultaneous read/write coverage");
     SIM_CHECK(full_writes >= 4 && empty_reads >= 4, "both boundary protections exercised");
 
     // Reset a nonempty FIFO while both operations are requested.

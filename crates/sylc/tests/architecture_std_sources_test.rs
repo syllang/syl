@@ -42,6 +42,7 @@ fn architecture_std_sources_enter_ordinary_session_pipeline() {
         .collect::<Vec<_>>();
     for expected in [
         "std.arbiter",
+        "std.bus",
         "std.assert",
         "std.bundle",
         "std.cdc",
@@ -245,6 +246,10 @@ fn architecture_std_stage_link_summaries_are_source_derived() {
             (
                 vec!["std".to_string(), "stage".to_string()],
                 include_str!("../../../examples/std/stage.syl"),
+            ),
+            (
+                vec!["std".to_string(), "pipeline".to_string()],
+                include_str!("../../../examples/std/pipeline.syl"),
             ),
             (
                 vec![

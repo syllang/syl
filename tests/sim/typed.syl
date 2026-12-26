@@ -1,0 +1,73 @@
+// Concrete payloads exercise Syl type substitution before SV width lowering.
+use std.bundle.ReadyValid
+use std.bundle.Maybe
+use std.bundle.some
+use std.bundle.none
+use std.bus.Axi4Lite
+use std.stream.Stream
+use std.fifo.StreamSyncFifo
+use std.fifo.StreamAsyncFifo
+
+enum Kind {
+    Data,
+    Control,
+}
+
+@layout(packed)
+bundle Packet {
+    kind: Kind,
+    byte_id: UInt<7>,
+}
+
+cell PacketFifo<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, up: in Stream<Packet>.sink,
+) -> down: Stream<Packet>.source {
+    let queue = place StreamSyncFifo<Packet, 6, 3, 3, D>(clk: clk, rst: rst, up: up)
+    down.valid := queue.valid
+    down.payload := queue.payload
+    queue.ready := down.ready
+}
+
+cell EnumAsync<W: Domain, R: Domain>(
+    wclk: in Clock<W>, wrst: in Reset<W>, up: in Stream<Kind>.sink,
+    rclk: in Clock<R>, rrst: in Reset<R>,
+) -> down: Stream<Kind>.source {
+    let queue = place StreamAsyncFifo<Kind, 2, 1, W, R>(
+        wclk: wclk, wrst: wrst, up: up, rclk: rclk, rrst: rrst,
+    )
+    down.valid := queue.valid
+    down.payload := queue.payload
+    queue.ready := down.ready
+}
+
+cell SampleTransfer(sample: in ReadyValid<Packet>) -> transfer: Maybe<Packet> {
+    transfer := select priority {
+        sample.valid and sample.ready => some<Packet>(sample.payload),
+        default => none<Packet>(),
+    }
+}
+
+// Check both AXI views with independent channel handshakes and byte strobes.
+cell AxiLink<DATA_W: nat = 32,>(
+    up: in Axi4Lite<12, DATA_W>.slave, down: out Axi4Lite<12, DATA_W>.master,
+) {
+    down.awaddr := up.awaddr
+    down.awprot := up.awprot
+    down.awvalid := up.awvalid
+    up.awready := down.awready
+    down.wdata := up.wdata
+    down.wstrb := up.wstrb
+    down.wvalid := up.wvalid
+    up.wready := down.wready
+    up.bresp := down.bresp
+    up.bvalid := down.bvalid
+    down.bready := up.bready
+    down.araddr := up.araddr
+    down.arprot := up.arprot
+    down.arvalid := up.arvalid
+    up.arready := down.arready
+    up.rdata := down.rdata
+    up.rresp := down.rresp
+    up.rvalid := down.rvalid
+    down.rready := up.rready
+}

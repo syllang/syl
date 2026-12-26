@@ -1,12 +1,97 @@
 use super::*;
-use std::fmt::Write;
+use std::{collections::BTreeMap, fmt::Write};
 use syl_session::{AnalysisHost, ProjectConfig};
 use syl_sim::*;
 
+fn parameters(top: &str) -> BTreeMap<String, ParamValue> {
+    match top {
+        "SkidBuffer"
+        | "SinglePortRam"
+        | "SimpleDualPortRam"
+        | "DistributedRam"
+        | "DualClockSdpRam"
+        | "SyncFifo"
+        | "StreamSyncFifo"
+        | "AsyncFifo"
+        | "StreamAsyncFifo"
+        | "StreamRoundRobinArbiter"
+        | "StreamPriorityArbiter" => BTreeMap::from([("T_WIDTH".into(), ParamValue::Nat(8))]),
+        _ => BTreeMap::new(),
+    }
+}
+
+#[test]
+fn stream_and_pulse_traces_match_verilator() {
+    compare_cells("pulse", &["EdgeDetector", "PulseStretcher"]);
+    compare_cells("skid", &["SkidBuffer"]);
+}
+
+#[test]
+fn arbiter_traces_match_verilator() {
+    compare_cells(
+        "arbiter",
+        &[
+            "PriorityArbiter",
+            "RoundRobinArbiter",
+            "StreamRoundRobinArbiter",
+            "StreamPriorityArbiter",
+        ],
+    );
+}
+
+#[test]
+fn synchronizer_traces_match_verilator() {
+    compare_cells(
+        "cdc",
+        &[
+            "TwoStageBitSync",
+            "Sync2FFAsyncLow",
+            "PulseSynchronizer",
+            "GraySync",
+            "ResetSynchronizer",
+        ],
+    );
+}
+
+#[test]
+fn ram_traces_match_verilator() {
+    compare_cells(
+        "mem",
+        &[
+            "SinglePortRam",
+            "SimpleDualPortRam",
+            "DistributedRam",
+            "ByteMaskedRam",
+            "DualClockSdpRam",
+        ],
+    );
+}
+
+#[test]
+fn fifo_traces_match_verilator() {
+    compare_cells(
+        "fifo",
+        &["SyncFifo", "StreamSyncFifo", "AsyncFifo", "StreamAsyncFifo"],
+    );
+}
+
+#[test]
+fn bus_and_serial_logger_match_verilator() {
+    compare_cells("bus", &["SimpleBusDecoder"]);
+    compare_cells("../soc/serial_logger", &["SerialLogger"]);
+}
+
+#[test]
+fn typed_payloads_and_axi_views_match_verilator() {
+    compare_cells(
+        "../../tests/sim/typed",
+        &["PacketFifo", "EnumAsync", "SampleTransfer", "AxiLink"],
+    );
+}
+
 /// Replay the exact pin values sampled by the native simulator at each
 /// settle, rising edge and falling edge in an independently compiled DUT.
-#[test]
-fn random_port_traces_match_all_standard_cells() {
+fn compare_cells(package: &str, tops: &[&str]) {
     if !tool_available("verilator") {
         return;
     }
@@ -14,32 +99,20 @@ fn random_port_traces_match_all_standard_cells() {
         .join("../../examples/std")
         .canonicalize()
         .unwrap();
-    for (package, tops) in [
-        ("pulse", &["EdgeDetector", "PulseStretcher"][..]),
-        ("skid", &["WordSkidBuffer"]),
-        ("arbiter", &["FixedPriorityArbiter4", "RoundRobinArbiter4"]),
-        ("cdc", &["Sync2FF", "Sync2FFAsyncLow", "PulseSynchronizer"]),
-        (
-            "mem",
-            &["SinglePortRam", "SimpleDualPortRam", "DistributedRam"],
-        ),
-        ("fifo", &["SyncFifo", "StreamSyncFifo"]),
-    ] {
-        let path = root.join(format!("{package}.syl"));
-        let mut host = AnalysisHost::with_config(
-            ProjectConfig::builder()
-                .workspace_roots(vec![root.clone()])
-                .std_roots(vec![root.clone()])
-                .build(),
-        );
-        let snapshot = host.load(std::slice::from_ref(&path)).unwrap();
-        for &top in tops {
-            let d =
-                SimDesign::from_hwir(snapshot.hwir().unwrap(), top, &Default::default()).unwrap();
-            compare(&root, &path, &d, top, native_trace(&d));
-        }
+    let path = root.join(format!("{package}.syl")).canonicalize().unwrap();
+    let mut host = AnalysisHost::with_config(
+        ProjectConfig::builder()
+            .workspace_roots(vec![root.parent().unwrap().to_path_buf()])
+            .std_roots(vec![root.clone()])
+            .build(),
+    );
+    let snapshot = host.load(std::slice::from_ref(&path)).unwrap();
+    for &top in tops {
+        let d = SimDesign::from_hwir(snapshot.hwir().unwrap(), top, &parameters(top)).unwrap();
+        compare(&root, &path, &d, top, native_trace(&d));
     }
 }
+
 fn compare(root: &Path, path: &Path, d: &SimDesign, top: &str, (trace, rows): (String, usize)) {
     let work = SimulationDir::new(top);
     let sv = work.0.join("design.sv");
@@ -55,20 +128,28 @@ fn compare(root: &Path, path: &Path, d: &SimDesign, top: &str, (trace, rows): (S
     fs::write(work.0.join("trace"), trace).unwrap();
     fs::write(work.0.join("bench.cpp"), bench(d, top, rows)).unwrap();
     run(
-        Command::new("verilator").current_dir(&work.0).args([
-            "--cc",
-            "--exe",
-            "--build",
-            "-j",
-            "2",
-            "--sv",
-            "--top-module",
-            top,
-            "design.sv",
-            "bench.cpp",
-            "-o",
-            "compare",
-        ]),
+        Command::new("verilator")
+            .current_dir(&work.0)
+            .args([
+                "--cc",
+                "--exe",
+                "--build",
+                "-j",
+                "2",
+                "--sv",
+                "--top-module",
+                top,
+                "design.sv",
+                "bench.cpp",
+                "-o",
+                "compare",
+            ])
+            .args(parameters(top).iter().map(|(key, val)| {
+                let ParamValue::Nat(n) = val else {
+                    unreachable!()
+                };
+                format!("-G{key}={n}")
+            })),
         "Verilator build",
     );
     run(
@@ -134,7 +215,7 @@ fn fifo_full_push_pop_and_drain_match_verilator() {
     );
     let snapshot = host.load(std::slice::from_ref(&path)).unwrap();
     let top = "SyncFifo";
-    let d = SimDesign::from_hwir(snapshot.hwir().unwrap(), top, &Default::default()).unwrap();
+    let d = SimDesign::from_hwir(snapshot.hwir().unwrap(), top, &parameters(top)).unwrap();
     let mut s = Simulator::new(&d);
     let clk = s.clock("clk").unwrap();
     let mut trace = String::new();
@@ -193,12 +274,13 @@ fn native_trace(d: &SimDesign) -> (String, usize) {
     for c in &d.clocks {
         s.drive(c.signal, Value::zero(1)).unwrap();
     }
+    let logger = d.instances[0].source.path == "SerialLogger";
     for n in 0..256 {
         for p in d.top_ports().iter().filter(|p| {
             p.direction == HwDirection::In && !d.clocks.iter().any(|c| c.signal == p.signal)
         }) {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            let mut value = u64::from(seed >> 16);
+            let mut value = (u64::from(seed) << 32) | u64::from(seed.rotate_left(13));
             if let Some(r) = d.resets.iter().find(|r| r.signal == p.signal) {
                 value = u64::from(
                     matches!(n, 1 | 2 | 131) == (r.polarity == HwResetPolarity::ActiveHigh),
@@ -208,8 +290,20 @@ fn native_trace(d: &SimDesign) -> (String, usize) {
             if !d.memories.is_empty() && n <= 16 {
                 match p.name.as_str() {
                     "en" | "re" => value = 1,
+                    "wmask" => value = 15,
                     "we" => value = u64::from(n < 16),
                     "waddr" | "addr" => value = n % 16,
+                    _ => {}
+                }
+            }
+            // The logger accepts one bus write every two cycles. Initialize
+            // all 16 words before random partial writes and reads.
+            if logger && n <= 34 {
+                match p.name.as_str() {
+                    "dma_valid" => value = 0,
+                    "bus_req_valid" | "bus_write" | "bus_rsp_ready" => value = 1,
+                    "bus_wstrb" => value = 3,
+                    "bus_addr" => value = n.saturating_sub(3) / 2,
                     _ => {}
                 }
             }
@@ -220,7 +314,7 @@ fn native_trace(d: &SimDesign) -> (String, usize) {
         record(&mut trace, &s, rows, n > 16);
         rows += 1;
         let domains = (0..d.clocks.len())
-            .filter(|i| d.clocks.len() == 1 || n < 3 || n % (*i as u64 + 2) == 0)
+            .filter(|i| d.clocks.len() == 1 || n <= 16 || n == 131 || n % (*i as u64 + 2) == 0)
             .map(DomainId)
             .collect::<Vec<_>>();
         for edge in [ClockEvent::Rising, ClockEvent::Falling] {

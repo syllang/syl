@@ -1,10 +1,10 @@
 #include "common/sim_harness.hpp"
-#include "VWordSkidBuffer.h"
+#include "VSkidBuffer.h"
 #include <queue>
 #include <random>
 
 int main() {
-    VWordSkidBuffer dut;
+    VSkidBuffer dut;
     dut.up_valid = 0;
     dut.down_ready = 0;
     sim::apply_sync_reset(dut);

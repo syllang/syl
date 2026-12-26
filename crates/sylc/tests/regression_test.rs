@@ -102,6 +102,10 @@ fn compiles_std_and_mvp_examples() {
                 include_str!("../../../examples/std/stage.syl"),
             ),
             (
+                path!("std", "pipeline"),
+                include_str!("../../../examples/std/pipeline.syl"),
+            ),
+            (
                 path!("examples", "mvp", "comb_alu"),
                 include_str!("../../../examples/mvp/comb_alu.syl"),
             ),
@@ -133,8 +137,8 @@ fn compiles_std_and_mvp_examples() {
             "missing module {module}"
         );
     }
-    // stream_skid_buffer is a cell that now produces a standalone module.
-    assert!(verilog.contains("module stream_skid_buffer"));
+    // FallThroughBuffer is a cell that now produces a standalone module.
+    assert!(verilog.contains("module FallThroughBuffer"));
     assert!(verilog.contains("in_streams_payload"));
     assert!(!verilog.contains("ignored expression"));
     assert!(!verilog.contains("compile-time condition failed"));
