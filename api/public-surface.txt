@@ -2244,6 +2244,7 @@ syl_sema|variant|syl_sema::diagnostic::error::LoweringError::Hwir|(HwirError)
 syl_sema|variant|syl_sema::diagnostic::error::LoweringError::Tir|(TirError)
 syl_sema|variant|syl_sema::diagnostic::error::TirError::AmbiguousMethod|{ receiver: String, method: String, candidates: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::BoolInHardwareValue|unit
+syl_sema|variant|syl_sema::diagnostic::error::TirError::CompileTimeFailure|{ message: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ConstCycle|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateEnumDiscriminant|{ enum_name: String, value: u64 }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ElaborationIfRequiresBool|unit

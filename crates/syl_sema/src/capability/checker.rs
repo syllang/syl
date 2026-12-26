@@ -244,7 +244,13 @@ impl<'a> CapabilityChecker<'a> {
                     let loop_facts = facts.clone();
                     self.check_block(owner, body, &loop_scope, &loop_facts)?;
                 }
-                HirStmt::Const { value, .. } => {
+                HirStmt::Const {
+                    id,
+                    name,
+                    span,
+                    value,
+                    ..
+                } => {
                     self.check_read_expr(
                         owner,
                         value,
@@ -253,6 +259,7 @@ impl<'a> CapabilityChecker<'a> {
                             facts: &facts,
                         },
                     )?;
+                    scope.insert(self.local_id(name, *id, *span)?, FieldCaps::read_only());
                 }
                 HirStmt::Var { id, name, span, .. } => {
                     scope.insert(self.local_id(name, *id, *span)?, FieldCaps::read_only());

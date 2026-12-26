@@ -73,6 +73,8 @@ impl HirError {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TirError {
+    #[error("compile_error: {message}")]
+    CompileTimeFailure { message: String },
     #[error("integer literal {value} out of range for {ty}")]
     LiteralOutOfRange { value: i128, ty: String },
     #[error("CDC violation: cannot drive {expected} with {actual} without a reset synchronizer")]
@@ -147,6 +149,7 @@ pub enum TirError {
 impl TirError {
     pub fn code(&self) -> &'static str {
         match self {
+            Self::CompileTimeFailure { .. } => "E_MIDDLE_COMPILE_ERROR",
             Self::TypeMismatch { .. } => "E_MIDDLE_TYPE_MISMATCH",
             Self::ReturnTypeMismatch { .. } => "E_MIDDLE_RETURN_TYPE_MISMATCH",
             Self::MissingReturnValue { .. } => "E_MIDDLE_MISSING_RETURN",

@@ -33,9 +33,24 @@ impl TypePhaseChecker {
         mode: HardwareBlockMode,
         errors: &mut Vec<CompileError>,
     ) -> Result<TirConstEnv, CompileError> {
+        let outer_names = env.visible.clone();
         let mut env = env.clone();
         self.checked_blocks += 1;
         for stmt in &body.stmts {
+            // A block receives a copy of its parent's lexical bindings.
+            match stmt {
+                HirStmt::Mem { id, name, .. }
+                | HirStmt::Reg { id, name, .. }
+                | HirStmt::Signal { id, name, .. }
+                | HirStmt::Let { id, name, .. }
+                | HirStmt::Var { id, name, .. }
+                | HirStmt::Const { id, name, .. } => {
+                    if let Some(id) = id {
+                        env.visible.insert(name.clone(), *id);
+                    }
+                }
+                _ => {}
+            }
             match stmt {
                 HirStmt::While { span, .. } | HirStmt::Return(_, span) => errors.push(
                     CompileError::lowering_at(EirError::IllegalHardwareStatement, *span),
@@ -127,11 +142,19 @@ impl TypePhaseChecker {
                         let inferred = self.infer_expr_type(self.current_owner()?, value);
                         self.record_decl_local_type(name, *id, *span, inferred)?;
                     }
+                    self.check_const_initializer(value, errors)?;
+                    if ty.is_some() {
+                        self.check_local_value(*id, value, errors);
+                    }
                     Self::record_recoverable(errors, self.record_phase(value, Phase::Const));
                     if let Some(id) = local_id
                         && let Some(n) = env.const_nat_value(value, self)
                     {
                         self.local_nats.insert(id, n);
+                    } else if let Some(id) = local_id
+                        && let Some(b) = env.const_bool_value(value, self)
+                    {
+                        self.local_bools.insert(id, b);
                     }
                     if let Some(kind) = ty.as_ref().and_then(|ty| self.mir_type_kind(ty))
                         && let Some(local_id) = local_id
@@ -259,12 +282,19 @@ impl TypePhaseChecker {
                     }
                 }
                 HirStmt::Next { name, value, span } => {
-                    let local = self.hir.locals().iter().rev().find(|l| {
-                        l.owner == self.current_owner.unwrap()
-                            && l.name == *name
-                            && l.span.start <= span.start
-                    });
-                    self.check_local_value(local.map(|l| l.id), value, errors);
+                    let local = env.visible.get(name).and_then(|id| self.hir.local(*id));
+                    let ty = local
+                        .filter(|l| matches!(l.kind, HirLocalKind::Reg))
+                        .and_then(|l| self.binding_types.get(&super::BindingRef::Local(l.id)))
+                        .and_then(|id| self.type_table.get(*id));
+                    if let Some(ty) = ty.filter(|ty| !matches!(ty, TirType::Unknown)) {
+                        Self::record_recoverable(errors, self.check_hardware_type(ty, value));
+                    } else if !local.is_some_and(|l| matches!(l.kind, HirLocalKind::Mem)) {
+                        errors.push(CompileError::driver_error(
+                            crate::DriverError::NextTargetIsNotReg { name: name.clone() },
+                            *span,
+                        ));
+                    }
                     if local.is_some_and(|l| matches!(l.kind, HirLocalKind::Mem)) {
                         errors.push(CompileError::lowering_at(
                             EirError::DirectDriveTargetIsMem { name: name.clone() },
@@ -309,9 +339,6 @@ impl TypePhaseChecker {
                 }
                 HirStmt::Expr(expr) => {
                     Self::record_recoverable(errors, self.record_phase(expr, Phase::Hardware));
-                    if Self::is_runtime_error_stmt_expr(expr) {
-                        continue;
-                    }
                     self.check_hardware_stmt_expr(expr, mode, errors, true)?;
                 }
                 _ => {}
@@ -320,6 +347,7 @@ impl TypePhaseChecker {
         if let Some(tail) = &body.tail {
             self.check_hardware_stmt_expr(tail, mode, errors, false)?;
         }
+        env.visible.clone_from(&outer_names);
         Ok(env)
     }
 
@@ -414,9 +442,19 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
         allow_stmt_builtins: bool,
     ) -> Result<(), CompileError> {
-        if matches!(&expr.node, HirExprNode::CompileError { .. })
-            && mode == HardwareBlockMode::Control
-        {
+        if let HirExprNode::CompileError { message } = &expr.node {
+            // Control blocks with unresolved predicates still lower to
+            // generate-time checks. A selected branch fails immediately.
+            if mode == HardwareBlockMode::Normal {
+                let message = match &message.node {
+                    HirExprNode::Str(text) => text.clone(),
+                    _ => "static condition failed".into(),
+                };
+                errors.push(CompileError::lowering_at(
+                    crate::TirError::CompileTimeFailure { message },
+                    expr.span(),
+                ));
+            }
             return Ok(());
         }
         if let HirExprNode::Place { callee, args, .. } = &expr.node {
@@ -450,10 +488,6 @@ impl TypePhaseChecker {
             return self.check_clocked_message(expr, kind, errors);
         }
         self.check_hardware_value_expr(expr, errors)
-    }
-
-    fn is_runtime_error_stmt_expr(expr: &HirBodyExpr) -> bool {
-        matches!(&expr.node, HirExprNode::CompileError { .. })
     }
 
     fn is_runtime_error_builtin_call(&self, expr: &HirBodyExpr) -> bool {

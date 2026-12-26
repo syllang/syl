@@ -4,6 +4,7 @@ mod cycles;
 mod expr;
 mod fn_body;
 mod hardware;
+mod initializer;
 mod memory;
 mod pattern;
 
@@ -33,8 +34,10 @@ impl TypePhaseChecker {
             && let Some(ty) =
                 Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, ty))
         {
+            Self::record_recoverable(errors, self.check_hardware_type(&ty, &item.value));
             self.record_binding_type(BindingRef::Def(owner), ty);
         }
+        self.check_const_initializer(&item.value, errors)?;
         Self::record_recoverable(errors, self.record_phase(&item.value, Phase::Const));
         Ok(())
     }
@@ -177,6 +180,19 @@ impl TypePhaseChecker {
                 && let Some(ty) =
                     Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, kind))
             {
+                if let Some(default) = &generic.default {
+                    self.check_const_initializer(default, errors)?;
+                    let actual = self.infer_expr_type(owner, default);
+                    if actual != ty {
+                        errors.push(CompileError::lowering_at(
+                            crate::TirError::TypeMismatch {
+                                expected: format!("generic default of kind {}", ty.label()),
+                                actual: actual.label(),
+                            },
+                            default.span(),
+                        ));
+                    }
+                }
                 self.record_binding_type(BindingRef::Local(id), ty);
             }
         }

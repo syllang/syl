@@ -127,12 +127,10 @@ pub(super) fn demanded_files(
     resolver.resolve(!matches!(owner_item, Item::Use(_)));
     // A hardware width can depend on the result of a const function. A
     // signature alone cannot prove that two such widths are equal.
-    if resolver.reads_constants
-        && matches!(
-            owner_item,
-            Item::Cell(_) | Item::Map(_) | Item::ExternCell(_)
-        )
-    {
+    if matches!(
+        owner_item,
+        Item::Cell(_) | Item::Map(_) | Item::ExternCell(_)
+    ) {
         resolver.expand_companion_bodies(owner, true);
     }
     resolver.assemble_files(owner, owner_item)
@@ -313,7 +311,7 @@ impl<'db> DemandResolver<'db> {
     }
 
     /// Pull full bodies of functions, maps, and `inplace` cells the owner expands.
-    fn expand_companion_bodies(&mut self, owner: SymbolId, functions_only: bool) {
+    fn expand_companion_bodies(&mut self, owner: SymbolId, type_check: bool) {
         loop {
             let mut scanned_new = false;
             let names = self.walk.seen.iter().cloned().collect::<Vec<_>>();
@@ -323,8 +321,18 @@ impl<'db> DemandResolver<'db> {
                 };
                 for hit in named_hits(self.db, file, &name) {
                     let reads_body = match hit.key.kind {
-                        SymbolKind::Fn => true,
-                        _ if functions_only => false,
+                        SymbolKind::Fn => !type_check || self.reads_constants,
+                        SymbolKind::Cell | SymbolKind::Map if type_check => {
+                            // Body range obligations depend on actual generic arguments.
+                            let symbol = intern_symbol(self.db, &hit.key);
+                            let sig = super::symbol_signature(self.db, self.revision, file, symbol);
+                            match &sig.item {
+                                Item::Cell(c) => !c.generics.is_empty(),
+                                Item::Map(m) => !m.generics.is_empty(),
+                                _ => false,
+                            }
+                        }
+                        _ if type_check => false,
                         SymbolKind::Map => true,
                         SymbolKind::Cell | SymbolKind::ExternCell => {
                             self.inplace.contains(&hit.key.name)
@@ -342,8 +350,10 @@ impl<'db> DemandResolver<'db> {
                     scanned_new = true;
                     let symbol = intern_symbol(self.db, &hit.key);
                     let item = super::owner_item(self.db, file, symbol);
-                    let references = if functions_only {
-                        super::refs::signature_references(&item.0)
+                    let references = if type_check {
+                        let (names, has_local_const) = super::refs::item_references(&item.0);
+                        self.reads_constants |= has_local_const;
+                        names
                     } else {
                         identifiers(super::owner_item_text(self.db, file, symbol))
                     };
@@ -414,7 +424,7 @@ impl<'db> DemandResolver<'db> {
                 if module == owner_module && same_symbol(self.db, owner, &hit.key) {
                     items.push(owner_item.clone());
                     included_owner = true;
-                } else if hit.key.kind == SymbolKind::Fn && self.scanned.contains(&hit.key) {
+                } else if self.scanned.contains(&hit.key) {
                     items.push(super::owner_item(self.db, file, symbol).0.clone());
                 } else {
                     items.push(

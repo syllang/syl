@@ -296,6 +296,32 @@ fn assert_const_width_reaches_type_user(original: &str, edited: &str, app: &str)
 }
 
 #[test]
+fn specialized_local_const_tracks_imported_function_body() {
+    let lib = r#"fn required(n: nat) -> nat { return n }
+cell Guard<N: nat>() {
+    const MIN: nat = required(N)
+    if MIN > 2 { compile_error("too large") }
+}
+"#;
+    let fixture = PairFixture::new(lib, "use lib.Guard\ncell Top() { inplace Guard<2>() }\n");
+    let mut host = fixture.host();
+    let before = host.snapshot().unwrap();
+    assert!(before.semantic_diagnostics().is_empty());
+
+    fixture.write_lib(&lib.replace("return n", "return n + 1"));
+    let after = host.snapshot().unwrap();
+    let diagnostics = after.semantic_diagnostics();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E_MIDDLE_COMPILE_ERROR")
+                && d.message.contains("too large")),
+        "{diagnostics:?}"
+    );
+    assert!(before.semantic_diagnostics().is_empty());
+}
+
+#[test]
 fn parameter_binder_does_not_read_same_named_const() {
     let original = "const x: nat = 1\nfn helper(x: nat) -> nat { return x }\n";
     let fixture = PairFixture::new(

@@ -175,6 +175,9 @@ impl TirConstEnv {
                 let lhs = self.const_nat_value(left, checker)?;
                 let rhs = self.const_nat_value(right, checker)?;
                 match op {
+                    BinaryOp::AndWord => Some(lhs & rhs),
+                    BinaryOp::OrWord => Some(lhs | rhs),
+                    BinaryOp::XorWord => Some(lhs ^ rhs),
                     BinaryOp::Add => lhs.checked_add(rhs),
                     BinaryOp::Sub => Some(lhs.saturating_sub(rhs)),
                     BinaryOp::Mul => lhs.checked_mul(rhs),

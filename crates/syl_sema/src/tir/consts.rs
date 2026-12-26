@@ -25,6 +25,7 @@ pub(super) enum TirConstKind {
 pub(super) struct TirConstEnv {
     owner: DefId,
     bindings: BTreeMap<LocalId, TirConstBinding>,
+    pub(super) visible: BTreeMap<String, LocalId>,
     visited: BTreeSet<DefId>,
     active_exprs: BTreeSet<(DefId, ExprId)>,
 }
@@ -90,6 +91,7 @@ impl TirConstEnv {
         let mut env = Self {
             owner,
             bindings: BTreeMap::new(),
+            visible: BTreeMap::new(),
             visited: BTreeSet::new(),
             active_exprs: BTreeSet::new(),
         };
@@ -100,8 +102,24 @@ impl TirConstEnv {
                 .and_then(|ty| checker.mir_type_kind(ty))
                 && let Some(id) = generic.id
             {
-                env.bindings
-                    .insert(id, TirConstBinding::immutable(kind, None));
+                env.bindings.insert(
+                    id,
+                    TirConstBinding::immutable(
+                        kind,
+                        checker
+                            .local_nats
+                            .get(&id)
+                            .copied()
+                            .map(TirConstValue::Nat)
+                            .or_else(|| {
+                                checker
+                                    .local_bools
+                                    .get(&id)
+                                    .copied()
+                                    .map(TirConstValue::Bool)
+                            }),
+                    ),
+                );
             }
         }
         env

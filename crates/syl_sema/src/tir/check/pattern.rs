@@ -18,11 +18,12 @@ fn invalid(reason: impl Into<String>, span: Span) -> CompileError {
 impl TypePhaseChecker {
     pub(super) fn check_patterns(
         &self,
+        target: &syl_hir::HirBodyExpr,
         ty: &TirType,
         arms: &[HirMatchArm],
-        span: Span,
         errors: &mut Vec<CompileError>,
     ) {
+        let span = target.span();
         if arms.is_empty() {
             errors.push(CompileError::lowering_at(TirError::MatchRequiresArm, span));
             return;
@@ -133,7 +134,13 @@ impl TypePhaseChecker {
         if wildcard {
             return;
         }
-        if let Some(item) = enumeration {
+        if matches!(ty, TirType::Nat) {
+            if let Ok(Some(n)) = self.hardware_integer(target)
+                && !numbers.contains(&n)
+            {
+                errors.push(invalid(format!("non-exhaustive match, missing {n}"), span));
+            }
+        } else if let Some(item) = enumeration {
             let missing = item
                 .variants
                 .iter()

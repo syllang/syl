@@ -6,7 +6,7 @@ use crate::ir::mir::MirTypeRef;
 use crate::{CompileError, TirError};
 use crate::{
     hir::view::HirDesignViewExt,
-    hir::{HirBodyExpr, HirDefKind, HirExprNode, HirLocalKind},
+    hir::{HirBodyExpr, HirDefKind, HirExprNode},
 };
 use syl_hir::{DefId, LocalId};
 use syl_syntax::BinaryOp;
@@ -19,7 +19,6 @@ mod reset;
 mod table;
 pub use reset::{TirResetMode, TirResetPolarity};
 
-use super::consts::TirConstKind;
 pub use const_term::TirConstTerm;
 pub(super) use const_term::TirConstTermResolver;
 pub use id::TypeId;
@@ -438,7 +437,11 @@ impl TypePhaseChecker {
                 Some("Clock") => Ok(TirType::Clock { domain: None }),
                 Some("Reset") => self.parse_reset_type_ref(owner, ty),
                 Some("Domain") => Ok(TirType::Domain),
-                Some(name) => self.named_type_from_mir_path(owner, ty, name),
+                Some(name) => {
+                    let named = self.named_type_from_mir_path(owner, ty, name)?;
+                    self.check_type_arity(&named, named.generic_args().len(), ty.span())?;
+                    Ok(named)
+                }
                 None => Ok(TirType::Unknown),
             };
         }
@@ -470,7 +473,12 @@ impl TypePhaseChecker {
                     _ => TirType::SInt { width },
                 });
             }
-            let base_ty = self.type_from_mir_type_ref(owner, base)?;
+            let base_ty = if let Some(name) = base.path_name() {
+                self.named_type_from_mir_path(owner, base, name)?
+            } else {
+                self.type_from_mir_type_ref(owner, base)?
+            };
+            self.check_type_arity(&base_ty, ty.args().unwrap_or_default().len(), ty.span())?;
             let args = self.generic_args_from_mir_type_refs(
                 owner,
                 &base_ty,
@@ -479,6 +487,7 @@ impl TypePhaseChecker {
             return Ok(base_ty.with_args(args));
         }
         if let Some((len, elem)) = ty.array() {
+            self.check_array_length(owner, len)?;
             return Ok(TirType::Array {
                 len: const_terms.resolve_mir_const_expr(len),
                 elem: Box::new(self.type_from_mir_type_ref(owner, elem)?),
@@ -501,6 +510,9 @@ impl TypePhaseChecker {
         name: &str,
     ) -> Result<TirType, CompileError> {
         if let Some(generic) = self.owner_generic_id(owner, name) {
+            if let Some(ty) = self.specialized_types.get(&generic) {
+                return Ok(ty.clone());
+            }
             return Ok(TirType::Named {
                 name: name.to_string(),
                 def: None,
@@ -538,18 +550,6 @@ impl TypePhaseChecker {
             kind,
             args: Vec::new(),
         })
-    }
-
-    fn owner_generic_id(&self, owner: DefId, name: &str) -> Option<LocalId> {
-        self.hir
-            .locals()
-            .iter()
-            .find(|local| {
-                local.owner == owner
-                    && local.name == name
-                    && matches!(local.kind, HirLocalKind::Generic)
-            })
-            .map(|local| local.id)
     }
 
     fn generic_args_from_mir_type_refs(
@@ -629,6 +629,16 @@ impl TypePhaseChecker {
     }
 
     fn infer_call_type(&self, owner: DefId, callee: &HirBodyExpr) -> TirType {
+        if matches!(&callee.node,HirExprNode::Ident(name) if name=="clog2")
+            && self
+                .hir
+                .expr_resolution(owner, callee)
+                .ok()
+                .flatten()
+                .is_none()
+        {
+            return TirType::Nat;
+        }
         if let HirExprNode::GenericApp { args, .. } = &callee.node
             && matches!(
                 super::BuiltinResolver::new(&self.hir, Some(owner)).resolve_call_callee(callee),
@@ -660,32 +670,6 @@ impl TypePhaseChecker {
         super::return_type::ReturnTypeResolver::new(self, owner, map_def, callee)
             .resolve()
             .unwrap_or(TirType::Unknown)
-    }
-
-    pub(super) fn mir_type_kind(&self, ty: &MirTypeRef) -> Option<TirConstKind> {
-        let mut current = ty;
-        loop {
-            if let Some(name) = current.path_name() {
-                return match name {
-                    "nat" => Some(TirConstKind::Nat),
-                    "bool" => Some(TirConstKind::Bool),
-                    _ => None,
-                };
-            }
-            if let Some(base) = current.generic_base() {
-                current = base;
-                continue;
-            }
-            if let Some((base, _)) = current.view_select() {
-                current = base;
-                continue;
-            }
-            if let Some((_, elem)) = current.array() {
-                current = elem;
-                continue;
-            }
-            return None;
-        }
     }
 
     fn type_for_resolution(&self, resolution: HirResolution) -> Option<TirType> {

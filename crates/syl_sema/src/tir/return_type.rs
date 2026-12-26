@@ -66,7 +66,12 @@ impl<'a> ReturnTypeResolver<'a> {
                 self.callee.span(),
             ));
         }
-        let mut bindings = BTreeMap::new();
+        use super::{
+            TirConstTerm,
+            consts::{TirConstKind, TirConstValue},
+        };
+        let mut env = TirConstEnv::from_generics(self.callee_def, generics, self.checker);
+        let mut bindings = BTreeMap::<LocalId, TirGenericArg>::new();
         for (index, generic) in generics.iter().enumerate() {
             let Some(id) = generic.id else { continue };
             let value = if let Some(arg) = args.get(index) {
@@ -75,12 +80,18 @@ impl<'a> ReturnTypeResolver<'a> {
             } else if let Some(value) = inferred.get(index) {
                 value.clone()
             } else if let Some(default) = &generic.default {
-                let env = TirConstEnv::from_generics(self.callee_def, generics, self.checker);
-                use super::TirConstTerm;
                 if let Some(n) = env.const_nat_value(default, self.checker) {
                     TirGenericArg::Const(TirConstTerm::NatLiteral(n))
                 } else if let Some(b) = env.const_bool_value(default, self.checker) {
                     TirGenericArg::Const(TirConstTerm::BoolLiteral(b))
+                } else if let HirExprNode::Ident(name) = &default.node
+                    && let Some(previous) = generics[..index]
+                        .iter()
+                        .find(|p| p.name == *name)
+                        .and_then(|p| p.id)
+                    && let Some(bound) = bindings.get(&previous)
+                {
+                    bound.clone()
                 } else {
                     continue;
                 }
@@ -93,6 +104,25 @@ impl<'a> ReturnTypeResolver<'a> {
                     self.callee.span(),
                 ));
             };
+            if let TirGenericArg::Const(term) = &value {
+                match self.checker.evaluated_const_term(term) {
+                    TirConstTerm::NatLiteral(n) => {
+                        env = env.with_local_binding(
+                            id,
+                            TirConstKind::Nat,
+                            Some(TirConstValue::Nat(n)),
+                        )
+                    }
+                    TirConstTerm::BoolLiteral(b) => {
+                        env = env.with_local_binding(
+                            id,
+                            TirConstKind::Bool,
+                            Some(TirConstValue::Bool(b)),
+                        )
+                    }
+                    _ => {}
+                }
+            }
             bindings.insert(id, value);
         }
         Ok(bindings)

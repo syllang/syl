@@ -171,19 +171,27 @@ impl TypePhaseChecker {
             resolution: Some(TirConstResolution::Local(id)),
             ..
         } = term
-            && let Some(n) = self.local_nats.get(id)
         {
-            return TirConstTerm::NatLiteral(*n);
+            if let Some(n) = self.local_nats.get(id) {
+                return TirConstTerm::NatLiteral(*n);
+            }
+            if let Some(b) = self.local_bools.get(id) {
+                return TirConstTerm::BoolLiteral(*b);
+            }
         }
         if let TirConstTerm::Named {
             resolution: Some(TirConstResolution::Def(def)),
             ..
         } = term
             && let Some(item) = self.hir.consts().get(def)
-            && let Some(value) =
-                TirConstEnv::from_generics(*def, &[], self).const_nat_value(&item.value, self)
         {
-            return TirConstTerm::NatLiteral(value);
+            let env = TirConstEnv::from_generics(*def, &[], self);
+            if let Some(n) = env.const_nat_value(&item.value, self) {
+                return TirConstTerm::NatLiteral(n);
+            }
+            if let Some(b) = env.const_bool_value(&item.value, self) {
+                return TirConstTerm::BoolLiteral(b);
+            }
         }
         term.clone()
     }
@@ -215,7 +223,17 @@ impl TypePhaseChecker {
             return;
         };
         for (expr, actual) in &values {
-            if !self.types_compatible_for_return(
+            if !self.hir.fns().contains_key(&owner)
+                && matches!(
+                    expected,
+                    TirType::Bit
+                        | TirType::Bits { .. }
+                        | TirType::UInt { .. }
+                        | TirType::SInt { .. }
+                )
+            {
+                Self::record_recoverable(errors, self.check_hardware_type(expected, expr));
+            } else if !self.types_compatible_for_return(
                 expected,
                 actual,
                 self.is_contextual_hardware_value(owner, expr),

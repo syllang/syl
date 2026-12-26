@@ -1,35 +1,10 @@
 use crate::tir::{
-    BindingRef, TirConstTerm, TirType, TypePhaseChecker, consts::TirConstEnv,
-    return_type::ReturnTypeResolver,
+    BindingRef, TirConstTerm, TirType, TypePhaseChecker, return_type::ReturnTypeResolver,
 };
 use crate::{CompileError, TirError, binding::ActualFormalBinder, hir::view::HirDesignViewExt};
 use syl_hir::{HirBodyExpr, HirCallArg, HirExprNode, LocalId, resolution::HirResolution};
 use syl_span::Span;
-use syl_syntax::{BinaryOp, UnaryOp};
-
-fn literal(expr: &HirBodyExpr) -> Option<i128> {
-    match &expr.node {
-        HirExprNode::Int(n) => Some(i128::from(*n)),
-        HirExprNode::Group(inner) => literal(inner),
-        HirExprNode::Unary {
-            op: UnaryOp::Neg,
-            expr,
-        } => literal(expr)?.checked_neg(),
-        HirExprNode::Binary { op, left, right } => {
-            let a = literal(left)?;
-            let b = literal(right)?;
-            match op {
-                BinaryOp::Add => a.checked_add(b),
-                BinaryOp::Sub => a.checked_sub(b),
-                BinaryOp::Mul => a.checked_mul(b),
-                BinaryOp::Div => a.checked_div(b),
-                BinaryOp::Rem => a.checked_rem(b),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
+use syl_syntax::BinaryOp;
 
 impl TypePhaseChecker {
     pub(super) fn hardware_width(&self, ty: &TirType) -> Option<u64> {
@@ -106,16 +81,7 @@ impl TypePhaseChecker {
             expected,
             TirType::Bit | TirType::UInt { .. } | TirType::SInt { .. } | TirType::Bits { .. }
         ) && matches!(actual, TirType::Nat)
-            && let Some(n) = literal(expr).or_else(|| {
-                if let Some(HirResolution::Local(id)) =
-                    self.hir.expr_resolution(owner, expr).ok().flatten()
-                {
-                    return self.local_nats.get(&id).copied().map(i128::from);
-                }
-                TirConstEnv::from_generics(owner, &[], self)
-                    .const_nat_value(expr, self)
-                    .map(i128::from)
-            })
+            && let Some(n) = self.hardware_integer(expr)?
         {
             return self.check_range(expected, n, expr.span());
         }
@@ -180,6 +146,25 @@ impl TypePhaseChecker {
         args: &[HirCallArg],
     ) -> Result<(), CompileError> {
         let owner = self.current_owner()?;
+        if matches!(
+            crate::tir::BuiltinResolver::new(&self.hir, Some(owner)).resolve_call_callee(callee),
+            Some(crate::tir::BuiltinIntrinsic::Zero | crate::tir::BuiltinIntrinsic::HighZ)
+        ) {
+            if let HirExprNode::GenericApp { args, .. } = &callee.node {
+                let [arg] = args.as_slice() else {
+                    return Err(CompileError::lowering_at(
+                        TirError::TypeMismatch {
+                            expected: "one type argument".into(),
+                            actual: args.len().to_string(),
+                        },
+                        callee.span(),
+                    ));
+                };
+                self.check_kind(owner, arg, "type")?;
+                self.type_from_mir_type_ref(owner, arg)?;
+            }
+            return Ok(());
+        }
         let extension = self.extension_method_call(owner, callee);
         let (def, receiver) = if let Some(method) = extension {
             (method.method, Some(method.receiver))
@@ -219,6 +204,58 @@ impl TypePhaseChecker {
             }
             self.check_hardware_type(&ty, value)?;
         }
-        Ok(())
+        self.check_specialization(def, &bindings)
+    }
+
+    // Recheck the body under concrete arguments, leaving the shared TIR
+    // parametric. Recursive calls are diagnosed by the normal cycle check.
+    fn check_specialization(
+        &self,
+        def: syl_hir::DefId,
+        bindings: &std::collections::BTreeMap<LocalId, crate::tir::TirGenericArg>,
+    ) -> Result<(), CompileError> {
+        use crate::tir::TirGenericArg;
+        if bindings.is_empty() || self.specialization_stack.contains(&def) {
+            return Ok(());
+        }
+        let mut child = Self::new(self.hir.clone());
+        child.current_owner = Some(def);
+        child.specialization_stack = self.specialization_stack.clone();
+        child.specialization_stack.insert(def);
+        for (id, arg) in bindings {
+            match arg {
+                TirGenericArg::Const(term) => match self.evaluated_const_term(term) {
+                    TirConstTerm::NatLiteral(n) => {
+                        child.local_nats.insert(*id, n);
+                    }
+                    TirConstTerm::BoolLiteral(b) => {
+                        child.local_bools.insert(*id, b);
+                    }
+                    _ => {}
+                },
+                TirGenericArg::Type(ty)
+                    if self
+                        .hir
+                        .local(*id)
+                        .is_some_and(|l| self.generic_kind(def, &l.name) == Some("type")) =>
+                {
+                    child.specialized_types.insert(*id, *ty.clone());
+                }
+                _ => {}
+            }
+        }
+        if child.local_nats.is_empty()
+            && child.local_bools.is_empty()
+            && child.specialized_types.is_empty()
+        {
+            return Ok(());
+        }
+        let mut errors = Vec::new();
+        if let Some(map) = self.hir.maps().get(&def) {
+            child.check_map(def, map, &mut errors)?;
+        } else if let Some(cell) = self.hir.callables().get(&def) {
+            child.check_callable(def, cell, &mut errors)?;
+        }
+        errors.into_iter().next().map_or(Ok(()), Err)
     }
 }

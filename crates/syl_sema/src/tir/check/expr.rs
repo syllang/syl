@@ -67,9 +67,9 @@ impl TypePhaseChecker {
             }
             HirExprNode::Match { expr: target, arms } => {
                 self.check_patterns(
+                    target,
                     &self.infer_expr_type(self.current_owner()?, target),
                     arms,
-                    expr.span(),
                     errors,
                 );
                 self.check_map_expr(target, errors)?;
@@ -178,9 +178,9 @@ impl TypePhaseChecker {
             }
             HirExprNode::Match { expr: target, arms } => {
                 self.check_patterns(
+                    target,
                     &self.infer_expr_type(self.current_owner()?, target),
                     arms,
-                    expr.span(),
                     errors,
                 );
                 self.check_hardware_value_expr(target, errors)?;
@@ -449,6 +449,19 @@ impl TypePhaseChecker {
         arms: &[HirSelectArm],
         span: Span,
     ) -> Result<(), CompileError> {
+        for arm in arms {
+            if !self.is_default_select_pattern(&arm.pattern)
+                && !matches!(
+                    self.infer_expr_type(self.current_owner()?, &arm.pattern),
+                    crate::tir::TirType::Bit
+                )
+            {
+                return Err(CompileError::lowering_at(
+                    crate::CapabilityError::SelectGuardRequiresBit,
+                    arm.pattern.span(),
+                ));
+            }
+        }
         if arms
             .iter()
             .any(|arm| self.is_default_select_pattern(&arm.pattern))

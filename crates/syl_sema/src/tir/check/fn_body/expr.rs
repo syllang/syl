@@ -181,7 +181,7 @@ impl TypePhaseChecker {
             }
             HirExprNode::Match { expr: target, arms } => {
                 let target_ty = self.check_fn_expr(target, env, errors)?;
-                self.check_patterns(&target_ty, arms, expr.span(), errors);
+                self.check_patterns(target, &target_ty, arms, errors);
                 for arm in arms {
                     self.check_fn_expr(&arm.value, env, errors)?;
                 }

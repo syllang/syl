@@ -203,3 +203,154 @@ fn folded_negative_expressions_and_extra_width_arguments_are_rejected() {
     }
     rejects("cell Top()->y:UInt<8,Bit>{y:=1}", MISMATCH);
 }
+
+const RANGE: &str = "E_MIDDLE_LITERAL_OUT_OF_RANGE";
+
+#[test]
+fn next_uses_the_lexically_visible_register() {
+    for predicate in ["false", "true"] {
+        let cell = |w| {
+            format!(
+                "cell T(clk:in Clock,x:in UInt<{w}>){{reg q:UInt<4> if {predicate}{{let q=x}} next q:=x}}"
+            )
+        };
+        rejects(&cell(8), MISMATCH);
+        accepts(&cell(4));
+    }
+}
+
+#[test]
+fn branch_types_constrain_literals_before_the_result_is_wrapped() {
+    for expr in ["select{c=>16,default=>a}", "match c{0=>a,1=>16}"] {
+        for body in [format!("let t={expr} y:=t"), format!("y:=({expr})+a")] {
+            let cell = format!("cell T(c:in Bit,a:in UInt<4>)->y:UInt<4>{{{body}}}");
+            rejects(&cell, RANGE);
+            accepts(&cell.replace("16", "15"));
+        }
+    }
+    rejects(
+        "cell T(x:in UInt<4>)->y:Bit{y:=select{x=>1,default=>0}}",
+        "E_MIDDLE_SELECT_GUARD_REQUIRES_BIT",
+    );
+    accepts("cell T(x:in Bit)->y:Bit{y:=select{x=>1,default=>0}}");
+}
+
+#[test]
+fn concrete_specializations_recheck_the_body_and_patterns() {
+    for op in ["place", "inplace"] {
+        let cell = format!(
+            "cell C<W:nat>()->y:UInt<W>{{y:=256}} cell T()->z:UInt<8>{{let t={op} C<8>() z:=t}}"
+        );
+        rejects(&cell, RANGE);
+        accepts(&cell.replace("256", "255"));
+        let cell =
+            format!("cell C<N:nat>()->y:Bit{{y:=N}} cell T()->z:Bit{{let t={op} C<2>() z:=t}}");
+        rejects(&cell, RANGE);
+        accepts(&cell.replace("C<2>", "C<1>"));
+    }
+    let map = "map C<W:nat>()->UInt<W> = 256 cell T()->y:UInt<8>{y:=C<8>()}";
+    rejects(map, RANGE);
+    accepts(&map.replace("256", "255"));
+    let pat = "map bad<W:nat>(x:UInt<W>)->Bit=match x {16=>1,_=>0} cell T(x:in UInt<4>)->y:Bit{y:=bad<4>(x)}";
+    rejects(pat, RANGE);
+    accepts(&pat.replace("16", "15"));
+}
+
+#[test]
+fn static_errors_are_checked_only_for_selected_instances() {
+    for (kind, cond, bad, good) in [("nat", "N < 1", "0", "1"), ("bool", "N", "true", "false")] {
+        for rest in ["", " signal t:Bit:=0"] {
+            let design = |value| {
+                format!(
+                    r#"cell F<N:{kind}>(){{if {cond}{{compile_error("invalid depth"){rest}}}}}
+                 cell Outer<K:{kind}>(){{place F<K>()}} cell Top(){{place Outer<{value}>()}}"#
+                )
+            };
+            let ds = diagnostics(&design(bad));
+            assert!(
+                ds.iter()
+                    .any(|d| d.code.as_deref() == Some("E_MIDDLE_COMPILE_ERROR")
+                        && d.message.contains("invalid depth")),
+                "{ds:?}"
+            );
+            accepts(&design(good));
+        }
+    }
+}
+
+#[test]
+fn kind_checks_include_defaults_lengths_and_explicit_builtin_arguments() {
+    for src in [
+        "bundle Beat{x:Bit} cell T<W:nat=Beat,>(a:in UInt<W>){}",
+        "bundle Beat{x:Bit} cell T(a:in [Beat]Bit){}",
+        "bundle Packet<W:nat>{x:UInt<W>} cell T(a:in Packet){}",
+        "bundle Beat{x:Bit} cell T()->y:UInt<8>{y:=zero<UInt<Beat>>()}",
+    ] {
+        rejects(src, MISMATCH);
+    }
+    accepts(
+        "bundle Packet<W:nat>{x:UInt<W>} cell T<W:nat=4,>(a:in [W]Packet<W>)->y:UInt<8>{y:=zero<UInt<8>>()}",
+    );
+}
+
+#[test]
+fn constant_initializers_check_declared_ranges_and_every_pattern() {
+    for (expr, valid) in [
+        ("match false {true=>1}", "match false {true=>1,false=>0}"),
+        ("match E.B{.A=>1,.Bogus=>0}", "match E.B{.A=>1,.B=>0,.C=>1}"),
+        ("match 1 {0=>0}", "match 1 {0=>0,1=>1}"),
+    ] {
+        for declaration in [
+            "enum E{A,B,C} const X:nat=EXPR cell T(){}",
+            "enum E{A,B,C} cell T(){const X:nat=EXPR}",
+        ] {
+            rejects(&declaration.replace("EXPR", expr), "E_MIDDLE_INVALID_MATCH");
+            accepts(&declaration.replace("EXPR", valid));
+        }
+    }
+    for source in [
+        "const X:UInt<4> = 16 cell T(){}",
+        "cell T(){const X:UInt<4> = 16}",
+    ] {
+        rejects(source, RANGE);
+        accepts(&source.replace("16", "15"));
+    }
+}
+
+#[test]
+fn hardware_constants_fold_references_negation_and_bitwise_operators() {
+    for expr in [
+        "-K",
+        "-L",
+        "256 or 1",
+        "255 xor 256",
+        "257 and 256",
+        "L+255",
+    ] {
+        rejects(
+            &format!("const K:nat=1 cell T()->y:UInt<8>{{const L:nat=K y:={expr}}}"),
+            RANGE,
+        );
+    }
+    accepts("const K:nat=1 cell T()->y:SInt<8>{const L:nat=K y:=-L}");
+    accepts(
+        "cell T(i:in UInt<8>)->y:UInt<8>{const K:nat=7 const N:nat=K+1 signal w:UInt<N>:=i y:=w}",
+    );
+}
+
+#[test]
+fn dependent_defaults_resolve_in_the_instantiated_scope() {
+    for op in ["place", "inplace"] {
+        let source = format!(
+            "cell C<W:nat=8,V:nat=W,>(x:in UInt<V>)->z:UInt<V>{{z:=x}} cell T(x:in UInt<4>)->y:UInt<4>{{let v={op} C<4>(x) y:=v}}"
+        );
+        accepts(&source);
+        rejects(&source.replace("C<4>", "C<5>"), MISMATCH);
+    }
+}
+
+#[test]
+fn reset_input_is_not_bit_data_for_a_release_register() {
+    rejects("@cdc_sync(r,o,c) cell Bridge<D:Domain>(c:in Clock<D>,r:in Reset<D,Async,ActiveHigh>)->o:Reset<D>{
+        reg s1:Bit reset(r,1) reg s2:Bit reset(r,1) next s1:=0 next s2:=r o:=s2 }",MISMATCH);
+}

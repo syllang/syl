@@ -2,10 +2,98 @@ use super::{
     BindingRef, TirConstTerm, TirConstTermResolver, TirGenericArg, TirType, TypePhaseChecker,
     const_term::TirConstResolution,
 };
+use crate::tir::consts::TirConstKind;
 use crate::{CompileError, TirError};
-use syl_hir::{DefId, HirLocalKind, HirSignatureGenericParam, MirTypeRef};
+use syl_hir::{DefId, HirLocalKind, HirSignatureGenericParam, LocalId, MirTypeRef};
 
 impl TypePhaseChecker {
+    pub(in crate::tir) fn mir_type_kind(&self, ty: &MirTypeRef) -> Option<TirConstKind> {
+        let mut current = ty;
+        loop {
+            if let Some(name) = current.path_name() {
+                return match name {
+                    "nat" => Some(TirConstKind::Nat),
+                    "bool" => Some(TirConstKind::Bool),
+                    _ => None,
+                };
+            }
+            if let Some(base) = current.generic_base() {
+                current = base;
+                continue;
+            }
+            if let Some((base, _)) = current.view_select() {
+                current = base;
+                continue;
+            }
+            if let Some((_, elem)) = current.array() {
+                current = elem;
+                continue;
+            }
+            return None;
+        }
+    }
+
+    pub(super) fn owner_generic_id(&self, owner: DefId, name: &str) -> Option<LocalId> {
+        self.hir
+            .locals()
+            .iter()
+            .find(|local| {
+                local.owner == owner
+                    && local.name == name
+                    && matches!(local.kind, HirLocalKind::Generic)
+            })
+            .map(|local| local.id)
+    }
+
+    pub(super) fn check_type_arity(
+        &self,
+        ty: &TirType,
+        n: usize,
+        span: syl_span::Span,
+    ) -> Result<(), CompileError> {
+        if let Some(def) = ty.definition() {
+            let formals = self.signature_generics(def);
+            if n > formals.len() || formals[n..].iter().any(|g| g.default.is_none()) {
+                return Err(CompileError::lowering_at(
+                    TirError::TypeMismatch {
+                        expected: format!("{} generic arguments for {}", formals.len(), ty.label()),
+                        actual: n.to_string(),
+                    },
+                    span,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_array_length(
+        &self,
+        owner: DefId,
+        len: &syl_hir::MirConstExpr,
+    ) -> Result<(), CompileError> {
+        if let Some(name) = len.ident() {
+            return self.check_kind(
+                owner,
+                &MirTypeRef::path_type(vec![name.into()], len.span()),
+                "nat",
+            );
+        }
+        if len.nat_value().is_some() {
+            return Ok(());
+        }
+        if let Some((_, left, right)) = len.binary() {
+            self.check_array_length(owner, left)?;
+            return self.check_array_length(owner, right);
+        }
+        Err(CompileError::lowering_at(
+            TirError::TypeMismatch {
+                expected: "array length of kind nat".into(),
+                actual: "non-nat".into(),
+            },
+            len.span(),
+        ))
+    }
+
     // Use signatures even for a forward reference whose body has not been visited.
     pub(in crate::tir) fn generic_kind(&self, owner: DefId, name: &str) -> Option<&str> {
         self.signature_generics(owner)
@@ -42,7 +130,7 @@ impl TypePhaseChecker {
         }
     }
 
-    pub(super) fn check_kind(
+    pub(in crate::tir) fn check_kind(
         &self,
         owner: DefId,
         arg: &MirTypeRef,
