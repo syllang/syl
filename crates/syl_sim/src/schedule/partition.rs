@@ -49,6 +49,7 @@ enum Aligned {
     Read(Interval),
     Bits(u64),
     HighZ,
+    Not(Box<Self>),
     Binary(HwBinaryOp, Box<Self>, Box<Self>),
 }
 
@@ -60,6 +61,10 @@ impl Aligned {
             SimExpr::Bool(b) => Self::Bits(u64::from(*b)),
             SimExpr::Zero => Self::Bits(0),
             SimExpr::HighZ => Self::HighZ,
+            SimExpr::Unary {
+                op: syl_hw::HwUnaryOp::Not,
+                expr,
+            } => Self::Not(Box::new(Self::from_expr(expr, design)?)),
             SimExpr::Binary {
                 op: op @ (HwBinaryOp::BitAnd | HwBinaryOp::BitOr | HwBinaryOp::BitXor),
                 left,
@@ -84,6 +89,10 @@ impl Aligned {
                 SimExpr::Int(n.checked_shr(low).unwrap_or(0) & !mask)
             }
             Self::HighZ => SimExpr::HighZ,
+            Self::Not(inner) => SimExpr::Unary {
+                op: syl_hw::HwUnaryOp::Not,
+                expr: Box::new(inner.project(low, end)),
+            },
             Self::Binary(op, left, right) => SimExpr::Binary {
                 op: *op,
                 left: Box::new(left.project(low, end)),

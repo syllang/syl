@@ -299,24 +299,29 @@ impl Builder<'_> {
                 let a = self.expr(&m.comb_reads[*port].address, 0)?;
                 self.gather(memory.0, a)
             }
-            E::Unary { op, expr } => {
-                let v = self.expr_typed(expr, context, signed_context)?;
-                match op {
-                    HwUnaryOp::Not => {
-                        let w = v.width.max(context);
-                        let ones = self.alloc(w);
-                        for i in 0..w.div_ceil(64) {
-                            self.ops.push(Op::Const(
-                                ones.slot + i as usize,
-                                mask((w - 64 * i).min(64)),
-                            ));
-                        }
-                        self.binary(B::BitXor, v, ones, w)
+            E::Unary { op, expr } => match op {
+                HwUnaryOp::Not => {
+                    let v = self.expr(expr, 0)?;
+                    let w = if matches!(expr.as_ref(), E::Zero | E::HighZ) {
+                        v.width.max(context)
+                    } else {
+                        v.width
+                    };
+                    let ones = self.alloc(w);
+                    for i in 0..w.div_ceil(64) {
+                        self.ops.push(Op::Const(
+                            ones.slot + i as usize,
+                            mask((w - 64 * i).min(64)),
+                        ));
                     }
-                    HwUnaryOp::Neg => self.binary(B::Sub, self.zero, v, v.width.max(context)),
-                    _ => Err(invalid("unsupported unary operation")),
+                    self.binary(B::BitXor, v, ones, w)
                 }
-            }
+                HwUnaryOp::Neg => {
+                    let v = self.expr_typed(expr, context, signed_context)?;
+                    self.binary(B::Sub, self.zero, v, v.width.max(context))
+                }
+                _ => Err(invalid("unsupported unary operation")),
+            },
             E::Binary { op, left, right } => {
                 let pred = matches!(
                     op,

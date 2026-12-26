@@ -161,9 +161,9 @@ fn function_widths_and_default_arguments_reach_instance_results() {
 
 #[test]
 fn unary_complement_arithmetic_and_memory_word_indices_compile_at_operand_width() {
-    let source="cell Top(clk:in Clock,x:in UInt<8>,i:in Bit,word:out UInt<8>,bit3:out Bit,sum:out Bit,q:out Bit,neg:out UInt<2>){
+    let source="cell Top(clk:in Clock,x:in UInt<8>,i:in Bit,word:out UInt<8>,inverted_zero:out Bit,bit3:out Bit,sum:out Bit,q:out Bit,neg:out UInt<2>){
         mem m:[2]UInt<8> mem_write(m,clk,1,0,x)
-        word:=not x bit3:=m[0][3] sum:=(x+1)[3]
+        word:=not x inverted_zero:=(not x) eq 0 bit3:=m[0][3] sum:=(x+1)[3]
         signal v:UInt<2> v[0]:=i v[1]:=(not v)[0] neg:=v
         mem t:[2]Bit mem_write(t,clk,1,0,i) mem_read_sync(t,clk,1,0,q)
         signal t_rd_0:Bit:=i }";
@@ -203,8 +203,8 @@ fn unary_complement_arithmetic_and_memory_word_indices_compile_at_operand_width(
         }
     }
     if available("iverilog") && available("vvp") {
-        dir.write("bench.sv","module bench; logic clk=0, i=0; logic [7:0] x=8'h0f; wire [7:0] word; wire bit3,sum,q; wire [1:0] neg; Top dut(.*);
-        initial begin #1; clk=1; #1; if({word,bit3,sum,neg}!==12'hf0a) $fatal; i=1; x=7; #1; if({word,bit3,sum,neg}!==12'hf8d) $fatal; end endmodule");
+        dir.write("bench.sv","module bench; logic clk=0, i=0; logic [7:0] x=8'h0f; wire [7:0] word; wire inverted_zero,bit3,sum,q; wire [1:0] neg; Top dut(.*);
+        initial begin #1; clk=1; #1; if({word,bit3,sum,neg}!==12'hf0a) $fatal; i=1; x=7; #1; if({word,bit3,sum,neg}!==12'hf8d) $fatal; x=255; #1; if(inverted_zero!==1) $fatal; end endmodule");
         success(
             Command::new("iverilog")
                 .args(["-g2012", "-o", "sim", "top.sv", "bench.sv"])

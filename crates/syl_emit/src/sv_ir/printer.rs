@@ -355,6 +355,14 @@ impl<'a> SvPrinter<'a> {
             SvExpr::HighZ => self.out.push_str("'z"),
             SvExpr::Zero => self.out.push_str("'0"),
             SvExpr::Unary { op, expr } => {
+                // A comparison to an unsized decimal must not widen the
+                // operand before inversion. A cast gives it its own width.
+                let sized_not = !self.parameter_default
+                    && *op == super::SvUnaryOp::Not
+                    && !matches!(expr.as_ref(), SvExpr::HighZ | SvExpr::Zero);
+                if sized_not {
+                    self.out.push_str("$unsigned(");
+                }
                 self.out.push('(');
                 if self.parameter_default && *op == super::SvUnaryOp::Not {
                     self.out.push('!');
@@ -363,6 +371,9 @@ impl<'a> SvPrinter<'a> {
                 }
                 self.expr(expr);
                 self.out.push(')');
+                if sized_not {
+                    self.out.push(')');
+                }
             }
             SvExpr::Binary { op, left, right } => {
                 // Comparisons, shift distances and function arguments have

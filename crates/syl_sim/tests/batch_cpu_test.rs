@@ -421,3 +421,10 @@ fn bitwise_complement_matches_across_cpu_engines() {
         "cell Top(i:in Bit)->q:UInt<8>{signal x:UInt<8>:=select{i=>165,default=>0} q:=not x}";
     check_arithmetic(&lower_cell("Top", source), 0x5a);
 }
+
+#[test]
+fn comparisons_cannot_extend_before_complement() {
+    let source =
+        "cell Top(i:in Bit)->q:Bit{signal x:UInt<8>:=select{i=>255,default=>0} q:=(not x) eq 0}";
+    check_arithmetic(&lower_cell("Top", source), 1);
+}

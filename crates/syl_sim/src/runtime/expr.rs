@@ -165,7 +165,16 @@ impl Simulator<'_> {
                 site,
             )?,
             E::Unary { op, expr } => match op {
-                HwUnaryOp::Not => self.eval_typed(expr, ty, site, mode)?.bit_not(),
+                // Complement the operand before extending it for a surrounding
+                // comparison. Unsized fill literals inherit the target width.
+                HwUnaryOp::Not => {
+                    let width = if matches!(expr.as_ref(), E::Zero | E::HighZ) {
+                        w
+                    } else {
+                        0
+                    };
+                    self.eval_as(expr, width, site, mode)?.bit_not()
+                }
                 HwUnaryOp::Neg => Value::zero(w)
                     .binary(Op::Sub, &self.eval_typed(expr, ty, site, mode)?)
                     .map_err(RuntimeError::Invalid)?,

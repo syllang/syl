@@ -135,7 +135,13 @@ impl Emit<'_> {
         })
     }
     fn expr(&self, e: &E, context: u32) -> Result<String, String> {
-        let width = self.width(e)?.max(context);
+        let width = match e {
+            E::Unary {
+                op: HwUnaryOp::Not,
+                expr,
+            } if !matches!(expr.as_ref(), E::Zero | E::HighZ) => self.width(expr)?,
+            _ => self.width(e)?.max(context),
+        };
         if width > 128 {
             return Err("expression exceeds 128 bits".into());
         }
