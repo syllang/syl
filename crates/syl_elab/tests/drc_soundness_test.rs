@@ -173,6 +173,8 @@ fn hierarchical_synchronizers_count_the_shortest_destination_path() {
 fn reset_bridges_require_a_constant_inactive_input_and_full_release_chain() {
     for (polarity, active, inactive, output) in [
         ("ActiveHigh", 1, 0, "Reset<D>"),
+        ("ActiveLow", 1, 0, "Reset<D>"),
+        ("ActiveLow", 0, 1, "Reset<D,Sync,ActiveLow>"),
         ("ActiveLow", 0, 1, "Reset<D,Async,ActiveLow>"),
     ] {
         for (first, second, result, code) in [

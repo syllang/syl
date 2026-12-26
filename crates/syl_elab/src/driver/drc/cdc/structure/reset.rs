@@ -39,10 +39,20 @@ pub(super) fn release_chain(
     else {
         return vec![];
     };
-    if !matches!(domain(dst),Some(EirPortDomain::Reset{polarity:p,..}) if p==polarity) {
+    let Some(EirPortDomain::Reset {
+        mode,
+        polarity: output,
+        ..
+    }) = domain(dst)
+    else {
+        return vec![];
+    };
+    if *mode == EirResetMode::Async && output != polarity {
         return vec![];
     }
-    let active = *polarity == EirResetPolarity::ActiveHigh;
+    // The source polarity selects the asynchronous edge. The reset
+    // value of every stage must assert the declared destination level.
+    let active = *output == EirResetPolarity::ActiveHigh;
     let mut stages = Vec::new();
     let mut current = canonical_clock(dst, aliases);
     while !stages.contains(&current) {
