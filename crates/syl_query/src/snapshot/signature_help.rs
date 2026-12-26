@@ -328,7 +328,7 @@ fn active_parameter(tokens: &[Token], names: &[&str]) -> Option<usize> {
     Some(count.min(names.len() - 1))
 }
 
-fn generic_arguments_end(tokens: &[Token], open: usize) -> Option<usize> {
+pub(super) fn generic_arguments_end(tokens: &[Token], open: usize) -> Option<usize> {
     let mut depth = 0usize;
     for (i, token) in tokens.iter().enumerate().skip(open) {
         match token.kind {

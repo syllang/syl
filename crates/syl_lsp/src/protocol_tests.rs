@@ -259,3 +259,31 @@ async fn wire_ports_fields_and_rename_conflicts() {
         }
     }
 }
+
+#[tokio::test]
+async fn wire_placement_completion_omits_occupied_ports() {
+    for (keyword, args, ports) in [
+        ("place", "x, ", vec!["b: ", "c: "]),
+        ("inplace", "c: x, x, ", vec!["b: "]),
+        ("place", "a: x, x, ", vec!["c: "]),
+    ] {
+        let mut client = TestClient::new();
+        client.initialize(json!({"capabilities":{}})).await;
+        let uri = "untitled:syl/ports";
+        let line = format!("cell Top(x: in Bit) {{ {keyword} Foo({args}");
+        let text = format!("cell Foo(a: in Bit, b: in Bit, c: in Bit) {{}}\n{line}) }}");
+        client.send(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"syl","version":1,"text":text}}})).await;
+        client.recv().await;
+        client.send(json!({"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":1,"character":line.len()}}})).await;
+        let reply = client.recv().await;
+        let items = reply["result"].as_array().unwrap();
+        assert_eq!(
+            items
+                .iter()
+                .map(|i| i["insertText"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ports,
+            "{line}: {reply}"
+        );
+    }
+}

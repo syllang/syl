@@ -246,3 +246,34 @@ fn aggregate_keys_are_references_to_their_own_fields() {
     assert_eq!(s.references_at(&uris[1], key, true), refs);
     assert!(refs.iter().any(|loc| loc.range.start == key));
 }
+
+#[test]
+fn placement_completion_binds_positional_arguments_in_source_order() {
+    use crate::AnalysisQueries;
+    for keyword in ["place", "inplace"] {
+        for (args, remaining) in [
+            ("x, $", vec!["b", "c"]),
+            ("c: x, x, $", vec!["b"]),
+            ("a: x, x, $", vec!["c"]),
+            ("x, b$, c: x", vec!["b"]),
+            ("$, c: x", vec!["a", "b"]),
+            ("x, $, b: x", vec!["c"]),
+            ("other(a: x, b: x), $", vec!["b", "c"]),
+            ("other<Bit, Bit>(x, x), c: x, $", vec!["b"]),
+            ("Pair { a: x, b: x }, x, $", vec!["c"]),
+            ("x, x, x, $", vec![]),
+        ] {
+            let text = format!(
+                "cell Foo(a: in Bit, b: in Bit, c: in Bit) {{}}\ncell Top(x: in Bit) {{ {keyword} Foo({args}) }}"
+            );
+            let cursor = position(&text, "$");
+            let (s, uri) = snapshot(&text.replace('$', ""));
+            let items = s.completions_at(&uri, cursor).items;
+            assert_eq!(
+                items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
+                remaining,
+                "{text}: {items:?}"
+            );
+        }
+    }
+}

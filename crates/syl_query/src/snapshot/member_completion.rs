@@ -3,11 +3,11 @@
 use super::{
     ident_span::{self, contains},
     members::typed_receiver,
-    signature_help::{active_call, resolve_callee},
+    signature_help::{active_call, generic_arguments_end, resolve_callee},
 };
 use crate::{CompletionItem, CompletionItemKind};
 use syl_hir::{DefId, HirDesign, HirMemberKind, HirViewDirection};
-use syl_sema::{HirAnalysis, HirFactId, TirAnalysis, tir::TirType};
+use syl_sema::{ActualFormalBinder, HirAnalysis, HirFactId, TirAnalysis, tir::TirType};
 use syl_session::{AnalysisSnapshot, DocumentUri};
 use syl_span::Span;
 use syl_syntax::token::{Token, TokenKind as K};
@@ -59,26 +59,18 @@ pub(super) fn complete(
     }
     let def = resolve_callee(hir, &tokens, callee, cursor, module)?;
     let callable = design.callables().get(&def)?;
-    let mut connected = Vec::new();
-    let mut depth = 0usize;
-    for (i, t) in tokens.iter().enumerate().skip(open + 1) {
-        match &t.kind {
-            K::LParen | K::LBrace | K::LBracket => depth += 1,
-            K::RParen | K::RBrace | K::RBracket if depth == 0 => break,
-            K::RParen | K::RBrace | K::RBracket => depth -= 1,
-            K::Ident(name)
-                if depth == 0 && tokens.get(i + 1).is_some_and(|t| t.kind == K::Colon) =>
-            {
-                connected.push(name)
-            }
-            _ => {}
-        }
+    let mut binder = ActualFormalBinder::new(callable.params());
+    let callee_name = design.def_name(def)?;
+    for (label, span) in placement_arguments(&tokens, open, cut)? {
+        // A malformed or duplicate argument does not invalidate earlier
+        // bindings. The compiler diagnoses it independently of completion.
+        let _ = binder.resolve(callee_name, label, span);
     }
     Some(
         callable
             .params()
             .iter()
-            .filter(|p| !connected.contains(&&p.name))
+            .filter(|p| !binder.is_used(&p.name))
             .map(|p| {
                 let dir: &str = p.direction.into();
                 let mut result = item(&p.name, format!("{dir} {}", text(snapshot, p.ty.span())));
@@ -87,6 +79,55 @@ pub(super) fn complete(
             })
             .collect(),
     )
+}
+
+// Split only top-level arguments. The parser may not have a complete call
+// yet, so keep scanning past an empty slot to include labels on its right.
+fn placement_arguments(
+    tokens: &[Token],
+    open: usize,
+    cut: usize,
+) -> Option<Vec<(Option<&str>, Span)>> {
+    let mut args = Vec::new();
+    let mut start = open + 1;
+    let mut i = start;
+    let mut depth = 0usize;
+    let mut at_slot = false;
+    loop {
+        let kind = tokens.get(i).map(|t| &t.kind);
+        match kind {
+            Some(K::Lt) => {
+                if let Some(close) = generic_arguments_end(tokens, i) {
+                    i = close;
+                }
+            }
+            Some(K::LParen | K::LBrace | K::LBracket) => depth += 1,
+            Some(K::RParen | K::RBrace | K::RBracket) if depth > 0 => depth -= 1,
+            Some(K::Comma) if depth > 0 => {}
+            None | Some(K::Comma | K::RParen | K::RBrace | K::RBracket) => {
+                at_slot |= start == cut;
+                let arg = &tokens[start..i];
+                if let Some(first) = arg.first() {
+                    let label = match (&first.kind, arg.get(1).map(|t| &t.kind)) {
+                        (K::Ident(name), Some(K::Colon)) => Some(name.as_str()),
+                        _ => None,
+                    };
+                    let partial =
+                        start == cut && arg.len() == 1 && matches!(first.kind, K::Ident(_));
+                    if !partial {
+                        args.push((label, first.span));
+                    }
+                }
+                if kind != Some(&K::Comma) {
+                    break;
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    at_slot.then_some(args)
 }
 
 fn text(snapshot: &AnalysisSnapshot, span: Span) -> &str {
