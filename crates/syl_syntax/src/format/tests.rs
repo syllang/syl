@@ -38,3 +38,20 @@ fn examples_keep_their_token_stream_and_parse() {
         assert_eq!(stream(&source), stream(&formatted));
     }
 }
+
+#[test]
+fn generic_and_comparison_delimiters_are_distinct() {
+    let input =
+        "cell Test<N:nat>(a:in UInt<N>){assert(a<3 and a>0)\nlet b=place Other<UInt<8>>(a:a)}";
+    let formatted = format_source(input);
+    assert!(
+        formatted.contains("Test<N: nat>(a: in UInt<N>)"),
+        "{formatted}"
+    );
+    assert!(formatted.contains("assert(a < 3 and a > 0)"), "{formatted}");
+    assert!(
+        formatted.contains("place Other<UInt<8>>(a: a)"),
+        "{formatted}"
+    );
+    assert_eq!(format_source(&formatted), formatted);
+}

@@ -23,15 +23,49 @@ pub fn format_source(source: &str) -> String {
     }
 }
 
+// Pair generic brackets before layout. An unmatched comparison such as
+// `count < limit` must not tighten spaces or swallow a later type's `>`.
+fn generic_delimiters(tokens: &[Lexeme]) -> Vec<bool> {
+    use crate::token::TokenKind as K;
+    let mut paired = vec![false; tokens.len()];
+    let mut stack = Vec::new();
+    let mut after_ident = false;
+    for (i, token) in tokens.iter().enumerate() {
+        let LexemeKind::Token(kind) = &token.kind else {
+            continue;
+        };
+        match kind {
+            K::Lt if after_ident => stack.push(i),
+            K::Gt => {
+                if let Some(open) = stack.pop() {
+                    paired[open] = true;
+                    paired[i] = true;
+                }
+            }
+            K::Ident(_)
+            | K::Int(_)
+            | K::Bool(_)
+            | K::Dot
+            | K::Comma
+            | K::Colon
+            | K::LBracket
+            | K::RBracket
+            | K::Eq => {}
+            _ => stack.clear(),
+        }
+        after_ident = matches!(kind, K::Ident(_));
+    }
+    paired
+}
+
 fn layout(tokens: &[Lexeme]) -> String {
     let mut out = String::new();
     let mut depth = 0usize;
     let mut breaks = 0;
     let mut prev = "";
-    let mut prev_ident = false;
-    let mut angles = 0usize;
+    let delimiters = generic_delimiters(tokens);
     let mut tight_right = false;
-    for token in tokens {
+    for (i, token) in tokens.iter().enumerate() {
         let text = token.text.as_ref();
         if token.kind == LexemeKind::Whitespace {
             breaks += text.matches('\n').count();
@@ -44,16 +78,8 @@ fn layout(tokens: &[Lexeme]) -> String {
         if matches!(text, "}" | ")" | "]") {
             depth = depth.saturating_sub(1);
         }
-        // Type parameters and projections bind tightly. Whitespace around
-        // comparison operators stays distinct from generic argument lists.
-        let open_angle = text == "<" && (prev.starts_with(char::is_uppercase) || prev_ident);
-        let close_angle = text == ">" && angles > 0;
-        if open_angle {
-            angles += 1;
-        }
-        if close_angle {
-            angles -= 1;
-        }
+        let open_angle = text == "<" && delimiters[i];
+        let close_angle = text == ">" && delimiters[i];
         let split = !comment
             && ((prev == "{" && text != "}")
                 || (text == "}" && prev != "{")
@@ -87,10 +113,6 @@ fn layout(tokens: &[Lexeme]) -> String {
             depth += 1;
         }
         tight_right = open_angle;
-        prev_ident = matches!(
-            token.kind,
-            LexemeKind::Token(crate::token::TokenKind::Ident(_))
-        );
         prev = text;
         breaks = 0;
     }
