@@ -37,6 +37,7 @@ pub(crate) struct Env {
     pub(crate) type_replacements: HashMap<String, MirTypeRef>,
     // Clones for generated branches share the enclosing module's numbering.
     labels: std::rc::Rc<std::cell::RefCell<HashMap<String, Vec<Span>>>>,
+    pub(super) reserved: std::collections::HashSet<String>,
     control_aliases: HashMap<String, String>,
     vars_by_static_type: HashMap<String, Vec<String>>,
     pub(crate) expansion_stack: Vec<EirExpansion>,
@@ -194,7 +195,11 @@ impl Env {
                 occurrences.push(span);
                 occurrences.len() - 1
             });
-        format!("{label}_{ordinal}")
+        (0usize..)
+            .map(|n| format!("{label}_{n}"))
+            .filter(|candidate| !self.reserved.contains(candidate))
+            .nth(ordinal)
+            .expect("finite declarations cannot exhaust generated names")
     }
 
     pub(crate) fn push_expansion(

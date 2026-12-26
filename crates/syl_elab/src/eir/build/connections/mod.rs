@@ -429,6 +429,23 @@ where
                         .map(|expr| self.elab_expr(expr, env))
                 })
                 .unwrap_or_else(|| EirExpr::ident(&generic.name));
+            if let Some(default) = &generic.default
+                && idx >= actuals.len()
+            {
+                let name = match self.elab_const_value(default, env) {
+                    Ok(crate::const_eval::ConstValue::Nat(n)) => Some(n.to_string()),
+                    _ => match &value {
+                        EirExpr::Ident(name) => Some(name.clone()),
+                        _ => None,
+                    },
+                };
+                if let Some(name) = name {
+                    env.type_replacements.insert(
+                        generic.name.clone(),
+                        MirTypeRef::path_type(vec![name], default.span()),
+                    );
+                }
+            }
             env.insert(&generic.name, value, kind_ref);
         }
     }

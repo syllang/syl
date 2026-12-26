@@ -418,18 +418,31 @@ where
             return ty.clone();
         };
         let mut replacements = HashMap::new();
+        let mut bound = Env::with_owner(def);
         for (idx, generic) in callable.generics().iter().enumerate() {
-            if let Some(arg) = args.get(idx) {
-                replacements.insert(generic.name.clone(), arg.clone());
-            } else if let Some(default) = &generic.default
-                && let Ok(crate::const_eval::ConstValue::Nat(n)) =
-                    self.elab_const_value(default, &Env::with_owner(def))
-            {
-                replacements.insert(
-                    generic.name.clone(),
-                    crate::mir::MirTypeRef::path_type(vec![n.to_string()], default.span()),
+            let actual = if let Some(arg) = args.get(idx) {
+                arg.clone()
+            } else if let Some(default) = &generic.default {
+                let text = match self.elab_const_value(default, &bound) {
+                    Ok(crate::const_eval::ConstValue::Nat(n)) => n.to_string(),
+                    Ok(crate::const_eval::ConstValue::Bool(b)) => b.to_string(),
+                    _ => match self.elab_expr(default, &bound) {
+                        EirExpr::Ident(name) => name,
+                        _ => continue,
+                    },
+                };
+                crate::mir::MirTypeRef::path_type(vec![text], default.span())
+            } else {
+                continue;
+            };
+            if let Some(kind) = &generic.kind {
+                bound.insert(
+                    &generic.name,
+                    self.type_arg_value(None, &actual),
+                    kind.clone(),
                 );
             }
+            replacements.insert(generic.name.clone(), actual);
         }
         self.subst_type_vars(ty, &replacements)
     }
