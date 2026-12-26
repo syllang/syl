@@ -685,3 +685,44 @@ mod cuda_cache_test;
 
 #[path = "cli_test/format_test.rs"]
 mod format_test;
+
+#[test]
+fn emit_never_truncates_sources_imports_or_manifest_even_through_aliases() {
+    let project = TestProject::new();
+    let top = "use types.Flag\ncell Top(a: in Flag, y: out Bit) { y := a.data }\n";
+    let types = "bundle Flag { data: Bit }\n";
+    let src = project.write("top.syl", top);
+    let imported = project.write("types.syl", types);
+    project.write("syl.toml", "");
+    fs::hard_link(&imported, project.0.join("alias.sv")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&src, project.0.join("linked.sv")).unwrap();
+    for out in [
+        "./top.syl",
+        "types.syl",
+        "alias.sv",
+        "syl.toml",
+        #[cfg(unix)]
+        "linked.sv",
+    ] {
+        let result = project.run(".", &["emit", "--out", out, "top.syl"]);
+        failure(&result);
+        assert!(String::from_utf8_lossy(&result.stderr).contains("overwrite input"));
+    }
+    failure(&project.run(
+        ".",
+        &[
+            "emit",
+            "--out-dir",
+            "sv",
+            "--filelist",
+            "alias.sv",
+            "top.syl",
+        ],
+    ));
+    assert!(!project.0.join("sv/Top.sv").exists());
+    fs::hard_link(&src, project.0.join("sv/Top.sv")).unwrap();
+    failure(&project.run(".", &["emit", "--out-dir", "sv", "top.syl"]));
+    assert_eq!(fs::read_to_string(src).unwrap(), top);
+    assert_eq!(fs::read_to_string(imported).unwrap(), types);
+}
