@@ -25,7 +25,7 @@ pub(crate) struct SessionState {
 
 impl SessionState {
     pub(crate) fn reconfigure(&mut self, config: ProjectConfig) {
-        self.resolver = ProjectResolver::with_config(config);
+        self.resolver.reconfigure(config);
         self.touch();
     }
 

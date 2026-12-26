@@ -7,27 +7,36 @@ use tempfile::TempDir;
 
 const EMBEDDED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
 
-/// Keep extracted files private to the resolver and stable across snapshots.
-/// Ordinary disk documents keep the same UTF-16 mapping and navigation as user files.
-#[derive(Debug)]
-pub(crate) enum StdRoot {
-    Installed(PathBuf),
-    Embedded(TempDir),
+/// Keep the unpacked snapshot alive for the session, independently of which
+/// root the current manifest selects. An open editor can still refer to an
+/// inactive file, and switching back must recover its original URI.
+#[derive(Debug, Default)]
+pub(crate) struct StdRoot {
+    selected: Option<PathBuf>,
+    embedded: Option<TempDir>,
 }
+
 impl StdRoot {
-    pub(crate) fn path(&self) -> &Path {
-        match self {
-            Self::Installed(path) => path,
-            Self::Embedded(dir) => dir.path(),
-        }
+    pub(crate) fn path(&self) -> Option<&Path> {
+        self.selected.as_deref()
     }
 
-    pub(crate) fn discover(config: &ProjectConfig) -> Option<Self> {
-        if config.no_std() || !config.std_roots().is_empty() {
-            return None;
-        }
+    pub(crate) fn refresh(&mut self, config: &ProjectConfig) {
+        self.selected = if config.no_std() || !config.std_roots().is_empty() {
+            None
+        } else if let Some(installed) = Self::installed(config) {
+            Some(installed)
+        } else {
+            if self.embedded.is_none() {
+                self.embedded = Self::unpack().ok();
+            }
+            self.embedded.as_ref().map(|dir| dir.path().to_owned())
+        };
+    }
+
+    fn installed(config: &ProjectConfig) -> Option<PathBuf> {
         if let Some(root) = env::var_os("SYL_STD_ROOT").filter(|s| !s.is_empty()) {
-            return Some(Self::Installed(root.into()));
+            return Some(root.into());
         }
         let exe = env::current_exe().ok();
         for base in config.workspace_roots().iter().chain(exe.iter()) {
@@ -35,22 +44,22 @@ impl StdRoot {
                 for suffix in ["share/syl/std", "examples/std"] {
                     let candidate = ancestor.join(suffix);
                     if candidate.is_dir() {
-                        return Some(Self::Installed(candidate));
+                        return Some(candidate);
                     }
                 }
             }
         }
-        Self::unpack().ok()
+        None
     }
 
-    fn unpack() -> io::Result<Self> {
+    fn unpack() -> io::Result<TempDir> {
         let dir = tempfile::Builder::new().prefix("syl-std-").tempdir()?;
         for (name, text) in EMBEDDED {
             let path = dir.path().join(name);
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(path, text)?;
         }
-        Ok(Self::Embedded(dir))
+        Ok(dir)
     }
 }
 

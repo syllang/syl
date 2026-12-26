@@ -55,6 +55,10 @@ where
         }
     }
 
+    pub(crate) fn reconfigure(&mut self, config: ProjectConfig) {
+        self.import_resolver.reconfigure(config);
+    }
+
     pub fn config(&self) -> &ProjectConfig {
         self.import_resolver.config()
     }
