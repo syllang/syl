@@ -49,14 +49,14 @@ fn compile_time_format_errors_point_into_source() {
 fn cdc_checks_capture_positional_guard_and_explicit_reset() {
     let p = TestProject::new();
     for stmt in [
-        r#"let p = place Producer(clk:a,rst:ra,x:i) log(clk:b,"{p}")"#,
+        r#"let p = place Producer<A>(clk:a,rst:ra,x:i) log(clk:b,"{p}")"#,
         r#"log(clk:b,"{q}")"#,
         r#"log(clk:b,when:q,"bad")"#,
         r#"assert(clk:b,i,"{}",q)"#,
         r#"assert(clk:b,rst:ra,i)"#,
         r#"assert(clk:b,i,"{q}")"#,
     ] {
-        p.write("t.syl",&format!("cell Producer(clk:in Clock,rst:in Reset,x:in Bit)->y:Bit {{reg q:Bit reset(rst,0) next q:=x y:=q}} cell T<A:Domain,B:Domain>(a:in Clock<A>,b:in Clock<B>,ra:in Reset<A>,i:in Bit) {{reg q:Bit reset(ra,0) next q:=i {stmt};}}"));
+        p.write("t.syl",&format!("cell Producer<D:Domain>(clk:in Clock<D>,rst:in Reset<D>,x:in Bit)->y:Bit {{reg q:Bit reset(rst,0) next q:=x y:=q}} cell T<A:Domain,B:Domain>(a:in Clock<A>,b:in Clock<B>,ra:in Reset<A>,i:in Bit) {{reg q:Bit reset(ra,0) next q:=i {stmt};}}"));
         let out = p.run("", &["check", "t.syl", "--diagnostics-format", "json"]);
         failure(&out);
         assert!(
