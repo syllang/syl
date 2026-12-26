@@ -1,7 +1,4 @@
 #[allow(dead_code)]
-#[path = "../examples/bench_gpu_2d/support.rs"]
-mod support;
-#[allow(dead_code)]
 #[path = "../examples/bench_cpu_2d/workload.rs"]
 mod workload;
 
@@ -54,7 +51,7 @@ cell Top<D:Domain>(clk:in Clock<D>,rst:in Reset<D>,a:in [4] UInt<3>,v:in [4] UIn
     let cells=for i in 0..4 { place Member<D>(clk:clk,rst:rst,addr:a[i],v:v[i],q:q[i]) }
 }"#;
     let mut d = SimDesign::lower(
-        &support::compile(&[("fault", source)]),
+        &workload::compile(&[("fault", source)]),
         "Top",
         &Default::default(),
     )
@@ -138,7 +135,7 @@ fn clock_as_comb_data_and_changed_input_sample_the_correct_edge() {
 
 #[test]
 fn parent_and_member_ram_sample_old_state_before_either_commits() {
-    let ir = support::compile(&[("checked", include_str!("gpu_cuda_ram_test.syl"))]);
+    let ir = workload::compile(&[("checked", include_str!("gpu_cuda_ram_test.syl"))]);
     for (member, parent) in [(256, 256), (0, 256), (256, 0), (0, 0)] {
         let params = [
             ("MEMBER_BAD".into(), ParamValue::Nat(member)),
@@ -175,7 +172,7 @@ fn parent_and_member_ram_sample_old_state_before_either_commits() {
 
 #[test]
 fn compact_priority_select_matches_reference_for_every_input_pair() {
-    let ir = support::compile(&[(
+    let ir = workload::compile(&[(
         "small",
         r#"cell Small(a:in UInt<2>,b:in UInt<2>)->y:UInt<2>{
         y:=select priority {a eq 2 => b xor 3, b eq a => 0, b eq 0 => a, default => b+1,}

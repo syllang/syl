@@ -1,7 +1,4 @@
 #[allow(dead_code)]
-#[path = "../examples/bench_gpu_2d/support.rs"]
-mod support;
-#[allow(dead_code)]
 #[path = "../examples/bench_cpu_2d/workload.rs"]
 mod workload;
 use syl_sim::{
@@ -19,7 +16,7 @@ fn design(top: &str, source: &str) -> SimDesign {
         return SimDesign::lower(&ir, top, &params).unwrap();
     }
     SimDesign::lower(
-        &support::compile(&[("test", source)]),
+        &workload::compile(&[("test", source)]),
         top,
         &Default::default(),
     )
