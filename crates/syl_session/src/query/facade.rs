@@ -24,7 +24,7 @@ pub(crate) fn unit_elaboration_query<'db>(
 pub(crate) fn intern_symbol<'db>(db: &'db dyn SylDb, key: &SymbolKey) -> SymbolId<'db> {
     SymbolId::new(
         db,
-        key.module.join("."),
+        key.module.clone(),
         key.kind,
         key.name.clone(),
         key.discriminator,

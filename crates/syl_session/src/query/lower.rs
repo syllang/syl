@@ -105,10 +105,10 @@ pub(super) fn hir_from_sources(
     super::SemanticSession::new_sources(sources).resolve_hir_partial_with_contracts(&contracts)
 }
 
-struct DemandWalk {
-    seen: BTreeSet<(String, String)>,
-    queue: Vec<(String, String)>,
-    modules: Vec<String>,
+struct DemandWalk<'db> {
+    seen: BTreeSet<(&'db [String], String)>,
+    queue: Vec<(&'db [String], String)>,
+    modules: Vec<&'db [String]>,
 }
 
 /// Items the owner names, plus the signature closure of those declarations.
@@ -158,8 +158,8 @@ pub(super) fn elab_companions<'db>(
 struct DemandResolver<'db> {
     db: &'db dyn SylDb,
     revision: RevisionInput,
-    owner_module: String,
-    walk: DemandWalk,
+    owner_module: &'db [String],
+    walk: DemandWalk<'db>,
     inplace: BTreeSet<String>,
     scanned: HashSet<SymbolKey>,
 }
@@ -169,7 +169,7 @@ impl<'db> DemandResolver<'db> {
         Self {
             db,
             revision,
-            owner_module: String::new(),
+            owner_module: &[],
             walk: DemandWalk {
                 seen: BTreeSet::new(),
                 queue: Vec::new(),
@@ -180,36 +180,36 @@ impl<'db> DemandResolver<'db> {
         }
     }
 
-    fn seed(&mut self, owner_file: SourceFileInput, owner: SymbolId, owner_item: &Item) {
-        self.owner_module = owner.module(self.db).clone();
+    fn seed(&mut self, owner_file: SourceFileInput, owner: SymbolId<'db>, owner_item: &Item) {
+        self.owner_module = owner.module(self.db);
         if matches!(owner_item, Item::Use(_)) {
-            self.walk.modules.push(self.owner_module.clone());
+            self.walk.modules.push(self.owner_module);
             let contract = declaration_contract(self.db, self.revision, owner);
             if let Some(path) = contract.use_path.as_ref()
                 && let Some(target) = import_module(path)
                 && let Some(leaf) = path.last()
-                && let Some(target_file) = file_for_module(self.db, self.revision, &target)
+                && let Some(target_file) = file_for_module(self.db, self.revision, target)
             {
                 let has_def = named_hits(self.db, target_file, leaf)
                     .iter()
                     .any(|hit| !matches!(hit.key.kind, SymbolKind::Use | SymbolKind::Error));
                 if has_def {
-                    self.demand(&target, leaf);
+                    self.demand(target, leaf);
                 }
             }
             return;
         }
-        self.demand(&self.owner_module.clone(), owner.name(self.db));
+        self.demand(self.owner_module, owner.name(self.db));
         let text = super::owner_item_text(self.db, owner_file, owner);
         for name in identifiers(text) {
-            self.demand_if_present(&self.owner_module.clone(), &name);
+            self.demand_if_present(self.owner_module, &name);
         }
     }
 
     fn resolve(&mut self, demand_owner_uses: bool) {
         loop {
             while let Some((module, name)) = self.walk.queue.pop() {
-                self.expand_demand(&module, &name);
+                self.expand_demand(module, &name);
             }
             if !demand_owner_uses {
                 break;
@@ -233,45 +233,33 @@ impl<'db> DemandResolver<'db> {
             .map(|(_, name)| name.clone())
             .collect::<Vec<_>>();
         for name in names {
-            if self
-                .walk
-                .seen
-                .contains(&(self.owner_module.clone(), name.clone()))
-            {
+            if self.walk.seen.contains(&(self.owner_module, name.clone())) {
                 continue;
             }
-            let Some(file) = file_for_module(self.db, self.revision, &self.owner_module) else {
+            let Some(file) = file_for_module(self.db, self.revision, self.owner_module) else {
                 continue;
             };
             let has_use = named_hits(self.db, file, &name)
                 .iter()
                 .any(|hit| matches!(hit.key.kind, SymbolKind::Use));
             if has_use {
-                self.demand(&self.owner_module.clone(), &name);
+                self.demand(self.owner_module, &name);
             }
         }
     }
 
-    fn demand(&mut self, module: &str, name: &str) {
-        if !self
-            .walk
-            .seen
-            .insert((module.to_string(), name.to_string()))
-        {
+    fn demand(&mut self, module: &'db [String], name: &str) {
+        if !self.walk.seen.insert((module, name.to_string())) {
             return;
         }
-        if !self.walk.modules.iter().any(|seen| seen == module) {
-            self.walk.modules.push(module.to_string());
+        if !self.walk.modules.contains(&module) {
+            self.walk.modules.push(module);
         }
-        self.walk.queue.push((module.to_string(), name.to_string()));
+        self.walk.queue.push((module, name.to_string()));
     }
 
-    fn demand_if_present(&mut self, module: &str, name: &str) {
-        if self
-            .walk
-            .seen
-            .contains(&(module.to_string(), name.to_string()))
-        {
+    fn demand_if_present(&mut self, module: &'db [String], name: &str) {
+        if self.walk.seen.contains(&(module, name.to_string())) {
             return;
         }
         let Some(file) = file_for_module(self.db, self.revision, module) else {
@@ -283,21 +271,21 @@ impl<'db> DemandResolver<'db> {
         self.demand(module, name);
     }
 
-    fn expand_demand(&mut self, module: &str, name: &str) {
+    fn expand_demand(&mut self, module: &'db [String], name: &str) {
         let Some(file) = file_for_module(self.db, self.revision, module) else {
             return;
         };
         for hit in named_hits(self.db, file, name) {
             let symbol = intern_symbol(self.db, &hit.key);
             let contract = declaration_contract(self.db, self.revision, symbol);
-            if let Some(path) = contract.use_path.clone() {
-                let Some(target) = import_module(&path) else {
+            if let Some(path) = contract.use_path.as_ref() {
+                let Some(target) = import_module(path) else {
                     continue;
                 };
                 let Some(leaf) = path.last() else {
                     continue;
                 };
-                self.demand(&target, leaf);
+                self.demand(target, leaf);
                 continue;
             }
             // Binders (parameter and generic names) are not reads. Type paths
@@ -316,7 +304,7 @@ impl<'db> DemandResolver<'db> {
             let mut scanned_new = false;
             let names = self.walk.seen.iter().cloned().collect::<Vec<_>>();
             for (module, name) in names {
-                let Some(file) = file_for_module(self.db, self.revision, &module) else {
+                let Some(file) = file_for_module(self.db, self.revision, module) else {
                     continue;
                 };
                 for hit in named_hits(self.db, file, &name) {
@@ -339,17 +327,17 @@ impl<'db> DemandResolver<'db> {
                     let symbol = intern_symbol(self.db, &hit.key);
                     let text = super::owner_item_text(self.db, file, symbol);
                     for ident in identifiers(text) {
-                        self.demand_if_present(&module, &ident);
+                        self.demand_if_present(module, &ident);
                     }
                     let item = super::owner_item(self.db, file, symbol);
                     for callee in super::refs::inplace_callees(&item.0) {
                         self.inplace.insert(callee.clone());
-                        self.demand_if_present(&module, &callee);
+                        self.demand_if_present(module, &callee);
                     }
                 }
             }
             while let Some((module, name)) = self.walk.queue.pop() {
-                self.expand_demand(&module, &name);
+                self.expand_demand(module, &name);
             }
             if !scanned_new {
                 break;
@@ -386,13 +374,13 @@ impl<'db> DemandResolver<'db> {
     fn assemble_files(&self, owner: SymbolId, owner_item: &Item) -> Vec<(Vec<String>, AstFile)> {
         let owner_module = owner.module(self.db);
         let mut files = Vec::new();
-        for module in &self.walk.modules {
+        for &module in &self.walk.modules {
             let Some(file) = file_for_module(self.db, self.revision, module) else {
                 continue;
             };
             let mut hits = Vec::new();
             for (seen_module, name) in &self.walk.seen {
-                if seen_module != module {
+                if *seen_module != module {
                     continue;
                 }
                 hits.extend(named_hits(self.db, file, name));
@@ -524,14 +512,13 @@ impl ContractProvider for QueryContracts<'_> {
     }
 
     fn hardware(&self, key: &SymbolKey) -> Option<HardwareContract> {
-        let module = key.module.join(".");
-        let file = file_for_module(self.db, self.revision, &module)?;
+        let file = file_for_module(self.db, self.revision, &key.module)?;
         let symbol = intern_symbol(self.db, key);
         Some(hardware_contract(self.db, file, symbol).clone())
     }
 
     fn declarations(&self, module: &[String]) -> Vec<DeclarationContract> {
-        let Some(file) = file_for_module(self.db, self.revision, &module.join(".")) else {
+        let Some(file) = file_for_module(self.db, self.revision, module) else {
             return Vec::new();
         };
         file_contracts(self.db, file)
@@ -542,7 +529,7 @@ impl ContractProvider for QueryContracts<'_> {
     }
 
     fn imported_declaration(&self, module: &[String], name: &str) -> Option<DeclarationContract> {
-        let file = file_for_module(self.db, self.revision, &module.join("."))?;
+        let file = file_for_module(self.db, self.revision, module)?;
         // Per-name lookup backdates when that name is unchanged, so an edit to a
         // different item in the module does not dirty this owner.
         let hits = named_hits(self.db, file, name);
@@ -560,7 +547,7 @@ impl ContractProvider for QueryContracts<'_> {
     }
 }
 
-fn import_module(path: &[String]) -> Option<String> {
+fn import_module(path: &[String]) -> Option<&[String]> {
     let module = if path.len() >= 2 {
         &path[..path.len() - 1]
     } else {
@@ -569,7 +556,7 @@ fn import_module(path: &[String]) -> Option<String> {
     if module.is_empty() {
         None
     } else {
-        Some(module.join("."))
+        Some(module)
     }
 }
 
@@ -590,7 +577,7 @@ pub(super) fn files_for_uris(
 pub(super) fn file_for_module(
     db: &dyn SylDb,
     revision: RevisionInput,
-    module: &str,
+    module: &[String],
 ) -> Option<SourceFileInput> {
     modules(db, revision).get(module)?.first().copied()
 }
@@ -598,11 +585,11 @@ pub(super) fn file_for_module(
 /// The module set changes independently of file contents. Share this index
 /// across every name lookup, HIR shard and duplicate check in the revision.
 #[salsa::tracked(returns(ref))]
-fn modules(db: &dyn SylDb, revision: RevisionInput) -> BTreeMap<String, Vec<SourceFileInput>> {
-    let mut grouped: BTreeMap<String, Vec<SourceFileInput>> = BTreeMap::new();
+fn modules(db: &dyn SylDb, revision: RevisionInput) -> BTreeMap<Vec<String>, Vec<SourceFileInput>> {
+    let mut grouped: BTreeMap<Vec<String>, Vec<SourceFileInput>> = BTreeMap::new();
     for file in revision.files(db) {
         grouped
-            .entry(file.module_path(db).join("."))
+            .entry(file.module_path(db).clone())
             .or_default()
             .push(*file);
     }
@@ -616,7 +603,11 @@ fn modules(db: &dyn SylDb, revision: RevisionInput) -> BTreeMap<String, Vec<Sour
 #[salsa::tracked(returns(ref))]
 fn duplicate_module_diagnostics(db: &dyn SylDb, revision: RevisionInput) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    for (module, files) in modules(db, revision) {
+    for (path, files) in modules(db, revision)
+        .iter()
+        .filter(|(_, files)| files.len() > 1)
+    {
+        let module = path.join(".");
         let Some((first, rest)) = files.split_first() else {
             continue;
         };
@@ -645,7 +636,7 @@ fn duplicate_module_diagnostics(db: &dyn SylDb, revision: RevisionInput) -> Vec<
 }
 
 pub(super) fn same_symbol(db: &dyn SylDb, symbol: SymbolId, key: &SymbolKey) -> bool {
-    symbol.module(db) == &key.module.join(".")
+    symbol.module(db) == &key.module
         && *symbol.kind(db) == key.kind
         && symbol.name(db) == &key.name
         && *symbol.discriminator(db) == key.discriminator
@@ -653,12 +644,7 @@ pub(super) fn same_symbol(db: &dyn SylDb, symbol: SymbolId, key: &SymbolKey) -> 
 
 pub(super) fn key_from_symbol(db: &dyn SylDb, symbol: SymbolId) -> SymbolKey {
     SymbolKey::new(
-        symbol
-            .module(db)
-            .split('.')
-            .filter(|segment| !segment.is_empty())
-            .map(str::to_string)
-            .collect(),
+        symbol.module(db).clone(),
         *symbol.kind(db),
         symbol.name(db).clone(),
         *symbol.discriminator(db),

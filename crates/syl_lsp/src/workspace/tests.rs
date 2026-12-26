@@ -368,3 +368,31 @@ fn automatic_std_discovery_can_be_disabled_across_manifest_reloads() {
     workspace.configure_host(&mut host).unwrap();
     assert!(host.snapshot().unwrap().diagnostics().is_empty());
 }
+
+#[tokio::test]
+async fn wire_invalid_dotted_filename_does_not_change_import_definition() {
+    let tree = Tree::new();
+    tree.write("a.b.syl", "cell A() {}");
+    tree.write("a/b.syl", "cell B() {}");
+    tree.write("app.syl", "use a.b.B\ncell Top() { place B() }");
+    let mut client = TestClient::new();
+    client
+        .initialize(json!({"rootUri":tree.uri(""),"capabilities":{}}))
+        .await;
+    for _ in 0..3 {
+        let publication = client.recv().await;
+        let params = &publication["params"];
+        if params["uri"] == tree.uri("a.b.syl").as_str() {
+            assert_eq!(params["diagnostics"][0]["code"], "E_INVALID_MODULE_PATH");
+        } else {
+            assert_eq!(params["diagnostics"], json!([]), "{publication}");
+        }
+    }
+    client.send(json!({"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":tree.uri("app.syl")},"position":{"line":1,"character":19}}})).await;
+    let response = client.recv().await;
+    assert_eq!(
+        response["result"]["uri"],
+        tree.uri("a/b.syl").as_str(),
+        "{response}"
+    );
+}

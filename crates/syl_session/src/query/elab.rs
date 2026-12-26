@@ -133,12 +133,7 @@ fn owner_module_eir<'db>(
     let Ok(map_ir) = map_ir.as_ref().as_ref() else {
         return Arc::new(Err(map_ir.as_ref().as_ref().unwrap_err().clone()));
     };
-    let mut canonical_path: Vec<String> = symbol
-        .module(db)
-        .split('.')
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_string)
-        .collect();
+    let mut canonical_path = symbol.module(db).clone();
     canonical_path.push(symbol.name(db).clone());
     Arc::new(
         HardwareCompiler::new()

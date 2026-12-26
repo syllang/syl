@@ -191,7 +191,7 @@ pub(crate) struct RevisionInput {
 #[salsa::interned]
 pub(crate) struct SymbolId {
     #[returns(ref)]
-    pub module: String,
+    pub module: Vec<String>,
     pub kind: SymbolKind,
     #[returns(ref)]
     pub name: String,
@@ -299,9 +299,15 @@ fn parsed_file(db: &dyn SylDb, file: SourceFileInput) -> Arc<ParsedFileOutput> {
 #[salsa::tracked(returns(ref))]
 fn file_item_index(db: &dyn SylDb, file: SourceFileInput) -> ItemIndex {
     observe_cancel(db);
+    let path = file.module_path(db);
+    // The resolver reports E_INVALID_MODULE_PATH. A dot inside one segment
+    // cannot be named by a Syl path and must not create a semantic owner.
+    if path.iter().any(|part| part.contains('.')) {
+        return ItemIndex { keys: Vec::new() };
+    }
     let ast = &parsed_file(db, file).file;
     ItemIndex {
-        keys: file_symbol_keys(file.module_path(db), ast),
+        keys: file_symbol_keys(path, ast),
     }
 }
 
