@@ -71,6 +71,7 @@ pub(super) struct SvParam {
 pub(super) enum SvParamDefault {
     Text(String),
     ComputedNat(String),
+    String(String),
 }
 
 impl SvParam {

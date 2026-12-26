@@ -29,11 +29,17 @@ pub(crate) fn text(modules: &[SvModule], header: bool) -> String {
 }
 
 pub(crate) fn parameter_expression(expr: &SvExpr) -> String {
+    render_expression(expr, true)
+}
+pub(crate) fn expression(expr: &SvExpr) -> String {
+    render_expression(expr, false)
+}
+fn render_expression(expr: &SvExpr, parameter_default: bool) -> String {
     let mut out = String::new();
     SvPrinter {
         out: &mut out,
         uses_hex: false,
-        parameter_default: true,
+        parameter_default,
         failure_groups: 0,
     }
     .expr(expr);
@@ -114,6 +120,12 @@ impl<'a> SvPrinter<'a> {
     fn param(&mut self, param: &SvParam, comma: &str) {
         let default = match &param.default {
             SvParamDefault::Text(text) => text.clone(),
+            SvParamDefault::String(text) => {
+                self.doc(4, param.doc.as_deref());
+                // Yosys infers the type from the string literal.
+                self.out.push_str(&format!("    `ifdef YOSYS\n    parameter {} = {text}{comma}\n    `else\n    parameter string {} = {text}{comma}\n    `endif\n",param.name,param.name));
+                return;
+            }
             SvParamDefault::ComputedNat(expr) => {
                 // Evaluate the full u64 domain with a positive sign bit. Once
                 // computed, a nat used in hardware has a signed decimal's
@@ -338,9 +350,7 @@ impl<'a> SvPrinter<'a> {
                 }
             }
             SvExpr::Str(value) => {
-                self.out.push('"');
-                self.out.push_str(value);
-                self.out.push('"');
+                self.out.push_str(&format::quoted(value));
             }
             SvExpr::HighZ => self.out.push_str("'z"),
             SvExpr::Zero => self.out.push_str("'0"),

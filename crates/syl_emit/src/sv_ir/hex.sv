@@ -1,3 +1,4 @@
+  `ifndef FORMAL
   `ifndef SYNTHESIS
   function automatic string syl$hex(input string bits, input bit upper);
     string digits, result;
@@ -27,4 +28,5 @@
     end
     return result;
   endfunction
+  `endif
   `endif

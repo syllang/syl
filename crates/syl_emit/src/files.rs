@@ -111,6 +111,11 @@ impl SystemVerilogBackend {
         check::SvBackendValidator::new(&design).validate()?;
         let mut files = Vec::new();
         let mut filelist = String::new();
+        let emitted = hwir
+            .modules()
+            .iter()
+            .filter(|m| !m.is_extern())
+            .collect::<Vec<_>>();
         for index in dependency_order(&design.modules) {
             let module = &design.modules[index];
             let content =
@@ -122,7 +127,7 @@ impl SystemVerilogBackend {
             files.push(EmittedSvFile {
                 file_name,
                 module_name: module.name.clone(),
-                canonical_path: hwir.modules()[index].canonical_path().to_vec(),
+                canonical_path: emitted[index].canonical_path().to_vec(),
                 content,
             });
         }

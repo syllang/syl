@@ -27,7 +27,7 @@ impl<'a> SvEmitter<'a> {
 
     pub(super) fn lower(&self) -> Result<SvDesign, CompileError> {
         let mut modules = Vec::new();
-        for module in self.hwir.modules() {
+        for module in self.hwir.modules().iter().filter(|m| !m.is_extern()) {
             modules.push(self.lower_module(module)?);
         }
         Ok(SvDesign::new(modules))
@@ -64,7 +64,9 @@ impl<'a> SvEmitter<'a> {
         let default = match param.default_expr() {
             Some(expr) => {
                 let text = printer::parameter_expression(&self.lower_expr(expr)?);
-                if param.is_bool()
+                if matches!(expr, HwExpr::Str(_)) {
+                    SvParamDefault::String(text)
+                } else if param.is_bool()
                     || matches!(expr, HwExpr::Int(_) | HwExpr::Ident(_) | HwExpr::Bool(_))
                 {
                     SvParamDefault::Text(text)
@@ -72,6 +74,7 @@ impl<'a> SvEmitter<'a> {
                     SvParamDefault::ComputedNat(text)
                 }
             }
+            None if param.default() == "\"\"" => SvParamDefault::String(param.default().into()),
             None => SvParamDefault::Text(Self::normalize_param_value(param.default())),
         };
         Ok(SvParam::new(param.name(), default).with_doc(param.doc().map(ToOwned::to_owned)))
@@ -276,6 +279,7 @@ impl<'a> SvEmitter<'a> {
             }
             out.push(lowered);
         }
+        super::temporaries::prepare(&mut out);
         Ok(out)
     }
 
@@ -382,11 +386,22 @@ impl<'a> SvEmitter<'a> {
                 op: self.lower_unary_op(*op)?,
                 expr: Box::new(self.lower_expr(expr)?),
             }),
-            HwExpr::Binary { op, left, right } => Ok(SvExpr::Binary {
-                op: self.lower_binary_op(*op)?,
-                left: Box::new(self.lower_expr(left)?),
-                right: Box::new(self.lower_expr(right)?),
-            }),
+            HwExpr::Binary { op, left, right } => {
+                let mut left = self.lower_expr(left)?;
+                let mut right = self.lower_expr(right)?;
+                // Negative match constants are signed unsized decimals. Without
+                // the cast, SV zero-extends a narrow packed SInt scrutinee.
+                if *op==HwBinaryOp::Eq && [&left,&right].iter().any(|operand|matches!(operand,SvExpr::Unary {op:SvUnaryOp::Neg,expr} if matches!(expr.as_ref(),SvExpr::Int(_)))) {
+                    let signed=|arg|SvExpr::Call{name:"$signed".into(),args:vec![arg]};
+                    left=signed(left);
+                    right=signed(right);
+                }
+                Ok(SvExpr::Binary {
+                    op: self.lower_binary_op(*op)?,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                })
+            }
             HwExpr::Mux {
                 cond,
                 then_value,
