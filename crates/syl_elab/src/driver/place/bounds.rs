@@ -106,6 +106,21 @@ impl DriverBound {
             .is_some_and(|expected| formula == expected)
     }
 
+    /// Prove a constant element index within a packed array even when
+    /// the element width is a symbolic (positive) hardware width.
+    pub(crate) fn element_count(&self, width: &Self) -> Option<u64> {
+        let total = self.formula.as_ref()?;
+        let word = width.formula.as_ref()?;
+        let (a, b) = if word.constant != 0 {
+            (total.constant, word.constant)
+        } else {
+            let (key, b) = word.terms.first_key_value()?;
+            (*total.terms.get(key)?, *b)
+        };
+        let count = u64::try_from(a.checked_div(b)?).ok()?;
+        (word.scale(i128::from(count))? == *total).then_some(count)
+    }
+
     pub(crate) fn has_product_formula(&self, extent: &Self, width: &Self) -> bool {
         let Some(formula) = &self.formula else {
             return false;

@@ -77,7 +77,13 @@ impl<'a> SignalCoverage<'a> {
             .width(self.create.object_id())
             .and_then(|width| width.value())
         else {
-            return self.whole_root_guards().covers_unconditionally();
+            return self.whole_root_guards().covers_unconditionally()
+                || super::coverage::symbolic_elements_covered(
+                    self.create.object_id(),
+                    self.create.module(),
+                    self.objects,
+                    self.drives,
+                );
         };
         if width == 0 {
             return false;

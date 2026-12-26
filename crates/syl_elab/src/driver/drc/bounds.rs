@@ -191,6 +191,16 @@ impl<'a> SymbolicProjectionProof<'a> {
     }
 
     fn is_proven(&self) -> bool {
+        if let DriverPlace::IndexedPartSelect { base, index, width } = self.place
+            && let DriverPlace::Object(object) = base.as_ref()
+            && let Some(i) = index.as_int()
+            && let Some(n) = self
+                .objects
+                .width(object.id())
+                .and_then(|total| total.element_count(width))
+        {
+            return i < n;
+        }
         let Some(loop_bounds) = DriverLoopGuard::new(self.guard).single_loop_bounds() else {
             return false;
         };
