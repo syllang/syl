@@ -53,14 +53,26 @@ cell GraySync<W: nat = 4, D: Domain>(
     sync_out := stage2
 }
 
-// Asynchronous assertion, active high until two rising destination edges
-// after deassertion. The output is a level for synchronous reset consumers.
-cell ResetSynchronizer<D: Domain>(
-    dst_clk: in Clock<D>, async_rst: in Reset<D, Async, ActiveHigh>,
-) -> sync_rst: Bit {
+// The async preset asserts both registers immediately. The request input
+// follows the two-stage data path, which the CDC checker can verify.
+@cdc_sync(sync_request, sync_rst, dst_clk)
+cell ResetRequestSync<D: Domain>(
+    dst_clk: in Clock<D>, async_rst: in Reset<D, Async, ActiveHigh>, sync_request: in Bit,
+    sync_rst: out Reset<D>,
+) {
     reg stage1: Bit reset(async_rst, 1)
     reg stage2: Bit reset(async_rst, 1)
-    next stage1 := 0
+    next stage1 := sync_request
     next stage2 := stage1
     sync_rst := stage2
+}
+
+// Tying the request low releases the active-high synchronous reset on
+// the second rising edge after the asynchronous preset is removed.
+cell ResetSynchronizer<D: Domain>(
+    dst_clk: in Clock<D>, async_rst: in Reset<D, Async, ActiveHigh>,
+) -> sync_rst: Reset<D> {
+    place ResetRequestSync<D>(
+        dst_clk: dst_clk, async_rst: async_rst, sync_request: 0, sync_rst: sync_rst,
+    )
 }

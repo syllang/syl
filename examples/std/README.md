@@ -15,10 +15,12 @@ Instantiating the cell in Syl derives that width from the type.
   `std.skid.SkidBuffer` has two slots and registered backpressure.
   `std.stage` defines cancellable endpoints and stream adapters.
   `std.pipeline` contains the links between stages.
-- The priority arbiters are combinational. Lane zero wins ties, and
-  higher-priority arrivals can preempt a waiting request. The round-robin
-  arbiters lock a stalled winner and rotate only on acceptance. A stream
-  arbiter asserts ready only for the winning lane when downstream is ready.
+- Combinational `PriorityArbiter` gives lane zero highest priority.
+  Both stream arbiters take a clock and synchronous reset, hold a stalled
+  winner and assert ready only for the winning lane on acceptance.
+  Round-robin priority rotates only on acceptance. The typed one-hot mux
+  enables at most one driver on an internal bus. In Yosys use
+  `proc; flatten; tribuf -logic` to lower that bus to ordinary logic.
 - `std.bus.Axi4Lite` exposes five independent channels with 32- or 64-bit data.
   `SimpleBus` separates request and response handshakes. The decoder supports
   one outstanding transfer, including a same-cycle response, and selects the
@@ -36,6 +38,13 @@ Instantiating the cell in Syl derives that width from the type.
   Full and empty reflect delayed remote pointers. Constrain Gray bus skew
   to less than a source period and place each register pair together.
   Digital simulation checks latency and order only.
+- For checks at a concrete Syl call site, use
+  `inplace CheckSyncFifo<6, 3, 3>()` or `inplace CheckAsyncFifo<8, 3>()`
+  from `std.fifo`. Both FIFO cores include these same guards. With a
+  compiler that defers generic `place` validation, the explicit form also
+  checks the parameters during `sylc check` and `sylc emit`.
+- `ResetSynchronizer<D>` asserts asynchronously and releases a synchronous
+  active-high `Reset<D>` after two destination clock edges.
 - RAM contents are uninitialized. Use in-range addresses. Avoid collisions
   across unrelated clocks. `ByteMaskedRam` maps bit zero of the write mask
   to byte zero, the low byte. Flatten before memory inference so Yosys can

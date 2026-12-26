@@ -1,3 +1,4 @@
+use std.arbiter.PackBits
 use std.arbiter.OneHotMux
 use std.arbiter.PriorityArbiter
 
@@ -100,6 +101,9 @@ cell SimpleBusDecoder<ADDR_W: nat = 8, DATA_W: nat = 16, N: nat = 3, D: Domain>(
     up: in SimpleBus<ADDR_W, DATA_W>.slave, ports: out [N] SimpleBus<ADDR_W, DATA_W>.master,
 ) {
     if N < 1 || DATA_W < 8 || DATA_W % 8 != 0 { compile_error("Invalid SimpleBus geometry") }
+    let req_ready = place PackBits<N>(lanes: ports.req_ready)
+    let rsp_valid = place PackBits<N>(lanes: ports.rsp_valid)
+    let errors = place PackBits<N>(lanes: ports.err)
     signal accept: Bit
     signal active: Bit
     signal response: Bit
@@ -108,25 +112,29 @@ cell SimpleBusDecoder<ADDR_W: nat = 8, DATA_W: nat = 16, N: nat = 3, D: Domain>(
     reg busy: Bit reset(rst, 0)
     reg owner: UInt<N> reset(rst, 0)
     signal idle: Bit := not busy and not rst
-    signal can_issue: Bit := idle and ((target eq 0) or not ((target and ports.req_ready) eq 0))
+    signal can_issue: Bit := idle and ((target eq 0) or not ((target and req_ready) eq 0))
     accept := up.req_valid and can_issue
     signal route: UInt<N> := select priority { busy => owner, default => target, }
     active := (busy or accept) and not rst
     signal miss: Bit := route eq 0
-    response := active and (miss or not ((route and ports.rsp_valid) eq 0))
+    response := active and (miss or not ((route and rsp_valid) eq 0))
     let data = place OneHotMux<UInt<DATA_W>, N>(words: ports.rdata, grant: route)
     up.req_ready := can_issue
     up.rsp_valid := response
     up.rdata := data
-    up.err := active and (miss or not ((route and ports.err) eq 0))
+    up.err := active and (miss or not ((route and errors) eq 0))
     next owner := select priority { accept => target, default => owner, }
     next busy := active and not (response and up.rsp_ready)
 
+    // Offer response capacity as soon as a request is presented. An echo
+    // target can derive req_ready from rsp_ready, so this path cannot depend
+    // on acceptance. Only accepted transactions can become active above.
+    signal listening: Bit := not rst and (busy or up.req_valid) and up.rsp_ready
     let targets = for i in 0..N {
         place BusTarget<ADDR_W, DATA_W>(
             addr: up.addr, write: up.write, wdata: up.wdata, wstrb: up.wstrb,
             issue: idle and up.req_valid, selected: target[i], returning: route[i],
-            ready: active and up.rsp_ready, port: ports[i],
+            ready: listening, port: ports[i],
         )
     }
 }

@@ -1,7 +1,6 @@
 use std.stream.Stream
 
-// The least significant request wins. For a combinational priority mux,
-// request priority must remain stable while the consumer stalls.
+// The least significant request wins.
 map first_request<N: nat>(req: UInt<N>) -> UInt<N> =
     req and (zero<UInt<N>>() - req)
 
@@ -39,62 +38,71 @@ cell RoundRobinArbiter<N: nat = 4, D: Domain>(
     }
 }
 
-// Transpose the packed words one bit at a time. Each output bit is an OR
-// reduction of the granted column. Constant masks become wires in synthesis.
-cell ColumnBit<W: nat>(mask: in UInt<W>, word: in UInt<W>, bit_out: out Bit) {
-    bit_out := not ((word and mask) eq 0)
+// The one-hot grant enables at most one driver. Keep T on the shared net
+// through selection, including bundles and enums. Synthesis folds the
+// internal tri-state drivers into a mux. A zero grant returns zero<T>().
+cell GrantedLane<T>(sel: in Bit, data: in T, bus: inout T) {
+    bus := select priority { sel => data, default => z<T>(), }
 }
 
-cell BitColumn<W: nat, N: nat>(
-    mask: in UInt<W>, words: in [N] UInt<W>,
-) -> column: UInt<N> {
-    let lanes = for i in 0..N {
-        place ColumnBit<W>(mask: mask, word: words[i], bit_out: column[i])
-    }
-}
-
-cell GrantedBit<W: nat, N: nat>(
-    mask: in UInt<W>, words: in [N] UInt<W>, grant: in UInt<N>, bit_out: out Bit,
-) {
-    let column = place BitColumn<W, N>(mask: mask, words: words)
-    bit_out := not ((column and grant) eq 0)
-}
-
-cell GrantedWord<W: nat, N: nat>(
-    masks: out [W] UInt<W>, words: in [N] UInt<W>, grant: in UInt<N>,
-) -> word: UInt<W> {
-    let bits = for k in 0..W {
-        masks[k] := 1 << k
-        place GrantedBit<W, N>(words: words, mask: masks[k], grant: grant, bit_out: word[k])
+cell GrantedLanes<T, N: nat>(words: in [N] T, grant: in UInt<N>, bus: inout T) {
+    let sources = for i in 0..N {
+        place GrantedLane<T>(sel: grant[i], data: words[i], bus: bus)
     }
 }
 
 cell OneHotMux<T, N: nat>(words: in [N] T, grant: in UInt<N>) -> word: T {
-    // T_WIDTH is the packed width parameter of T.
-    signal masks: [T_WIDTH] UInt<T_WIDTH>
-    let selected = place GrantedWord<T_WIDTH, N>(masks: masks, words: words, grant: grant)
-    word := selected
+    signal selected: T
+    place GrantedLanes<T, N>(words: words, grant: grant, bus: selected)
+    word := select priority { grant eq 0 => zero<T>(), default => selected, }
 }
 
-cell StreamPriorityArbiter<T, N: nat = 4,>(
-    up: in [N] Stream<T>.sink,
+cell WireBit(x: in Bit, y: out Bit) {
+    y := x
+}
+
+cell PackBits<N: nat>(lanes: in [N] Bit) -> bits: UInt<N> {
+    let links = for i in 0..N {
+        place WireBit(x: lanes[i], y: bits[i])
+    }
+}
+
+cell GrantReady<N: nat>(grant: in UInt<N>, ready: in Bit) -> accepts: [N] Bit {
+    let links = for i in 0..N {
+        place WireBit(x: ready and grant[i], y: accepts[i])
+    }
+}
+
+cell StreamPriorityArbiter<T, N: nat = 4, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, up: in [N] Stream<T>.sink,
 ) -> down: Stream<T>.source {
-    let grant = place PriorityArbiter<N>(req: up.valid)
+    if N < 1 { compile_error("StreamPriorityArbiter requires N >= 1") }
+    let req = place PackBits<N>(lanes: up.valid)
+    reg held: UInt<N> reset(rst, 0)
+    signal grant: UInt<N> := select priority {
+        rst => 0,
+        not (held eq 0) => held,
+        default => first_request<N>(req),
+    }
+    next held := select priority { down.ready => 0, default => grant, }
+    let accepts = place GrantReady<N>(grant: grant, ready: down.ready)
     let selected = place OneHotMux<T, N>(words: up.payload, grant: grant)
+    up.ready := accepts
     down.valid := not (grant eq 0)
     down.payload := selected
-    up.ready := select priority { down.ready => grant, default => 0, }
 }
 
 cell StreamRoundRobinArbiter<T, N: nat = 4, D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>, up: in [N] Stream<T>.sink,
 ) -> down: Stream<T>.source {
+    let req = place PackBits<N>(lanes: up.valid)
     signal grant: UInt<N>
     place RoundRobinArbiter<N, D>(
-        clk: clk, rst: rst, req: up.valid, ready: down.ready,
+        clk: clk, rst: rst, req: req, ready: down.ready,
         grant: grant, grant_valid: down.valid,
     )
+    let accepts = place GrantReady<N>(grant: grant, ready: down.ready)
     let selected = place OneHotMux<T, N>(words: up.payload, grant: grant)
+    up.ready := accepts
     down.payload := selected
-    up.ready := select priority { down.ready => grant, default => 0, }
 }

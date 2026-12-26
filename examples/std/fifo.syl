@@ -2,6 +2,44 @@ use std.cdc.GraySync
 use std.mem.DualClockSdpRam
 use std.stream.Stream
 
+// For symbolic parameters this function lowers to SystemVerilog $clog2.
+// Compute the width of x - 1 without forming a power of two.
+fn clog2(x: nat) -> nat {
+    var width: nat = 0
+    var remaining: nat = x
+    while remaining > 1 {
+        remaining = (remaining - 1) / 2 + 1
+        width = width + 1
+    }
+    return width
+}
+
+// These cells generate no hardware. Use inplace at a concrete call site
+// to evaluate the same constraints during Syl checking and emission.
+cell CheckSyncFifo<DEPTH: nat = 8, ADDR_W: nat = 3, CNT_W: nat = 4,>() -> last_addr: UInt<ADDR_W> {
+    const MIN_ADDR: nat = clog2(DEPTH)
+    const MIN_COUNT: nat = clog2(DEPTH + 1)
+    if DEPTH < 1 { compile_error("SyncFifo requires DEPTH >= 1") }
+    if ADDR_W < 1 || ADDR_W < MIN_ADDR { compile_error("SyncFifo ADDR_W too small") }
+    if CNT_W < 1 || CNT_W < MIN_COUNT { compile_error("SyncFifo CNT_W too small") }
+
+    // At an exact power of two DEPTH itself is one bit wider than the address.
+    if MIN_ADDR == ADDR_W && MIN_COUNT > MIN_ADDR {
+        last_addr := zero<UInt<ADDR_W>>() - 1
+    } else {
+        last_addr := DEPTH - 1
+    }
+}
+
+cell CheckAsyncFifo<DEPTH: nat = 8, ADDR_W: nat = 3,>() {
+    // Only powers of two require one more bit to represent DEPTH than DEPTH-1.
+    const MIN_ADDR: nat = clog2(DEPTH)
+    const MIN_COUNT: nat = clog2(DEPTH + 1)
+    if ADDR_W < 1 || ADDR_W != MIN_ADDR || MIN_COUNT != MIN_ADDR + 1 {
+        compile_error("AsyncFifo requires DEPTH == 2^ADDR_W and ADDR_W >= 1")
+    }
+}
+
 // FWFT FIFO, including single-entry and non-power-of-two depths.
 // Acceptance uses the pre-edge count: full rejects push even with pop; empty
 // rejects pop even with push. At intermediate occupancy both can succeed.
@@ -11,16 +49,7 @@ cell SyncFifo<T, DEPTH: nat = 8, ADDR_W: nat = 3, CNT_W: nat = 4, D: Domain>(
     wdata: in T, rdata: out T,
     full: out Bit, empty: out Bit, count: out UInt<CNT_W>,
 ) {
-    if DEPTH < 1 { compile_error("SyncFifo requires DEPTH >= 1") }
-    if ADDR_W < 1 || (1 << ADDR_W) < DEPTH { compile_error("SyncFifo ADDR_W too small") }
-    if CNT_W < 1 || (1 << CNT_W) <= DEPTH { compile_error("SyncFifo CNT_W too small") }
-
-    signal last_addr: UInt<ADDR_W>
-    if DEPTH == (1 << ADDR_W) {
-        last_addr := zero<UInt<ADDR_W>>() - 1
-    } else {
-        last_addr := DEPTH - 1
-    }
+    let last_addr = inplace CheckSyncFifo<DEPTH, ADDR_W, CNT_W>()
     mem storage: [DEPTH] T
     signal write_en: Bit
     signal read_en: Bit
@@ -70,13 +99,6 @@ cell StreamSyncFifo<T, DEPTH: nat = 8, ADDR_W: nat = 3, CNT_W: nat = 4, D: Domai
     down.valid := not empty and not rst
 }
 
-// A binary pointer contains one phase bit above its RAM address.
-@layout(packed)
-bundle FifoPointer<ADDR_W: nat> {
-    phase: Bit,
-    addr: UInt<ADDR_W>,
-}
-
 // Assert both synchronous resets together for at least two edges in each
 // domain. Independent resets lose pointer coherence. Deassert locally.
 // Only registered Gray pointers cross. The read port prefetches the head,
@@ -86,9 +108,7 @@ cell AsyncFifo<T, DEPTH: nat = 8, ADDR_W: nat = 3, W_DOM: Domain, R_DOM: Domain>
     rclk: in Clock<R_DOM>, rrst: in Reset<R_DOM>, pop: in Bit,
     full: out Bit, empty: out Bit, rdata: out T,
 ) {
-    if ADDR_W < 1 || DEPTH != (1 << ADDR_W) {
-        compile_error("AsyncFifo requires DEPTH == 2^ADDR_W and ADDR_W >= 1")
-    }
+    inplace CheckAsyncFifo<DEPTH, ADDR_W>()
     const PTR_W: nat = ADDR_W + 1
     signal wnext: UInt<PTR_W>
     signal rnext: UInt<PTR_W>
@@ -124,11 +144,16 @@ cell AsyncFifo<T, DEPTH: nat = 8, ADDR_W: nat = 3, W_DOM: Domain, R_DOM: Domain>
     next rgray := next_gray
     next valid := available
 
-    signal wptr: FifoPointer<ADDR_W> := wbin
-    signal rptr: FifoPointer<ADDR_W> := rnext
+    // These counters mirror the address bits of the binary pointers. On
+    // consumption the synchronous read must prefetch the following address.
+    reg waddr: UInt<ADDR_W> reset(wrst, 0)
+    reg raddr: UInt<ADDR_W> reset(rrst, 0)
+    signal prefetch: UInt<ADDR_W> := select priority { consume => raddr + 1, default => raddr, }
+    next waddr := select priority { write_en => waddr + 1, default => waddr, }
+    next raddr := prefetch
     let head = place DualClockSdpRam<T, DEPTH, ADDR_W, W_DOM, R_DOM>(
-        wclk: wclk, we: write_en, waddr: wptr.addr, wdata: wdata,
-        rclk: rclk, re: available and (not valid or consume) and not rrst, raddr: rptr.addr,
+        wclk: wclk, we: write_en, waddr: waddr, wdata: wdata,
+        rclk: rclk, re: available and (not valid or consume) and not rrst, raddr: prefetch,
     )
     full := is_full
     empty := not valid
