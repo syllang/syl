@@ -1373,6 +1373,7 @@ dependencies = [
 name = "syl_fuzz"
 version = "0.1.0"
 dependencies = [
+ "syl_sema",
  "syl_span",
  "syl_syntax",
 ]
