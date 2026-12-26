@@ -266,7 +266,7 @@ fn four_state_batch_preserves_initial_storage_and_high_impedance() {
 #[test]
 fn signed_operations_and_sign_filled_right_shift_match_t2() {
     use syl_sim::{HwBinaryOp as Op, HwUnaryOp, Selector, SimExpr as E};
-    let source = "cell Top(i:in Bit)->q:UInt<8> {q:=select priority {i => (-3)/2, default=>0,}}";
+    let source = "cell Top(i:in Bit)->q:SInt<8> {q:=select priority {i => (-3)/2, default=>0,}}";
     check_arithmetic(&lower_cell("Top", source), 255);
     let binary = |op, left, right| E::Binary {
         op,
@@ -296,12 +296,18 @@ fn signed_operations_and_sign_filled_right_shift_match_t2() {
         (binary(Op::Add, quotient, E::Bool(false)), 254), // unsigned enclosing context
         (shift, 254),
     ] {
-        let mut d = lower_cell("Top", "cell Top(i:in Bit)->q:UInt<8> {q:=i}");
+        let mut d = lower_cell(
+            "Top",
+            "cell Top(i:in Bit)->q:UInt<8> {q:=select {i=>1,default=>0}}",
+        );
         d.comb[0].value = expr;
         check_arithmetic(&d, expected);
     }
     let min = binary(Op::Shl, E::Int(1), E::Int(63));
-    let mut wide = lower_cell("Top", "cell Top(i:in Bit)->q:UInt<64> {q:=i}");
+    let mut wide = lower_cell(
+        "Top",
+        "cell Top(i:in Bit)->q:UInt<64> {q:=select {i=>1,default=>0}}",
+    );
     for (op, expected) in [(Op::Div, 1u64 << 63), (Op::Rem, 0)] {
         wide.comb[0].value = binary(op, min.clone(), neg(1));
         check_arithmetic(&wide, expected);

@@ -1,6 +1,7 @@
 use super::*;
+use syl_elab::ElaborationOutput;
 
-fn lower_pick(width: u32, actual: &str, bit: u32) -> Result<SimDesign, SimError> {
+fn pick(width: u32, actual: &str, bit: u32) -> ElaborationOutput {
     let source = format!(
         "cell Pick(i: in UInt<{width}>) -> o: Bit {{ o := i[{bit}] }}
          cell Top(i: in Bit, mask: in UInt<2>) -> o: Bit {{
@@ -11,7 +12,7 @@ fn lower_pick(width: u32, actual: &str, bit: u32) -> Result<SimDesign, SimError>
              o := a[1]
          }}"
     );
-    SimDesign::lower(&compile(&[("slice", &source)]), "Top", &BTreeMap::new())
+    elaborate(&[("slice", &source)])
 }
 
 fn position(design: &SimDesign, path: &str, bit: Option<u32>) -> usize {
@@ -50,12 +51,11 @@ fn check_bit_read(design: &SimDesign, expr: &SimExpr, path: &str, bit: u32) {
 fn port_slices_schedule_low_bits_before_feedback_and_report_real_cycles() {
     for (width, actual, op) in [
         (2, "a", None),
-        (3, "a", None),
         (2, "a and mask", Some(HwBinaryOp::BitAnd)),
         (2, "a or mask", Some(HwBinaryOp::BitOr)),
         (2, "a xor mask", Some(HwBinaryOp::BitXor)),
     ] {
-        let d = lower_pick(width, actual, 0).unwrap();
+        let d = SimDesign::lower(&pick(width, actual, 0), "Top", &BTreeMap::new()).unwrap();
         let input_low = position(&d, "Top.p.i", Some(0));
         let input_high = position(&d, "Top.p.i", Some(1));
         let low = position(&d, "Top.a", Some(0));
@@ -77,24 +77,20 @@ fn port_slices_schedule_low_bits_before_feedback_and_report_real_cycles() {
                 check_bit_read(&d, value, "Top.a", bit);
             }
         }
-        if width == 3 {
-            let padding = position(&d, "Top.p.i", Some(2));
-            assert_eq!(d.comb[d.comb_eval_order[padding].0].value, SimExpr::Zero);
-        }
-
-        let Err(SimError::CombinationalCycle { chain, .. }) = lower_pick(width, actual, 1) else {
-            panic!("expected feedback through {actual}")
-        };
-        assert_eq!(chain.first(), chain.last());
-        for path in ["Top.a", "Top.p.i", "Top.p.o", "Top.p"] {
-            assert!(chain.iter().any(|p| p == path));
-        }
+        let out = pick(width, actual, 1);
+        assert!(
+            out.diagnostics()
+                .iter()
+                .any(|d| d.code.as_deref() == Some("E_MIDDLE_COMBINATIONAL_CYCLE")),
+            "{actual} {:?}",
+            out.diagnostics()
+        );
     }
 }
 
 #[test]
-fn truncating_port_reads_only_the_low_bits_even_without_an_interior_cut() {
-    let d = lower_pick(1, "a", 0).unwrap();
+fn explicit_slice_on_port_reads_only_the_low_bit() {
+    let d = SimDesign::lower(&pick(1, "a[0:0]", 0), "Top", &BTreeMap::new()).unwrap();
     let input = position(&d, "Top.p.i", None);
     check_bit_read(&d, &d.comb[d.comb_eval_order[input].0].value, "Top.a", 0);
     assert!(position(&d, "Top.a", Some(0)) < input);

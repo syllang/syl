@@ -19,10 +19,10 @@ fn extern_inout_formal_maps_only_its_connected_slice() {
             )]))
         }
     }
-    for (actual, formal, low, width) in [("p", 65, 0, 1), ("p[1]", 70, 65, 65), ("p[1]", 1, 65, 65)]
+    for (actual, formal, low, width) in [("p", 1, 0, 1), ("p[1]", 65, 65, 65), ("p[0]", 65, 0, 65)]
     {
         let (bus, ty) = if actual == "p" {
-            (1, "Bit")
+            (1, "UInt<1>")
         } else {
             (130, "[2] UInt<65>")
         };
@@ -78,12 +78,12 @@ fn native_and_external_flops_sample_together_with_new_clock_levels() {
     let d = design(
         "Top",
         "extern cell Vendor(clk:in Clock,d:in Bit,o:out Bit)
-      cell Top(pin:in Bit,i:in Bit,y:out Bit,echo:out Bit,last:out Bit) {
+      cell Top(pin:in Clock,i:in Bit,y:out Bit,echo:out Bit,last:out Bit) {
         signal clk: Clock := pin
         reg q:Bit
         next q:=i
         reg edge_level:Bit
-        next edge_level:=pin
+        next edge_level:=select {pin=>1,default=>0}
         echo:=edge_level
         signal external_q:Bit
         let black=place Vendor(clk:clk,d:q,o:external_q)
@@ -120,7 +120,7 @@ fn native_and_external_flops_sample_together_with_new_clock_levels() {
 fn asynchronous_reset_samples_data_on_assertion_and_clock_only() {
     let d = design(
         "Top",
-        "cell Top(clk:in Clock,release_pin:in Bit,i:in Bit)->y:Bit {
+        "cell Top(clk:in Clock,release_pin:in Reset<Async,ActiveLow>,i:in Bit)->y:Bit {
         signal rst: Reset<Async,ActiveLow> := release_pin
         reg q:Bit reset(rst,i)
         next q:=0
@@ -147,11 +147,11 @@ fn asynchronous_reset_samples_data_on_assertion_and_clock_only() {
 
 #[test]
 fn signed_decimal_division_remainder_and_unsigned_context() {
-    let d=design("Top","cell Top(i:in Bit,u:in UInt<8>,q:out UInt<8>,r:out UInt<8>,m:out UInt<8>,nested:out UInt<8>,large:out UInt<32>,wide:out UInt<70>){
+    let d=design("Top","cell Top(i:in Bit,u:in UInt<8>,q:out SInt<8>,r:out SInt<8>,m:out UInt<8>,nested:out UInt<8>,large:out UInt<32>,wide:out SInt<70>){
       q:=select priority {i => (-3)/2,default=>0,}
       r:=select priority {i => (-7)%3,default=>0,}
-      m:=(-3)/u
-      nested:=((-3)/2)+u
+      m:=253/u
+      nested:=u+254
       large:=select priority {i=>2147483648/2,default=>0,}
       wide:=select priority {i=>(-3)/2,default=>0,}
     }");
@@ -161,7 +161,7 @@ fn signed_decimal_division_remainder_and_unsigned_context() {
     s.eval_comb().unwrap();
     expect(&s, "q", 255);
     expect(&s, "r", 255);
-    expect(&s, "m", 254);
+    expect(&s, "m", 126);
     expect(&s, "nested", 0);
     expect(&s, "large", 1 << 30);
     assert_eq!(s.read_named("wide").unwrap().to_binary(), "1".repeat(70));

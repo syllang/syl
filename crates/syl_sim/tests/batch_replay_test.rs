@@ -202,8 +202,11 @@ fn zero_cycles_settle_nonzero_combinational_outputs_without_an_edge() {
 #[test]
 fn falling_phase_replay_samples_the_selected_assertion_in_a_step() {
     let src = "cell Guard(clk:in Clock,en:in Bit)->q:Bit { assert(not en) q:=en }
-        cell T(pin:in Bit)->q:Bit { signal clk:Clock:=pin reg ready:Bit next ready:=1
-        signal falling:Bit:=(not pin) and ready assert(ready) let g=place Guard(clk:falling,en:1) q:=g }";
+        cell Falling(pin:in Clock,ready:in Bit)->q:Bit {
+          signal falling:Clock:=select {ready=>not pin,default=>zero<Clock>()}
+          let child=place Guard(clk:falling,en:1) q:=child }
+        cell T(pin:in Clock)->q:Bit { reg ready:Bit next ready:=1
+        assert(ready) let g=place Falling(pin:pin,ready:ready) q:=g }";
     let mut d = design("T", src);
     // Make the falling-phase assertion the lower ID to exercise the tie
     // independently of the lowerer's enumeration order.
