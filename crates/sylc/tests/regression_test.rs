@@ -202,7 +202,7 @@ fn lowers_error_stmt_to_runtime_sv_error() {
         .compile(
             r#"
 cell Top(y: out Bit) {
-    compile_error("runtime path reached")
+    error("runtime path reached")
     y := 0
 }
 "#,
@@ -253,7 +253,7 @@ cell Top(clk: in Clock, x: in Bit, y: out Bit) {
         .split_once("`endif")
         .unwrap();
     assert!(guarded.contains("always_ff @(posedge clk) begin"));
-    assert!(guarded.contains("if ((!x)) begin"));
+    assert!(guarded.contains("if ((~x)) begin"));
     assert!(guarded.contains("syl$failure0 = $sformatf(\"assert failed\");"));
     assert!(guarded.contains("$error(\"%s\", syl$failure0)"));
     assert!(hardware.contains("assign y = x;"));

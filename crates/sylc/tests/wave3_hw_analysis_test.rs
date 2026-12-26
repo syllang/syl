@@ -163,7 +163,7 @@ fn all_reset_combinations_inherit_type_config_and_assert_mask_polarity() {
         let mask = if polarity == "ActiveLow" {
             "rst &"
         } else {
-            "(!rst) &"
+            "(~rst) &"
         };
         assert!(sv.contains(mask), "{sv}");
     }

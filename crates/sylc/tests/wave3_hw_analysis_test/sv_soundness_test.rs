@@ -158,3 +158,117 @@ fn function_widths_and_default_arguments_reach_instance_results() {
     );
     assert!(sv.contains("wire [8:0] u;"), "{sv}");
 }
+
+#[test]
+fn unary_complement_arithmetic_and_memory_word_indices_compile_at_operand_width() {
+    let source="cell Top(clk:in Clock,x:in UInt<8>,i:in Bit,word:out UInt<8>,bit3:out Bit,sum:out Bit,q:out Bit,neg:out UInt<2>){
+        mem m:[2]UInt<8> mem_write(m,clk,1,0,x)
+        word:=not x bit3:=m[0][3] sum:=(x+1)[3]
+        signal v:UInt<2> v[0]:=i v[1]:=(not v)[0] neg:=v
+        mem t:[2]Bit mem_write(t,clk,1,0,i) mem_read_sync(t,clk,1,0,q)
+        signal t_rd_0:Bit:=i }";
+    let sv = emit(source);
+    for pattern in [
+        "(~x)",
+        "wire [7:0] syl$index0",
+        "$bits(x)",
+        "reg t_rd_1;",
+        "wire t_rd_0;",
+    ] {
+        assert!(sv.contains(pattern), "{pattern}\n{sv}");
+    }
+    assert_eq!(sv, emit(&format!("// shift source locations\n{source}")));
+    let dir = Scratch::new();
+    dir.write("top.sv", &sv);
+    for (program, args) in [
+        ("verilator", &["--lint-only", "--sv", "top.sv"][..]),
+        ("iverilog", &["-g2012", "-tnull", "top.sv"][..]),
+        (
+            "yosys",
+            &[
+                "-q",
+                "-p",
+                "read_verilog -sv top.sv; hierarchy -check -top Top; proc; opt; check -assert",
+            ][..],
+        ),
+    ] {
+        if available(program) {
+            success(
+                Command::new(program)
+                    .args(args)
+                    .current_dir(&dir.0)
+                    .output()
+                    .unwrap(),
+            );
+        }
+    }
+    if available("iverilog") && available("vvp") {
+        dir.write("bench.sv","module bench; logic clk=0, i=0; logic [7:0] x=8'h0f; wire [7:0] word; wire bit3,sum,q; wire [1:0] neg; Top dut(.*);
+        initial begin #1; clk=1; #1; if({word,bit3,sum,neg}!==12'hf0a) $fatal; i=1; x=7; #1; if({word,bit3,sum,neg}!==12'hf8d) $fatal; end endmodule");
+        success(
+            Command::new("iverilog")
+                .args(["-g2012", "-o", "sim", "top.sv", "bench.sv"])
+                .current_dir(&dir.0)
+                .output()
+                .unwrap(),
+        );
+        success(
+            Command::new("vvp")
+                .arg("sim")
+                .current_dir(&dir.0)
+                .output()
+                .unwrap(),
+        );
+    }
+}
+
+#[test]
+fn dependent_instance_defaults_and_local_constants_have_concrete_widths() {
+    for op in ["place", "inplace"] {
+        let sv=emit(&format!("cell C<W:nat=8,V:nat=W,>(x:in UInt<V>)->z:UInt<V>{{z:=x}}
+            cell Top(x:in UInt<4>)->y:UInt<4>{{const K:nat=3 const N:nat=K+1 signal w:UInt<N>:=x let v={op} C<4>(w) y:=v}}"));
+        assert!(
+            sv.contains("wire [3:0] w;") && sv.contains("wire [3:0] v;"),
+            "{sv}"
+        );
+    }
+}
+
+#[test]
+fn check_and_emit_reject_an_invalid_concrete_place_even_when_its_template_is_generic() {
+    let dir = Scratch::new();
+    for (depth, ok) in [(0, false), (6, false), (8, true)] {
+        dir.write(
+            "top.syl",
+            &format!(
+                r#"cell Fifo<T,DEPTH:nat,ADDR_W:nat>(){{
+            if DEPTH < 1 {{compile_error("empty fifo")}}
+            if DEPTH < (1 << ADDR_W) {{compile_error("undersized fifo")}}
+        }} cell Top(){{place Fifo<UInt<8>,{depth},3>()}}"#
+            ),
+        );
+        for mode in ["check", "emit"] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_sylc"));
+            cmd.current_dir(&dir.0).args([mode, "top.syl"]);
+            if mode == "emit" {
+                cmd.args(["--out", "top.sv"]);
+            }
+            let result = cmd.output().unwrap();
+            assert_eq!(result.status.success(), ok, "{mode} {depth} {result:?}");
+            if !ok {
+                let error = String::from_utf8_lossy(&result.stderr);
+                assert!(
+                    error.contains("E_MIDDLE_COMPILE_ERROR") && error.contains("fifo"),
+                    "{error}"
+                );
+                assert!(!dir.0.join("top.sv").exists());
+            }
+        }
+    }
+}
+
+#[test]
+fn constant_bitwise_results_reach_the_backend() {
+    let sv = emit("cell Top()->y:UInt<4>{const K:nat=4 or 1 const N:nat=K xor 3 y:=N}");
+    assert!(sv.contains("assign y = 6;"), "{sv}");
+}
