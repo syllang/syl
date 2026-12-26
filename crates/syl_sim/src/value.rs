@@ -214,6 +214,18 @@ impl Value {
             Logic::X
         }
     }
+    pub(crate) fn bit_not(mut self) -> Self {
+        if self.width == 1 {
+            return self.logical_not();
+        }
+        for word in &mut self.words {
+            // Both X and Z become unknown, independently in each bit.
+            word.data = !word.data & !word.unknown;
+        }
+        self.mask();
+        self
+    }
+
     pub(crate) fn logical_not(&self) -> Self {
         match self.truth() {
             Logic::Zero => Self::scalar(true),

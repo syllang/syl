@@ -414,3 +414,10 @@ fn four_member_wide_subtraction_and_ordering_match_each_reference_limb() {
         check_trace(&format!("wide {width}"), &d, 16, Some(&family));
     }
 }
+
+#[test]
+fn bitwise_complement_matches_across_cpu_engines() {
+    let source =
+        "cell Top(i:in Bit)->q:UInt<8>{signal x:UInt<8>:=select{i=>165,default=>0} q:=not x}";
+    check_arithmetic(&lower_cell("Top", source), 0x5a);
+}

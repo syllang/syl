@@ -298,7 +298,7 @@ impl From<SvUnaryOp> for &'static str {
     fn from(value: SvUnaryOp) -> Self {
         match value {
             SvUnaryOp::Neg => "-",
-            SvUnaryOp::Not => "!",
+            SvUnaryOp::Not => "~",
         }
     }
 }

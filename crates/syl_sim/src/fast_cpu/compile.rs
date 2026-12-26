@@ -300,13 +300,19 @@ impl Builder<'_> {
                 self.gather(memory.0, a)
             }
             E::Unary { op, expr } => {
-                let v = if *op == HwUnaryOp::Not {
-                    self.expr(expr, 0)?
-                } else {
-                    self.expr_typed(expr, context, signed_context)?
-                };
+                let v = self.expr_typed(expr, context, signed_context)?;
                 match op {
-                    HwUnaryOp::Not => self.binary(B::Eq, v, self.zero, 1),
+                    HwUnaryOp::Not => {
+                        let w = v.width.max(context);
+                        let ones = self.alloc(w);
+                        for i in 0..w.div_ceil(64) {
+                            self.ops.push(Op::Const(
+                                ones.slot + i as usize,
+                                mask((w - 64 * i).min(64)),
+                            ));
+                        }
+                        self.binary(B::BitXor, v, ones, w)
+                    }
                     HwUnaryOp::Neg => self.binary(B::Sub, self.zero, v, v.width.max(context)),
                     _ => Err(invalid("unsupported unary operation")),
                 }
@@ -424,12 +430,7 @@ impl Builder<'_> {
         Ok(match expr {
             E::Read(t) => self.target(t)?.width,
             E::Int(n) => (65 - n.leading_zeros()).max(32),
-            E::Zero
-            | E::Bool(_)
-            | E::HighZ
-            | E::Unary {
-                op: HwUnaryOp::Not, ..
-            } => 1,
+            E::Zero | E::Bool(_) | E::HighZ => 1,
             E::Unary { expr, .. } => self.width(expr)?,
             E::Binary {
                 op: B::Eq | B::NotEq | B::AndAnd | B::OrOr | B::Gt | B::GtEq | B::Lt | B::LtEq,

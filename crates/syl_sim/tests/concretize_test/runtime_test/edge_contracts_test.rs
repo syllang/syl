@@ -83,7 +83,7 @@ fn native_and_external_flops_sample_together_with_new_clock_levels() {
         reg q:Bit
         next q:=i
         reg edge_level:Bit
-        next edge_level:=select {pin=>1,default=>0}
+        next edge_level:=select {pin eq zero()=>0,default=>1}
         echo:=edge_level
         signal external_q:Bit
         let black=place Vendor(clk:clk,d:q,o:external_q)
@@ -222,4 +222,35 @@ fn construction_design_has_only_shared_public_access() {
             .lines()
             .any(|line| line.starts_with("syl_sim|field|syl_sim::runtime::Simulator::design|"))
     );
+}
+
+#[test]
+fn bitwise_not_preserves_operand_width_and_unknowns() {
+    for ty in ["UInt<8>", "SInt<8>", "Bits<8>", "Bit", "Bits<70>"] {
+        let d = design("Top", &format!("cell Top(i:in {ty})->q:{ty}{{q:=not i}}"));
+        let mut s = Simulator::new(&d);
+        let width = s.read_named("i").unwrap().width();
+        s.drive_named("i", Value::from_u64(width, 0xa5)).unwrap();
+        s.eval_comb().unwrap();
+        let q = s.read_named("q").unwrap();
+        assert_eq!(q.width(), width);
+        for index in 0..width {
+            assert_eq!(
+                q.bit(index),
+                if [0, 2, 5, 7].contains(&index) {
+                    Logic::Zero
+                } else {
+                    Logic::One
+                }
+            );
+        }
+        if width == 8 {
+            s.drive_named("i", "10xz01z0".parse().unwrap()).unwrap();
+            s.eval_comb().unwrap();
+            assert_eq!(
+                s.read_named("q").unwrap(),
+                &"01xx10x1".parse::<Value>().unwrap()
+            );
+        }
+    }
 }
