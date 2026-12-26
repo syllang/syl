@@ -1,3 +1,4 @@
+mod bounds;
 mod builtins;
 mod calls;
 pub(super) use calls::SymbolicConstValue;
@@ -212,7 +213,12 @@ where
     ) -> EirExpr {
         use EirBinaryOp::*;
         if matches!(op, AShr) || (op == Shr && signed) {
-            return EirExpr::binary(AShr, EirExpr::unary(EirUnaryOp::Signed, left), right);
+            let shifted = EirExpr::binary(AShr, EirExpr::unary(EirUnaryOp::Signed, left), right);
+            return if signed {
+                shifted
+            } else {
+                EirExpr::unary(EirUnaryOp::Unsigned, shifted)
+            };
         }
         if signed
             && matches!(
@@ -233,7 +239,7 @@ where
     pub(super) fn elab_expr(&self, expr: &ElabExpr, env: &Env) -> EirExpr {
         match &expr.node {
             ElabExprNode::Ident(name) => self.elab_ident(name, env),
-            ElabExprNode::Int(value) => EirExpr::Int(*value),
+            ElabExprNode::Int(value) => EirExpr::integer(*value),
             ElabExprNode::Bool(value) => EirExpr::Bool(*value),
             ElabExprNode::Str(value) => EirExpr::Str(value.clone()),
             ElabExprNode::Unary { op, expr } => {
@@ -614,7 +620,14 @@ where
         if let ElabExprNode::Ident(name) = &base.node
             && env.var(name).is_some_and(|v| v.is_memory)
         {
-            return EirExpr::index(base_code, self.elab_expr(index, env));
+            let address = self.elab_expr(index, env);
+            self.check_expanded_bound(
+                self.memory_depth(&base_code, env).map(|n| (n, 1)),
+                &address,
+                index.span(),
+                env,
+            );
+            return EirExpr::index(base_code, address);
         }
         if let ElabExprNode::Ident(name) = &base.node
             && let Some(var) = env.vars.get(name)
@@ -633,7 +646,13 @@ where
             let width = self.width_bound(env.owner, &ty);
             return EirExpr::indexed_part_select(base_code, self.elab_expr(index, env), width);
         }
-        EirExpr::index(base_code, self.elab_expr(index, env))
+        let index = self.elab_expr(index, env);
+        if let EirExpr::Int(bit) = index
+            && let Some(projected) = self.project_bit(&base_code, bit, env)
+        {
+            return projected;
+        }
+        EirExpr::index(base_code, index)
     }
 
     pub(super) fn bundle_field_ref(

@@ -600,7 +600,7 @@ pub struct RegReset {
 #[non_exhaustive]
 pub enum Expr {
     Ident(String, Span),
-    Int(u64, Span),
+    Int(u128, Span),
     Str(String, Span),
     Bool(bool, Span),
     Unary {

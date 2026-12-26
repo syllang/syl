@@ -262,7 +262,13 @@ impl Parser {
                 kind: TokenKind::Int(v),
                 span,
                 ..
-            }) => Ok(Pattern::Int(v, span)),
+            }) => match u64::try_from(v) {
+                Ok(n) => Ok(Pattern::Int(n, span)),
+                Err(_) => {
+                    self.error(span, "pattern exceeds 64 bits");
+                    Err(std::mem::take(&mut self.diagnostics))
+                }
+            },
             Some(Token {
                 kind: TokenKind::Minus,
                 span,
@@ -274,6 +280,10 @@ impl Parser {
                     ..
                 }) = self.bump()
                 {
+                    let Ok(v) = u64::try_from(v) else {
+                        self.error(span.join(end), "pattern exceeds 64 bits");
+                        return Err(std::mem::take(&mut self.diagnostics));
+                    };
                     Ok(Pattern::NegativeInt(v, span.join(end)))
                 } else {
                     self.error(span, "expected integer after - in pattern");

@@ -98,9 +98,30 @@ where
                 }
                 _ => None,
             };
+            let values = args
+                .iter()
+                .map(|a| self.elab_expr(&a.value, env))
+                .collect::<Vec<_>>();
+            if matches!(name.as_str(), "mem_read_comb" | "$part_select") && args.len() >= 2 {
+                let base = &args[0].value;
+                let limit = if name == "mem_read_comb" {
+                    self.memory_depth(&values[0], env)
+                } else {
+                    env.owner
+                        .and_then(|o| self.program.expr_type(o, base))
+                        .and_then(|t| self.tir_to_mir_type(t, base.span()))
+                        .and_then(|t| {
+                            Self::eval_local_nat_expr(&self.width_expr(env.owner, &t), env)
+                        })
+                };
+                let size = values
+                    .get(2)
+                    .map_or(Some(1), |w| Self::eval_local_nat_expr(w, env));
+                self.check_expanded_bound(limit.zip(size), &values[1], args[1].value.span(), env);
+            }
             return self.bit_builtin(
                 (&name, ty.as_ref()),
-                args.iter().map(|a| self.elab_expr(&a.value, env)).collect(),
+                values,
                 args.first()
                     .is_some_and(|a| self.is_signed_value(&a.value, env)),
                 env,

@@ -1,0 +1,201 @@
+//! Bounds checks that require the actual index after static expansion.
+use super::{EirBuilder, Env};
+use crate::{CompileError, eir::EirExpr};
+
+impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
+    pub(in crate::eir::build) fn eval_local_nat_expr(expr: &EirExpr, env: &Env) -> Option<u64> {
+        match expr {
+            EirExpr::Int(value) => Some(*value),
+            EirExpr::Unary { op, expr } => {
+                use crate::eir::EirUnaryOp::*;
+                let n = Self::eval_local_nat_expr(expr, env)?;
+                match op {
+                    Signed | Unsigned => Some(n),
+                    Neg => Some(n.wrapping_neg()),
+                    _ => None,
+                }
+            }
+            EirExpr::Call { name, args } if name == "$resize" && args.len() == 2 => {
+                let w = Self::eval_local_nat_expr(&args[0], env)?;
+                let n = Self::eval_local_nat_expr(&args[1], env)?;
+                Some(if w >= 64 { n } else { n & ((1u64 << w) - 1) })
+            }
+            EirExpr::Call { name, args } if name == "$clog2" && args.len() == 1 => {
+                syl_hir::math::NatBuiltin::Clog2
+                    .evaluate(&[Self::eval_local_nat_expr(&args[0], env)?])
+            }
+            EirExpr::Mux {
+                cond,
+                then_value,
+                else_value,
+            } => {
+                let pred = Self::eval_local_nat_expr(cond, env)?;
+                Self::eval_local_nat_expr(if pred != 0 { then_value } else { else_value }, env)
+            }
+            EirExpr::Ident(name) => env.var(name).and_then(|var| {
+                if matches!(&var.code, EirExpr::Ident(inner) if inner == name) {
+                    None
+                } else {
+                    Self::eval_local_nat_expr(&var.code, env)
+                }
+            }),
+            EirExpr::Binary { op, left, right } => {
+                let lhs = Self::eval_local_nat_expr(left, env)?;
+                let rhs = Self::eval_local_nat_expr(right, env)?;
+                match op {
+                    crate::eir::EirBinaryOp::Eq => Some((lhs == rhs).into()),
+                    crate::eir::EirBinaryOp::NotEq => Some((lhs != rhs).into()),
+                    crate::eir::EirBinaryOp::LtEq => Some((lhs <= rhs).into()),
+                    crate::eir::EirBinaryOp::GtEq => Some((lhs >= rhs).into()),
+                    crate::eir::EirBinaryOp::AShr => {
+                        let EirExpr::Unary {
+                            op: crate::eir::EirUnaryOp::Signed,
+                            expr,
+                        } = left.as_ref()
+                        else {
+                            return None;
+                        };
+                        let EirExpr::Call { name, args } = expr.as_ref() else {
+                            return None;
+                        };
+                        if name != "$resize" {
+                            return None;
+                        }
+                        let w = Self::eval_local_nat_expr(args.first()?, env)?;
+                        if !(1..=64).contains(&w) {
+                            return None;
+                        }
+                        let pad = 64 - w;
+                        let signed = ((lhs << pad) as i64) >> pad;
+                        Some(((signed >> rhs.min(63)) as u64) & (u64::MAX >> pad))
+                    }
+                    crate::eir::EirBinaryOp::Shr => {
+                        Some(lhs.checked_shr(rhs.min(64) as u32).unwrap_or(0))
+                    }
+                    crate::eir::EirBinaryOp::Lt => Some((lhs < rhs).into()),
+                    crate::eir::EirBinaryOp::Gt => Some((lhs > rhs).into()),
+                    crate::eir::EirBinaryOp::Add => lhs.checked_add(rhs),
+                    crate::eir::EirBinaryOp::Sub => Some(lhs.saturating_sub(rhs)),
+                    crate::eir::EirBinaryOp::Mul => lhs.checked_mul(rhs),
+                    crate::eir::EirBinaryOp::Div if rhs != 0 => Some(lhs / rhs),
+                    crate::eir::EirBinaryOp::Rem if rhs != 0 => Some(lhs % rhs),
+                    crate::eir::EirBinaryOp::Shl => lhs.checked_shl(rhs.try_into().ok()?),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub(in crate::eir::build) fn memory_depth(&self, memory: &EirExpr, env: &Env) -> Option<u64> {
+        let info = env
+            .vars
+            .values()
+            .find(|v| v.is_memory && &v.code == memory)?;
+        let (len, _) = info.ty.array()?;
+        Self::eval_local_nat_expr(self.length_bound(env.owner, len).expr(), env)
+    }
+
+    pub(in crate::eir::build) fn check_expanded_bound(
+        &self,
+        bounds: Option<(u64, u64)>,
+        index: &EirExpr,
+        span: syl_span::Span,
+        env: &Env,
+    ) {
+        let Some((n, size)) = bounds else {
+            return;
+        };
+        if let Some(i) = Self::eval_local_nat_expr(index, env)
+            && i.checked_add(size).is_none_or(|end| end > n)
+        {
+            self.bound_error.borrow_mut().get_or_insert_with(|| {
+                CompileError::lowering_at(
+                    crate::TirError::TypeMismatch {
+                        expected: format!("access of width {size} within bounds 0..{n}"),
+                        actual: format!("index {i}"),
+                    },
+                    span,
+                )
+            });
+        }
+    }
+
+    // Push constant bit selections through casts and shifts before the
+    // simulator and the RTL backend construct their dependency graphs.
+    pub(super) fn project_bit(&self, value: &EirExpr, bit: u64, env: &Env) -> Option<EirExpr> {
+        use crate::eir::{EirBinaryOp as B, EirExpr::*, EirUnaryOp as U};
+        let select = |x: &EirExpr, i| {
+            self.project_bit(x, i, env)
+                .unwrap_or_else(|| EirExpr::index(x.clone(), Int(i)))
+        };
+        let number = |x| Self::eval_local_nat_expr(x, env);
+        match value {
+            Unary {
+                op: U::Unsigned | U::Signed,
+                expr,
+            } => Some(select(expr, bit)),
+            Call { name, args }
+                if name == "$part_select" && args.len() == 3 && bit < number(&args[2])? =>
+            {
+                Some(select(&args[0], number(&args[1])?.checked_add(bit)?))
+            }
+            Call { name, args }
+                if name == "$resize" && args.len() == 2 && bit < number(&args[0])? =>
+            {
+                let Unary {
+                    op: op @ (U::Signed | U::Unsigned),
+                    expr,
+                } = &args[1]
+                else {
+                    return None;
+                };
+                let w = self.fixed_width(expr, env)?;
+                if bit < w {
+                    Some(select(expr, bit))
+                } else if *op == U::Signed {
+                    Some(select(expr, w.checked_sub(1)?))
+                } else {
+                    Some(Zero)
+                }
+            }
+            Binary {
+                op: op @ (B::Shr | B::AShr),
+                left,
+                right,
+            } => {
+                let w = self.fixed_width(left, env)?;
+                let i = bit.saturating_add(number(right)?);
+                if i < w {
+                    Some(select(left, i))
+                } else if *op == B::AShr {
+                    Some(select(left, w.checked_sub(1)?))
+                } else {
+                    Some(Zero)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn fixed_width(&self, expr: &EirExpr, env: &Env) -> Option<u64> {
+        use crate::eir::EirExpr::*;
+        let number = |x| Self::eval_local_nat_expr(x, env);
+        match expr {
+            Ident(_) => {
+                let v = env
+                    .vars
+                    .values()
+                    .find(|v| !v.is_memory && &v.code == expr)?;
+                number(&self.width_expr(env.owner, &v.ty))
+            }
+            Unary { expr, .. } => self.fixed_width(expr, env),
+            Slice { high, low, .. } => number(high.expr())?
+                .checked_sub(number(low.expr())?)?
+                .checked_add(1),
+            Call { name, args } if name == "$resize" => number(args.first()?),
+            Call { name, args } if name == "$part_select" => number(args.get(2)?),
+            _ => None,
+        }
+    }
+}

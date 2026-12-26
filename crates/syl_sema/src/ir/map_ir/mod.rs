@@ -218,7 +218,7 @@ impl MapLocalRef {
 #[non_exhaustive]
 pub enum MapExpr {
     Ident(MapLocalRef),
-    Int(u64),
+    Int(u128),
     Bool(bool),
     Str(String),
     Unary {
@@ -430,7 +430,7 @@ impl<'a> MapIrBuilder<'a> {
             },
             HirExprNode::Field { base, field } => {
                 if let Some(value) = self.ctx.enum_variant_value(expr) {
-                    MapExpr::Int(value)
+                    MapExpr::Int(value.into())
                 } else {
                     MapExpr::Field {
                         base: Box::new(self.lower_expr(owner, base)?),
@@ -460,8 +460,8 @@ impl<'a> MapIrBuilder<'a> {
                     generic_args: vec![],
                     args: vec![
                         MapArg::new(None, self.lower_expr(owner, base)?),
-                        MapArg::new(None, MapExpr::Int(low)),
-                        MapArg::new(None, MapExpr::Int(high - low + 1)),
+                        MapArg::new(None, MapExpr::Int(low.into())),
+                        MapArg::new(None, MapExpr::Int((high - low + 1).into())),
                     ],
                 }
             }

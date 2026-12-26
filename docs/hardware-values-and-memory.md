@@ -2,7 +2,8 @@
 
 ## Literals and parameters
 
-Natural number literals fit in a `u64`. Decimal, hexadecimal (`0x`), binary
+Hardware literals accept up to 128 bits. Compile-time `nat` arithmetic and
+array dimensions use `u64`. Decimal, hexadecimal (`0x`), binary
 (`0b`) and octal (`0o`) accept one underscore between digits. Prefixes are
 case insensitive. For example, `0xff_00`, `0B1111_1111_0000_0000` and
 `65_280` are equal. A prefix needs at least one digit.
@@ -12,7 +13,9 @@ is at least `n`. Both `clog2(0)` and `clog2(1)` return zero. A hardware
 vector needs a positive width. Use `UInt<max(1,clog2(DEPTH))>` when a
 one-entry memory is possible. `min(a,b)` and `max(a,b)` select natural
 numbers. `pow2(n)` requires `n < 64`. `is_pow2(n)` returns a boolean and
-is false for zero.
+is false for zero. These functions can appear in generic defaults and
+natural-number functions can also appear in array lengths, memory depths
+and vector widths, as in `[pow2(K)] UInt<max(1,clog2(D))>`.
 
 A view of a non-generic interface can be written as `Bus.device` or
 `Bus.host`. Generic views use the same suffix, as in `Bus<8>.host`.
@@ -23,6 +26,8 @@ A view of a non-generic interface can be written as `Bus.device` or
 the remainder has the dividend's sign. Arithmetic wraps at the hardware
 width. The RTL uses explicit signed casts at signed operations, so a
 slice or flattened bundle field can carry its declared signed meaning.
+An explicit `>>>` on `UInt` or `Bits` still returns an unsigned result
+for subsequent comparisons and arithmetic.
 
 | Expression | Hardware result |
 | --- | --- |
@@ -61,9 +66,12 @@ cell ReadHeader(raw: in Bits<bits_of<Header>()>, offset: in UInt<3>,
 `[HI:LO]` includes both constant endpoints. `[base +: WIDTH]` starts at
 bit `base` and selects toward the most significant bit. Its width is a
 positive compile-time constant. A four-state simulation returns X for
-any bit beyond the input. Array bounds can be established by an unsigned
-index's width or by a static loop range with constant addition and
-multiplication.
+any bit beyond the immediate input. For example, at `i = 6` the result of
+`x[15:8][i +: 8]` has six unknown high bits and `x[15:14]` in its low bits.
+Two-state engines fill the missing bits with zeros. Hardware array indices
+may be `UInt`, `Bit` or a compile-time `nat`. The checker uses unsigned widths
+and static loop ranges with constant addition or multiplication to prove
+bounds, and checks expanded memory addresses and slices after conversions.
 
 ## Lane writes and initialization
 
@@ -78,6 +86,9 @@ cell Storage(clk: in Clock, en: in Bit, mask: in Bits<4>,
 ```
 
 An inline image has one constant word per address in ascending order.
+Words support up to 128 literal bits, including negative two's complement
+initializers for signed elements. The accelerated engines use separate
+64-bit banks for the low and high parts of a wide word.
 A `Bits<L>` or `UInt<L>` mask controls `L` equal lanes. A vector word
 must divide evenly into lanes, and an array word requires one mask bit
 per element. Bit zero enables the least significant lane. Disabled lanes
@@ -112,4 +123,5 @@ simulation.
 `@sv_attr("keep")` emits `(* keep *)`. A second string gives the
 attribute value, as in `@sv_attr("async_reg", "true")`. Attributes can
 be repeated on cells, registers, signals and memories. The key must
-be a simple identifier.
+be a simple identifier other than a SystemVerilog keyword. Values cannot
+contain control characters or the attribute delimiters `(*` and `*)`.

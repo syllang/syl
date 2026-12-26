@@ -277,7 +277,7 @@ where
                 .get(local.name())
                 .map(|var| var.code.clone())
                 .unwrap_or_else(|| self.elab_ident(local.name(), env)),
-            MapExpr::Int(value) => EirExpr::Int(*value),
+            MapExpr::Int(value) => EirExpr::integer(*value),
             MapExpr::Bool(value) => EirExpr::Bool(*value),
             MapExpr::Str(value) => EirExpr::Str(value.clone()),
             MapExpr::Unary { op, expr } => match op {

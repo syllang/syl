@@ -57,28 +57,32 @@ impl TypePhaseChecker {
                 ));
             }
             for e in words {
-                let word = match (&**elem, &e.node) {
+                let (magnitude, negative) = match (&**elem, &e.node) {
                     (
                         TirType::SInt { .. },
                         HirExprNode::Unary {
                             op: syl_syntax::UnaryOp::Neg,
                             expr,
                         },
-                    ) => {
-                        let width = self.packed_width(elem).filter(|w| (1..=64).contains(w));
-                        self.nat_value(self.current_owner()?, expr)
-                            .zip(width)
-                            .filter(|(n, w)| *n <= 1u64 << (w - 1))
-                            .map(|(n, w)| n.wrapping_neg() & (u64::MAX >> (64 - w)))
-                    }
-                    _ => self.nat_value(self.current_owner()?, e),
+                    ) => (expr.as_ref(), true),
+                    _ => (e, false),
                 };
-                if word.is_none()
-                    || self
-                        .packed_width(elem)
-                        .zip(word)
-                        .is_some_and(|(w, n)| w < 64 && n >= 1u64 << w)
-                {
+                let n = match &magnitude.node {
+                    HirExprNode::Int(n) => Some(*n),
+                    _ => self
+                        .nat_value(self.current_owner()?, magnitude)
+                        .map(u128::from),
+                };
+                let valid = n.is_some_and(|n| {
+                    self.packed_width(elem).is_none_or(|w| {
+                        if negative {
+                            (1..=128).contains(&w) && n <= (1u128 << (w - 1))
+                        } else {
+                            w >= 128 || n < (1u128 << w)
+                        }
+                    })
+                });
+                if !valid {
                     errors.push(CompileError::lowering_at(
                         TirError::TypeMismatch {
                             expected: format!("constant word fitting {}", elem.label()),
@@ -181,9 +185,9 @@ impl TypePhaseChecker {
                                 TirType::Array { len, .. } => self.term_value(len) == Some(n),
                                 TirType::Bits { .. }
                                 | TirType::UInt { .. }
-                                | TirType::SInt { .. } => self
-                                    .packed_width(&elem)
-                                    .is_some_and(|w| w > 0 && w % n == 0),
+                                | TirType::SInt { .. } => {
+                                    self.packed_width(&elem).is_none_or(|w| w > 0 && w % n == 0)
+                                }
                                 _ => false,
                             }
                     });

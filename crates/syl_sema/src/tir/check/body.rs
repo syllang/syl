@@ -147,6 +147,17 @@ impl TypePhaseChecker {
                         self.check_local_value(*id, value, errors);
                     }
                     Self::record_recoverable(errors, self.record_phase(value, Phase::Const));
+                    // Preserve generic width identity instead of substituting a default.
+                    if let Some(id) = local_id
+                        && let syl_hir::HirExprNode::Call { callee, .. } = &value.node
+                        && self.expr_name(callee).as_deref() == Some("bits_of")
+                        && let syl_hir::HirExprNode::GenericApp { args, .. } = &callee.node
+                        && let [arg] = args.as_slice()
+                        && let Ok(ty) = self.type_from_mir_type_ref(self.current_owner()?, arg)
+                        && let Some(term) = self.packed_term(&ty)
+                    {
+                        self.local_widths.insert(id, term);
+                    }
                     if let Some(id) = local_id
                         && let Some(n) = env.const_nat_value(value, self)
                     {

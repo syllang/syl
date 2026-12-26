@@ -171,7 +171,25 @@ where
     }
 
     pub(super) fn width_bound(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirBound {
-        EirBound::new(self.width(owner, ty), self.width_expr(owner, ty))
+        let mut bound = EirBound::new(self.width(owner, ty), self.width_expr(owner, ty));
+        // Keep the parametric expression for simulation and RTL. Only DRC
+        // uses this fallback for non-affine dimensions with known defaults.
+        if let Some((len, _)) = ty.array()
+            && len.builtin().is_some()
+            && let Some(owner) = owner
+            && let Some(cell) = self.program.callable_by_def(owner)
+        {
+            let mut env = Env::with_owner(owner);
+            for p in cell.generics() {
+                if let (Some(e), Some(t)) = (&p.default, &p.kind)
+                    && let Some(n) = Self::eval_local_nat_expr(&self.elab_expr(e, &env), &env)
+                {
+                    env.insert(&p.name, EirExpr::Int(n), t.clone());
+                }
+            }
+            bound.default_value = Self::eval_local_nat_expr(bound.expr(), &env);
+        }
+        bound
     }
 
     pub(super) fn width_expr(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
@@ -225,6 +243,22 @@ where
         })
     }
 
+    fn math_source(op: syl_hir::math::NatBuiltin, a: &[String]) -> String {
+        match (op, a) {
+            (syl_hir::math::NatBuiltin::Clog2, [n]) => format!("$clog2({n})"),
+            (syl_hir::math::NatBuiltin::Pow2, [n]) => format!("(1 << ({n}))"),
+            (syl_hir::math::NatBuiltin::Min | syl_hir::math::NatBuiltin::Max, [a, b]) => {
+                let cmp = if op == syl_hir::math::NatBuiltin::Min {
+                    "<"
+                } else {
+                    ">"
+                };
+                format!("(({a}) {cmp} ({b}) ? ({a}) : ({b}))")
+            }
+            _ => "0".into(),
+        }
+    }
+
     pub(super) fn type_value(&self, owner: Option<DefId>, ty: &MirTypeRef) -> String {
         if let Some(args) = ty.args() {
             if ty.type_name() == Some("bits_of")
@@ -245,19 +279,7 @@ where
                 {
                     return n.to_string();
                 }
-                return match (op, a.as_slice()) {
-                    (syl_hir::math::NatBuiltin::Clog2, [n]) => format!("$clog2({n})"),
-                    (syl_hir::math::NatBuiltin::Pow2, [n]) => format!("(1 << ({n}))"),
-                    (syl_hir::math::NatBuiltin::Min | syl_hir::math::NatBuiltin::Max, [a, b]) => {
-                        let cmp = if op == syl_hir::math::NatBuiltin::Min {
-                            "<"
-                        } else {
-                            ">"
-                        };
-                        format!("(({a}) {cmp} ({b}) ? ({a}) : ({b}))")
-                    }
-                    _ => "0".into(),
-                };
+                return Self::math_source(op, &a);
             }
         }
         if ty.path().is_none() {
@@ -385,7 +407,27 @@ where
         }) {
             return EirBound::new(n.to_string(), EirExpr::Int(n));
         }
-        EirBound::new(self.array_len_key(owner, len), self.array_len_expr(owner, len))
+        if let Some((name, args)) = len.builtin()
+            && let Some(op) = syl_hir::math::NatBuiltin::resolve(name)
+        {
+            let operands = args
+                .iter()
+                .map(|a| self.length_bound(owner, a))
+                .collect::<Vec<_>>();
+            let texts = operands
+                .iter()
+                .map(|v| v.source().to_string())
+                .collect::<Vec<_>>();
+            let source = Self::math_source(op, &texts);
+            return EirBound::new(
+                source,
+                self.math_expr(op, operands.into_iter().map(|e| e.expr().clone()).collect()),
+            );
+        }
+        EirBound::new(
+            self.array_len_key(owner, len),
+            self.array_len_expr(owner, len),
+        )
     }
     pub(super) fn array_len_key(&self, owner: Option<DefId>, len: &MirConstExpr) -> String {
         self.array_len_expr(owner, len).fact_key()

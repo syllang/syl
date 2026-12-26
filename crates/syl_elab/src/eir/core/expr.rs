@@ -2,6 +2,7 @@
 #[non_exhaustive]
 pub(crate) struct EirBound {
     source: String,
+    pub(crate) default_value: Option<u64>,
     expr: Box<EirExpr>,
 }
 
@@ -9,6 +10,7 @@ impl EirBound {
     pub(crate) fn new(source: impl Into<String>, expr: EirExpr) -> Self {
         Self {
             source: source.into(),
+            default_value: None,
             expr: Box::new(expr),
         }
     }
@@ -113,6 +115,27 @@ impl EirExpr {
 
     pub(crate) fn high_z() -> Self {
         Self::HighZ
+    }
+
+    /// Split wide hardware literals into self-sized limbs. A raw decimal
+    /// in a concatenation has a tool-dependent width in Verilog.
+    pub(crate) fn integer(n: u128) -> Self {
+        if let Ok(word) = u64::try_from(n) {
+            return Self::Int(word);
+        }
+        let limb = |width, data| {
+            Self::call(
+                "$resize",
+                vec![
+                    Self::Int(width),
+                    Self::unary(EirUnaryOp::Unsigned, Self::Int(data)),
+                ],
+            )
+        };
+        Self::Concat(vec![
+            limb(u64::from(64 - n.leading_zeros()), (n >> 64) as u64),
+            limb(64, n as u64),
+        ])
     }
 
     pub(crate) fn unary(op: EirUnaryOp, expr: EirExpr) -> Self {

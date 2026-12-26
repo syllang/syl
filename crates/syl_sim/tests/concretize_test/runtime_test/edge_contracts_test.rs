@@ -257,7 +257,13 @@ fn bitwise_not_preserves_operand_width_and_unknowns() {
 
 #[test]
 fn projected_complement_has_no_dependency_on_the_other_bit() {
-    for assignment in ["a[1]:=(not a)[0]", "signal b:UInt<2>:=not a a[1]:=b[0]"] {
+    for assignment in [
+        "a[1]:=(not a)[0]",
+        "signal b:UInt<2>:=not a a[1]:=b[0]",
+        "a[1]:=not truncate<1>(a)[0]",
+        "a[1]:=not a[0 +: 1][0]",
+        "a[1]:=not (a >> 0)[0]",
+    ] {
         let d = design(
             "Top",
             &format!("cell Top(i:in Bit)->o:UInt<2>{{signal a:UInt<2> a[0]:=i {assignment} o:=a}}"),

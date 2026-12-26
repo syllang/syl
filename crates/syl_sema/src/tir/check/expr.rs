@@ -35,6 +35,7 @@ impl TypePhaseChecker {
             | HirExprNode::GenericApp { callee: expr, .. }
             | HirExprNode::Field { base: expr, .. } => self.check_map_expr(expr, errors),
             HirExprNode::Index { base, index } => {
+                self.check_array_index(base, index, errors)?;
                 self.check_map_expr(base, errors)?;
                 if let HirExprNode::Range { start, end } = &index.node {
                     self.check_map_expr(start, errors)?;
@@ -101,6 +102,31 @@ impl TypePhaseChecker {
         }
     }
 
+    fn check_array_index(
+        &self,
+        base: &HirBodyExpr,
+        index: &HirBodyExpr,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        use super::super::TirType as T;
+        let owner = self.current_owner()?;
+        if matches!(self.infer_expr_type(owner, base), T::Array { .. })
+            && !self.root_has_kind(base, |k| matches!(k, syl_hir::HirLocalKind::Mem))
+        {
+            let ty = self.infer_expr_type(owner, index);
+            if !matches!(ty, T::UInt { .. } | T::Bit | T::Nat | T::Unknown) {
+                errors.push(CompileError::lowering_at(
+                    TirError::TypeMismatch {
+                        expected: "unsigned array index (UInt, Bit or nat)".into(),
+                        actual: ty.label(),
+                    },
+                    index.span(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn check_slice_bounds(
         &self,
         base: &HirBodyExpr,
@@ -149,6 +175,7 @@ impl TypePhaseChecker {
             }
             HirExprNode::Field { base, .. } => self.check_hardware_value_expr(base, errors),
             HirExprNode::Index { base, index } => {
+                self.check_array_index(base, index, errors)?;
                 self.check_hardware_value_expr(base, errors)?;
                 if let HirExprNode::Range { start, end } = &index.node {
                     self.check_slice_bounds(base, (start, end), index.span(), errors)
@@ -417,6 +444,7 @@ impl TypePhaseChecker {
             HirExprNode::Ident(_) => Ok(()),
             HirExprNode::Field { base, .. } => self.check_place_expr(base, errors),
             HirExprNode::Index { base, index } => {
+                self.check_array_index(base, index, errors)?;
                 self.check_place_expr(base, errors)?;
                 self.check_hardware_value_expr(index, errors)
             }

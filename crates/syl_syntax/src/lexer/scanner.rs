@@ -76,8 +76,8 @@ impl<'a> Scanner<'a> {
         } else if !digits.chars().all(|c| c == '_' || c.is_digit(radix)) {
             Err("invalid digit in integer literal")
         } else {
-            u64::from_str_radix(&digits.replace('_', ""), radix)
-                .map_err(|_| "integer literal exceeds u64")
+            u128::from_str_radix(&digits.replace('_', ""), radix)
+                .map_err(|_| "integer literal exceeds 128 bits")
         };
         let value = result.unwrap_or_else(|message| {
             diagnostics.push(

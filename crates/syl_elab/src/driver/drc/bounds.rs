@@ -124,6 +124,21 @@ impl<'a> PlaceBounds<'a> {
                 op: B::Lt | B::LtEq | B::Gt | B::GtEq | B::Eq | B::NotEq,
                 ..
             } => Some(1),
+            // Replicating the sign cannot set a bit above the highest
+            // possible input one. Keep all lower bits in the upper bound.
+            D::Binary {
+                op: B::AShr, left, ..
+            } => {
+                let value = match left.as_ref() {
+                    D::Unary {
+                        op: crate::eir::EirUnaryOp::Signed,
+                        expr,
+                    } => expr,
+                    other => other,
+                };
+                let n = self.index_upper(base, value)?;
+                Some(u64::MAX.checked_shr(n.leading_zeros()).unwrap_or(0))
+            }
             D::Binary {
                 op: B::Shr,
                 left,

@@ -1,5 +1,5 @@
+use super::TirType;
 use super::TypePhaseChecker;
-use super::{TirConstTerm, TirType};
 use crate::ir::mir::MirTypeRef;
 use crate::{
     CompileError, TirError,
@@ -190,7 +190,9 @@ impl<'a> EnumValueResolver<'a> {
         variant_name: &str,
     ) -> Result<u64, CompileError> {
         match &expr.node {
-            HirExprNode::Int(value) => Ok(*value),
+            HirExprNode::Int(value) => {
+                u64::try_from(*value).map_err(|_| self.nat_error(expr.span(), variant_name))
+            }
             HirExprNode::Group(inner) => self.eval_nat_expr(inner, variant_name),
             HirExprNode::Ident(name) => self.eval_ident(expr, name, variant_name),
             HirExprNode::Field { .. } => self.eval_enum_variant(expr, variant_name),
@@ -302,7 +304,7 @@ impl<'a> EnumValueResolver<'a> {
     }
 }
 
-fn enum_width_value(
+pub(super) fn enum_width_value(
     checker: &TypePhaseChecker,
     owner: DefId,
     ty: &MirTypeRef,
@@ -320,8 +322,8 @@ fn enum_width_value(
             ));
         }
     };
-    match width {
-        TirConstTerm::NatLiteral(value) => Ok(value),
+    match checker.term_value(&width) {
+        Some(value) => Ok(value),
         _ => Err(CompileError::lowering_at(
             TirError::RequiresNatExpression {
                 context: format!("enum width for {enum_name}"),

@@ -233,12 +233,15 @@ impl Builder<'_> {
             return Err(invalid("cross-family RAM dependency"));
         }
         let dst = self.alloc(mem.width);
-        self.ops.push(Op::Gather {
-            dst: dst.slot,
-            base: self.mem[m],
-            depth: mem.depth as usize,
-            address,
-        });
+        let depth = mem.depth as usize;
+        for limb in 0..mem.width.div_ceil(64) as usize {
+            self.ops.push(Op::Gather {
+                dst: dst.slot + limb,
+                base: self.mem[m] + limb * depth,
+                depth,
+                address,
+            });
+        }
         Ok(dst)
     }
     fn snapshot(&mut self, v: View, w: u32) -> View {
@@ -326,22 +329,14 @@ pub(super) fn compile_scope(
         if !owns(m.source.instance) {
             // Keep the scalar parent RAM offsets identical to the flat layout.
             if whole {
-                b.next += m.depth as usize;
+                b.next += m.storage_words();
             }
             b.mem.push(usize::MAX);
             continue;
         }
-        if m.width > 64 {
-            return Err(invalid("requires <=64-bit memory words"));
-        }
-        for (&addr, v) in &m.initial {
-            initial.push((
-                b.next + addr as usize,
-                v.clone().into_two_state().as_u64().unwrap_or(0),
-            ));
-        }
+        initial.extend(m.initial_words().map(|(addr, n)| (b.next + addr, n)));
         b.mem.push(b.next);
-        b.next += m.depth as usize;
+        b.next += m.storage_words();
     }
     b.zero = b.alloc(64);
     let fixed = b.next;
@@ -405,13 +400,19 @@ pub(super) fn compile_scope(
                     b.copy(data.slice(low, w), v);
                 }
             }
-            writes.push(Op::Scatter {
-                base: b.mem[i],
-                depth: m.depth as usize,
-                address: b.word(a)?,
-                data: b.snapshot(data, m.width).slot,
-                enable: b.word(en)?,
-            });
+            let data = b.snapshot(data, m.width);
+            let depth = m.depth as usize;
+            let address = b.word(a)?;
+            let enable = b.word(en)?;
+            for limb in 0..m.width.div_ceil(64) as usize {
+                writes.push(Op::Scatter {
+                    base: b.mem[i] + limb * depth,
+                    depth,
+                    address,
+                    data: data.slot + limb,
+                    enable,
+                });
+            }
         }
     }
     for (id, a) in d

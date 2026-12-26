@@ -138,7 +138,7 @@ impl Emit<'_> {
     fn expr(&self, e: &E, context: u32) -> Result<String, String> {
         let width = match e {
             E::Unary {
-                op: HwUnaryOp::Not,
+                op: HwUnaryOp::BitNot,
                 expr,
             } if !matches!(expr.as_ref(), E::Zero | E::HighZ) => self.width(expr)?,
             _ => self.width(e)?.max(context),
@@ -202,7 +202,7 @@ impl Emit<'_> {
             E::Unary {
                 op: HwUnaryOp::Not,
                 expr,
-            } => format!("~({})", self.expr(expr, width)?),
+            } => format!("!({})", self.expr(expr, 0)?),
             E::Binary { op, left, right } => {
                 let symbol = match op {
                     Op::BitAnd => "&",
@@ -319,16 +319,21 @@ impl Emit<'_> {
         }
         Ok(self.design.memories[..m]
             .iter()
-            .map(|v| u64::from(v.depth))
+            .map(|v| v.storage_words() as u64)
             .sum::<u64>()
             .to_string())
     }
     fn read_mem(&self, m: usize, address: &E) -> Result<String, String> {
+        let base = self.mem_base(m)?;
+        let mem = &self.design.memories[m];
+        let depth = mem.depth;
+        let addr = self.expr(address, 0)?;
+        let lo = format!("f.read_mem({base},{depth},{addr})");
+        if mem.width <= 64 {
+            return Ok(lo);
+        }
         Ok(format!(
-            "f.read_mem({},{},{})",
-            self.mem_base(m)?,
-            self.design.memories[m].depth,
-            self.expr(address, 0)?
+            "((Wide(f.read_mem(({base})+{depth},{depth},{addr}))<<64) | {lo})"
         ))
     }
     pub fn assign(&self, t: &SimTarget, v: &E) -> Result<String, String> {
@@ -383,7 +388,7 @@ impl Emit<'_> {
                 let (s, l, w) = self.target(&r.target)?;
                 writeln!(
                     sample,
-                    "bool re{i}_{j} = {}; Word rd{i}_{j} = {};",
+                    "bool re{i}_{j} = {}; Wide rd{i}_{j} = {};",
                     self.expr(&r.enable, 0)?,
                     self.read_mem(id, &r.address)?
                 )
@@ -394,7 +399,7 @@ impl Emit<'_> {
             for (j, p) in m.writes.iter().enumerate() {
                 writeln!(
                     sample,
-                    "bool we{i}_{j} = {}; Word wa{i}_{j} = {}, wd{i}_{j} = {};",
+                    "bool we{i}_{j} = {}; Word wa{i}_{j} = {}; Wide wd{i}_{j} = {};",
                     self.expr(&p.enable, 0)?,
                     self.expr(&p.address, 0)?,
                     self.expr(&p.data, m.width)?
@@ -404,14 +409,20 @@ impl Emit<'_> {
                     let w = m.width / lanes;
                     writeln!(
                         sample,
-                        "Word wm{i}_{j} = {}; Word old{i}_{j} = {};",
+                        "Wide wm{i}_{j} = {}; Wide old{i}_{j} = {};",
                         self.expr(e, *lanes)?,
                         self.read_mem(id, &p.address)?
                     )
                     .unwrap();
-                    writeln!(sample,"for(unsigned k=0;k<{lanes};k++) if(!(wm{i}_{j} & (1ull<<k))) {{ Word bits=mask({w})<<(k*{w}); wd{i}_{j}=(wd{i}_{j}&~bits)|(old{i}_{j}&bits); }}").unwrap();
+                    writeln!(sample,"for(unsigned k=0;k<{lanes};k++) if(!(wm{i}_{j} & (Wide(1)<<k))) {{ Wide bits=wide_mask({w})<<(k*{w}); wd{i}_{j}=(wd{i}_{j}&~bits)|(old{i}_{j}&bits); }}").unwrap();
                 }
-                writeln!(commit,"if(we{i}_{j} && wa{i}_{j}<{}) f.mem[({}+wa{i}_{j})*f.batch+f.b] = wd{i}_{j} & mask({});",m.depth,self.mem_base(id)?,m.width).unwrap();
+                let base = self.mem_base(id)?;
+                for limb in 0..m.width.div_ceil(64) {
+                    let offset = limb * m.depth;
+                    let low = limb * 64;
+                    let width = (m.width - low).min(64);
+                    writeln!(commit,"if(we{i}_{j} && wa{i}_{j}<{}) f.mem[({base}+{offset}+wa{i}_{j})*f.batch+f.b] = Word(wd{i}_{j} >> {low}) & mask({width});",m.depth).unwrap();
+                }
             }
         }
         for (i, &id) in resources.assertions.iter().enumerate() {

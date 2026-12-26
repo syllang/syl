@@ -378,7 +378,7 @@ impl From<&HirBodyExpr> for ElabExpr {
 #[non_exhaustive]
 pub(crate) enum ElabExprNode {
     Ident(String),
-    Int(u64),
+    Int(u128),
     Str(String),
     Bool(bool),
     Unary {

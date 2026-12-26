@@ -310,7 +310,7 @@ pub(crate) enum EirItem {
         origin: EirOrigin,
     },
     MemoryDecl {
-        init: Vec<u64>,
+        init: Vec<u128>,
         init_file: Option<String>,
         name: String,
         elem_width: EirBound,
@@ -318,7 +318,7 @@ pub(crate) enum EirItem {
         origin: EirOrigin,
     },
     MemoryWrite {
-        mask: Option<(EirExpr, u64, String)>,
+        mask: Option<(EirExpr, String, String)>,
         clock: EirExpr,
         memory: String,
         enable: EirExpr,

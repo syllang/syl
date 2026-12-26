@@ -76,9 +76,11 @@ impl FastFamilyProgram {
         let mut member_memories = std::collections::BTreeSet::new();
         for mem in &d.memories {
             if !root(mem.source.instance) {
-                member_memories.insert(mem_base);
+                for limb in 0..mem.width.div_ceil(64) as usize {
+                    member_memories.insert(mem_base + limb * mem.depth as usize);
+                }
             }
-            mem_base += mem.depth as usize;
+            mem_base += mem.storage_words();
         }
         let lane_of = |id: crate::SignalId| owner[d.signal(id).source.instance.0];
         let mut local = vec![Vec::<CombId>::new(); lanes];

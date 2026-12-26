@@ -32,6 +32,11 @@ impl TirConstEnv {
                         env.const_bool_value(&item.value, checker)
                     })
                 }),
+            HirExprNode::Call { callee, .. }
+                if checker.expr_name(callee).as_deref() == Some("bits_of") =>
+            {
+                None
+            }
             HirExprNode::Call { .. } => self.const_call_value(expr, checker).and_then(|value| {
                 if let TirConstValue::Bool(value) = value {
                     Some(value)
@@ -142,7 +147,7 @@ impl TirConstEnv {
 
     fn const_nat_value_inner(&self, expr: &HirBodyExpr, checker: &TypePhaseChecker) -> Option<u64> {
         match &expr.node {
-            HirExprNode::Int(value) => Some(*value),
+            HirExprNode::Int(value) => u64::try_from(*value).ok(),
             HirExprNode::Ident(_) => self
                 .local_binding(expr, checker)
                 .and_then(|binding| match &binding.value {
@@ -155,14 +160,51 @@ impl TirConstEnv {
                     })
                 }),
             HirExprNode::Call { callee, args }
-                if matches!(checker.expr_name(callee).as_deref(), Some("UInt" | "Bits"))
-                    && args.len() == 1 =>
+                if args.len() == 1
+                    && matches!(
+                        checker.expr_name(callee).as_deref(),
+                        Some(
+                            "UInt"
+                                | "Bits"
+                                | "SInt"
+                                | "as_uint"
+                                | "as_bits"
+                                | "as_sint"
+                                | "zext"
+                                | "sext"
+                                | "truncate"
+                                | "resize"
+                        )
+                    ) =>
             {
+                let op = checker.expr_name(callee)?;
+                let arg = &args[0].value;
+                let n = match &arg.node {
+                    HirExprNode::Unary {
+                        op: syl_syntax::UnaryOp::Neg,
+                        expr,
+                    } => self.const_nat_value(expr, checker)?.wrapping_neg(),
+                    HirExprNode::Int(n) => *n as u64,
+                    _ => self.const_nat_value(arg, checker)?,
+                };
+                if matches!(op.as_str(), "as_uint" | "as_bits" | "as_sint") {
+                    return Some(n);
+                }
                 let HirExprNode::GenericApp { args: types, .. } = &callee.node else {
                     return None;
                 };
                 let width = checker.type_nat(self.owner, types.first()?)?;
-                let n = self.const_nat_value(&args[0].value, checker)?;
+                let source = checker.infer_expr_type(self.owner, arg);
+                let signed = op == "sext"
+                    || op == "resize" && matches!(source, crate::tir::TirType::SInt { .. });
+                let n = if signed
+                    && let Some(w @ 1..=63) = checker.packed_width(&source)
+                    && (n >> (w - 1)) & 1 == 1
+                {
+                    n | (u64::MAX << w)
+                } else {
+                    n
+                };
                 Some(if width >= 64 {
                     n
                 } else {
@@ -211,6 +253,14 @@ impl TirConstEnv {
                     BinaryOp::Div if rhs != 0 => Some(lhs / rhs),
                     BinaryOp::Rem if rhs != 0 => Some(lhs % rhs),
                     BinaryOp::Shr | BinaryOp::AShr => {
+                        let ty = checker.infer_expr_type(self.owner, left);
+                        if (*op == BinaryOp::AShr || matches!(ty, crate::tir::TirType::SInt { .. }))
+                            && let Some(w @ 1..=64) = checker.packed_width(&ty)
+                        {
+                            let pad = 64 - w;
+                            let signed = ((lhs << pad) as i64) >> pad;
+                            return Some(((signed >> rhs.min(63)) as u64) & (u64::MAX >> pad));
+                        }
                         Some(lhs.checked_shr(rhs.min(64) as u32).unwrap_or(0))
                     }
                     BinaryOp::Shl => lhs.checked_shl(rhs.try_into().ok()?),

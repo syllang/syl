@@ -202,14 +202,14 @@ pub(super) enum SvItem {
         message: SvExpr,
     },
     MemoryDecl {
-        init: Vec<u64>,
+        init: Vec<u128>,
         init_file: Option<String>,
         name: String,
         elem_width: String,
         depth: String,
     },
     MemoryWrite {
-        mask: Option<(SvExpr, u64, String)>,
+        mask: Option<(SvExpr, String, String)>,
         clock: SvExpr,
         memory: String,
         enable: SvExpr,

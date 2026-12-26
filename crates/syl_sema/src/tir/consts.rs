@@ -95,7 +95,7 @@ impl TirConstEnv {
             visited: BTreeSet::new(),
             active_exprs: BTreeSet::new(),
         };
-        for (&id, &n) in &checker.local_nats {
+        for (&id, &n) in checker.generic_defaults.iter().chain(&checker.local_nats) {
             if checker.hir.local(id).is_some_and(|l| l.owner == owner) {
                 env.bindings.insert(
                     id,

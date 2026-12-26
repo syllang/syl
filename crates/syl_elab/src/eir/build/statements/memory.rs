@@ -33,26 +33,32 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             .map(|e| {
                 let invalid =
                     || CompileError::lowering_at(EirError::InvalidElaborationExpression, e.span());
-                if elem.type_name() == Some("SInt")
-                    && let ElabExprNode::Unary {
+                let (magnitude, negative) = match &e.node {
+                    ElabExprNode::Unary {
                         op: crate::mir::MirUnaryOp::Neg,
                         expr,
-                    } = &e.node
-                    && let crate::const_eval::ConstValue::Nat(n) =
-                        self.elab_const_value(expr, env)?
-                {
-                    let w = self
-                        .width(env.owner, elem)
-                        .parse::<u32>()
-                        .ok()
-                        .filter(|w| (1..=64).contains(w))
-                        .ok_or_else(invalid)?;
-                    return Ok(n.wrapping_neg() & (u64::MAX >> (64 - w)));
+                    } if elem.type_name() == Some("SInt") => (expr.as_ref(), true),
+                    _ => (e, false),
+                };
+                let value = if let ElabExprNode::Int(n) = magnitude.node {
+                    n
+                } else {
+                    let crate::const_eval::ConstValue::Nat(n) =
+                        self.elab_const_value(magnitude, env)?
+                    else {
+                        return Err(invalid());
+                    };
+                    u128::from(n)
+                };
+                if !negative {
+                    return Ok(value);
                 }
-                match self.elab_const_value(e, env)? {
-                    crate::const_eval::ConstValue::Nat(n) => Ok(n),
-                    _ => Err(invalid()),
+                // Parameterized words are narrowed when their width is bound.
+                let width = self.width(env.owner, elem).parse::<u32>().unwrap_or(128);
+                if !(1..=128).contains(&width) {
+                    return Err(invalid());
                 }
+                Ok(value.wrapping_neg() & (u128::MAX >> (128 - width)))
             })
             .collect::<Result<Vec<_>, _>>()?;
         let init_file = attrs
@@ -124,6 +130,12 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         let clock = self.elab_expr(&args[1].value, env);
         let enable = self.elab_expr(&args[2].value, env);
         let addr = self.elab_expr(&args[3 + offset].value, env);
+        self.check_expanded_bound(
+            self.memory_depth(&var.code, env).map(|n| (n, 1)),
+            &addr,
+            args[3 + offset].value.span(),
+            env,
+        );
         let mut reads = Vec::new();
         for arg in &args[2..if read { 4 } else { 5 + offset }] {
             reads.extend(self.elab_read_places(&arg.value, env));
@@ -141,14 +153,17 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                 let n = ty
                     .as_ref()
                     .and_then(|t| self.first_type_arg(t))
-                    .and_then(|t| self.type_value(env.owner, t).parse::<u64>().ok())
-                    .filter(|n| *n > 0)
+                    .map(|t| self.type_value(env.owner, t))
                     .ok_or_else(|| {
                         CompileError::lowering_at(EirError::InvalidElaborationExpression, m.span())
                     })?;
                 let (_, elem) = var.ty.array().expect("memory array");
                 let width = self.width(env.owner, elem);
-                Some((self.elab_expr(m, env), n, format!("({width})/{n}")))
+                Some((
+                    self.elab_expr(m, env),
+                    n.clone(),
+                    format!("({width})/({n})"),
+                ))
             } else {
                 None
             };

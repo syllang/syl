@@ -166,7 +166,9 @@ impl Parser {
                         None
                     };
                     let default = if self.consume(&TokenKind::Eq).is_some() {
-                        Some(self.parse_expr(0)?)
+                        // The final > closes the parameter list, even before a port list.
+                        // Parentheses still admit a comparison inside a default.
+                        Some(self.parse_expr(8)?)
                     } else {
                         None
                     };

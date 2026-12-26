@@ -23,7 +23,7 @@ pub(crate) enum HardwareBlockMode {
 #[non_exhaustive]
 pub struct TypePhaseChecker {
     pub(super) active_widths: std::cell::RefCell<std::collections::BTreeSet<DefId>>,
-    pub(super) local_nats: BTreeMap<LocalId, u64>,
+    pub(super) generic_defaults: BTreeMap<LocalId, u64>,
     pub(super) hir: Arc<HirDesign>,
     pub(super) current_owner: Option<DefId>,
     pub(super) current_owner_span: Option<Span>,
@@ -33,7 +33,9 @@ pub struct TypePhaseChecker {
     pub(super) expr_types: BTreeMap<ExprId, TypeId>,
     pub(super) specialization_stack: std::collections::BTreeSet<DefId>,
     pub(super) specialized_types: BTreeMap<LocalId, TirType>,
+    pub(super) local_widths: BTreeMap<LocalId, super::TirConstTerm>,
     pub(super) local_bools: BTreeMap<LocalId, bool>,
+    pub(super) local_nats: BTreeMap<LocalId, u64>,
     pub(super) binding_kinds: BTreeMap<BindingRef, BindingKind>,
     pub(super) binding_types: BTreeMap<BindingRef, TypeId>,
     pub(super) checked_blocks: usize,
@@ -45,7 +47,7 @@ impl TypePhaseChecker {
         Self {
             hir,
             active_widths: Default::default(),
-            local_nats: BTreeMap::new(),
+            generic_defaults: BTreeMap::new(),
             current_owner: None,
             current_owner_span: None,
             type_table: TirTypeTable::new(),
@@ -54,7 +56,9 @@ impl TypePhaseChecker {
             expr_types: BTreeMap::new(),
             specialization_stack: Default::default(),
             specialized_types: BTreeMap::new(),
+            local_widths: BTreeMap::new(),
             local_bools: BTreeMap::new(),
+            local_nats: BTreeMap::new(),
             binding_kinds: BTreeMap::new(),
             binding_types: BTreeMap::new(),
             checked_blocks: 0,

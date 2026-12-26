@@ -81,16 +81,20 @@ fn cuda_matches_each_output_after_each_edge() {
     if cuda_availability() == CudaAvailability::Unavailable {
         return;
     }
-    let d = design();
+    check_cuda(&design());
+    check_cuda(&boundary_design());
+}
+
+fn check_cuda(d: &SimDesign) {
     let batch = 7;
     let cycles = 20;
     let mut refs = (0..batch)
-        .map(|_| Simulator::with_mode(&d, StateMode::TwoState))
+        .map(|_| Simulator::with_mode(d, StateMode::TwoState))
         .collect::<Vec<_>>();
     let mut expected = vec![];
     for c in 1..=cycles {
         for (i, s) in refs.iter_mut().enumerate() {
-            support::drive(s, &d, i as u32, c);
+            support::drive(s, d, i as u32, c);
             s.tick("clk").unwrap();
         }
         for port in d
@@ -98,11 +102,19 @@ fn cuda_matches_each_output_after_each_edge() {
             .iter()
             .filter(|p| p.direction == HwDirection::Out)
         {
-            expected.extend(refs.iter().map(|s| s.read(port.signal).as_u64().unwrap()));
+            let width = d.signal(port.signal).width;
+            for low in (0..width).step_by(64) {
+                expected.extend(refs.iter().map(|s| {
+                    s.read(port.signal)
+                        .slice(low, (width - low).min(64))
+                        .as_u64()
+                        .unwrap()
+                }));
+            }
         }
     }
     let dir = support::Temp::new();
-    let bin = support::build(&dir.0, &d, KernelMode::BatchPerThread);
+    let bin = support::build(&dir.0, d, KernelMode::BatchPerThread);
     let json = support::run(&bin, batch, cycles, "trace");
     let samples: Vec<u64> = serde_json::from_value(json["samples"].clone()).unwrap();
     assert_eq!(samples.len(), expected.len());
@@ -127,7 +139,7 @@ fn emitted_rtl_matches_cpu_in_icarus_and_verilator() {
     let mut s = Simulator::new(&d);
     let mut rtl = sv(OPS);
     assert!(rtl.contains("(* keep *)") && rtl.contains("(* ram_style = \"block\" *)"));
-    assert!(rtl.contains("[addr +: 4]"));
+    assert!(rtl.contains("(addr) +: 4]"));
     rtl.push_str("\nmodule tb;\n");
     for p in d.top_ports() {
         let w = d.signal(p.signal).width;
@@ -183,9 +195,13 @@ fn emitted_rtl_matches_cpu_in_icarus_and_verilator() {
         }
     }
     rtl.push_str("$finish; end endmodule\n");
+    simulate_rtl(&rtl, true, true);
+}
+
+fn simulate_rtl(rtl: &str, four_state: bool, two_state: bool) {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("test.sv"), rtl).unwrap();
-    if Command::new("iverilog").arg("-V").output().is_ok() {
+    if four_state && Command::new("iverilog").arg("-V").output().is_ok() {
         check(
             Command::new("iverilog")
                 .current_dir(dir.path())
@@ -193,7 +209,7 @@ fn emitted_rtl_matches_cpu_in_icarus_and_verilator() {
         );
         check(Command::new("vvp").current_dir(dir.path()).arg("a.out"));
     }
-    if Command::new("verilator").arg("--version").output().is_ok() {
+    if two_state && Command::new("verilator").arg("--version").output().is_ok() {
         check(Command::new("verilator").current_dir(dir.path()).args([
             "--binary",
             "-j",
@@ -276,4 +292,107 @@ fn signed_literal_and_rom_data_are_sign_extended_past_32_bits() {
         assert_eq!(s.read_named("k").unwrap().as_u64(), Some((-4i64) as u64));
     }
     trace::check_trace("SignedRom", &d, 8, None);
+}
+
+const BOUNDARY: &str = include_str!("hardware_boundary_test.syl");
+
+fn boundary_design() -> SimDesign {
+    support::lower(&support::compile(&[("cross", BOUNDARY)]), "Cross", 1)
+}
+
+#[test]
+fn wide_initialized_memories_and_unsigned_outer_operations_match_on_cpu() {
+    let d = boundary_design();
+    trace::check_trace("Cross", &d, 32, None);
+    let mut s = Simulator::new(&d);
+    for (p, v) in [
+        ("clk", 0),
+        ("x", 0xff_ff_80_f0),
+        ("i", 6),
+        ("y", 128),
+        ("en", 0),
+        ("wm", 0),
+    ] {
+        s.drive_named(p, Value::from_u64(32, v)).unwrap();
+    }
+    s.eval_comb().unwrap();
+    assert_eq!(s.read_named("narrow").unwrap().to_binary(), "xxxxxx10");
+    assert_eq!(s.read_named("p").unwrap().to_binary(), "xx11");
+    assert_eq!(s.read_named("q").unwrap().to_binary(), "xx11");
+    assert_eq!(s.read_named("r").unwrap().to_binary(), "xx00");
+    assert_eq!(s.read_named("a").unwrap().as_u64(), Some(1));
+    assert_eq!(s.read_named("b").unwrap().as_u64(), Some(127));
+    assert_eq!(s.read_named("word").unwrap().to_binary(), "1".repeat(65));
+    assert_eq!(
+        s.read_named("ram_q").unwrap().to_binary(),
+        format!("{:0128b}", 1u128 << 80)
+    );
+    assert_eq!(
+        s.read_named("wide").unwrap().to_binary(),
+        format!("{:0128b}", 0xffff_1234_5678_9abc_def0_9876_5432_1000u128)
+    );
+}
+
+#[test]
+fn partial_overruns_match_icarus_x_and_verilator_zero() {
+    let d = boundary_design();
+    for four_state in [true, false] {
+        let mode = if four_state {
+            StateMode::FourState
+        } else {
+            StateMode::TwoState
+        };
+        let mut sim = Simulator::with_mode(&d, mode);
+        let mut rtl = sv(BOUNDARY);
+        rtl.push_str("\nmodule tb;\n");
+        for p in d.top_ports() {
+            let kind = if p.direction == HwDirection::In {
+                "reg"
+            } else {
+                "wire"
+            };
+            writeln!(
+                rtl,
+                "{kind} [{}:0] {};",
+                d.signal(p.signal).width - 1,
+                p.name
+            )
+            .unwrap();
+        }
+        rtl.push_str("Cross dut(.*); initial begin\n");
+        for i in 0..16 {
+            for (p, v) in [
+                ("clk", 0),
+                ("x", 0xff_ff_80_f0),
+                ("i", i),
+                ("y", if i % 2 == 0 { 80 } else { 255 }),
+                ("en", 1),
+                ("wm", i),
+            ] {
+                sim.drive_named(p, Value::from_u64(32, v)).unwrap();
+                writeln!(rtl, "{p} = {v};").unwrap();
+            }
+            sim.tick("clk").unwrap();
+            rtl.push_str("#1 clk=1; #1;\n");
+            for p in d
+                .top_ports()
+                .iter()
+                .filter(|p| p.direction == HwDirection::Out)
+            {
+                let v = sim.read(p.signal);
+                writeln!(
+                    rtl,
+                    "if ({} !== {}'b{}) $fatal(1, \"cycle {i} {} mismatch %b\", {});",
+                    p.name,
+                    v.width(),
+                    v.to_binary(),
+                    p.name,
+                    p.name
+                )
+                .unwrap();
+            }
+        }
+        rtl.push_str("$finish; end endmodule\n");
+        simulate_rtl(&rtl, four_state, !four_state);
+    }
 }

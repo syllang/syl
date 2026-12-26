@@ -363,7 +363,12 @@ impl<'a> AstNodeIndexBuilder<'a> {
                 self.push_name(super::AstNodeKind::IdentPattern, *span, Some(parent), name);
             }
             Pattern::Int(value, span) | Pattern::NegativeInt(value, span) => {
-                self.push_int(super::AstNodeKind::IntPattern, *span, Some(parent), *value);
+                self.push_int(
+                    super::AstNodeKind::IntPattern,
+                    *span,
+                    Some(parent),
+                    (*value).into(),
+                );
             }
             Pattern::Bool(value, span) => {
                 self.push_bool(super::AstNodeKind::BoolPattern, *span, Some(parent), *value);

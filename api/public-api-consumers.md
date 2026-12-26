@@ -26,12 +26,12 @@ Repository-local quality gates and fuzz/smoke jobs. This crate is private and no
 
 Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR
 models.
-- `NatBuiltin` and `MirConstExpr::eval_nat` let type checking and elaboration share constant arithmetic and array lengths.
+- `NatBuiltin` and `MirConstExpr::eval_nat` let type checking and elaboration share constant arithmetic and array lengths. `MirConstExpr::builtin` exposes dimension operands to semantic checks and symbolic lowering.
 
 ## syl_hw
 
 Elaboration, emission, and backend validation code that consumes the hardware graph model.
-- `HwOrigin::sv_attrs` preserves declaration hints for SV output. Signed casts, inversion, shift operations, memory images and masks are also consumed by simulator lowering.
+- `HwOrigin::sv_attrs` preserves declaration hints for SV output. Simulator lowering and the SV emitter consume 128-bit initializer words and parametric lane counts along with signed casts, bit inversion and shifts.
 
 ## syl_lsp
 
@@ -47,7 +47,7 @@ snapshots without owning workspace state.
 
 Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and
 opaque summary contracts.
-- `ConstMirProgram::packed_width` supplies concrete layouts for constant evaluation. Map lowering carries intrinsic arguments to EIR for hardware inlining.
+- `ConstMirProgram::packed_width` supplies concrete layouts for constant evaluation. Map lowering carries intrinsic arguments and full 128-bit hardware literals to EIR for hardware inlining.
 
 ## syl_session
 
@@ -68,7 +68,7 @@ diagnostics.
 
 Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST,
 lossless syntax, tokens, parser entrypoints, and node indexes.
-- `Stmt` declaration attributes and memory words feed HIR indexing. The parser preserves consecutive closing brackets in generic types while recognizing shift expressions.
+- `Stmt` declaration attributes and memory words feed HIR indexing. The parser preserves consecutive closing brackets in generic types while recognizing shift expressions. Token, AST and HIR integer payloads carry up to 128 bits through hardware lowering.
 
 ## Item-Level Surface Consumers
 
@@ -586,6 +586,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::binary|fn(self: &Self) -> Option<(MirBinaryOp, &MirConstExpr, &MirConstExpr)>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bool_value_expr|fn(value: bool, span: Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bool_value|fn(self: &Self) -> Option<bool>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::builtin|fn(self: &Self) -> Option<(&str, &[Self])>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::eval_nat|fn(self: &Self, resolve: &impl Fn) -> Option<u64>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::ident_expr|fn(name: String, span: Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::ident|fn(self: &Self) -> Option<&str>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -811,7 +812,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|variant|syl_hir::model::body::HirExprNode::Group|(Box<HirExpr>)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirExprNode::Ident|(String)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirExprNode::Index|{ base: Box<HirExpr>, index: Box<HirExpr> }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
-- `syl_hir|variant|syl_hir::model::body::HirExprNode::Int|(u64)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|variant|syl_hir::model::body::HirExprNode::Int|(u128)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirExprNode::Match|{ expr: Box<HirExpr>, arms: Vec<HirMatchArm> }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirExprNode::Place|{ callee: Box<HirExpr>, args: Vec<HirCallArg>, inplace: bool }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirExprNode::Range|{ start: Box<HirExpr>, end: Box<HirExpr> }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -878,7 +879,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|variant|syl_hir::model::type_ref::MirPattern::Bool|(bool, syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirPattern::Ident|(String, syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirPattern::Int|(u64, syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
-- `syl_hir|variant|syl_hir::model::type_ref::MirPattern::NegativeInt|(u64, syl_span::Span)` - The parser, HIR and map lowering preserve the magnitude of signed match patterns for range and coverage checks.
+- `syl_hir|variant|syl_hir::model::type_ref::MirPattern::NegativeInt|(u64, syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirPattern::Path|(Vec<String>, syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirPattern::Unsupported|(syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirPattern::Wildcard|(syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -1090,9 +1091,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|variant|syl_hw::design::HwItem::ControlSignalDecl|{ width: String, name: String, domain: crate::HwPortDomain }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::InitialError|{ message: crate::HwExpr }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::Instance|(HwInstance)` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
-- `syl_hw|variant|syl_hw::design::HwItem::MemoryDecl|{ init: Vec<u64>, init_file: Option<String>, name: String, elem_width: String, depth: String }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|variant|syl_hw::design::HwItem::MemoryDecl|{ init: Vec<u128>, init_file: Option<String>, name: String, elem_width: String, depth: String }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::MemorySyncRead|{ clock: crate::HwExpr, memory: String, enable: crate::HwExpr, addr: crate::HwExpr, target: crate::HwExpr }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
-- `syl_hw|variant|syl_hw::design::HwItem::MemoryWrite|{ mask: Option<(crate::HwExpr, u64, String)>, clock: crate::HwExpr, memory: String, enable: crate::HwExpr, addr: crate::HwExpr, data: crate::HwExpr }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|variant|syl_hw::design::HwItem::MemoryWrite|{ mask: Option<(crate::HwExpr, String, String)>, clock: crate::HwExpr, memory: String, enable: crate::HwExpr, addr: crate::HwExpr, data: crate::HwExpr }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::SignalDecl|{ width: String, name: String }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::StaticFor|{ index: String, start: crate::HwExpr, end: crate::HwExpr, label: String, items: Vec<HwItem> }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::StaticIf|{ cond: crate::HwExpr, label: String, then_items: Vec<HwItem>, else_items: Vec<HwItem> }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -2263,13 +2264,13 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::StepLimitExceeded|{ limit: usize }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::UnknownElaborationIdentifier|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::CdcViolation|{ source_domain: String, target_domain: String, signal: String, target: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::diagnostic::error::DriverError::CombinationalCycle|{ module: String, chain: String }` - The CLI and IDE display the closed signal and instance path found during driver analysis.
+- `syl_sema|variant|syl_sema::diagnostic::error::DriverError::CombinationalCycle|{ module: String, chain: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::ContinuousDriveTargetIsReg|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::DriverPlaceOutOfBounds|{ place: String, root: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateHardwareDriver|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateMemoryWritePort|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateNextDriver|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::diagnostic::error::DriverError::InvalidSynchronizer|{ src: String, dst: String, clock: String, reason: String }` - Elaboration reports an unproven crossing and the affected input, output and destination clock.
+- `syl_sema|variant|syl_sema::diagnostic::error::DriverError::InvalidSynchronizer|{ src: String, dst: String, clock: String, reason: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::MissingCellSummary|{ callable: String, instance: String, status: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::NextTargetIsNotReg|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::UndrivenOut|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2355,9 +2356,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::ImmutableAssignment|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidCdcSyncAttribute|{ reason: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidElaborationExpression|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidMatch|{ reason: String }` - Semantic diagnostics identify invalid, repeated, unreachable and missing arms in matches.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidMatch|{ reason: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidResetQualifier|{ detail: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::diagnostic::error::TirError::LiteralOutOfRange|{ value: i128, ty: String }` - Type checking reports the original integer and the hardware type that cannot represent it.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::LiteralOutOfRange|{ value: i128, ty: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::MatchRequiresArm|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingAggregateField|{ ty: String, field: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingReturnValue|{ name: String, expected: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2371,7 +2372,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::UnknownAggregateField|{ ty: String, field: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::UnknownMethod|{ receiver: String, method: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::UnknownType|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::diagnostic::error::TirError::UnsafeResetDrive|{ expected: String, actual: String }` - The CLI and IDE report unverified data to reset conversions as CDC errors.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::UnsafeResetDrive|{ expected: String, actual: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::model::SemanticDiagnosticStage::Driver|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::model::SemanticDiagnosticStage::Lowering|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::facts::capability::CapabilityKind::Clock|{ domain: DomainFact }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2452,7 +2453,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Field|{ base: Box<MapExpr>, field: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Ident|(MapLocalRef)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Index|{ base: Box<MapExpr>, index: Box<MapExpr> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Int|(u64)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Int|(u128)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Match|{ value: Box<MapExpr>, arms: Vec<MapMatchArm> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Select|{ mode: MapSelectMode, arms: Vec<MapSelectArm> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Str|(String)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2480,7 +2481,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Bool|(bool)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Ident|(String)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Int|(u64)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::NegativeInt|(u64)` - The parser, HIR and map lowering preserve the magnitude of signed match patterns for range and coverage checks.
+- `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::NegativeInt|(u64)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Path|(Vec<String>)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Unsupported|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Wildcard|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -3852,7 +3853,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|variant|syl_syntax::ast::Expr::Group|(Box<Expr>, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Expr::Ident|(String, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Expr::Index|{ base: Box<Expr>, index: Box<Expr>, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
-- `syl_syntax|variant|syl_syntax::ast::Expr::Int|(u64, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|variant|syl_syntax::ast::Expr::Int|(u128, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Expr::Match|{ expr: Box<Expr>, arms: Vec<MatchArm>, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Expr::Place|{ callee: Box<Expr>, args: Vec<CallArg>, inplace: bool, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Expr::Range|{ start: Box<Expr>, end: Box<Expr>, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
@@ -3886,7 +3887,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|variant|syl_syntax::ast::Pattern::Bool|(bool, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Pattern::Ident|(String, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Pattern::Int|(u64, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
-- `syl_syntax|variant|syl_syntax::ast::Pattern::NegativeInt|(u64, syl_span::Span)` - The parser, HIR and map lowering preserve the magnitude of signed match patterns for range and coverage checks.
+- `syl_syntax|variant|syl_syntax::ast::Pattern::NegativeInt|(u64, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Pattern::Path|(Vec<String>, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Pattern::Wildcard|(syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::SelectMode::Priority|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
@@ -4051,7 +4052,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|variant|syl_syntax::token::TokenKind::GtEq|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::token::TokenKind::Gt|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::token::TokenKind::Ident|(String)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
-- `syl_syntax|variant|syl_syntax::token::TokenKind::Int|(u64)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|variant|syl_syntax::token::TokenKind::Int|(u128)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::token::TokenKind::KwAnd|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::token::TokenKind::KwBundle|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::token::TokenKind::KwCell|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.

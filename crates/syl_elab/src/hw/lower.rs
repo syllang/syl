@@ -159,7 +159,7 @@ impl<'a> HwLowerer<'a> {
                         .as_ref()
                         .map(|(m, n, w)| {
                             self.lower_expr(m, origin.span())
-                                .map(|m| (m, *n, w.clone()))
+                                .map(|m| (m, n.clone(), w.clone()))
                         })
                         .transpose()?,
                     clock: self.lower_expr(clock, origin.span())?,

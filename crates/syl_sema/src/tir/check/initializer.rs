@@ -54,6 +54,9 @@ impl TypePhaseChecker {
                 }
             }
             HirExprNode::Call { callee, args } => {
+                if let Some(result) = self.bit_call(owner, callee, args) {
+                    Self::record_recoverable(errors, result);
+                }
                 Self::record_recoverable(errors, self.check_call_types(callee, args));
                 for arg in args {
                     self.check_const_initializer(&arg.value, errors)?;
@@ -83,7 +86,7 @@ impl TypePhaseChecker {
             || CompileError::lowering_at(TirError::InvalidElaborationExpression, expr.span());
         let eval = |e: &HirBodyExpr| self.fold_integer(owner, e, depth);
         let n = match &expr.node {
-            HirExprNode::Int(n) => i128::from(*n),
+            HirExprNode::Int(n) => i128::try_from(*n).map_err(|_| invalid())?,
             HirExprNode::Group(inner) => return eval(inner),
             HirExprNode::Ident(_) => match self.hir.expr_resolution(owner, expr)? {
                 Some(HirResolution::Local(id)) => {
@@ -101,6 +104,9 @@ impl TypePhaseChecker {
                 op: UnaryOp::Neg,
                 expr,
             } => {
+                if matches!(expr.node,HirExprNode::Int(n) if n==1u128<<127) {
+                    return Ok(Some(i128::MIN));
+                }
                 let Some(n) = eval(expr)? else {
                     return Ok(None);
                 };
@@ -119,6 +125,7 @@ impl TypePhaseChecker {
                     BinaryOp::AndWord => Some(a & b),
                     BinaryOp::OrWord => Some(a | b),
                     BinaryOp::XorWord => Some(a ^ b),
+                    BinaryOp::Shr | BinaryOp::AShr if b >= 0 => Some(a >> b.min(127)),
                     BinaryOp::Shl => u32::try_from(b)
                         .ok()
                         .and_then(|s| 1_i128.checked_shl(s))

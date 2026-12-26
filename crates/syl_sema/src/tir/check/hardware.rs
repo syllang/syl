@@ -76,6 +76,32 @@ impl TypePhaseChecker {
             }
             _ => {}
         }
+        // The positive half of a 128-bit unsigned vector exceeds i128.
+        if let HirExprNode::Int(n) = expr.node
+            && n > u128::from(u64::MAX)
+            && matches!(
+                expected,
+                TirType::Bit | TirType::UInt { .. } | TirType::Bits { .. } | TirType::SInt { .. }
+            )
+        {
+            let required = u64::from(128 - n.leading_zeros())
+                + u64::from(matches!(expected, TirType::SInt { .. }));
+            if let Some(w) = self.hardware_width(expected)
+                && w < required
+            {
+                return Err(CompileError::lowering_at(
+                    TirError::TypeMismatch {
+                        expected: format!("literal fitting {w} bits"),
+                        actual: format!(
+                            "integer literal {n} out of range for {}",
+                            expected.label()
+                        ),
+                    },
+                    expr.span(),
+                ));
+            }
+            return Ok(());
+        }
         let actual = self.infer_expr_type(owner, expr);
         if matches!(
             expected,
@@ -256,6 +282,16 @@ impl TypePhaseChecker {
         } else if let Some(cell) = self.hir.callables().get(&def) {
             child.check_callable(def, cell, &mut errors)?;
         }
-        errors.into_iter().next().map_or(Ok(()), Err)
+        // A selected static guard explains the invalid specialization more
+        // precisely than any subsequent width or layout errors.
+        errors
+            .into_iter()
+            .min_by_key(|e| {
+                !matches!(
+                    e.kind(),
+                    crate::LoweringError::Tir(TirError::CompileTimeFailure { .. })
+                )
+            })
+            .map_or(Ok(()), Err)
     }
 }

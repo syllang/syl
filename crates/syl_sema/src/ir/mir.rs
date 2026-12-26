@@ -43,6 +43,15 @@ impl MirConstExprFacts for MirConstExpr {
                 right.fact_key()
             );
         }
+        if let Some((name, args)) = self.builtin() {
+            return format!(
+                "{name}({})",
+                args.iter()
+                    .map(Self::fact_key)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+        }
         "unsupported_const_expr".to_string()
     }
 }

@@ -35,6 +35,11 @@ fn inplace_block(block: &Block, names: &mut BTreeSet<String>) {
 
 fn inplace_stmt(stmt: &Stmt, names: &mut BTreeSet<String>) {
     match stmt {
+        Stmt::Mem { init, .. } => {
+            for value in init.iter().flatten() {
+                inplace_expr(value, names);
+            }
+        }
         Stmt::Const { value, .. } => inplace_expr(value, names),
         Stmt::Let { value, .. } | Stmt::Var { value, .. } | Stmt::Signal { value, .. } => {
             if let Some(value) = value {
@@ -366,6 +371,15 @@ impl Refs<'_> {
 
     fn stmt(&mut self, stmt: &Stmt) {
         match stmt {
+            Stmt::Mem {
+                ty, attrs, init, ..
+            } => {
+                self.attrs(attrs);
+                self.ty(ty);
+                for value in init.iter().flatten() {
+                    self.expr(value);
+                }
+            }
             Stmt::Const { ty, value, .. } => {
                 self.has_local_const = true;
                 self.ty_opt(ty.as_ref());
@@ -374,12 +388,18 @@ impl Refs<'_> {
             Stmt::Let { ty, value, .. }
             | Stmt::Var { ty, value, .. }
             | Stmt::Signal { ty, value, .. } => {
+                if let Stmt::Signal { attrs, .. } = stmt {
+                    self.attrs(attrs);
+                }
                 self.ty_opt(ty.as_ref());
                 if let Some(value) = value {
                     self.expr(value);
                 }
             }
-            Stmt::Reg { ty, reset, .. } => {
+            Stmt::Reg {
+                ty, reset, attrs, ..
+            } => {
+                self.attrs(attrs);
                 self.ty_opt(ty.as_ref());
                 if let Some(reset) = reset {
                     self.reset(reset);

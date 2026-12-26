@@ -92,7 +92,10 @@ impl<'a> ExprLowerer<'a> {
                 _ => ConstExpr::local(self.local_ref_for_expr(expr, name), expr.span())
                     .with_origin(expr.id()),
             },
-            HirExprNode::Int(value) => ConstExpr::nat(*value, expr.span()).with_origin(expr.id()),
+            HirExprNode::Int(value) => match u64::try_from(*value) {
+                Ok(n) => ConstExpr::nat(n, expr.span()).with_origin(expr.id()),
+                Err(_) => self.unsupported_expr(expr.span(), expr.id()),
+            },
             HirExprNode::Bool(value) => {
                 ConstExpr::bool_value(*value, expr.span()).with_origin(expr.id())
             }

@@ -22,7 +22,7 @@ pub fn try_generate_cuda(d: &SimDesign, options: CodegenOptions) -> Result<Gener
             b
         })
         .collect::<Vec<_>>();
-    let memory_words = d.memories.iter().map(|m| m.depth as usize).sum();
+    let memory_words = d.memories.iter().map(|m| m.storage_words()).sum();
     let selected = options
         .family_index
         .map(|i| d.instance_families().get(i).ok_or("unknown family index"))
@@ -42,16 +42,10 @@ pub fn try_generate_cuda(d: &SimDesign, options: CodegenOptions) -> Result<Gener
     source.push_str("__device__ void load_image(Frame f){\n");
     let mut offset = 0usize;
     for mem in &d.memories {
-        for (&addr, v) in &mem.initial {
-            let n = v.clone().into_two_state().as_u64().unwrap_or(0);
-            writeln!(
-                source,
-                "f.mem[{}ull*f.batch+f.b]={n}ull;",
-                offset + addr as usize
-            )
-            .unwrap();
+        for (addr, n) in mem.initial_words() {
+            writeln!(source, "f.mem[{}ull*f.batch+f.b]={n}ull;", offset + addr).unwrap();
         }
-        offset += mem.depth as usize;
+        offset += mem.storage_words();
     }
     source.push_str("}\n");
     let mut drive = String::new();
@@ -91,8 +85,8 @@ pub fn try_generate_cuda(d: &SimDesign, options: CodegenOptions) -> Result<Gener
     {
         return Err("clock must be a top port".into());
     }
-    if d.memories.iter().any(|m| m.width > 64) {
-        return Err("memory word exceeds 64 bits".into());
+    if d.memories.iter().any(|m| m.width > 128) {
+        return Err("memory word exceeds 128 bits".into());
     }
     writeln!(
         source,

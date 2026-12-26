@@ -503,7 +503,7 @@ pub enum HwItem {
     InitialError { message: HwExpr },
     /// An unpacked memory array with a packed element width.
     MemoryDecl {
-        init: Vec<u64>,
+        init: Vec<u128>,
         init_file: Option<String>,
         name: String,
         elem_width: String,
@@ -511,7 +511,7 @@ pub enum HwItem {
     },
     /// An enabled synchronous memory write port.
     MemoryWrite {
-        mask: Option<(HwExpr, u64, String)>,
+        mask: Option<(HwExpr, String, String)>,
         clock: HwExpr,
         memory: String,
         enable: HwExpr,

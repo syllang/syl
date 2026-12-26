@@ -163,7 +163,7 @@ impl<'a> SvEmitter<'a> {
             } => Ok(SvItem::MemoryWrite {
                 mask: mask
                     .as_ref()
-                    .map(|(m, n, w)| self.lower_expr(m).map(|m| (m, *n, w.clone())))
+                    .map(|(m, n, w)| self.lower_expr(m).map(|m| (m, n.clone(), w.clone())))
                     .transpose()?,
                 clock: self.lower_expr(clock)?,
                 memory: memory.clone(),

@@ -487,7 +487,7 @@ impl HirExpr {
 #[non_exhaustive]
 pub enum HirExprNode {
     Ident(String),
-    Int(u64),
+    Int(u128),
     Str(String),
     Bool(bool),
     Unary {

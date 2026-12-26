@@ -1,0 +1,23 @@
+cell Cross(clk:in Clock, x:in UInt<32>, y:in UInt<8>, i:in UInt<4>, en:in Bit, wm:in Bits<4>,
+           a:out UInt<8>, b:out UInt<8>, c:out UInt<8>, d:out Bit, e:out UInt<8>,
+           narrow:out UInt<8>, p:out UInt<4>, q:out UInt<4>, r:out UInt<4>,
+           wide:out UInt<128>, word:out SInt<65>, ram_q:out UInt<128>, old:out UInt<128>) {
+    let u = x[7:0]
+    let s = i[2:0]
+    a := (u >>> s) / (y >>> s)
+    b := (u >>> s) / UInt<8>(2)
+    c := (u >>> s) + y
+    d := (u >>> s) < (y >>> s)
+    e := as_uint((as_bits(u) >>> s) >> s)
+    narrow := x[15:8][s +: 8]
+    p := u[i +: 4]
+    q := as_uint(u)[i +: 4]
+    r := (not u)[i +: 4]
+    wide := 0xffff_1234_5678_9abc_def0_9876_5432_1000
+    mem rom:[1] SInt<65> = [-1]
+    word := mem_read_comb(rom,0)
+    mem ram:[2] UInt<128> = [0x1_0000_0000_0000_0000_0000, 0xdead_beef_1234_5678_abcd_abcd_ffff_ffff]
+    mem_write_masked(ram,clk,en,wm,as_uint(i[0]),resize<128>(as_uint(x)))
+    ram_q := mem_read_comb(ram,as_uint(i[0]))
+    mem_read_sync(ram,clk,en,as_uint(i[0]),old)
+}

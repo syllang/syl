@@ -53,7 +53,7 @@ impl Lower<'_> {
                         initial: init
                             .iter()
                             .enumerate()
-                            .map(|(i, n)| (i as u32, crate::Value::from_u64(width, *n)))
+                            .map(|(i, n)| (i as u32, crate::Value::from_u128(width, *n)))
                             .collect(),
                         source: scope.source(name, origin),
                         width,
@@ -189,10 +189,11 @@ impl Lower<'_> {
             } => {
                 let mask = if let Some((e, n, _)) = mask {
                     let width = self.design.memories[scope.memory(memory)?.0].width;
-                    if *n == 0 || *n > u64::from(width) || !width.is_multiple_of(*n as u32) {
+                    let n = dimension(n, &scope.params)?;
+                    if n > width || !width.is_multiple_of(n) {
                         return invalid("invalid write mask lane count");
                     }
-                    Some((self.expression(e, scope)?, *n as u32))
+                    Some((self.expression(e, scope)?, n))
                 } else {
                     None
                 };

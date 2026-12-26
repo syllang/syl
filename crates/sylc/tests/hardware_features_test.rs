@@ -38,7 +38,7 @@ fn modern_literals_and_non_generic_interface_views() {
         "0o8",
         "0b12",
         "0xG",
-        "18446744073709551616",
+        "340282366920938463463374607431768211456",
     ] {
         let s = format!("const N:nat={n}");
         let errors = SourceParser::new(&s).parse_file().unwrap_err();
@@ -243,4 +243,210 @@ fn synthesis_attributes_are_tied_to_their_own_declarations() {
     ] {
         reject(&format!("{attr} cell Bad(){{}}"), "requires");
     }
+}
+
+#[test]
+fn type_math_folds_dimensions_without_a_trailing_generic_comma() {
+    for default in ["8", "pow2(3)"] {
+        let rtl = emit(&format!(
+            "cell G<D:nat={default},W:nat=max(1,clog2(D))>(x:in UInt<W>)->y:UInt<W>{{y:=x}}"
+        ));
+        assert!(rtl.contains("$clog2(D)"), "{rtl}");
+    }
+    for width in ["clog2(D)", "max(1,clog2(D))"] {
+        let rtl = emit(&format!(
+            "cell G<D:nat=8>(x:in UInt<{width}>)->y:UInt<{width}>{{y:=x}}"
+        ));
+        assert!(rtl.contains("$clog2(D)"), "{rtl}");
+    }
+    for n in ["pow2(K)", "clog2(256)", "min(8,16)", "max(1,8)"] {
+        let rtl = emit(&format!(
+            "const K:nat=3 cell G(x:in [{n}] UInt<8>)->y:UInt<8>{{y:=x[7]}}"
+        ));
+        assert!(
+            rtl.contains("((8)*(8))") && !rtl.contains("unsupported_const_expr"),
+            "{rtl}"
+        );
+        reject(
+            &format!(
+                "const K:nat=3 cell G()->q:UInt<8>{{mem m:[{n}] UInt<8> q:=mem_read_comb(m,8)}}"
+            ),
+            "memory address below",
+        );
+    }
+    let rtl = emit("cell G<K:nat=3>(x:in [pow2(K)] UInt<8>)->q:UInt<8>{q:=x[7]}");
+    assert!(rtl.contains("1 << (K)"), "{rtl}");
+    reject(
+        "cell G<K:nat=3>(x:in [pow2(K)] UInt<8>)->q:UInt<8>{q:=x[8]}",
+        "bounds",
+    );
+    reject("cell G<D:nat=pow2(64)>(){}", "pow2 exponent");
+    reject("cell G(x:in [pow2(64)] UInt<8>){}", "array dimension");
+    reject("cell G(x:in [is_pow2(4)] UInt<8>){}", "array dimension");
+}
+
+#[test]
+fn packed_widths_follow_enum_storage_and_generic_arguments() {
+    for ty in ["Bits", "UInt", "SInt"] {
+        let src = format!(
+            "enum E:{ty}<3>{{A,B}} const W:nat=bits_of<E>() cell G(x:in E,q:out Bits<W>,y:out E){{ q:=pack(x) y:=unpack<E>(pack(x)) }}"
+        );
+        let rtl = emit(&src);
+        assert!(
+            rtl.contains("[2:0] x") && rtl.contains("[2:0] q") && rtl.contains("[2:0] y"),
+            "{rtl}"
+        );
+        reject(
+            &format!("enum E:{ty}<3>{{A,B}} cell G(x:in Bits<1>)->y:E{{y:=unpack<E>(x)}}"),
+            "exact packed width",
+        );
+    }
+    let rtl = emit(
+        "cell G<W:nat=8>(x:in UInt<W>,q:out Bits<W>,y:out UInt<W>){
+        const N:nat=bits_of<UInt<W>>()
+        signal b:Bits<N> := pack(x)
+        q:=b y:=unpack<UInt<W>>(pack(x))
+    }",
+    );
+    assert!(
+        rtl.contains("localparam N = W") && rtl.contains("[(W)-1:0] q"),
+        "{rtl}"
+    );
+    emit("cell G<W:nat>(x:in UInt<W>)->q:Bits<bits_of<UInt<W>>()>{q:=pack(x)}");
+    let src = "cell G<W:nat=32,M:nat=4>(clk:in Clock,d:in UInt<W>,mask:in Bits<M>){
+        mem m:[8] UInt<W>
+        mem_write_masked(m,clk,1,mask,0,d)
+    }";
+    let rtl = emit(src);
+    assert!(
+        rtl.contains("(W)/(M)") && rtl.contains("mask[syl$lane]"),
+        "{rtl}"
+    );
+    emit(&src.replace("Bits<M>", "Bits<4>"));
+    reject(&src.replace("=32", "=31"), "equal lane");
+    reject(
+        "cell G<W:nat=8>(x:in UInt<W>)->q:UInt<4>{q:=zext<4>(x)}",
+        "extension",
+    );
+}
+
+#[test]
+fn addresses_and_slices_check_converted_and_expanded_values() {
+    for index in [
+        "as_uint(UInt<4>(8))",
+        "zext<8>(UInt<4>(8))",
+        "as_bits(UInt<4>(8))",
+        "as_uint(SInt<4>(-1))",
+        "UInt<4>(8) >>> 1",
+        "as_uint(SInt<4>(-8) >> 1)",
+        "truncate<4>(UInt<5>(8))",
+        "resize<4>(UInt<4>(8))",
+        "sext<8>(UInt<4>(8))",
+        "0x1_0000_0000_0000_0000",
+    ] {
+        for statement in [
+            format!("q:=mem_read_comb(m,{index})"),
+            format!("mem_read_sync(m,clk,1,{index},q)"),
+            format!("mem_write(m,clk,1,{index},d) q:=d"),
+            format!("mem_write_masked(m,clk,1,mask,{index},d) q:=d"),
+        ] {
+            reject(
+                &format!(
+                    "cell G(clk:in Clock,d:in UInt<8>,mask:in Bits<2>)->q:UInt<8>{{mem m:[8] UInt<8> {statement}}}"
+                ),
+                "memory address below",
+            );
+        }
+        reject(
+            &format!("cell G(x:in UInt<8>)->q:UInt<4>{{q:=x[{index} +: 4]}}"),
+            "in-bounds part-select",
+        );
+    }
+    emit("cell G()->q:UInt<8>{mem m:[8] UInt<8> q:=mem_read_comb(m,truncate<3>(UInt<4>(8)))}");
+    for index in ["k+1", "UInt<4>(k+1)", "as_uint(UInt<4>(k+1))"] {
+        reject(
+            &format!(
+                "cell G()->q:[8] UInt<8>{{mem m:[8] UInt<8> for k in 0..8 {{q[k]:=mem_read_comb(m,{index})}}}}"
+            ),
+            "index 8",
+        );
+    }
+    reject(
+        "cell G()->q:[9] UInt<8>{mem m:[8] UInt<8> for k in 0..9 {q[k]:=mem_read_comb(m,k)}}",
+        "index 8",
+    );
+    reject(
+        "cell G(x:in UInt<8>)->q:[6] UInt<4>{for k in 0..6 {q[k]:=x[k +: 4]}}",
+        "index 5",
+    );
+    reject(
+        "cell G(clk:in Clock,d:in UInt<8>){mem m:[8] UInt<8> for k in 8..9 {mem_write(m,clk,1,k,d)}}",
+        "index 8",
+    );
+    for index_ty in ["SInt<2>", "Bits<2>"] {
+        reject(
+            &format!("cell G(i:in {index_ty},a:in [4] Bit)->q:Bit{{q:=a[i]}}"),
+            "unsigned array index",
+        );
+    }
+    emit("cell G(i:in Bit,a:in [2] Bit)->q:Bit{q:=a[i]}");
+}
+
+#[test]
+fn wide_radix_literals_and_negative_images_have_separate_limits() {
+    for n in [1u128 << 64, 1u128 << 80, u128::MAX] {
+        for literal in [
+            format!("0X{n:X}"),
+            format!("0b{n:b}"),
+            format!("0o{n:o}"),
+            n.to_string(),
+        ] {
+            emit(&format!("cell G()->q:UInt<128>{{q:={literal}}}"));
+        }
+    }
+    let rtl = emit(
+        "cell G()->q:SInt<65>{mem m:[2] SInt<65>=[-1,-0x1_0000_0000_0000_0000] q:=mem_read_comb(m,0)}",
+    );
+    assert!(
+        rtl.contains("65'h1ffffffffffffffff") && rtl.contains("65'h10000000000000000"),
+        "{rtl}"
+    );
+    reject(
+        "cell G(){mem m:[1] SInt<65>=[-0x1_0000_0000_0000_0001]}",
+        "constant word",
+    );
+    reject(
+        "cell G(){mem m:[1] UInt<64>=[0x1_0000_0000_0000_0000]}",
+        "constant word",
+    );
+    reject("const N:nat=18446744073709551616", "64-bit nat");
+}
+
+#[test]
+fn sv_attributes_reject_reserved_identifiers_and_block_delimiters() {
+    for key in [
+        "module",
+        "endmodule",
+        "wire",
+        "reg",
+        "always",
+        "logic",
+        "generate",
+        "endinterface",
+        "class",
+        "unique",
+        "assign",
+        "for",
+        "case",
+    ] {
+        reject(&format!("@sv_attr(\"{key}\") cell G(){{}}"), "non-reserved");
+    }
+    for v in ["*)", "(*", "*) wire x; (*", "a\\nb"] {
+        reject(
+            &format!("@sv_attr(\"keep\",\"{v}\") cell G(){{}}"),
+            "attribute delimiters",
+        );
+    }
+    let rtl = emit(r#"@sv_attr("Keep_2","yes") cell G(){}"#);
+    assert!(rtl.contains(r#"(* Keep_2 = "yes" *)"#));
 }

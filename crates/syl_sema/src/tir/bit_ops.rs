@@ -40,7 +40,7 @@ impl TypePhaseChecker {
         if let Term::NatLiteral(v) = self.evaluated_const_term(t) {
             Some(v)
         } else {
-            None
+            t.default_nat(self)
         }
     }
     pub(super) fn type_nat(&self, owner: DefId, ty: &MirTypeRef) -> Option<u64> {
@@ -60,12 +60,50 @@ impl TypePhaseChecker {
                 .collect::<Option<Vec<_>>>()?,
         )
     }
+    pub(super) fn check_length(
+        &self,
+        owner: DefId,
+        len: &syl_hir::MirConstExpr,
+    ) -> Result<(), CompileError> {
+        if let Some((name, args)) = len.builtin() {
+            let op = NatBuiltin::resolve(name);
+            let eval = |e: &syl_hir::MirConstExpr| {
+                e.eval_nat(&|name| {
+                    self.type_nat(
+                        owner,
+                        &MirTypeRef::path_type(vec![name.to_owned()], e.span()),
+                    )
+                })
+            };
+            if op.is_none_or(|o| o == NatBuiltin::IsPow2 || o.arity() != args.len())
+                || op == Some(NatBuiltin::Pow2) && eval(&args[0]).is_some_and(|n| n >= 64)
+                || args.iter().any(|a| a.bool_value().is_some())
+            {
+                return Err(CompileError::lowering_at(
+                    TirError::TypeMismatch {
+                        expected: "natural array dimension".into(),
+                        actual: name.into(),
+                    },
+                    len.span(),
+                ));
+            }
+            for a in args {
+                self.check_array_length(owner, a)?;
+            }
+        }
+        Ok(())
+    }
     fn valid_nat_arg(&self, owner: DefId, ty: &MirTypeRef) -> bool {
         let Some(args) = ty.args() else {
             return ty.path().is_some() && !matches!(ty.path_name(), Some("true" | "false"));
         };
         if ty.type_name() == Some("bits_of") {
-            return self.type_nat(owner, ty).is_some();
+            return args.len() == 1
+                && self
+                    .type_from_mir_type_ref(owner, &args[0])
+                    .ok()
+                    .and_then(|t| self.packed_term(&t))
+                    .is_some();
         }
         let Some(op) = ty.type_name().and_then(NatBuiltin::resolve) else {
             return false;
@@ -92,6 +130,19 @@ impl TypePhaseChecker {
         }
         Ok(term)
     }
+    pub(super) fn packed_term(&self, t: &T) -> Option<Term> {
+        match t {
+            T::UInt { width } | T::SInt { width } | T::Bits { width }
+                if width.local().is_some()
+                    || matches!(width, Term::Expr { .. })
+                    || self.term_value(width).is_some() =>
+            {
+                Some(width.clone())
+            }
+            _ => self.packed_width(t).map(Term::NatLiteral),
+        }
+    }
+
     pub(super) fn packed_width(&self, t: &T) -> Option<u64> {
         self.width_inner(t, &mut Vec::new())
     }
@@ -109,7 +160,7 @@ impl TypePhaseChecker {
             } => {
                 let item = self.hir.enums().get(d)?;
                 if let Some(w) = &item.width {
-                    return self.type_nat(*d, w);
+                    return super::enum_layout::enum_width_value(self, *d, w, &item.name).ok();
                 }
                 let max = super::enum_layout::resolve_enum_values(self, *d, item)
                     .ok()?
@@ -217,7 +268,7 @@ impl TypePhaseChecker {
             }
             if op == "bits_of" {
                 let t = self.type_from_mir_type_ref(owner, &types[0])?;
-                if self.packed_width(&t).is_none() {
+                if self.packed_term(&t).is_none() {
                     return Err(err("a packable hardware type"));
                 }
                 return Ok(T::Nat);
@@ -237,14 +288,16 @@ impl TypePhaseChecker {
             let width = self.packed_width(&actual);
             if op == "pack" {
                 return Ok(T::Bits {
-                    width: Term::NatLiteral(width.ok_or_else(|| err("packable hardware value"))?),
+                    width: self
+                        .packed_term(&actual)
+                        .ok_or_else(|| err("packable hardware value"))?,
                 });
             }
             if op == "unpack" {
                 let t = self.type_from_mir_type_ref(owner, &types[0])?;
                 if !matches!(actual, T::Bits { .. })
-                    || width.is_none()
-                    || width != self.packed_width(&t)
+                    || !(self.packed_term(&actual) == self.packed_term(&t)
+                        || width.is_some() && width == self.packed_width(&t))
                 {
                     return Err(err(
                         "Bits with the exact packed width of the destination type",
@@ -269,7 +322,7 @@ impl TypePhaseChecker {
                 ) || width.is_some_and(|n| {
                     w > n
                         || self
-                            .nat_value(owner, &args[1].value)
+                            .constant_index(owner, &args[1].value)
                             .is_some_and(|i| i > n - w)
                 }) {
                     return Err(err("an unsigned base and an in-bounds part-select"));
@@ -314,6 +367,13 @@ impl TypePhaseChecker {
             })
         })())
     }
+    fn constant_index(&self, owner: DefId, expr: &HirBodyExpr) -> Option<u64> {
+        match &expr.node {
+            E::Int(n) => Some(u64::try_from(*n).unwrap_or(u64::MAX)),
+            E::Group(inner) => self.constant_index(owner, inner),
+            _ => self.nat_value(owner, expr),
+        }
+    }
     pub(super) fn check_address(
         &self,
         owner: DefId,
@@ -325,13 +385,13 @@ impl TypePhaseChecker {
             T::Nat | T::UInt { .. } | T::Bits { .. }
         ) || self
             .term_value(len)
-            .zip(self.nat_value(owner, addr))
+            .zip(self.constant_index(owner, addr))
             .is_some_and(|(n, i)| i >= n)
         {
             return Err(CompileError::lowering_at(
                 TirError::TypeMismatch {
                     expected: format!("unsigned memory address below {len}"),
-                    actual: self.nat_value(owner, addr).map_or_else(
+                    actual: self.constant_index(owner, addr).map_or_else(
                         || self.infer_expr_type(owner, addr).label(),
                         |i| i.to_string(),
                     ),

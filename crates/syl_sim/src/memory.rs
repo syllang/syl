@@ -28,6 +28,25 @@ impl SimDesign {
 }
 
 impl SimMem {
+    // Accelerated engines lay out each 64-bit limb in its own address bank.
+    pub(crate) fn storage_words(&self) -> usize {
+        self.depth as usize * self.width.div_ceil(64) as usize
+    }
+
+    pub(crate) fn initial_words(&self) -> impl Iterator<Item = (usize, u64)> + '_ {
+        self.initial.iter().flat_map(move |(&addr, v)| {
+            (0..self.width.div_ceil(64)).map(move |i| {
+                let low = i * 64;
+                let word = v
+                    .slice(low, (self.width - low).min(64))
+                    .into_two_state()
+                    .as_u64()
+                    .expect("one two-state limb");
+                (i as usize * self.depth as usize + addr as usize, word)
+            })
+        })
+    }
+
     pub(crate) fn parse_hex(&self, content: &str) -> Result<BTreeMap<u32, Value>, String> {
         let mut addr = 0;
         let mut values = BTreeMap::new();

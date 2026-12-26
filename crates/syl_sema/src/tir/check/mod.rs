@@ -30,6 +30,17 @@ impl TypePhaseChecker {
     ) -> Result<(), CompileError> {
         self.record_def_binding(owner, BindingKind::Const);
         self.check_const_cycle(owner, item, errors);
+        if let syl_hir::HirExprNode::Int(n) = item.value.node
+            && n > u128::from(u64::MAX)
+        {
+            errors.push(CompileError::lowering_at(
+                crate::TirError::TypeMismatch {
+                    expected: "a 64-bit nat".into(),
+                    actual: n.to_string(),
+                },
+                item.value.span(),
+            ));
+        }
         if let Some(ty) = &item.ty
             && let Some(ty) =
                 Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, ty))
@@ -194,6 +205,11 @@ impl TypePhaseChecker {
                     }
                 }
                 self.record_binding_type(BindingRef::Local(id), ty);
+            }
+            if let Some(value) = &generic.default
+                && let Some(n) = self.nat_value(owner, value)
+            {
+                self.generic_defaults.insert(id, n);
             }
         }
         Ok(())

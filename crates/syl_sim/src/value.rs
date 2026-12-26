@@ -74,6 +74,14 @@ impl Value {
         v.mask();
         v
     }
+    pub(crate) fn from_u128(width: u32, n: u128) -> Self {
+        let mut v = Self::from_u64(width, n as u64);
+        if let Some(hi) = v.words.get_mut(1) {
+            hi.data = (n >> 64) as u64;
+        }
+        v.mask();
+        v
+    }
     fn scalar(b: bool) -> Self {
         Self::from_u64(1, b.into())
     }

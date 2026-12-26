@@ -6,7 +6,7 @@ pub enum TokenKind {
     /// Identifier, such as `foo` or `my_value`.
     Ident(String),
     /// Unsigned integer literal.
-    Int(u64),
+    Int(u128),
     /// String literal without surrounding quotes.
     Str(String),
     /// Boolean literal.
