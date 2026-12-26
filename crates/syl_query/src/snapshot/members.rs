@@ -120,12 +120,11 @@ pub(super) fn collect(
             continue;
         }
         let index = file.ast_node_index();
-        for node in index.nodes().iter().filter(|n| {
-            matches!(
-                n.kind(),
-                AstNodeKind::NamedExpr | AstNodeKind::PathPattern | AstNodeKind::IdentPattern
-            )
-        }) {
+        for node in index
+            .nodes()
+            .iter()
+            .filter(|n| matches!(n.kind(), AstNodeKind::NamedExpr | AstNodeKind::PathPattern))
+        {
             check(token)?;
             let Some(parent) = node.parent().and_then(|id| index.record(id)) else {
                 continue;
@@ -151,19 +150,20 @@ pub(super) fn collect(
                         tokens.first(),
                     )
                 }
-                AstNodeKind::PathPattern => {
-                    let Some(TokenKind::Ident(name)) = tokens.first().map(|t| &t.kind) else {
+                // `.State.Idle` carries a type qualifier. A leading dot alone
+                // uses the scrutinee type. A bare identifier binds a local.
+                AstNodeKind::PathPattern if tokens.len() > 2 => {
+                    let qualifier = &tokens[tokens.len() - 3];
+                    let TokenKind::Ident(name) = &qualifier.kind else {
                         continue;
                     };
-                    (
-                        design
-                            .visible_def_ids(enclosing.id)
-                            .into_iter()
-                            .find(|id| design.def_name(*id) == Some(name.as_str())),
-                        tokens.last(),
-                    )
+                    let owner = design.visible_def_ids(enclosing.id).into_iter().find(|id| {
+                        design.enums().contains_key(id)
+                            && design.def_name(*id) == Some(name.as_str())
+                    });
+                    (owner, tokens.last())
                 }
-                AstNodeKind::IdentPattern => {
+                AstNodeKind::PathPattern => {
                     let Some(match_node) = parent.parent().and_then(|id| index.record(id)) else {
                         continue;
                     };
@@ -182,7 +182,10 @@ pub(super) fn collect(
                             .id;
                         typed_receiver(design, tir, HirFactId::Expr(id))
                     });
-                    (owner, tokens.first())
+                    (
+                        owner.filter(|id| design.enums().contains_key(id)),
+                        tokens.last(),
+                    )
                 }
                 _ => continue,
             };

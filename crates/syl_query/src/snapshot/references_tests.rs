@@ -204,3 +204,45 @@ fn structured_completions_survive_incomplete_expressions() {
         }
     }
 }
+
+#[test]
+fn enum_pattern_references_follow_the_scrutinee_and_preserve_the_dot() {
+    use crate::AnalysisQueries;
+    let types = "enum State { Idle, Busy }\nenum Mode { Idle, Active }";
+    let app = "use types.State\nuse types.Mode\nmap ready(s: State) -> Bit = match s { .Idle => 1, .State.Busy => 0 }\nmap active(m: Mode) -> Bit = match m { .Idle => 0, .Active => 1 }";
+    let (s, uris) = workspace(&[("types", types), ("app", app)]);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    assert_eq!(
+        s.definition_at(&uris[1], position(app, "Busy => 0"))
+            .unwrap()
+            .range
+            .start,
+        position(types, "Busy }")
+    );
+    let decl = position(types, "Idle, Busy");
+    let use_pos = position(app, "Idle => 1");
+    let refs = s.references_at(&uris[0], decl, true);
+    assert_eq!(refs.len(), 2, "{refs:?}");
+    assert!(refs.iter().all(|loc| source_at(&s, loc) == "Idle"));
+    assert_eq!(s.references_at(&uris[1], use_pos, true), refs);
+    assert_eq!(
+        s.definition_at(&uris[1], use_pos).unwrap().range.start,
+        decl
+    );
+    let edit = s.rename_at(&uris[1], use_pos, "Waiting").unwrap().unwrap();
+    assert_eq!(edit.changes[&uris[1]].len(), 1);
+    assert_eq!(edit.changes[&uris[1]][0].range.start, use_pos);
+}
+
+#[test]
+fn aggregate_keys_are_references_to_their_own_fields() {
+    let types = "bundle Packet { data: Bit }";
+    let app = "use types.Packet\ncell Build(data: in Bit) -> pkt: Packet { pkt := Packet { data: data } }";
+    let (s, uris) = workspace(&[("types", types), ("app", app)]);
+    let decl = position(types, "data:");
+    let key = position(app, "data: data");
+    let refs = s.references_at(&uris[0], decl, true);
+    assert_eq!(refs.len(), 2, "{refs:?}");
+    assert_eq!(s.references_at(&uris[1], key, true), refs);
+    assert!(refs.iter().any(|loc| loc.range.start == key));
+}
