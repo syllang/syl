@@ -173,3 +173,27 @@ impl AsyncWrite for ChannelWriter {
         Poll::Ready(Ok(()))
     }
 }
+
+#[tokio::test]
+async fn format_document_uses_overlay_and_utf16() {
+    let mut client = TestClient::new();
+    let init = client.initialize(json!({"capabilities":{}})).await;
+    assert_eq!(
+        init["result"]["capabilities"]["documentFormattingProvider"],
+        true
+    );
+    let uri = "untitled:syl/format";
+    let text = "cell  M( ){} // 💡";
+    client.send(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"syl","version":1,"text":text}}})).await;
+    client.recv().await;
+    client.send(json!({"jsonrpc":"2.0","id":2,"method":"textDocument/formatting","params":{"textDocument":{"uri":uri},"options":{"tabSize":4,"insertSpaces":true}}})).await;
+    let response = client.recv().await;
+    assert_eq!(
+        response["result"][0]["newText"], "cell M() {} // 💡\n",
+        "{response}"
+    );
+    assert_eq!(
+        response["result"][0]["range"]["end"]["character"],
+        text.encode_utf16().count()
+    );
+}

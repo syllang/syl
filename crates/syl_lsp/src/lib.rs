@@ -109,7 +109,11 @@ impl LanguageServer for SylLanguageServer {
                 hover_provider: Some(tower_lsp::lsp_types::HoverProviderCapability::Simple(true)),
                 definition_provider: Some(OneOf::Left(true)),
                 document_symbol_provider: Some(OneOf::Left(true)),
-                completion_provider: Some(CompletionOptions::default()),
+                document_formatting_provider: Some(OneOf::Left(true)),
+                completion_provider: Some(CompletionOptions {
+                    trigger_characters: Some(vec![".".into(), ":".into()]),
+                    ..Default::default()
+                }),
                 references_provider: Some(OneOf::Left(true)),
                 rename_provider: Some(OneOf::Right(editor_types::RenameOptions {
                     prepare_provider: Some(true),
@@ -265,6 +269,26 @@ impl LanguageServer for SylLanguageServer {
             return Ok(None);
         };
         Ok(self.adapter.definition(definition))
+    }
+
+    async fn formatting(
+        &self,
+        params: editor_types::DocumentFormattingParams,
+    ) -> LspResult<Option<Vec<editor_types::TextEdit>>> {
+        let uri = DocumentUri::new(params.text_document.uri.to_string());
+        let edit = self
+            .editor_query(CancellationSlot::Formatting, move |snapshot, _| {
+                Ok(syl_query::format_document(snapshot, &uri))
+            })
+            .await?;
+        Ok(Some(
+            edit.into_iter()
+                .map(|edit| editor_types::TextEdit {
+                    range: mapping::LspMapper::new().range(edit.range),
+                    new_text: edit.new_text,
+                })
+                .collect(),
+        ))
     }
 
     async fn completion(&self, params: CompletionParams) -> LspResult<Option<CompletionResponse>> {

@@ -284,10 +284,9 @@ async fn watcher_registration_rejection_falls_back_and_changed_paths_reregister(
         .await;
     client.settle().await;
     tokio::time::advance(std::time::Duration::from_millis(150)).await;
-    assert_eq!(
-        client.recv().await["method"],
-        "textDocument/publishDiagnostics"
-    );
+    // Only the manifest changed. The clean main file is already published.
+    client.settle().await;
+    assert!(client.try_recv().is_none());
     // A successful registration must be explicitly replaced on the next edit.
     tree.write("syl.toml", "[paths]\nworkspace_roots=['src']\n");
     client.send(json!({"jsonrpc":"2.0", "method":"workspace/didChangeWatchedFiles", "params":{"changes":[{"uri":tree.uri("syl.toml"),"type":2}]}})).await;

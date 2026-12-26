@@ -353,3 +353,27 @@ fn layered_removals_and_project_errors_clear_old_diagnostics() {
             .is_empty()
     );
 }
+
+#[test]
+fn editing_one_of_three_hundred_files_publishes_only_changes_and_one_shot_clears() {
+    let mut state = LspDiagnosticState::new();
+    let mut docs = (0..300)
+        .map(|i| {
+            LspDiagnosticPublication::new(
+                Url::parse(&format!("file:///{i}.syl")).unwrap(),
+                Some(1),
+                vec![],
+            )
+        })
+        .collect::<Vec<_>>();
+    state.apply_fast_layer(1, docs.clone());
+    docs[123].version = Some(2);
+    assert_eq!(state.apply_fast_layer(2, docs.clone()), [docs[123].clone()]);
+    docs[34] = layer(&docs[34].uri, Some(1), "error");
+    assert_eq!(state.apply_fast_layer(3, docs.clone()), [docs[34].clone()]);
+    docs[34].diagnostics.clear();
+    assert_eq!(state.apply_fast_layer(4, docs.clone()), [docs[34].clone()]);
+    docs.pop();
+    assert_eq!(state.apply_fast_layer(5, docs.clone()).len(), 1);
+    assert!(state.apply_fast_layer(6, docs).is_empty());
+}

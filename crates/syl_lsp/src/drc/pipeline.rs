@@ -183,10 +183,9 @@ impl PublishRequest {
         } else {
             state.apply_fast_layer(self.generation, publications)
         };
+        // Finish this reconciled batch under the lock. Cancelling mid-batch
+        // would leave the cache ahead of what the client actually received.
         for publication in publications {
-            if !self.current(token) {
-                return false;
-            }
             let (uri, diagnostics, version) = publication.into_parts();
             self.client
                 .publish_diagnostics(uri, diagnostics, version)
