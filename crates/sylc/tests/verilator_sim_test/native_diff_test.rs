@@ -84,8 +84,14 @@ fn bus_and_serial_logger_match_verilator() {
 #[test]
 fn typed_payloads_and_axi_views_match_verilator() {
     compare_cells(
-        "../../tests/sim/typed",
-        &["PacketFifo", "EnumAsync", "SampleTransfer", "AxiLink"],
+        "../../tests/sim/typed_test",
+        &[
+            "PacketFifo",
+            "EnumAsync",
+            "SampleTransfer",
+            "AxiLink",
+            "ResetChain",
+        ],
     );
 }
 

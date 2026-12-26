@@ -1,7 +1,33 @@
 #include "common/sim_harness.hpp"
 #include <random>
 
-#ifdef TEST_FIXED
+#ifdef TEST_PRIORITY_STREAM
+#include "VStreamPriorityArbiter.h"
+int main() {
+    VStreamPriorityArbiter dut;
+    dut.up_valid = dut.down_ready = 0;
+    dut.up_payload = 0xccbbaa;
+    sim::apply_sync_reset(dut);
+    auto step = [&](unsigned valid, bool ready, unsigned winner, unsigned payload) {
+        dut.up_valid = valid;
+        dut.down_ready = ready;
+        dut.eval();
+        SIM_CHECK_EQ(dut.down_valid, valid != 0, "stream valid");
+        SIM_CHECK_EQ(dut.down_payload, payload, "waiting payload is stable");
+        SIM_CHECK_EQ(dut.up_ready, ready ? winner : 0, "only winner accepted");
+        sim::tick(dut, dut.clk);
+    };
+    step(4, false, 4, 0xcc);
+    step(6, false, 4, 0xcc);
+    for (unsigned stall = 0; stall < 32; ++stall) step(7, false, 4, 0xcc);
+    step(7, true, 4, 0xcc);
+    step(3, true, 1, 0xaa);
+    step(2, true, 2, 0xbb);
+    step(0, true, 0, 0);
+    step(7, true, 1, 0xaa);
+    dut.final();
+}
+#elif defined(TEST_FIXED)
 #include "VPriorityArbiter.h"
 int main() {
     VPriorityArbiter dut;

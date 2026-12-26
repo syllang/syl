@@ -16,7 +16,8 @@ for package in pulse skid arbiter cdc mem fifo bus; do
     "${compiler[@]}" --std-root examples/std --out "$tmp/$package.sv" "examples/std/$package.syl"
 done
 "${compiler[@]}" --std-root examples/std --out "$tmp/soc.sv" examples/soc
-"${compiler[@]}" --std-root examples/std --out "$tmp/typed.sv" tests/sim/typed.syl
+"${compiler[@]}" --std-root examples/std --out "$tmp/typed.sv" tests/sim/typed_test.syl
+cat "$tmp/bus.sv" tests/sim/bus_echo_test.sv >"$tmp/echo.sv"
 verilator --lint-only --sv --top-module AxiLink -GDATA_W=64 "$tmp/typed.sv"
 
 # Native elaboration must reject bad parameters before the first clock edge.
@@ -35,9 +36,71 @@ reject() {
 
 reject SyncFifo 'DEPTH = 0' --param DEPTH=0
 reject SyncFifo 'ADDR_W too small' --param DEPTH=9
+reject SyncFifo 'ADDR_W too small' --param DEPTH=6 --param ADDR_W=2
 reject StreamSyncFifo 'CNT_W too small' --param CNT_W=3
 reject AsyncFifo 'DEPTH == 2^ADDR_W' --param DEPTH=6
 reject StreamAsyncFifo 'DEPTH == 2^ADDR_W' --param ADDR_W=4
+
+# Ordinary place preserves generic module boundaries. Inline the same
+# guard at the call site to evaluate concrete parameters during check/emit.
+check_geometry() {
+    local guard=$1 params=$2 expected=${3:-} mode
+    local source="$tmp/geometry_test.syl"
+    printf 'use std.fifo.%s\ncell GeometryTest() { inplace %s<%s>() }\n' \
+        "$guard" "$guard" "$params" >"$source"
+    for mode in check emit; do
+        local args=("$mode" --std-root examples/std "$source")
+        if [[ $mode == emit ]]; then args+=(--out "$tmp/geometry.sv"); fi
+        if [[ -z $expected ]]; then
+            "${compiler[@]}" "${args[@]}"
+        elif "${compiler[@]}" "${args[@]}" >"$tmp/diagnostic" 2>&1 ||
+            ! grep -Fq "$expected" "$tmp/diagnostic"; then
+            cat "$tmp/diagnostic" >&2
+            echo "expected $mode to reject $guard<$params>" >&2
+            exit 1
+        fi
+    done
+    echo "PASS check and emit $guard<$params>"
+}
+
+check_geometry CheckSyncFifo '0, 3, 4' 'DEPTH >= 1'
+check_geometry CheckSyncFifo '6, 2, 4' 'ADDR_W too small'
+check_geometry CheckSyncFifo '8, 3, 3' 'CNT_W too small'
+check_geometry CheckSyncFifo '1, 0, 1' 'ADDR_W too small'
+check_geometry CheckSyncFifo '1, 1, 0' 'CNT_W too small'
+check_geometry CheckAsyncFifo '6, 3' 'DEPTH == 2^ADDR_W'
+check_geometry CheckAsyncFifo '1, 0' 'DEPTH == 2^ADDR_W'
+check_geometry CheckSyncFifo '1, 1, 1'
+check_geometry CheckSyncFifo '6, 3, 3'
+check_geometry CheckSyncFifo '8, 3, 4'
+check_geometry CheckAsyncFifo '2, 1'
+
+# Icarus may return success after an initial $error. Check its output too.
+fifo_widths() {
+    local widths addr count
+    for widths in '3 31' '3 32' '31 4' '32 4'; do
+        read -r addr count <<< "$widths"
+        "${compiler[@]}" sim --std-root examples/std examples/std/fifo.syl --top SyncFifo \
+            --param T_WIDTH=8 --param DEPTH=6 --param ADDR_W="$addr" --param CNT_W="$count" \
+            --cycles 2 --fail-on-x
+        if command -v iverilog >/dev/null && command -v vvp >/dev/null; then
+            iverilog -g2012 -s FifoWidthTest -o "$tmp/wide_fifo" \
+                -PFifoWidthTest.ADDR_W="$addr" -PFifoWidthTest.CNT_W="$count" \
+                "$tmp/fifo.sv" tests/sim/fifo_width_test.sv
+            vvp "$tmp/wide_fifo" >"$tmp/wide_fifo.log" 2>&1
+            if grep -Eq 'ERROR:|FATAL:' "$tmp/wide_fifo.log"; then
+                cat "$tmp/wide_fifo.log" >&2
+                return 1
+            fi
+        fi
+        if command -v yosys >/dev/null; then
+            yosys -Q -q -p "read_verilog -sv $tmp/fifo.sv;
+                chparam -set T_WIDTH 8 -set DEPTH 6 -set ADDR_W $addr -set CNT_W $count SyncFifo;
+                hierarchy -check -top SyncFifo; proc; check -assert"
+        fi
+        echo "PASS SyncFifo DEPTH=6 ADDR_W=$addr CNT_W=$count"
+    done
+}
 
 simulate() {
     local package=$1 top=$2 bench=$3 flags=$4
@@ -60,6 +123,7 @@ control_tests() {
     simulate skid SkidBuffer skid "" -GT_WIDTH=8
     simulate arbiter PriorityArbiter arbiter -DTEST_FIXED -GN=7
     simulate arbiter RoundRobinArbiter arbiter "" -GN=5
+    simulate arbiter StreamPriorityArbiter arbiter -DTEST_PRIORITY_STREAM -GN=3 -GT_WIDTH=8
 }
 
 cdc_tests() {
@@ -68,6 +132,7 @@ cdc_tests() {
     simulate cdc PulseSynchronizer cdc -DTEST_PULSE_SYNC
     simulate cdc GraySync cdc -DTEST_GRAY
     simulate cdc ResetSynchronizer cdc -DTEST_RESET
+    simulate typed ResetChain cdc -DTEST_RESET_CHAIN
 }
 
 memory_tests() {
@@ -89,6 +154,7 @@ system_tests() {
     simulate fifo AsyncFifo async_fifo "" -GT_WIDTH=32
     simulate fifo StreamAsyncFifo async_fifo -DTEST_STREAM -GT_WIDTH=32
     simulate bus SimpleBusDecoder bus ""
+    simulate echo BusEchoTest bus -DTEST_ECHO
     simulate soc SerialLogger soc ""
 }
 
@@ -101,6 +167,22 @@ synthesis() (
     done
     yosys -Q -q -p "read_verilog -sv cdc.sv; hierarchy -check -top Sync2FFAsyncLow; proc; check -assert"
     echo 'PASS synthesis Sync2FFAsyncLow'
+    yosys -Q -q -p 'read_verilog -sv typed.sv; hierarchy -check -top ResetChain;
+        proc; flatten; opt; select -assert-count 2 t:$adff; check -assert'
+    echo 'PASS synthesis ResetChain'
+    yosys -Q -q -p 'read_verilog -sv echo.sv; hierarchy -check -top BusEchoTest;
+        proc; flatten; opt; check -assert'
+    echo 'PASS synthesis BusEchoTest'
+    # For every input word, prove the mapped mux selects the granted lane.
+    yosys -Q -q -p 'read_verilog -sv arbiter.sv; chparam -set N 4 -set T_WIDTH 8 OneHotMux;
+        hierarchy -check -top OneHotMux; proc; flatten; tribuf -logic; opt;
+        synth -top OneHotMux; check -assert; select -assert-none t:$tribuf;
+        sat -verify -set grant 0 -prove word 0;
+        sat -verify -set grant 1 -prove word words[7:0];
+        sat -verify -set grant 2 -prove word words[15:8];
+        sat -verify -set grant 4 -prove word words[23:16];
+        sat -verify -set grant 8 -prove word words[31:24]'
+    echo 'PASS synthesis OneHotMux'
     for top in SimpleDualPortRam ByteMaskedRam AsyncFifo; do
         local package=mem width='-set T_WIDTH 32'
         if [[ $top == AsyncFifo ]]; then package=fifo; fi
@@ -115,11 +197,14 @@ synthesis() (
             echo "PASS ecp5 $top 1 DP16KD"
         fi
     done
-    yosys -Q -q -p 'read_verilog -sv soc.sv; synth -top SerialLogger -flatten; check -assert'
+    # Lower one-hot internal buses to logic before checking for conflicting drivers.
+    yosys -Q -q -p 'read_verilog -sv soc.sv; hierarchy -check -top SerialLogger;
+        proc; flatten; tribuf -logic; opt; select -assert-none t:$tribuf;
+        check -assert; synth -top SerialLogger; check -assert'
     echo 'PASS synthesis SerialLogger'
 )
 
-suites=(control_tests cdc_tests memory_tests fifo_tests system_tests)
+suites=(fifo_widths control_tests cdc_tests memory_tests fifo_tests system_tests)
 if command -v yosys >/dev/null; then
     suites+=(synthesis)
 else

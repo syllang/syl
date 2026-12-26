@@ -1,6 +1,27 @@
 #include "common/sim_harness.hpp"
 
-#if defined(TEST_RESET)
+#if defined(TEST_RESET_CHAIN)
+#include "VResetChain.h"
+int main() {
+    VResetChain dut;
+    dut.async_in = 1;
+    dut.dst_clk = dut.async_rst = 0;
+    dut.eval();
+    for (unsigned i = 0; i < 4; ++i) {
+        dut.async_rst = 1;
+        dut.eval();
+        SIM_CHECK_EQ(dut.sync_rst, 1, "preset without clock");
+        if (i) SIM_CHECK_EQ(dut.sync_out, 1, "consumer waits for a synchronous edge");
+        dut.async_rst = 0;
+        for (unsigned edge = 1; edge <= 4; ++edge) {
+            sim::tick(dut, dut.dst_clk);
+            SIM_CHECK_EQ(dut.sync_rst, edge < 2, "two edges clear the reset");
+            SIM_CHECK_EQ(dut.sync_out, edge == 4, "two more edges synchronize data");
+        }
+    }
+    dut.final();
+}
+#elif defined(TEST_RESET)
 #include "VResetSynchronizer.h"
 int main() {
     VResetSynchronizer dut;

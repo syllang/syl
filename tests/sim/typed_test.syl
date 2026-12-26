@@ -4,6 +4,8 @@ use std.bundle.Maybe
 use std.bundle.some
 use std.bundle.none
 use std.bus.Axi4Lite
+use std.cdc.ResetSynchronizer
+use std.cdc.TwoStageBitSync
 use std.stream.Stream
 use std.fifo.StreamSyncFifo
 use std.fifo.StreamAsyncFifo
@@ -70,4 +72,15 @@ cell AxiLink<DATA_W: nat = 32,>(
     up.rresp := down.rresp
     up.rvalid := down.rvalid
     down.rready := up.rready
+}
+
+// Exercise the generated synchronous reset as a typed reset input.
+cell ResetChain<D: Domain>(
+    dst_clk: in Clock<D>, async_rst: in Reset<D, Async, ActiveHigh>, async_in: in Bit,
+    sync_rst: out Reset<D>, sync_out: out Bit,
+) {
+    let level = place ResetSynchronizer<D>(dst_clk: dst_clk, async_rst: async_rst)
+    let data = place TwoStageBitSync<D>(dst_clk: dst_clk, dst_rst: level, async_in: async_in)
+    sync_rst := level
+    sync_out := data
 }
