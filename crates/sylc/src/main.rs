@@ -248,12 +248,49 @@ fn output_target(path: &Path) -> io::Result<PathBuf> {
 fn project_error_io(err: io::Error) -> Box<Diagnostic> {
     cli_error("E_IO", err.to_string())
 }
+
+/// Probe a path without reading its contents, or inspect the file we actually
+/// opened for writing. Only the identity value survives the probe.
+#[cfg(unix)]
+fn file_identity(path: &Path, opened: Option<&fs::File>) -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = match opened {
+        Some(file) => file.metadata()?,
+        None => fs::metadata(path)?,
+    };
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn file_identity(path: &Path, opened: Option<&fs::File>) -> io::Result<(u64, u64)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Request metadata access only, including for directory inputs.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let probe;
+    let file = match opened {
+        Some(file) => file,
+        None => {
+            probe = fs::File::options()
+                .access_mode(0)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)?;
+            &probe
+        }
+    };
+    let info = winapi_util::file::information(file)?;
+    Ok((info.volume_serial_number(), info.file_index()))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_identity(path: &Path, _opened: Option<&fs::File>) -> io::Result<PathBuf> {
+    fs::canonicalize(path)
+}
+
 /// Preflight the entire bundle. Never reopen a checked file by name for truncation.
 fn write_outputs<'a>(
     outputs: Vec<(PathBuf, &str)>,
     protected: impl Iterator<Item = &'a Path>,
 ) -> Result<(), Box<Diagnostic>> {
-    use same_file::Handle;
     use std::collections::{HashMap, HashSet};
 
     let conflict = |input: &Path| {
@@ -267,11 +304,11 @@ fn write_outputs<'a>(
     for input in protected {
         let canonical = fs::canonicalize(input).map_err(project_error_io)?;
         if inputs.insert(canonical) {
-            identities.insert(Handle::from_path(input).map_err(project_error_io)?, input);
+            identities.insert(file_identity(input, None).map_err(project_error_io)?, input);
         }
     }
 
-    // Check all aliases, including a custom filelist, using read-only handles.
+    // Check all aliases, including a custom filelist, using metadata only.
     // A read-only source must report an input collision before any write open.
     let mut targets = HashSet::new();
     let mut existing = HashMap::new();
@@ -293,12 +330,12 @@ fn write_outputs<'a>(
         if !targets.insert(target.clone()) {
             return Err(collision());
         }
-        let exists = match Handle::from_path(&target) {
-            Ok(handle) => {
-                if let Some(input) = identities.get(&handle) {
+        let exists = match file_identity(&target, None) {
+            Ok(identity) => {
+                if let Some(input) = identities.get(&identity) {
                     return Err(conflict(input));
                 }
-                if existing.insert(handle, plan.len()).is_some() {
+                if existing.insert(identity, plan.len()).is_some() {
                     return Err(collision());
                 }
                 true
@@ -309,31 +346,27 @@ fn write_outputs<'a>(
         plan.push((target, text, exists));
     }
 
-    // Pin every destination before truncating any of them. Replacing an
-    // existing target or racing exclusive creation must fail closed.
-    let mut pending = Vec::new();
+    // Open one file at a time, without truncation. Recheck the open file
+    // against the entire plan so a path swap cannot redirect the write.
     for (index, (target, text, exists)) in plan.into_iter().enumerate() {
-        let file = if exists {
-            fs::File::options().write(true).open(&target)
-        } else {
-            fs::File::create_new(&target)
-        }
-        .map_err(project_error_io)?;
-        let handle = Handle::from_file(file).map_err(project_error_io)?;
-        if let Some(input) = identities.get(&handle) {
+        let mut file = fs::File::options()
+            .write(true)
+            .create_new(!exists)
+            .open(&target)
+            .map_err(project_error_io)?;
+        let identity = file_identity(&target, Some(&file)).map_err(project_error_io)?;
+        if let Some(input) = identities.get(&identity) {
             return Err(conflict(input));
         }
-        if exists && existing.get(&handle) != Some(&index) {
+        if existing.get(&identity).copied() != exists.then_some(index) {
             return Err(cli_error(
                 "E_CLI",
                 format!("output changed during preflight: {}", target.display()),
             ));
         }
-        pending.push((target, handle, text));
-    }
-    for (target, mut handle, text) in pending {
-        let file = handle.as_file_mut();
-        file.set_len(0).map_err(project_error_io)?;
+        if exists {
+            file.set_len(0).map_err(project_error_io)?;
+        }
         file.write_all(text.as_bytes()).map_err(|err| {
             cli_error(
                 "E_IO",

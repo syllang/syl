@@ -1517,6 +1517,7 @@ dependencies = [
  "syl_sim",
  "syl_span",
  "syl_syntax",
+ "winapi-util",
 ]
 
 [[package]]

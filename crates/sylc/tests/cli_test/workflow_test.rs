@@ -195,3 +195,73 @@ fn readonly_source_and_hard_links_are_rejected_before_opening_any_output_for_wri
     assert_eq!(fs::read_to_string(alias).unwrap(), CLEAN);
     assert_eq!(fs::read_to_string(module).unwrap(), "old output");
 }
+
+#[cfg(unix)]
+#[test]
+fn emit_many_inputs_with_a_low_descriptor_limit() {
+    let project = TestProject::new();
+    for index in 0..300 {
+        project.write(
+            &format!("src/module{index:03}.syl"),
+            &format!("cell Cell{index:03}() {{}}\n"),
+        );
+    }
+    let emit = |option: &str, output: &str| {
+        // Restrict only this compiler process, never the parallel test runner.
+        Command::new("sh")
+            .current_dir(&project.0)
+            .args(["-c", r#"ulimit -n 256 && exec "$@""#, "emit-test"])
+            .arg(env!("CARGO_BIN_EXE_sylc"))
+            .args([
+                "emit",
+                "--no-std",
+                "--diagnostics-format",
+                "json",
+                option,
+                output,
+                "src",
+            ])
+            .output()
+            .unwrap()
+    };
+    project.write("old.sv", "stale\n");
+    for file in ["new.sv", "old.sv"] {
+        success(&emit("--out", file));
+        let output = fs::read_to_string(project.0.join(file)).unwrap();
+        assert_eq!(output.matches("module Cell").count(), 300);
+        assert!(!output.contains("stale"));
+    }
+    success(&emit("--out-dir", "generated"));
+    let list = fs::read_to_string(project.0.join("generated/filelist.f")).unwrap();
+    assert_eq!(list.lines().count(), 300);
+
+    let collision = emit("--out", "src/module000.syl");
+    failure(&collision);
+    assert_eq!(report(&collision)["diagnostics"][0]["code"], "E_CLI");
+    assert_eq!(
+        fs::read_to_string(project.0.join("src/module000.syl")).unwrap(),
+        "cell Cell000() {}\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn emit_replaces_a_write_only_output_without_read_access() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let project = TestProject::new();
+    project.write("top.syl", CLEAN);
+    let path = project.write("old.sv", &"stale\n".repeat(1000));
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).unwrap();
+    let before = fs::metadata(&path).unwrap();
+    let result = project.run("", &["emit", "--no-std", "--out", "old.sv", "top.syl"]);
+    let after = fs::metadata(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    success(&result);
+    assert_eq!((before.dev(), before.ino()), (after.dev(), after.ino()));
+    assert_eq!(after.mode() & 0o777, 0o200);
+    let output = fs::read_to_string(path).unwrap();
+    assert!(output.contains("module Top"));
+    assert!(!output.contains("stale"));
+}
