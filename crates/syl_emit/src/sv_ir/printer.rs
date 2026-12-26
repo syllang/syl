@@ -1,7 +1,7 @@
 mod format;
 use super::{
     SvBinaryOp, SvExpr, SvInstance, SvItem, SvModule, SvParam, SvParamDefault, SvResetMode,
-    SvResetPolarity, SvSelectArm,
+    SvResetPolarity, SvSelectArm, SvWireKind,
 };
 
 /// Owns the output buffer while rendering backend IR.
@@ -168,9 +168,20 @@ impl<'a> SvPrinter<'a> {
                 self.expr(value);
                 self.out.push_str(";\n");
             }
-            SvItem::Wire { width, name } => {
+            SvItem::Wire { width, name, kind } => {
+                // Even a one-bit index base needs a packed dimension in SV.
+                let range = if *kind == SvWireKind::IndexBase && width == "1" {
+                    "[0:0] ".to_owned()
+                } else {
+                    range_prefix(width)
+                };
+                let hint = if *kind == SvWireKind::Split {
+                    " /* verilator split_var */"
+                } else {
+                    ""
+                };
                 self.out
-                    .push_str(&format!("{pad}wire {}{};\n", range_prefix(width), name));
+                    .push_str(&format!("{pad}wire {range}{name}{hint};\n"));
             }
             SvItem::Reg { width, name } => {
                 self.out

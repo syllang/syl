@@ -1,21 +1,44 @@
 //! Keep declarations and expression temporaries in the same generate scope
 //! as their uses. In particular a genvar must never escape to its parent.
-use crate::sv_ir::{SvBinaryOp, SvExpr, SvItem, printer};
+use crate::sv_ir::{SvBinaryOp, SvExpr, SvItem, SvPort, SvUnaryOp, SvWireKind, printer};
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn prepare(items: &mut Vec<SvItem>) {
-    prepare_scope(items, &Default::default());
+pub(super) fn prepare(items: &mut Vec<SvItem>, ports: &[SvPort]) {
+    let mut scope = Scope::default();
+    for port in ports {
+        if port.width == "1" {
+            scope.scalars.insert(port.name.clone());
+        }
+    }
+    prepare_scope(items, &scope);
 }
-fn prepare_scope(items: &mut Vec<SvItem>, parent: &std::collections::BTreeMap<String, String>) {
+
+#[derive(Clone, Default)]
+struct Scope {
+    memories: BTreeMap<String, String>,
+    scalars: BTreeSet<String>,
+}
+
+fn prepare_scope(items: &mut Vec<SvItem>, parent: &Scope) {
     let mut temps = Temps {
-        memories: parent.clone(),
+        scope: parent.clone(),
         ..Default::default()
     };
+    let mut split = BTreeSet::new();
     for item in items.iter() {
-        if let SvItem::MemoryDecl {
-            name, elem_width, ..
-        } = item
-        {
-            temps.memories.insert(name.clone(), elem_width.clone());
+        match item {
+            SvItem::MemoryDecl {
+                name, elem_width, ..
+            } => {
+                temps
+                    .scope
+                    .memories
+                    .insert(name.clone(), elem_width.clone());
+            }
+            SvItem::Wire { name, width, .. } | SvItem::Reg { name, width } if width == "1" => {
+                temps.scope.scalars.insert(name.clone());
+            }
+            _ => {}
         }
     }
     for item in items.iter_mut() {
@@ -26,11 +49,19 @@ fn prepare_scope(items: &mut Vec<SvItem>, parent: &std::collections::BTreeMap<St
                 else_items,
                 ..
             } => {
-                prepare_scope(then_items, &temps.memories);
-                prepare_scope(else_items, &temps.memories);
+                prepare_scope(then_items, &temps.scope);
+                prepare_scope(else_items, &temps.scope);
             }
-            GenerateFor { items, .. } => prepare_scope(items, &temps.memories),
-            Assign { rhs, .. } => temps.expr(rhs),
+            GenerateFor { items, .. } => prepare_scope(items, &temps.scope),
+            Assign { lhs, rhs } => {
+                temps.expr(rhs);
+                // Verilator 5.032 tracks even v[1] = ~v[0] as a whole-wire loop.
+                if let Some(name) = static_part(lhs)
+                    && reads_part(rhs, name)
+                {
+                    split.insert(name.to_owned());
+                }
+            }
             AlwaysReg {
                 clock, next, reset, ..
             } => {
@@ -85,6 +116,14 @@ fn prepare_scope(items: &mut Vec<SvItem>, parent: &std::collections::BTreeMap<St
             _ => {}
         }
     }
+    for item in items.iter_mut() {
+        if let SvItem::Wire { name, kind, .. } = item
+            && split.contains(name)
+            && !temps.dynamic.contains(name)
+        {
+            *kind = SvWireKind::Split;
+        }
+    }
     items.extend(temps.wires);
     items.extend(temps.assigns);
     items.sort_by_key(|item| {
@@ -98,9 +137,30 @@ fn prepare_scope(items: &mut Vec<SvItem>, parent: &std::collections::BTreeMap<St
     });
 }
 
+fn static_part(expr: &SvExpr) -> Option<&str> {
+    let value = match expr {
+        SvExpr::Slice { value, .. } => value,
+        SvExpr::Index { value, index } if matches!(index.as_ref(), SvExpr::Int(_)) => value,
+        _ => return None,
+    };
+    match value.as_ref() {
+        SvExpr::Ident(name) => Some(name),
+        _ => None,
+    }
+}
+
+fn reads_part(expr: &SvExpr, name: &str) -> bool {
+    match expr {
+        SvExpr::Unary { expr, .. } => reads_part(expr, name),
+        SvExpr::Binary { left, right, .. } => reads_part(left, name) || reads_part(right, name),
+        _ => static_part(expr) == Some(name),
+    }
+}
+
 #[derive(Default)]
 struct Temps {
-    memories: std::collections::BTreeMap<String, String>,
+    scope: Scope,
+    dynamic: BTreeSet<String>,
     wires: Vec<SvItem>,
     assigns: Vec<SvItem>,
 }
@@ -135,12 +195,75 @@ impl Temps {
                     self.expr(part);
                 }
             }
-            Slice { value, .. } => self.base(value),
-            Index { value, index } | IndexedPartSelect { value, index, .. } => {
+            Slice { value, high, low } => {
+                *expr = self.project(value, true, &|value| Slice {
+                    value,
+                    high: high.clone(),
+                    low: low.clone(),
+                });
+            }
+            Index { value, index } => {
+                self.expr(index);
+                // Distributing a nested index expression can double its size at each level.
+                let simple = matches!(index.as_ref(), Int(_) | Ident(_));
+                *expr = self.project(value, simple, &|value| Index {
+                    value,
+                    index: index.clone(),
+                });
+            }
+            IndexedPartSelect { value, index, .. } => {
                 self.base(value);
                 self.expr(index);
+                self.record_index(value, index);
             }
             _ => {}
+        }
+    }
+
+    // A variable bit range prevents Verilator from splitting the declaration.
+    fn record_index(&mut self, value: &SvExpr, index: &SvExpr) {
+        if let SvExpr::Ident(name) = value
+            && !matches!(index, SvExpr::Int(_))
+        {
+            self.dynamic.insert(name.clone());
+        }
+    }
+
+    fn project(
+        &mut self,
+        value: &mut SvExpr,
+        distribute: bool,
+        select: &impl Fn(Box<SvExpr>) -> SvExpr,
+    ) -> SvExpr {
+        use SvExpr::*;
+        match std::mem::replace(value, Zero) {
+            Unary {
+                op: SvUnaryOp::Not,
+                mut expr,
+            } => Unary {
+                op: SvUnaryOp::Not,
+                expr: Box::new(self.project(&mut expr, distribute, select)),
+            },
+            // Unsized operands need the context of the full binary operation.
+            Binary {
+                op: op @ (SvBinaryOp::BitAnd | SvBinaryOp::BitOr | SvBinaryOp::BitXor),
+                mut left,
+                mut right,
+            } if distribute && self.width(&left).is_some() && self.width(&right).is_some() => {
+                Binary {
+                    op,
+                    left: Box::new(self.project(&mut left, distribute, select)),
+                    right: Box::new(self.project(&mut right, distribute, select)),
+                }
+            }
+            mut base => {
+                self.base(&mut base);
+                let result = select(Box::new(base));
+                if let Index { value, index } = &result {
+                    self.record_index(value, index);
+                }
+                result
+            }
         }
     }
 
@@ -153,7 +276,8 @@ impl Temps {
             Bool(_) => Some("1".into()),
             Index { value, .. } => match value.as_ref() {
                 Ident(name) => Some(
-                    self.memories
+                    self.scope
+                        .memories
                         .get(name)
                         .cloned()
                         .unwrap_or_else(|| "1".into()),
@@ -188,7 +312,8 @@ impl Temps {
     }
 
     fn base(&mut self, value: &mut SvExpr) {
-        if matches!(value, SvExpr::Ident(_)) {
+        // SV scalars have no packed dimension. Give them a [0:0] temporary.
+        if matches!(value, SvExpr::Ident(name) if !self.scope.scalars.contains(name)) {
             return;
         }
         self.expr(value);
@@ -200,6 +325,7 @@ impl Temps {
         self.wires.push(SvItem::Wire {
             width,
             name: name.clone(),
+            kind: SvWireKind::IndexBase,
         });
         self.assigns.push(SvItem::Assign {
             lhs: SvExpr::Ident(name),

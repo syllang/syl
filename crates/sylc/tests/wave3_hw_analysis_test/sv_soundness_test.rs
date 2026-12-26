@@ -28,8 +28,8 @@ fn folded_widths_expression_selects_and_extern_linkage_compile() {
         "wire [7:0] v",
         r#"parameter string File = "firmware.hex""#,
         r#".W(8), .INIT_FILE("fw.hex")"#,
-        "syl$index0[3]",
-        "syl$index1[5:2]",
+        "assign y = (v[3] ^ b[3]);",
+        "syl$index0[5:2]",
     ] {
         assert!(sv.contains(part), "{part}\n{sv}");
     }
@@ -159,27 +159,9 @@ fn function_widths_and_default_arguments_reach_instance_results() {
     assert!(sv.contains("wire [8:0] u;"), "{sv}");
 }
 
-#[test]
-fn unary_complement_arithmetic_and_memory_word_indices_compile_at_operand_width() {
-    let source="cell Top(clk:in Clock,x:in UInt<8>,i:in Bit,word:out UInt<8>,inverted_zero:out Bit,bit3:out Bit,sum:out Bit,q:out Bit,neg:out UInt<2>){
-        mem m:[2]UInt<8> mem_write(m,clk,1,0,x)
-        word:=not x inverted_zero:=(not x) eq 0 bit3:=m[0][3] sum:=(x+1)[3]
-        signal v:UInt<2> v[0]:=i v[1]:=(not v)[0] neg:=v
-        mem t:[2]Bit mem_write(t,clk,1,0,i) mem_read_sync(t,clk,1,0,q)
-        signal t_rd_0:Bit:=i }";
-    let sv = emit(source);
-    for pattern in [
-        "(~x)",
-        "wire [7:0] syl$index0",
-        "$bits(x)",
-        "reg t_rd_1;",
-        "wire t_rd_0;",
-    ] {
-        assert!(sv.contains(pattern), "{pattern}\n{sv}");
-    }
-    assert_eq!(sv, emit(&format!("// shift source locations\n{source}")));
+fn check_top_sv(sv: &str) -> Scratch {
     let dir = Scratch::new();
-    dir.write("top.sv", &sv);
+    dir.write("top.sv", sv);
     for (program, args) in [
         ("verilator", &["--lint-only", "--sv", "top.sv"][..]),
         ("iverilog", &["-g2012", "-tnull", "top.sv"][..]),
@@ -202,6 +184,32 @@ fn unary_complement_arithmetic_and_memory_word_indices_compile_at_operand_width(
             );
         }
     }
+    dir
+}
+
+#[test]
+fn unary_complement_arithmetic_and_memory_word_indices_compile_at_operand_width() {
+    let source="cell Top(clk:in Clock,x:in UInt<8>,i:in Bit,word:out UInt<8>,inverted_zero:out Bit,bit3:out Bit,sum:out Bit,q:out Bit,neg:out UInt<2>){
+        mem m:[2]UInt<8> mem_write(m,clk,1,0,x)
+        word:=not x inverted_zero:=(not x) eq 0 bit3:=m[0][3] sum:=(x+1)[3]
+        signal v:UInt<2> v[0]:=i v[1]:=(not v)[0] neg:=v
+        mem t:[2]Bit mem_write(t,clk,1,0,i) mem_read_sync(t,clk,1,0,q)
+        signal t_rd_0:Bit:=i }";
+    let sv = emit(source);
+    for pattern in [
+        "(~x)",
+        "assign v[1] = $unsigned((~v[0]));",
+        "wire [1:0] v /* verilator split_var */;",
+        "wire [7:0] syl$index0",
+        "$bits(x)",
+        "reg t_rd_1;",
+        "wire t_rd_0;",
+    ] {
+        assert!(sv.contains(pattern), "{pattern}\n{sv}");
+    }
+    assert!(!sv.contains("(~v)") && !sv.contains("$bits(v)"), "{sv}");
+    assert_eq!(sv, emit(&format!("// shift source locations\n{source}")));
+    let dir = check_top_sv(&sv);
     if available("iverilog") && available("vvp") {
         dir.write("bench.sv","module bench; logic clk=0, i=0; logic [7:0] x=8'h0f; wire [7:0] word; wire inverted_zero,bit3,sum,q; wire [1:0] neg; Top dut(.*);
         initial begin #1; clk=1; #1; if({word,bit3,sum,neg}!==12'hf0a) $fatal; i=1; x=7; #1; if({word,bit3,sum,neg}!==12'hf8d) $fatal; x=255; #1; if(inverted_zero!==1) $fatal; end endmodule");
@@ -220,6 +228,45 @@ fn unary_complement_arithmetic_and_memory_word_indices_compile_at_operand_width(
                 .unwrap(),
         );
     }
+}
+
+#[test]
+fn bitwise_selects_reach_vector_operands_and_preserve_arithmetic_widths() {
+    let sv = emit(
+        "cell Top(a:in UInt<8>,b:in UInt<8>,idx:in UInt<3>,i:in Bit,
+                  sel:out Bit,part:out UInt<4>,sum:out Bit,scalar:out Bit,masked:out Bit,nested:out Bit){
+            sel:=(a xor b)[idx]
+            part:=(not ((a and b) or a))[5:2]
+            sum:=(not (a+1))[3]
+            scalar:=(not i)[0]
+            masked:=(a and 1)[3]
+            nested:=(not (a[0] xor b[0]))[0]
+        }",
+    );
+    for pattern in [
+        "assign sel = (a[idx] ^ b[idx]);",
+        "assign part = $unsigned((~((a[5:2] & b[5:2]) | a[5:2])));",
+        "assign sum = $unsigned((~syl$index0[3]));",
+        "assign syl$index0 = (a + 1);",
+        "= (a & 1);",
+        "wire [0:0] syl$index",
+    ] {
+        assert!(sv.contains(pattern), "{pattern}\n{sv}");
+    }
+    assert!(!sv.contains("split_var"), "{sv}");
+    check_top_sv(&sv);
+}
+
+#[test]
+fn xor_feedback_between_distinct_bits_reads_only_the_selected_operands() {
+    let sv = emit(
+        "cell Top(a:in UInt<2>,i:in Bit)->y:UInt<2>{
+             signal v:UInt<2> v[0]:=i v[1]:=(v xor a)[0] y:=v
+        }",
+    );
+    assert!(sv.contains("assign v[1] = (v[0] ^ a[0]);"), "{sv}");
+    assert!(!sv.contains("syl$index"), "{sv}");
+    check_top_sv(&sv);
 }
 
 #[test]

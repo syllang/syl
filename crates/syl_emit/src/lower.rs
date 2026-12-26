@@ -45,7 +45,7 @@ impl<'a> SvEmitter<'a> {
             .map(|port| self.lower_port(port))
             .collect::<Result<Vec<_>, _>>()?;
         let mut items = self.lower_items(module.items())?;
-        super::temporaries::prepare(&mut items);
+        super::temporaries::prepare(&mut items, &ports);
         let mut comments = Vec::new();
         if self.source_comments {
             let path = module.canonical_path().join(".");
@@ -179,6 +179,7 @@ impl<'a> SvEmitter<'a> {
                 Ok(SvItem::Wire {
                     width: width.clone(),
                     name: name.clone(),
+                    kind: SvWireKind::Plain,
                 })
             }
             HwItem::StorageDecl { width, name } => Ok(SvItem::Reg {

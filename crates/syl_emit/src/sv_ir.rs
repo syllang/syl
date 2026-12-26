@@ -142,6 +142,13 @@ pub(super) struct SvMessage {
     pub(super) pieces: Vec<syl_hw::FormatPiece<SvExpr>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SvWireKind {
+    Plain,
+    Split,
+    IndexBase,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub(super) enum SvItem {
@@ -153,6 +160,7 @@ pub(super) enum SvItem {
     Wire {
         width: String,
         name: String,
+        kind: SvWireKind,
     },
     Reg {
         width: String,
