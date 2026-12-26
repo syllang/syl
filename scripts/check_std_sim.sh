@@ -19,6 +19,11 @@ done
 "${compiler[@]}" --std-root examples/std --out "$tmp/typed.sv" tests/sim/typed_test.syl
 cat "$tmp/bus.sv" tests/sim/bus_echo_test.sv >"$tmp/echo.sv"
 verilator --lint-only --sv --top-module AxiLink -GDATA_W=64 "$tmp/typed.sv"
+if command -v iverilog >/dev/null; then
+    # Elaborate all roots, including imported cells and their sequential paths.
+    iverilog -g2012 -tnull "$tmp/typed.sv"
+    iverilog -g2012 -tnull "$tmp/soc.sv"
+fi
 
 # Native elaboration must reject bad parameters before the first clock edge.
 reject() {

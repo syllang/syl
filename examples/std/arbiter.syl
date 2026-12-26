@@ -78,8 +78,9 @@ cell StreamPriorityArbiter<T, N: nat = 4, D: Domain>(
 ) -> down: Stream<T>.source {
     if N < 1 { compile_error("StreamPriorityArbiter requires N >= 1") }
     let req = place PackBits<N>(lanes: up.valid)
+    signal grant: UInt<N>
     reg held: UInt<N> reset(rst, 0)
-    signal grant: UInt<N> := select priority {
+    grant := select priority {
         rst => 0,
         not (held eq 0) => held,
         default => first_request<N>(req),

@@ -72,7 +72,8 @@ cell ResetRequestSync<D: Domain>(
 cell ResetSynchronizer<D: Domain>(
     dst_clk: in Clock<D>, async_rst: in Reset<D, Async, ActiveHigh>,
 ) -> sync_rst: Reset<D> {
+    signal inactive: Bit := 0
     place ResetRequestSync<D>(
-        dst_clk: dst_clk, async_rst: async_rst, sync_request: 0, sync_rst: sync_rst,
+        dst_clk: dst_clk, async_rst: async_rst, sync_request: inactive, sync_rst: sync_rst,
     )
 }

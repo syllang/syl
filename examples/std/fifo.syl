@@ -146,9 +146,10 @@ cell AsyncFifo<T, DEPTH: nat = 8, ADDR_W: nat = 3, W_DOM: Domain, R_DOM: Domain>
 
     // These counters mirror the address bits of the binary pointers. On
     // consumption the synchronous read must prefetch the following address.
+    signal prefetch: UInt<ADDR_W>
     reg waddr: UInt<ADDR_W> reset(wrst, 0)
     reg raddr: UInt<ADDR_W> reset(rrst, 0)
-    signal prefetch: UInt<ADDR_W> := select priority { consume => raddr + 1, default => raddr, }
+    prefetch := select priority { consume => raddr + 1, default => raddr, }
     next waddr := select priority { write_en => waddr + 1, default => waddr, }
     next raddr := prefetch
     let head = place DualClockSdpRam<T, DEPTH, ADDR_W, W_DOM, R_DOM>(
