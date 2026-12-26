@@ -44,7 +44,8 @@ fn emit_never_truncates_sources_imports_or_manifest_even_through_aliases() {
 #[test]
 fn standard_library_discovery_and_isolation() {
     let p = TestProject::new();
-    p.write("top.syl", "use std.stream.Stream\ncell Top() {}\n");
+    p.write("examples/std/probe.syl", "bundle Packet { valid: Bit }\n");
+    p.write("top.syl", "use std.probe.Packet\ncell Top() {}\n");
     let check = |args: &[&str], env: Option<&Path>| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_sylc"));
         cmd.current_dir(&p.0).args(args).env_remove("SYL_STD_ROOT");
