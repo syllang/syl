@@ -295,6 +295,8 @@ pub enum CompletionItemKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CompletionItem {
+    pub detail: Option<String>,
+    pub insert_text: Option<String>,
     pub label: String,
     pub kind: CompletionItemKind,
 }

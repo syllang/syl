@@ -282,11 +282,39 @@ impl HirDesign {
         self.type_def_for_mir_type(type_ref.owner, &type_ref.ty)
     }
 
-    /// Returns all member declarations for a given owner (for autocompletion).
-    pub fn member_completion_fields_at(&self, owner: DefId, _span: Span) -> Vec<&HirMemberDecl> {
+    /// Resolve a field receiver even when type checking has not completed.
+    pub fn receiver_type(&self, base: &HirBodyExpr) -> Option<DefId> {
+        match self.expr_resolutions.get(&base.id()) {
+            Some(HirResolution::Def(id)) => Some(*id),
+            Some(HirResolution::Local(id)) => {
+                let local = self.local(*id)?;
+                let ty = self
+                    .type_refs
+                    .iter()
+                    .filter(|r| r.owner == local.owner && contains_span(local.span, r.span))
+                    .max_by_key(|r| span_width(r.span))?;
+                self.resolved_type_def_for_ref(ty)
+            }
+            _ => None,
+        }
+    }
+
+    /// Resolve the innermost receiver at the cursor, outside its base expression.
+    pub fn member_completion_fields_at(&self, owner: DefId, span: Span) -> Vec<&HirMemberDecl> {
+        let receiver = self
+            .field_accesses
+            .iter()
+            .filter(|a| {
+                a.owner == owner && contains_span(a.span, span) && a.base.span().end <= span.start
+            })
+            .min_by_key(|a| span_width(a.span))
+            .and_then(|a| self.receiver_type(&a.base))
+            .unwrap_or(owner);
         self.member_decls
             .iter()
-            .filter(|member| owner == member.owner)
+            .filter(|member| {
+                member.owner == receiver && matches!(member.kind, HirMemberKind::Field { .. })
+            })
             .collect()
     }
 

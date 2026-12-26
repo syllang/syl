@@ -59,7 +59,7 @@ pub(super) fn query(
     }))
 }
 
-fn active_call(tokens: &[Token]) -> Option<(usize, usize)> {
+pub(super) fn active_call(tokens: &[Token]) -> Option<(usize, usize)> {
     let mut stack = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         match token.kind {
@@ -107,7 +107,7 @@ fn active_call(tokens: &[Token]) -> Option<(usize, usize)> {
     None
 }
 
-fn resolve_callee(
+pub(super) fn resolve_callee(
     hir: &HirAnalysis,
     tokens: &[Token],
     callee: usize,

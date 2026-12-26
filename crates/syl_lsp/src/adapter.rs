@@ -72,6 +72,8 @@ impl LspAdapter {
                 .map(|item| tower_lsp::lsp_types::CompletionItem {
                     kind: self.mapper.completion_kind(item.kind),
                     label: item.label,
+                    detail: item.detail,
+                    insert_text: item.insert_text,
                     ..tower_lsp::lsp_types::CompletionItem::default()
                 })
                 .collect(),

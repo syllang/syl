@@ -1,6 +1,6 @@
 use super::{
     editor_api::check,
-    references::{self, Resolved},
+    references::{self, Resolved, Target},
 };
 use crate::{PrepareRenameResult, QueryError, TextEditResult, WorkspaceEditResult};
 use syl_sema::{HirFactId, SemanticResolution};
@@ -126,7 +126,7 @@ fn collisions(
     let hir = resolved.hir.design();
     let graph = resolved.hir.resolution().graph();
     let conflict = match resolved.target {
-        SemanticResolution::Def(id) => {
+        Target::Def(id) => {
             let Some(definition) = graph.definition(id) else {
                 return Ok(());
             };
@@ -168,7 +168,7 @@ fn collisions(
                             })
                     })
         }
-        SemanticResolution::Local(id) => {
+        Target::Local(id) => {
             let Some(local) = hir.local(id) else {
                 return Ok(());
             };
@@ -178,7 +178,16 @@ fn collisions(
                         if hir.expr(expr).is_some_and(|e| e.owner == local.owner) && hir.def_name(def) == Some(new_name))
                 })
         }
-        _ => false,
+        Target::Member(index) => {
+            let owner = hir.member_decls()[index].owner;
+            hir.member_decls()
+                .iter()
+                .any(|m| m.owner == owner && m.name == new_name)
+        }
+        Target::Variant(owner, _) => hir.enums()[&owner]
+            .variants
+            .iter()
+            .any(|v| v.name == new_name),
     };
     check(token)?;
     if conflict {

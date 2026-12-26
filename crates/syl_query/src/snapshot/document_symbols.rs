@@ -3,7 +3,7 @@ use syl_session::{AnalysisFile, AnalysisSnapshot};
 use syl_span::Span;
 use syl_syntax::{
     Block, BundleItem, CallableItem, EnumItem, ExternCellItem, FieldDecl, FnItem, GenericParam,
-    InterfaceItem, Item, MapItem, Param, PortDecl, ResultBinding, Stmt, ViewDecl,
+    InterfaceItem, Item, MapItem, Param, ResultBinding, Stmt, ViewDecl,
 };
 
 #[non_exhaustive]
@@ -119,7 +119,6 @@ impl<'a> DocumentSymbolCollector<'a> {
     fn callable_symbol(&self, item: &CallableItem) -> Option<DocumentSymbolResult> {
         let mut children = self.generic_symbols(&item.generics);
         children.extend(self.param_symbols(&item.params));
-        children.extend(self.port_symbols(&item.ports));
         children.extend(
             item.result
                 .iter()
@@ -137,7 +136,6 @@ impl<'a> DocumentSymbolCollector<'a> {
     fn extern_module_symbol(&self, item: &ExternCellItem) -> Option<DocumentSymbolResult> {
         let mut children = self.generic_symbols(&item.generics);
         children.extend(self.param_symbols(&item.params));
-        children.extend(self.port_symbols(&item.ports));
         children.extend(
             item.result
                 .iter()
@@ -173,20 +171,6 @@ impl<'a> DocumentSymbolCollector<'a> {
                     param.name.clone(),
                     DocumentSymbolKind::Parameter,
                     param.span,
-                    Vec::new(),
-                )
-            })
-            .collect()
-    }
-
-    fn port_symbols(&self, ports: &[PortDecl]) -> Vec<DocumentSymbolResult> {
-        ports
-            .iter()
-            .filter_map(|port| {
-                self.symbol(
-                    port.name.clone(),
-                    DocumentSymbolKind::Parameter,
-                    port.span,
                     Vec::new(),
                 )
             })

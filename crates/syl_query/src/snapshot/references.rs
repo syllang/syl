@@ -3,22 +3,32 @@ use super::{
     ident_span::{self, contains},
 };
 use crate::{LocationResult, QueryError};
+use syl_hir::{DefId, LocalId};
 use syl_hir::{HirDesign, HirLocalKind};
-use syl_sema::{HirAnalysis, HirFactId, SemanticResolution};
+use syl_sema::{HirAnalysis, HirFactId, SemanticResolution, TirAnalysis};
+
+/// All indices belong to the same HIR arena. Re-resolve after widening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Def(DefId),
+    Local(LocalId),
+    Member(usize),
+    Variant(DefId, usize),
+}
 use syl_session::{AnalysisSnapshot, CancellationToken, DocumentUri};
 use syl_span::{SourcePosition, Span};
 use syl_syntax::{AstNodeKind, token::TokenKind};
 
 #[derive(Clone, Copy)]
 pub(super) struct Site {
-    pub target: SemanticResolution,
+    pub target: Target,
     pub span: Span,
     pub declaration: bool,
 }
 
 pub(super) struct Resolved<'a> {
     pub hir: &'a HirAnalysis,
-    pub target: SemanticResolution,
+    pub target: Target,
     pub cursor_span: Span,
     pub sites: Vec<Site>,
 }
@@ -52,17 +62,19 @@ pub(super) fn resolve<'a>(
     else {
         return Ok(None);
     };
-    let sites = collect_sites(snapshot, hir, token)?;
+    let tir = snapshot
+        .tir_analysis_for_uri_with_token(uri, token)
+        .map_err(map_error)?;
+    let sites = collect_sites(snapshot, hir, tir, token)?;
     let Some(site) = at_cursor(&sites, cursor) else {
         return Ok(None);
     };
     let global = match site.target {
-        SemanticResolution::Def(_) => true,
-        SemanticResolution::Local(id) => hir
+        Target::Def(_) | Target::Member(_) | Target::Variant(..) => true,
+        Target::Local(id) => hir
             .design()
             .local(id)
             .is_some_and(|l| matches!(l.kind, HirLocalKind::Param)),
-        _ => false,
     };
     if !global {
         return Ok(Some(Resolved {
@@ -74,7 +86,8 @@ pub(super) fn resolve<'a>(
     }
     // IDs belong to their analysis arena. Resolve the cursor again after widening.
     let hir = snapshot.hir_analysis_with_token(token).map_err(map_error)?;
-    let sites = collect_sites(snapshot, hir, token)?;
+    let tir = snapshot.tir_analysis_with_token(token).map_err(map_error)?;
+    let sites = collect_sites(snapshot, hir, tir, token)?;
     Ok(at_cursor(&sites, cursor).map(|site| Resolved {
         hir,
         target: site.target,
@@ -83,7 +96,7 @@ pub(super) fn resolve<'a>(
     }))
 }
 
-fn at_cursor(sites: &[Site], cursor: Span) -> Option<Site> {
+pub(super) fn at_cursor(sites: &[Site], cursor: Span) -> Option<Site> {
     sites
         .iter()
         .filter(|site| contains(site.span, cursor))
@@ -96,11 +109,12 @@ fn at_cursor(sites: &[Site], cursor: Span) -> Option<Site> {
         .copied()
 }
 
-pub(super) fn name(hir: &HirDesign, target: SemanticResolution) -> Option<&str> {
+pub(super) fn name(hir: &HirDesign, target: Target) -> Option<&str> {
     match target {
-        SemanticResolution::Def(id) => hir.def_name(id),
-        SemanticResolution::Local(id) => hir.local(id).map(|l| l.name.as_str()),
-        _ => None,
+        Target::Def(id) => hir.def_name(id),
+        Target::Local(id) => hir.local(id).map(|l| l.name.as_str()),
+        Target::Member(i) => Some(&hir.member_decls().get(i)?.name),
+        Target::Variant(id, i) => Some(&hir.enums().get(&id)?.variants.get(i)?.name),
     }
 }
 
@@ -125,6 +139,7 @@ pub(super) fn locations(
 pub(super) fn collect_sites(
     snapshot: &AnalysisSnapshot,
     hir: &HirAnalysis,
+    tir: Option<&TirAnalysis>,
     token: &CancellationToken,
 ) -> Result<Vec<Site>, QueryError> {
     let design = hir.design();
@@ -134,7 +149,7 @@ pub(super) fn collect_sites(
         check(token)?;
         add(
             &mut sites,
-            SemanticResolution::Def(def.id),
+            Target::Def(def.id),
             ident_span::def_name_span(map, def),
             true,
         );
@@ -143,12 +158,17 @@ pub(super) fn collect_sites(
         check(token)?;
         add(
             &mut sites,
-            SemanticResolution::Local(local.id),
+            Target::Local(local.id),
             ident_span::local_name_span(map, local),
             true,
         );
     }
     for (fact, target) in hir.resolution().entries() {
+        let target = match target {
+            SemanticResolution::Def(id) => Target::Def(id),
+            SemanticResolution::Local(id) => Target::Local(id),
+            _ => continue,
+        };
         check(token)?;
         if let HirFactId::Expr(id) = fact
             && let Some(expr) = design.expr(id)
@@ -169,7 +189,7 @@ pub(super) fn collect_sites(
         {
             add(
                 &mut sites,
-                SemanticResolution::Def(id),
+                Target::Def(id),
                 ident_span::name_span(map, import.span(), name, true),
                 false,
             );
@@ -190,12 +210,8 @@ pub(super) fn collect_sites(
                 && matches!(l.kind, HirLocalKind::Generic)
         });
         let target = generic
-            .map(|l| SemanticResolution::Local(l.id))
-            .or_else(|| {
-                design
-                    .resolved_type_def_for_ref(ty)
-                    .map(SemanticResolution::Def)
-            });
+            .map(|l| Target::Local(l.id))
+            .or_else(|| design.resolved_type_def_for_ref(ty).map(Target::Def));
         if let Some(target) = target {
             add(
                 &mut sites,
@@ -206,10 +222,11 @@ pub(super) fn collect_sites(
         }
     }
     supplemental_sites(snapshot, hir, token, &mut sites)?;
+    super::members::collect(snapshot, hir, tir, token, &mut sites)?;
     Ok(sites)
 }
 
-fn add(sites: &mut Vec<Site>, target: SemanticResolution, span: Option<Span>, declaration: bool) {
+pub(super) fn add(sites: &mut Vec<Site>, target: Target, span: Option<Span>, declaration: bool) {
     if let Some(span) = span {
         sites.push(Site {
             target,
@@ -219,7 +236,7 @@ fn add(sites: &mut Vec<Site>, target: SemanticResolution, span: Option<Span>, de
     }
 }
 
-fn supplemental_sites(
+pub(super) fn supplemental_sites(
     snapshot: &AnalysisSnapshot,
     hir: &HirAnalysis,
     token: &CancellationToken,
@@ -268,12 +285,7 @@ fn supplemental_sites(
                     })
                     .max_by_key(|l| l.span.start);
                 if let Some(local) = local.filter(|l| matches!(l.kind, HirLocalKind::Reg)) {
-                    add(
-                        sites,
-                        SemanticResolution::Local(local.id),
-                        Some(ident.span),
-                        false,
-                    );
+                    add(sites, Target::Local(local.id), Some(ident.span), false);
                 }
             } else if node.kind() == AstNodeKind::CallArg {
                 let tokens = ident_span::tokens(snapshot.source_map(), node.span());
@@ -312,12 +324,7 @@ fn supplemental_sites(
                         l.owner == owner && l.name == *name && matches!(l.kind, HirLocalKind::Param)
                     })
                 {
-                    add(
-                        sites,
-                        SemanticResolution::Local(local.id),
-                        Some(ident.span),
-                        false,
-                    );
+                    add(sites, Target::Local(local.id), Some(ident.span), false);
                 }
             }
         }

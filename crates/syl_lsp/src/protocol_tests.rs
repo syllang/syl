@@ -197,3 +197,65 @@ async fn format_document_uses_overlay_and_utf16() {
         text.encode_utf16().count()
     );
 }
+
+#[tokio::test]
+async fn wire_ports_fields_and_rename_conflicts() {
+    let mut client = TestClient::new();
+    let init = client.initialize(json!({"capabilities":{}})).await;
+    assert_eq!(
+        init["result"]["capabilities"]["completionProvider"]["triggerCharacters"],
+        json!([".", ":"])
+    );
+    let uri = "untitled:syl/ports";
+    let lines = [
+        "bundle Packet { data: Bit, tag: Bit }",
+        "cell Foo<W: nat>(word: in UInt<W>, choose: in Bit) -> res: UInt<W> { res := word }",
+        "cell Top(count: in UInt<32>, pkt: in Packet) -> y: UInt<32> {",
+        "    let inst = place Foo<32>(word: count, choose: pkt.data) y := inst",
+        "}",
+    ];
+    let text = lines.join("\n");
+    client.send(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"syl","version":1,"text":text}}})).await;
+    let publication = client.recv().await;
+    assert_eq!(
+        publication["params"]["diagnostics"],
+        json!([]),
+        "{publication}"
+    );
+    let at =
+        |line: usize, name: &str| json!({"line":line,"character":lines[line].find(name).unwrap()});
+    for (id, method, name) in [
+        (2, "hover", "choose"),
+        (3, "definition", "choose"),
+        (4, "definition", "data"),
+        (5, "references", "data"),
+        (6, "rename", "data"),
+        (7, "completion", "data"),
+        (8, "documentSymbol", "data"),
+    ] {
+        client.send(json!({"jsonrpc":"2.0","id":id,"method":format!("textDocument/{method}"),"params":{"textDocument":{"uri":uri},"position":at(3,name),"newName":"tag","context":{"includeDeclaration":true,"triggerKind":1}}})).await;
+        let reply = client.recv().await;
+        let r = &reply["result"];
+        match id {
+            2 => assert!(
+                r["contents"].to_string().contains("choose: in Bit"),
+                "{reply}"
+            ),
+            3 => assert_eq!(r["range"]["start"], at(1, "choose"), "{reply}"),
+            4 => assert_eq!(r["range"]["start"], at(0, "data"), "{reply}"),
+            5 => assert_eq!(r.as_array().unwrap().len(), 2),
+            6 => assert_eq!(reply["error"]["code"], -32602, "{reply}"),
+            7 => assert_eq!(r[0]["label"], "data", "{reply}"),
+            8 => assert_eq!(
+                r[1]["children"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|c| c["name"] == "choose")
+                    .count(),
+                1
+            ),
+            _ => unreachable!(),
+        }
+    }
+}
