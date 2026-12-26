@@ -1,36 +1,9 @@
 use std::collections::BTreeMap;
 
-use syl_elab::{ElaborationOutput, HardwareCompiler};
-use syl_sema::{SemanticSession, SemanticSourceFile};
+#[path = "../examples/fixtures/compile_test.rs"]
+mod fixture;
+use fixture::compile;
 use syl_sim::{BatchCpuSimulator, SimDesign, Simulator, Value};
-use syl_span::SourceId;
-use syl_syntax::SourceParser;
-
-fn compile(files: &[(&str, &str)]) -> ElaborationOutput {
-    let ast: Vec<_> = files
-        .iter()
-        .enumerate()
-        .map(|(i, (_, source))| {
-            SourceParser::new_in(source, SourceId::new(i))
-                .parse_file()
-                .expect("fixture parses")
-        })
-        .collect();
-    let sources = files
-        .iter()
-        .zip(&ast)
-        .map(|((path, _), ast)| {
-            SemanticSourceFile::new(path.split('.').map(str::to_owned).collect(), ast)
-        })
-        .collect();
-    let hir = SemanticSession::new_sources(sources)
-        .resolve_hir()
-        .expect("fixture resolves");
-    let tir = hir.check_tir().expect("fixture type checks");
-    let output = HardwareCompiler::new().output_for_tir(&tir);
-    assert!(output.hwir().is_some(), "{:?}", output.diagnostics());
-    output
-}
 
 fn arbiter() -> SimDesign {
     SimDesign::lower(

@@ -1,33 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
-use syl_elab::{ElaborationOutput, HardwareCompiler};
-use syl_sema::{SemanticSession, SemanticSourceFile};
+#[path = "../examples/fixtures/compile_test.rs"]
+mod fixture;
+use fixture::compile;
 use syl_sim::*;
 use syl_span::SourceId;
-use syl_syntax::SourceParser;
-
-fn compile(files: &[(&str, &str)]) -> ElaborationOutput {
-    let ast: Vec<_> = files
-        .iter()
-        .enumerate()
-        .map(|(i, (_, s))| {
-            SourceParser::new_in(s, SourceId::new(i))
-                .parse_file()
-                .unwrap()
-        })
-        .collect();
-    let sources = files
-        .iter()
-        .zip(&ast)
-        .map(|((path, _), ast)| {
-            SemanticSourceFile::new(path.split('.').map(str::to_owned).collect(), ast)
-        })
-        .collect();
-    let hir = SemanticSession::new_sources(sources).resolve_hir().unwrap();
-    let tir = hir.check_tir().unwrap();
-    let output = HardwareCompiler::new().output_for_tir(&tir);
-    assert!(output.hwir().is_some(), "{:?}", output.diagnostics());
-    output
-}
 
 const STREAM: &str = include_str!("../../../examples/std/stream.syl");
 const LANES: &str = include_str!("../../../examples/mvp/lane_array.syl");

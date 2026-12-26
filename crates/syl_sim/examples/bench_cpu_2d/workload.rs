@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
-use syl_elab::{ElaborationOutput, HardwareCompiler};
-use syl_sema::{SemanticSession, SemanticSourceFile};
+#[path = "../fixtures/compile_test.rs"]
+mod source;
+pub use source::compile;
+use syl_elab::ElaborationOutput;
 use syl_sim::{HwDirection, ParamValue, SignalId, SimDesign, Value};
-use syl_span::SourceId;
-use syl_syntax::SourceParser;
 
 pub const FAULT: &str = "cell Fault<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, inject: in Bit, i: in Bit) -> y: Bit { reg q: Bit reset(rst,0) next q := i assert(not inject) y := q }";
 pub fn fixture(
@@ -80,23 +80,7 @@ pub fn fixture(
     if matches!(top, "SharedRamArbiter" | "SyncFifo") {
         sources.push(("std.mem", include_str!("../../../../examples/std/mem.syl")));
     }
-    let ast: Vec<_> = sources
-        .iter()
-        .enumerate()
-        .map(|(i, (_, s))| {
-            SourceParser::new_in(s, SourceId::new(i))
-                .parse_file()
-                .unwrap()
-        })
-        .collect();
-    let files = sources
-        .iter()
-        .zip(&ast)
-        .map(|((p, _), a)| SemanticSourceFile::new(p.split('.').map(str::to_owned).collect(), a))
-        .collect();
-    let hir = SemanticSession::new_sources(files).resolve_hir().unwrap();
-    let tir = hir.check_tir().unwrap();
-    (HardwareCompiler::new().output_for_tir(&tir), top, params)
+    (compile(&sources), top, params)
 }
 
 #[derive(Clone, Copy)]
