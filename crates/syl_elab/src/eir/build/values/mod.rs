@@ -166,7 +166,7 @@ where
         };
         crate::mir::MirTypeRef::path_type(canonical_path.segments().to_vec(), ty.span())
     }
-    fn elab_ident(&self, name: &str, env: &Env) -> EirExpr {
+    pub(super) fn elab_ident(&self, name: &str, env: &Env) -> EirExpr {
         if let Some(var) = env.vars.get(name) {
             return var.code.clone();
         }
@@ -183,9 +183,51 @@ where
         if !self.const_cycle.borrow_mut().insert(def) {
             return EirExpr::const_cycle(name);
         }
-        let value = self.elab_expr(&item.value, env);
+        let value = match self.elab_const_value(&item.value, &self.type_env(Some(def))) {
+            Ok(ConstValue::Nat(n)) => EirExpr::Int(n),
+            Ok(ConstValue::Bool(b)) => EirExpr::Bool(b),
+            _ => self.elab_expr(&item.value, env),
+        };
         self.const_cycle.borrow_mut().remove(&def);
         value
+    }
+
+    pub(super) fn is_signed_value(&self, expr: &ElabExpr, env: &Env) -> bool {
+        if let ElabExprNode::Ident(name) = &expr.node
+            && let Some(v) = env.var(name)
+        {
+            return v.ty.array().is_none() && v.ty.type_name() == Some("SInt");
+        }
+        env.owner
+            .and_then(|o| self.program.expr_type(o, expr))
+            .is_some_and(|ty| matches!(ty, crate::tir::TirType::SInt { .. }))
+    }
+
+    pub(super) fn hardware_binary(
+        &self,
+        op: EirBinaryOp,
+        left: EirExpr,
+        right: EirExpr,
+        signed: bool,
+    ) -> EirExpr {
+        use EirBinaryOp::*;
+        if matches!(op, AShr) || (op == Shr && signed) {
+            return EirExpr::binary(AShr, EirExpr::unary(EirUnaryOp::Signed, left), right);
+        }
+        if signed
+            && matches!(
+                op,
+                Div | Rem | Lt | LtEq | Gt | GtEq | Eq | NotEq | Add | Sub | Mul
+            )
+        {
+            EirExpr::binary(
+                op,
+                EirExpr::unary(EirUnaryOp::Signed, left),
+                EirExpr::unary(EirUnaryOp::Signed, right),
+            )
+        } else {
+            EirExpr::binary(op, left, right)
+        }
     }
 
     pub(super) fn elab_expr(&self, expr: &ElabExpr, env: &Env) -> EirExpr {
@@ -197,6 +239,14 @@ where
             ElabExprNode::Unary { op, expr } => {
                 let op = match op {
                     crate::mir::MirUnaryOp::Neg => EirUnaryOp::Neg,
+                    crate::mir::MirUnaryOp::NotWord
+                        if !matches!(
+                            env.owner.and_then(|o| self.program.expr_type(o, expr)),
+                            Some(crate::tir::TirType::Bit | crate::tir::TirType::Bool)
+                        ) =>
+                    {
+                        EirUnaryOp::BitNot
+                    }
                     crate::mir::MirUnaryOp::Not | crate::mir::MirUnaryOp::NotWord => {
                         EirUnaryOp::Not
                     }
@@ -223,12 +273,21 @@ where
                     crate::mir::MirBinaryOp::Div => EirBinaryOp::Div,
                     crate::mir::MirBinaryOp::Rem => EirBinaryOp::Rem,
                     crate::mir::MirBinaryOp::Shl => EirBinaryOp::Shl,
+                    crate::mir::MirBinaryOp::Shr => EirBinaryOp::Shr,
+                    crate::mir::MirBinaryOp::AShr => EirBinaryOp::AShr,
                     crate::mir::MirBinaryOp::BitAnd => EirBinaryOp::BitAnd,
                     crate::mir::MirBinaryOp::BitOr => EirBinaryOp::BitOr,
                     crate::mir::MirBinaryOp::BitXor => EirBinaryOp::BitXor,
                     _ => return EirExpr::unsupported("unsupported binary operator"),
                 };
-                EirExpr::binary(op, self.elab_expr(left, env), self.elab_expr(right, env))
+                self.hardware_binary(
+                    op,
+                    self.elab_expr(left, env),
+                    self.elab_expr(right, env),
+                    self.is_signed_value(left, env)
+                        || self.is_signed_value(right, env)
+                            && !matches!(op, EirBinaryOp::Shr | EirBinaryOp::Shl),
+                )
             }
             ElabExprNode::Field { base, field } => self.elab_field_expr(base, field, env),
             ElabExprNode::Index { base, index } => self.elab_index_expr(base, index, env),
@@ -288,6 +347,14 @@ where
         }
         if let Some(var) = env.vars.get(&format!("{base_key}.{field}")) {
             return var.code.clone();
+        }
+        if let Some(ty) = env
+            .owner
+            .and_then(|o| self.program.expr_type(o, base))
+            .and_then(|ty| self.tir_to_mir_type(ty, base.span()))
+            && let Some(v) = self.bundle_field_ref(env.owner, &base_code, &ty, field)
+        {
+            return v;
         }
         EirExpr::ident(format!("{base_key}_{field}"))
     }
@@ -526,7 +593,11 @@ where
         let base_code = self.elab_expr(base, env);
         if let ElabExprNode::Range { start, end } = &index.node {
             let bound = |e| {
-                let v = self.elab_expr(e, env);
+                let v = if let Ok(ConstValue::Nat(n)) = self.elab_const_value(e, env) {
+                    EirExpr::Int(n)
+                } else {
+                    self.elab_expr(e, env)
+                };
                 EirBound::new(v.fact_key(), v)
             };
             return EirExpr::slice(base_code, bound(start), bound(end));
@@ -544,6 +615,13 @@ where
             if width.is_one() {
                 return EirExpr::index(base_code, self.elab_expr(index, env));
             }
+            return EirExpr::indexed_part_select(base_code, self.elab_expr(index, env), width);
+        }
+        if let Some(crate::tir::TirType::Array { elem, .. }) =
+            env.owner.and_then(|o| self.program.expr_type(o, base))
+            && let Some(ty) = self.tir_to_mir_type(elem, base.span())
+        {
+            let width = self.width_bound(env.owner, &ty);
             return EirExpr::indexed_part_select(base_code, self.elab_expr(index, env), width);
         }
         EirExpr::index(base_code, self.elab_expr(index, env))

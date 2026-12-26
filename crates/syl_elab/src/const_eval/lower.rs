@@ -295,6 +295,24 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
         args: &[ElabCallArg],
     ) -> Result<ConstExpr, CompileError> {
         let Some(def) = self.const_function_def(callee) else {
+            let name = CalleeName::new(callee).resolve();
+            if name == "bits_of"
+                && let ElabExprNode::GenericApp { args, .. } = &callee.node
+                && let [ty] = args.as_slice()
+                && let Some(owner) = self.owner
+                && let Some(width) = self.const_mir.packed_width(owner, ty)
+            {
+                return Ok(ConstExpr::nat(width, expr.span()));
+            }
+            if let Some(op) = syl_hir::math::NatBuiltin::resolve(&name) {
+                return Ok(ConstExpr::math(
+                    op,
+                    args.iter()
+                        .map(|a| self.lower(&a.value))
+                        .collect::<Result<_, _>>()?,
+                    expr.span(),
+                ));
+            }
             return Err(CompileError::lowering_at(
                 ConstEvalError::UnknownElaborationIdentifier {
                     name: CalleeName::new(callee).resolve(),

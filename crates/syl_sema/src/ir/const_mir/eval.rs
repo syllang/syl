@@ -184,6 +184,9 @@ impl<'program> ConstEvaluator<'program> {
             (MirBinaryOp::Rem, ConstValue::Nat(a), ConstValue::Nat(b)) if b != 0 => {
                 Ok(ConstValue::Nat(a % b))
             }
+            (MirBinaryOp::Shr | MirBinaryOp::AShr, ConstValue::Nat(a), ConstValue::Nat(b)) => Ok(
+                ConstValue::Nat(a.checked_shr(b.min(64) as u32).unwrap_or(0)),
+            ),
             (MirBinaryOp::Shl, ConstValue::Nat(a), ConstValue::Nat(b)) => u32::try_from(b)
                 .ok()
                 .and_then(|n| 1u64.checked_shl(n))
@@ -231,7 +234,9 @@ impl<'program> ConstEvaluator<'program> {
             | MirBinaryOp::Mul
             | MirBinaryOp::Div
             | MirBinaryOp::Rem
-            | MirBinaryOp::Shl => {
+            | MirBinaryOp::Shl
+            | MirBinaryOp::Shr
+            | MirBinaryOp::AShr => {
                 self.require_kind(lhs_kind, ConstKind::Nat, span)?;
                 self.require_kind(rhs_kind, ConstKind::Nat, span)?;
                 Ok(ConstValue::Unknown(ConstKind::Nat))
@@ -375,10 +380,13 @@ impl<'program> ConstEvaluator<'program> {
             ConstExprKind::Unary { op, expr: inner } => {
                 let value = self.mir_expr_value(inner, env)?;
                 match (*op, value) {
-                    (MirUnaryOp::Not, ConstValue::Bool(value)) => Ok(ConstValue::Bool(!value)),
-                    (MirUnaryOp::Not, ConstValue::Unknown(ConstKind::Bool)) => {
-                        Ok(ConstValue::Unknown(ConstKind::Bool))
+                    (MirUnaryOp::Not | MirUnaryOp::NotWord, ConstValue::Bool(value)) => {
+                        Ok(ConstValue::Bool(!value))
                     }
+                    (
+                        MirUnaryOp::Not | MirUnaryOp::NotWord,
+                        ConstValue::Unknown(ConstKind::Bool),
+                    ) => Ok(ConstValue::Unknown(ConstKind::Bool)),
                     _ => Err(CompileError::lowering_at(
                         ConstEvalError::InvalidConstUnaryExpression,
                         expr.span(),
@@ -403,6 +411,36 @@ impl<'program> ConstEvaluator<'program> {
                 }
                 let rhs = self.mir_expr_value(right, env)?;
                 self.binary_result(*op, lhs, rhs, expr.span())
+            }
+            ConstExprKind::Math { op, args } => {
+                let boolean = *op == syl_hir::math::NatBuiltin::IsPow2;
+                let mut values = Vec::new();
+                for arg in args {
+                    match self.mir_expr_value(arg, env)? {
+                        ConstValue::Nat(v) => values.push(v),
+                        ConstValue::Unknown(ConstKind::Nat) => {
+                            return Ok(ConstValue::Unknown(if boolean {
+                                ConstKind::Bool
+                            } else {
+                                ConstKind::Nat
+                            }));
+                        }
+                        _ => {
+                            return Err(self.const_error(
+                                ConstEvalError::InvalidElaborationExpression,
+                                expr.span(),
+                            ));
+                        }
+                    }
+                }
+                let n = op.evaluate(&values).ok_or_else(|| {
+                    self.const_error(ConstEvalError::InvalidElaborationExpression, expr.span())
+                })?;
+                Ok(if boolean {
+                    ConstValue::Bool(n != 0)
+                } else {
+                    ConstValue::Nat(n)
+                })
             }
             ConstExprKind::Call { callee, args } => {
                 let Some(function) = self.program.function(*callee) else {

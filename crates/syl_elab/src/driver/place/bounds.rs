@@ -274,7 +274,10 @@ impl DriverBoundFormula {
             EirExpr::Zero => Some(Self::zero()),
             EirExpr::Unary { op, expr } => match op {
                 EirUnaryOp::Neg => Self::zero().subtract(&Self::from_eir_expr(expr)?),
-                EirUnaryOp::Not => None,
+                EirUnaryOp::Not
+                | EirUnaryOp::Signed
+                | EirUnaryOp::Unsigned
+                | EirUnaryOp::BitNot => None,
             },
             EirExpr::Binary { op, left, right } => {
                 let left = Self::from_eir_expr(left)?;
@@ -294,6 +297,8 @@ impl DriverBoundFormula {
                     | EirBinaryOp::Div
                     | EirBinaryOp::Rem
                     | EirBinaryOp::Shl
+                    | EirBinaryOp::Shr
+                    | EirBinaryOp::AShr
                     | EirBinaryOp::BitAnd
                     | EirBinaryOp::BitOr
                     | EirBinaryOp::BitXor => None,

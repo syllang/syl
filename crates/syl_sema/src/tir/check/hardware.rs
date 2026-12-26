@@ -127,7 +127,7 @@ impl TypePhaseChecker {
         left: &HirBodyExpr,
         right: &HirBodyExpr,
     ) -> Result<(), CompileError> {
-        if matches!(op, BinaryOp::Shl) {
+        if matches!(op, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::AShr) {
             return Ok(());
         }
         let owner = self.current_owner()?;

@@ -1,9 +1,11 @@
 mod binding;
+mod bit_ops;
 mod builtin;
 mod check;
 mod checker;
 mod consts;
 mod design;
+pub(crate) use design::PackedWidthResolver;
 mod enum_layout;
 mod extension_method;
 mod phase;

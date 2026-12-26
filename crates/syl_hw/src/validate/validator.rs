@@ -133,6 +133,7 @@ impl<'a> Validator<'a> {
                 name,
                 elem_width,
                 depth,
+                ..
             } => {
                 self.check_identifier(Some(module.name()), HwBindingKind::Memory, name);
                 self.check_width(module.name(), HwBindingKind::Memory, name, elem_width);
@@ -226,6 +227,7 @@ impl<'a> Validator<'a> {
                 enable,
                 addr,
                 data,
+                ..
             }
             | HwItem::MemorySyncRead {
                 clock,
@@ -234,6 +236,13 @@ impl<'a> Validator<'a> {
                 addr,
                 target: data,
             } => {
+                if let HwItem::MemoryWrite {
+                    mask: Some((m, _, _)),
+                    ..
+                } = item
+                {
+                    self.validate_expr(module, m, scope);
+                }
                 if !scope.is_visible(memory) {
                     self.push(HwValidationDiagnostic::UnknownReference {
                         module: module.name().into(),

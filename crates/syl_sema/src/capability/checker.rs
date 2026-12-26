@@ -127,6 +127,7 @@ impl<'a> CapabilityChecker<'a> {
                     value,
                     ty,
                     span,
+                    ..
                 } => {
                     let local = self.local_id(name, *id, *span)?;
                     scope.insert(local, FieldCaps::whole());

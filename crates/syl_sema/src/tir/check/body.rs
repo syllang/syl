@@ -207,6 +207,7 @@ impl TypePhaseChecker {
                     ty,
                     value,
                     span,
+                    ..
                 } => {
                     Self::record_recoverable(
                         errors,
@@ -247,6 +248,7 @@ impl TypePhaseChecker {
                     ty,
                     reset,
                     span,
+                    ..
                 } => {
                     Self::record_recoverable(
                         errors,

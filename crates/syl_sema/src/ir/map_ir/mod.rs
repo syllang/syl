@@ -19,6 +19,10 @@ pub use types::{
 };
 
 pub(crate) trait MapLoweringContext {
+    fn nat_value(&self, _owner: DefId, _expr: &HirBodyExpr) -> Option<u64> {
+        None
+    }
+
     fn hir(&self) -> &HirDesign;
 
     fn expr_resolution(
@@ -47,6 +51,10 @@ pub(crate) trait MapLoweringContext {
 mod tests;
 
 impl MapLoweringContext for TirDesign {
+    fn nat_value(&self, owner: DefId, expr: &HirBodyExpr) -> Option<u64> {
+        self.constant_nat(owner, expr)
+    }
+
     fn hir(&self) -> &HirDesign {
         TirDesign::hir(self)
     }
@@ -224,6 +232,11 @@ pub enum MapExpr {
     },
     BuiltinHighZ,
     BuiltinZero,
+    BitCall {
+        name: String,
+        generic_args: Vec<MapGenericArg>,
+        args: Vec<MapArg>,
+    },
     Call {
         callee: DefId,
         generic_args: Vec<MapGenericArg>,
@@ -425,6 +438,33 @@ impl<'a> MapIrBuilder<'a> {
                     }
                 }
             }
+            HirExprNode::Index { base, index }
+                if matches!(&index.node, HirExprNode::Range { .. }) =>
+            {
+                let HirExprNode::Range { start, end } = &index.node else {
+                    unreachable!()
+                };
+                let bounds = self
+                    .ctx
+                    .nat_value(owner, start)
+                    .zip(self.ctx.nat_value(owner, end));
+                let Some((high, low)) = bounds.filter(|(h, l)| h >= l && *h < u64::from(u32::MAX))
+                else {
+                    return Err(CompileError::lowering_at(
+                        TirError::InvalidElaborationExpression,
+                        index.span(),
+                    ));
+                };
+                MapExpr::BitCall {
+                    name: "$part_select".into(),
+                    generic_args: vec![],
+                    args: vec![
+                        MapArg::new(None, self.lower_expr(owner, base)?),
+                        MapArg::new(None, MapExpr::Int(low)),
+                        MapArg::new(None, MapExpr::Int(high - low + 1)),
+                    ],
+                }
+            }
             HirExprNode::Index { base, index } => MapExpr::Index {
                 base: Box::new(self.lower_expr(owner, base)?),
                 index: Box::new(self.lower_expr(owner, index)?),
@@ -455,6 +495,15 @@ impl<'a> MapIrBuilder<'a> {
                 ));
             }
         };
+        if matches!(&lowered, MapExpr::Field { .. } | MapExpr::Index { .. })
+            && matches!(self.ctx.expr_type(owner, expr), Some(TirType::SInt { .. }))
+        {
+            return Ok(MapExpr::BitCall {
+                name: "as_sint".into(),
+                generic_args: vec![],
+                args: vec![MapArg::new(None, lowered)],
+            });
+        }
         Ok(lowered)
     }
 
@@ -516,6 +565,15 @@ impl<'a> MapIrBuilder<'a> {
             ));
         };
         let Ok(Some(HirResolution::Def(def))) = self.ctx.expr_resolution(owner, root) else {
+            if syl_hir::math::is_bit_builtin(&callee_name)
+                || syl_hir::math::NatBuiltin::resolve(&callee_name).is_some()
+            {
+                return Ok(MapExpr::BitCall {
+                    name: callee_name,
+                    generic_args,
+                    args: lowered_args,
+                });
+            }
             return Err(CompileError::lowering_at(
                 EirError::UnknownHardwareValueCall { name: callee_name },
                 callee.span(),

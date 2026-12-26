@@ -115,6 +115,16 @@ pub enum SimExpr {
     Bool(bool),
     HighZ,
     Zero,
+    /// A bit offset and a statically known width, like SV [base +: width].
+    PartSelect {
+        value: Box<SimExpr>,
+        base: Box<SimExpr>,
+        width: u32,
+    },
+    Resize {
+        width: u32,
+        expr: Box<SimExpr>,
+    },
     Unary {
         op: HwUnaryOp,
         expr: Box<SimExpr>,
@@ -165,6 +175,7 @@ pub struct SimReg {
 
 #[derive(Clone, Debug)]
 pub struct MemWritePort {
+    pub mask: Option<(SimExpr, u32)>,
     pub clock: DomainId,
     pub enable: SimExpr,
     pub address: SimExpr,
@@ -184,6 +195,8 @@ pub struct MemCombReadPort {
 
 #[derive(Clone, Debug)]
 pub struct SimMem {
+    pub init_file: Option<String>,
+    pub initial: BTreeMap<u32, crate::Value>,
     pub source: SourceLocation,
     pub width: u32,
     pub depth: u32,

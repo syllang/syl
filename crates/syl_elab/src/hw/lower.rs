@@ -128,12 +128,16 @@ impl<'a> HwLowerer<'a> {
     fn lower_item(&self, item: &EirItem) -> Result<Vec<ParametricHwItem>, CompileError> {
         match item {
             EirItem::MemoryDecl {
+                init,
+                init_file,
                 name,
                 elem_width,
                 depth,
                 origin,
             } => Ok(vec![ParametricHwItem::core(
                 HwItem::MemoryDecl {
+                    init: init.clone(),
+                    init_file: init_file.clone(),
                     name: name.clone(),
                     elem_width: elem_width.source().into(),
                     depth: depth.source().into(),
@@ -141,6 +145,7 @@ impl<'a> HwLowerer<'a> {
                 self.lower_origin(origin),
             )]),
             EirItem::MemoryWrite {
+                mask,
                 clock,
                 memory,
                 enable,
@@ -150,6 +155,13 @@ impl<'a> HwLowerer<'a> {
                 ..
             } => Ok(vec![ParametricHwItem::core(
                 HwItem::MemoryWrite {
+                    mask: mask
+                        .as_ref()
+                        .map(|(m, n, w)| {
+                            self.lower_expr(m, origin.span())
+                                .map(|m| (m, *n, w.clone()))
+                        })
+                        .transpose()?,
                     clock: self.lower_expr(clock, origin.span())?,
                     memory: memory.clone(),
                     enable: self.lower_expr(enable, origin.span())?,
@@ -515,6 +527,8 @@ impl<'a> HwLowerer<'a> {
             EirBinaryOp::Div => Ok(HwBinaryOp::Div),
             EirBinaryOp::Rem => Ok(HwBinaryOp::Rem),
             EirBinaryOp::Shl => Ok(HwBinaryOp::Shl),
+            EirBinaryOp::Shr => Ok(HwBinaryOp::Shr),
+            EirBinaryOp::AShr => Ok(HwBinaryOp::AShr),
             EirBinaryOp::BitAnd => Ok(HwBinaryOp::BitAnd),
             EirBinaryOp::BitOr => Ok(HwBinaryOp::BitOr),
             EirBinaryOp::BitXor => Ok(HwBinaryOp::BitXor),
@@ -525,6 +539,9 @@ impl<'a> HwLowerer<'a> {
         match op {
             EirUnaryOp::Neg => Ok(HwUnaryOp::Neg),
             EirUnaryOp::Not => Ok(HwUnaryOp::Not),
+            EirUnaryOp::BitNot => Ok(HwUnaryOp::BitNot),
+            EirUnaryOp::Signed => Ok(HwUnaryOp::Signed),
+            EirUnaryOp::Unsigned => Ok(HwUnaryOp::Unsigned),
         }
     }
 
@@ -540,6 +557,7 @@ impl<'a> HwLowerer<'a> {
                 .collect(),
         )
         .with_source_field(origin.field.clone())
+        .with_sv_attrs(origin.attrs.clone())
     }
 
     fn lower_expansion(&self, expansion: &EirExpansion) -> HwExpansion {

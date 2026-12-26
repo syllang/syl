@@ -335,6 +335,9 @@ impl EirSelectArm {
 pub(crate) enum EirUnaryOp {
     Neg,
     Not,
+    BitNot,
+    Signed,
+    Unsigned,
 }
 
 impl EirUnaryOp {
@@ -342,6 +345,9 @@ impl EirUnaryOp {
         match self {
             Self::Neg => "neg",
             Self::Not => "not",
+            Self::BitNot => "bit_not",
+            Self::Signed => "signed",
+            Self::Unsigned => "unsigned",
         }
     }
 }
@@ -363,6 +369,8 @@ pub(crate) enum EirBinaryOp {
     Div,
     Rem,
     Shl,
+    Shr,
+    AShr,
     BitAnd,
     BitOr,
     BitXor,
@@ -385,6 +393,8 @@ impl EirBinaryOp {
             Self::Div => "div",
             Self::Rem => "rem",
             Self::Shl => "shl",
+            Self::Shr => "shr",
+            Self::AShr => "ashr",
             Self::BitAnd => "bit_and",
             Self::BitOr => "bit_or",
             Self::BitXor => "bit_xor",

@@ -171,7 +171,7 @@ where
             .with_cdc_crossings(item.cdc_crossings.clone())
             .with_doc(item.doc.clone())
             .with_canonical_path(self.canonical_path(owner, &item.name))
-            .with_origin(Some(env.origin(item.span))))
+            .with_origin(Some(env.origin(item.span).with_attrs(&item.attrs))))
     }
 
     fn build_extern(
@@ -217,7 +217,7 @@ where
             .with_cdc_crossings(item.cdc_crossings.clone())
             .with_doc(item.doc.clone())
             .with_canonical_path(self.canonical_path(owner, &item.name))
-            .with_origin(Some(env.origin(item.span))))
+            .with_origin(Some(env.origin(item.span).with_attrs(&item.attrs))))
     }
 
     pub(super) fn canonical_path(&self, owner: DefId, name: &str) -> Vec<String> {

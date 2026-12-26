@@ -1,3 +1,4 @@
+use super::SvUnaryOp;
 mod format;
 use super::{
     SvBinaryOp, SvExpr, SvInstance, SvItem, SvModule, SvParam, SvParamDefault, SvResetMode,
@@ -70,9 +71,19 @@ impl<'a> SvPrinter<'a> {
         }
     }
 
+    fn attrs(&mut self, pad: &str, attrs: &[(String, Option<String>)]) {
+        for (key, value) in attrs {
+            self.out.push_str(&format!("{pad}(* {key}"));
+            if let Some(v) = value {
+                self.out.push_str(&format!(" = {v:?}"));
+            }
+            self.out.push_str(" *)\n");
+        }
+    }
     fn module(&mut self, module: &SvModule) {
         self.failure_groups = 0;
         self.doc(0, module.doc.as_deref());
+        self.attrs("", &module.attrs);
         self.out.push_str(&format!("module {}", module.name));
         if !module.params.is_empty() {
             self.out.push_str(" #(\n");
@@ -187,7 +198,10 @@ impl<'a> SvPrinter<'a> {
                 self.out
                     .push_str(&format!("{pad}reg {}{};\n", range_prefix(width), name));
             }
+            SvItem::Attributes(attrs) => self.attrs(&pad, attrs),
             SvItem::MemoryDecl {
+                init,
+                init_file,
                 name,
                 elem_width,
                 depth,
@@ -202,8 +216,21 @@ impl<'a> SvPrinter<'a> {
                     "{pad}reg {}{name} [0:{last}];\n",
                     range_prefix(elem_width)
                 ));
+                if let Some(file) = init_file {
+                    self.out
+                        .push_str(&format!("{pad}initial $readmemh({file:?}, {name});\n"));
+                }
+                if !init.is_empty() {
+                    self.out.push_str(&format!("{pad}initial begin\n"));
+                    for (i, v) in init.iter().enumerate() {
+                        self.out
+                            .push_str(&format!("{pad}  {name}[{i}] = {};\n", decimal_literal(*v)));
+                    }
+                    self.out.push_str(&format!("{pad}end\n"));
+                }
             }
             SvItem::MemoryWrite {
+                mask,
                 clock,
                 memory,
                 enable,
@@ -214,6 +241,35 @@ impl<'a> SvPrinter<'a> {
                 self.expr(clock);
                 self.out.push_str(&format!(") begin\n{pad}  if ("));
                 self.expr(enable);
+                if let Some((mask, n, w)) = mask {
+                    self.out.push_str(") begin\n");
+                    for lane in 0..*n {
+                        self.out.push_str(&format!("{pad}    if ("));
+                        if matches!(mask, SvExpr::Ident(_)) {
+                            self.expr(mask);
+                            self.out.push_str(&format!("[{lane}]"));
+                        } else {
+                            self.out.push_str("1'(");
+                            self.expr(mask);
+                            self.out.push_str(&format!(" >> {lane})"));
+                        }
+                        self.out.push_str(&format!(") {memory}["));
+                        self.expr(addr);
+                        let select = format!("[{lane}*({w}) +: ({w})]");
+                        self.out.push_str(&format!("]{select} <= "));
+                        if matches!(data, SvExpr::Ident(_)) {
+                            self.expr(data);
+                            self.out.push_str(&select);
+                        } else {
+                            self.out.push_str(&format!("({w})'("));
+                            self.expr(data);
+                            self.out.push_str(&format!(" >> ({lane}*({w})))"));
+                        }
+                        self.out.push_str(";\n");
+                    }
+                    self.out.push_str(&format!("{pad}  end\n{pad}end\n"));
+                    return;
+                }
                 self.out.push_str(&format!(") {memory}["));
                 self.expr(addr);
                 self.out.push_str("] <= ");
@@ -369,18 +425,24 @@ impl<'a> SvPrinter<'a> {
                 // A comparison to an unsized decimal must not widen the
                 // operand before inversion. A cast gives it its own width.
                 let sized_not = !self.parameter_default
-                    && *op == super::SvUnaryOp::Not
+                    && matches!(op, SvUnaryOp::BitNot | SvUnaryOp::Not)
                     && !matches!(expr.as_ref(), SvExpr::HighZ | SvExpr::Zero);
                 if sized_not {
                     self.out.push_str("$unsigned(");
                 }
                 self.out.push('(');
-                if self.parameter_default && *op == super::SvUnaryOp::Not {
-                    self.out.push('!');
+                if !self.parameter_default && *op == SvUnaryOp::Not {
+                    self.out.push('~');
                 } else {
                     self.out.push_str(<&'static str>::from(*op));
                 }
-                self.expr(expr);
+                if matches!(op, SvUnaryOp::Signed | SvUnaryOp::Unsigned) {
+                    self.out.push('(');
+                    self.expr(expr);
+                    self.out.push(')');
+                } else {
+                    self.expr(expr);
+                }
                 self.out.push(')');
                 if sized_not {
                     self.out.push(')');
@@ -461,16 +523,57 @@ impl<'a> SvPrinter<'a> {
                 index,
                 width,
             } => {
-                self.expr(value);
-                self.out.push('[');
-                self.expr(index);
-                self.out.push_str(&format!("*({width}) +: ({width})]"));
+                if matches!(value.as_ref(), SvExpr::Ident(_)) {
+                    self.expr(value);
+                    self.out.push('[');
+                    self.expr(index);
+                    self.out.push_str(&format!("*({width}) +: ({width})]"));
+                } else {
+                    self.out.push_str(&format!("({width})'(("));
+                    self.expr(value);
+                    self.out.push_str(") >> (");
+                    self.expr(index);
+                    self.out.push_str(&format!("*({width})))"));
+                }
             }
             SvExpr::Index { value, index } => {
-                self.expr(value);
-                self.out.push('[');
-                self.expr(index);
-                self.out.push(']');
+                if matches!(value.as_ref(), SvExpr::Ident(_)) {
+                    self.expr(value);
+                    self.out.push('[');
+                    self.expr(index);
+                    self.out.push(']');
+                } else {
+                    self.out.push_str("1'((");
+                    self.expr(value);
+                    self.out.push_str(") >> ");
+                    self.expr(index);
+                    self.out.push(')');
+                }
+            }
+            SvExpr::Call { name, args } if name == "$part_select" && args.len() == 3 => {
+                if matches!(&args[0], SvExpr::Ident(_)) {
+                    self.expr(&args[0]);
+                    self.out.push('[');
+                    self.expr(&args[1]);
+                    self.out.push_str(" +: ");
+                    self.expr(&args[2]);
+                    self.out.push(']');
+                } else {
+                    self.out.push('(');
+                    self.expr(&args[2]);
+                    self.out.push_str(")'(");
+                    self.expr(&args[0]);
+                    self.out.push_str(" >> ");
+                    self.expr(&args[1]);
+                    self.out.push(')');
+                }
+            }
+            SvExpr::Call { name, args } if name == "$resize" && args.len() == 2 => {
+                self.out.push('(');
+                self.expr(&args[0]);
+                self.out.push_str(")'(");
+                self.expr(&args[1]);
+                self.out.push(')');
             }
             SvExpr::Call { name, args } => {
                 self.out.push_str(name);
@@ -544,7 +647,9 @@ fn is_nat_arithmetic(expr: &SvExpr) -> bool {
                 | SvBinaryOp::Mul
                 | SvBinaryOp::Div
                 | SvBinaryOp::Rem
-                | SvBinaryOp::Shl,
+                | SvBinaryOp::Shl
+                | SvBinaryOp::Shr
+                | SvBinaryOp::AShr,
             ..
         }
     )

@@ -81,7 +81,13 @@ impl<'a> PlaceBounds<'a> {
             }
             DriverPlace::IndexedPartSelect { base, index, width } => {
                 let base_range = self.range_for(base);
-                let relative = DriverStaticRange::from_indexed_part(index, width);
+                let relative = DriverStaticRange::from_indexed_part(index, width).or_else(|| {
+                    let n = self.index_upper(base, index)?.checked_add(1)?;
+                    Some(DriverStaticRange::new(
+                        0,
+                        n.checked_mul(width.value()?)?.checked_sub(1)?,
+                    ))
+                });
                 self.apply_projection(base_range, relative)
             }
             DriverPlace::Index { base, index } => {
@@ -91,9 +97,88 @@ impl<'a> PlaceBounds<'a> {
                 let base_range = self.range_for(base);
                 let relative = index
                     .as_int()
-                    .map(|index| DriverStaticRange::new(index, index));
+                    .map(|index| DriverStaticRange::new(index, index))
+                    .or_else(|| {
+                        self.index_upper(base, index)
+                            .map(|hi| DriverStaticRange::new(0, hi))
+                    });
                 self.apply_projection(base_range, relative)
             }
+        }
+    }
+
+    fn index_upper(
+        &self,
+        base: &DriverPlace,
+        index: &crate::driver::place::DriverExpr,
+    ) -> Option<u64> {
+        use crate::{driver::place::DriverExpr as D, eir::EirBinaryOp as B};
+        match index {
+            D::Int(n) => Some(*n),
+            D::Zero => Some(0),
+            D::Unary {
+                op: crate::eir::EirUnaryOp::Unsigned,
+                expr,
+            } => self.index_upper(base, expr),
+            D::Binary {
+                op: B::Lt | B::LtEq | B::Gt | B::GtEq | B::Eq | B::NotEq,
+                ..
+            } => Some(1),
+            D::Binary {
+                op: B::Shr,
+                left,
+                right,
+            } => {
+                let n = self.index_upper(base, left)?;
+                Some(
+                    n.checked_shr(right.as_int().unwrap_or(0).min(64) as u32)
+                        .unwrap_or(0),
+                )
+            }
+            // Sign replication can set every bit, as can truncation and inversion.
+            D::Call { name, args } if name == "$resize" && args.len() == 2 => {
+                let w = args[0].as_int()?;
+                let max = 1u64.checked_shl(w.try_into().ok()?)?.checked_sub(1)?;
+                Some(self.index_upper(base, &args[1]).map_or(max, |n| n.min(max)))
+            }
+            D::Call { name, args } if name == "$part_select" && args.len() == 3 => 1u64
+                .checked_shl(args[2].as_int()?.try_into().ok()?)?
+                .checked_sub(1),
+            D::Slice { range, .. } => 1u64
+                .checked_shl(range.static_range()?.checked_width()?.try_into().ok()?)?
+                .checked_sub(1),
+            D::Index { .. } => Some(1),
+            D::IndexedPartSelect { width, .. } => 1u64
+                .checked_shl(width.value()?.try_into().ok()?)?
+                .checked_sub(1),
+            D::Ident(name) => {
+                if let Some(n) = DriverLoopGuard::new(self.guard)
+                    .single_loop_bounds()
+                    .and_then(|b| b.upper_bound(name))
+                {
+                    return Some(n);
+                }
+                let DriverPlace::Object(obj) = self.root_place(base)? else {
+                    return None;
+                };
+                let w = self.objects.sibling_width(obj.id(), name)?;
+                1u64.checked_shl(w.try_into().ok()?)?.checked_sub(1)
+            }
+            D::Binary {
+                op: B::Add,
+                left,
+                right,
+            } => self
+                .index_upper(base, left)?
+                .checked_add(self.index_upper(base, right)?),
+            D::Binary {
+                op: B::Mul,
+                left,
+                right,
+            } => self
+                .index_upper(base, left)?
+                .checked_mul(self.index_upper(base, right)?),
+            _ => None,
         }
     }
 

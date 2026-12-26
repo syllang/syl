@@ -64,6 +64,10 @@ pub enum MirBinaryOp {
     Rem,
     #[strum(serialize = "<<")]
     Shl,
+    #[strum(serialize = ">>")]
+    Shr,
+    #[strum(serialize = ">>>")]
+    AShr,
     #[strum(serialize = "and")]
     BitAnd,
     #[strum(serialize = "or")]
@@ -91,6 +95,8 @@ impl From<BinaryOp> for MirBinaryOp {
             BinaryOp::Div => Self::Div,
             BinaryOp::Rem => Self::Rem,
             BinaryOp::Shl => Self::Shl,
+            BinaryOp::Shr => Self::Shr,
+            BinaryOp::AShr => Self::AShr,
             BinaryOp::AndWord => Self::BitAnd,
             BinaryOp::OrWord => Self::BitOr,
             BinaryOp::XorWord => Self::BitXor,
@@ -451,6 +457,30 @@ impl MirConstExpr {
     pub fn nat_value(&self) -> Option<u64> {
         match &self.kind {
             MirConstExprKind::Nat(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// Evaluate an array length using the caller's local and package constants.
+    pub fn eval_nat(&self, resolve: &impl Fn(&str) -> Option<u64>) -> Option<u64> {
+        use MirBinaryOp::*;
+        if let Some(n) = self.nat_value() {
+            return Some(n);
+        }
+        if let Some(name) = self.ident() {
+            return resolve(name);
+        }
+        let (op, left, right) = self.binary()?;
+        let a = left.eval_nat(resolve)?;
+        let b = right.eval_nat(resolve)?;
+        match op {
+            Add => a.checked_add(b),
+            Sub => a.checked_sub(b),
+            Mul => a.checked_mul(b),
+            Div => a.checked_div(b),
+            Rem => a.checked_rem(b),
+            Shr | AShr => Some(a.checked_shr(b.min(64) as u32).unwrap_or(0)),
+            Shl if b < 64 && a <= u64::MAX >> b => Some(a << b),
             _ => None,
         }
     }

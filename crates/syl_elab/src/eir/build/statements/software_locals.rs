@@ -526,7 +526,7 @@ where
                     crate::mir::MirBinaryOp::Mul => Some(lhs * rhs),
                     crate::mir::MirBinaryOp::Div if rhs != 0 => Some(lhs / rhs),
                     crate::mir::MirBinaryOp::Rem if rhs != 0 => Some(lhs % rhs),
-                    crate::mir::MirBinaryOp::Shl => Some(lhs << rhs),
+                    crate::mir::MirBinaryOp::Shl => lhs.checked_shl(rhs.try_into().ok()?),
                     _ => None,
                 }
             }
@@ -586,7 +586,7 @@ where
         }
     }
 
-    fn eval_local_nat_expr(expr: &EirExpr, env: &Env) -> Option<u64> {
+    pub(in crate::eir::build) fn eval_local_nat_expr(expr: &EirExpr, env: &Env) -> Option<u64> {
         match expr {
             EirExpr::Int(value) => Some(*value),
             EirExpr::Ident(name) => env.var(name).and_then(|var| {
@@ -605,7 +605,7 @@ where
                     crate::eir::EirBinaryOp::Mul => Some(lhs * rhs),
                     crate::eir::EirBinaryOp::Div if rhs != 0 => Some(lhs / rhs),
                     crate::eir::EirBinaryOp::Rem if rhs != 0 => Some(lhs % rhs),
-                    crate::eir::EirBinaryOp::Shl => Some(lhs << rhs),
+                    crate::eir::EirBinaryOp::Shl => lhs.checked_shl(rhs.try_into().ok()?),
                     _ => None,
                 }
             }
@@ -657,7 +657,11 @@ where
         }
     }
 
-    pub(super) fn tir_to_mir_type(&self, ty: &TirType, span: Span) -> Option<MirTypeRef> {
+    pub(in crate::eir::build) fn tir_to_mir_type(
+        &self,
+        ty: &TirType,
+        span: Span,
+    ) -> Option<MirTypeRef> {
         match ty {
             TirType::Nat => Some(MirTypeRef::path_type(vec!["nat".to_string()], span)),
             TirType::Bool => Some(MirTypeRef::path_type(vec!["bool".to_string()], span)),

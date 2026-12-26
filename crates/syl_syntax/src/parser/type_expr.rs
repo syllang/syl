@@ -54,11 +54,39 @@ impl Parser {
                 return Err(std::mem::take(&mut self.diagnostics));
             }
         };
-        while self.consume(&TokenKind::Dot).is_some() {
+        // An unqualified type followed by a view uses the same AST as Bus<>.view.
+        while !(parts
+            .last()
+            .is_some_and(|s| s.starts_with(char::is_uppercase))
+            && self.tokens.get(self.pos + 1).is_some_and(
+                |t| matches!(&t.kind,TokenKind::Ident(s) if s.starts_with(char::is_lowercase)),
+            ))
+            && self.consume(&TokenKind::Dot).is_some()
+        {
             parts.push(self.expect_ident()?);
         }
         let path_end = self.prev_span();
+        let math = matches!(
+            parts.last().map(String::as_str),
+            Some("clog2" | "min" | "max" | "pow2" | "is_pow2")
+        );
+        let bits = parts.last().is_some_and(|s| s == "bits_of");
         let mut ty = TypeExpr::Path(parts, start.join(path_end));
+        if math && self.consume(&TokenKind::LParen).is_some() {
+            let mut args = Vec::new();
+            loop {
+                args.push(self.parse_type_expr()?);
+                if self.consume(&TokenKind::Comma).is_none() {
+                    break;
+                }
+            }
+            let end = self.expect(TokenKind::RParen)?.span;
+            return Ok(TypeExpr::Generic {
+                base: Box::new(ty),
+                args,
+                span: start.join(end),
+            });
+        }
         if self.consume(&TokenKind::Lt).is_some() {
             let mut args = Vec::new();
             if !self.check(&TokenKind::Gt) {
@@ -69,13 +97,26 @@ impl Parser {
                     }
                 }
             }
-            let end = self.expect(TokenKind::Gt)?.span;
+            // In a declaration like UInt<8>=..., only '>' belongs to the type.
+            let end = if self.check(&TokenKind::GtEq) {
+                let tok = &mut self.tokens[self.pos];
+                let close = Span::new_in(tok.span.source, tok.span.start, tok.span.start + 1);
+                tok.kind = TokenKind::Eq;
+                tok.span.start += 1;
+                close
+            } else {
+                self.expect(TokenKind::Gt)?.span
+            };
             let span = start.join(end);
             ty = TypeExpr::Generic {
                 base: Box::new(ty),
                 args,
                 span,
             };
+        }
+        if bits {
+            self.expect(TokenKind::LParen)?;
+            self.expect(TokenKind::RParen)?;
         }
         Ok(ty)
     }

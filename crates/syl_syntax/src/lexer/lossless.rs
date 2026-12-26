@@ -123,8 +123,12 @@ impl<'a> LosslessLexer<'a> {
                     let token = self.scanner.single(TokenKind::Slash);
                     lexemes.push(self.lossless_normal(token));
                 }
+                '_' if self.scanner.peek_digit() => {
+                    let token = self.scanner.lex_number(&mut self.diagnostics);
+                    lexemes.push(self.lossless_normal(token));
+                }
                 '0'..='9' => {
-                    let token = self.scanner.lex_number();
+                    let token = self.scanner.lex_number(&mut self.diagnostics);
                     lexemes.push(self.lossless_normal(token));
                 }
                 '"' => match self.scanner.lex_string() {

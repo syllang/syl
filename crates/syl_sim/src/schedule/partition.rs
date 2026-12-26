@@ -62,7 +62,7 @@ impl Aligned {
             SimExpr::Zero => Self::Bits(0),
             SimExpr::HighZ => Self::HighZ,
             SimExpr::Unary {
-                op: syl_hw::HwUnaryOp::Not,
+                op: syl_hw::HwUnaryOp::BitNot,
                 expr,
             } => Self::Not(Box::new(Self::from_expr(expr, design)?)),
             SimExpr::Binary {
@@ -90,7 +90,7 @@ impl Aligned {
             }
             Self::HighZ => SimExpr::HighZ,
             Self::Not(inner) => SimExpr::Unary {
-                op: syl_hw::HwUnaryOp::Not,
+                op: syl_hw::HwUnaryOp::BitNot,
                 expr: Box::new(inner.project(low, end)),
             },
             Self::Binary(op, left, right) => SimExpr::Binary {

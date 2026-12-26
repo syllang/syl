@@ -1,0 +1,47 @@
+const DEPTH: nat = 0b100
+const HI: nat = 0x7
+bundle Pair { high: SInt<4>, low: UInt<4> }
+
+bundle Packet { pairs: [2] UInt<4>, tag: UInt<8> }
+
+@sv_attr("keep")
+cell Ops(clk: in Clock, x: in SInt<8>, y: in SInt<8>, u: in UInt<8>, sh: in UInt<4>,
+         addr: in UInt<clog2(DEPTH)>, wm: in Bits<4>, data: in [4] UInt<8>, en: in Bit,
+         quotient: out SInt<8>, rem: out SInt<8>, neg: out SInt<8>, inv: out UInt<8>,
+         logical: out UInt<8>, arithmetic: out SInt<8>, forced: out UInt<8>,
+         lt: out Bit, le: out Bit, gt: out Bit, ge: out Bit, same: out Bit, different: out Bit,
+         wide: out SInt<16>, zeroed: out SInt<16>, resized: out SInt<16>, narrow: out UInt<4>,
+         nibble: out UInt<4>, field: out SInt<4>, packed_word: out Bits<bits_of<Pair>()>,
+         upper: out UInt<4>, part: out UInt<4>, lane: out UInt<8>,
+         word: out [4] UInt<8>, old: out [4] UInt<8>, literal: out SInt<8>) {
+    const LO: nat = 2
+    quotient := x / y
+    rem := x % y
+    neg := -x
+    inv := not u
+    logical := u >> sh
+    arithmetic := x >> sh
+    forced := u >>> sh
+    lt := x < y
+    le := x <= y
+    gt := x > y
+    ge := x >= y
+    same := x == y
+    different := x != y
+    wide := sext<16>(x)
+    zeroed := zext<16>(x)
+    resized := resize<16>(x)
+    narrow := truncate<4>(u)
+    nibble := unpack<Packet>(truncate<16>(pack(data))).pairs[sh[0]]
+    field := unpack<Pair>(as_bits(u)).high
+    packed_word := pack(unpack<Pair>(as_bits(u)))
+    upper := u[HI:LO+2]
+    part := u[addr +: 4]
+    lane := data[addr]
+    literal := SInt<8>(-8) / SInt<8>(2)
+    @sv_attr("ram_style", "block")
+    mem ram: [DEPTH] [4] UInt<8> = [0xDEAD_BEEF, 0o77, 0X55, 1_000_000]
+    mem_write_masked(ram, clk, en, wm, addr, data)
+    mem_read_sync(ram, clk, en, addr, old)
+    word := mem_read_comb(ram, addr)
+}

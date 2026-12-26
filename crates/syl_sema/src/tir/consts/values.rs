@@ -48,7 +48,7 @@ impl TirConstEnv {
                         .and_then(|(env, value)| env.const_bool_value(value, checker))
                 }),
             HirExprNode::Unary {
-                op: syl_syntax::UnaryOp::Not,
+                op: syl_syntax::UnaryOp::Not | syl_syntax::UnaryOp::NotWord,
                 expr,
             } => self.const_bool_value(expr, checker).map(|value| !value),
             HirExprNode::Binary {
@@ -154,6 +154,33 @@ impl TirConstEnv {
                         env.const_nat_value(&item.value, checker)
                     })
                 }),
+            HirExprNode::Call { callee, args }
+                if matches!(checker.expr_name(callee).as_deref(), Some("UInt" | "Bits"))
+                    && args.len() == 1 =>
+            {
+                let HirExprNode::GenericApp { args: types, .. } = &callee.node else {
+                    return None;
+                };
+                let width = checker.type_nat(self.owner, types.first()?)?;
+                let n = self.const_nat_value(&args[0].value, checker)?;
+                Some(if width >= 64 {
+                    n
+                } else {
+                    n & ((1u64 << width) - 1)
+                })
+            }
+            HirExprNode::Call { callee, .. }
+                if checker.expr_name(callee).as_deref() == Some("bits_of") =>
+            {
+                let HirExprNode::GenericApp { args, .. } = &callee.node else {
+                    return None;
+                };
+                checker.packed_width(
+                    &checker
+                        .type_from_mir_type_ref(self.owner, args.first()?)
+                        .ok()?,
+                )
+            }
             HirExprNode::Call { .. } => self.const_call_value(expr, checker).and_then(|value| {
                 if let TirConstValue::Nat(value) = value {
                     Some(value)
@@ -183,6 +210,9 @@ impl TirConstEnv {
                     BinaryOp::Mul => lhs.checked_mul(rhs),
                     BinaryOp::Div if rhs != 0 => Some(lhs / rhs),
                     BinaryOp::Rem if rhs != 0 => Some(lhs % rhs),
+                    BinaryOp::Shr | BinaryOp::AShr => {
+                        Some(lhs.checked_shr(rhs.min(64) as u32).unwrap_or(0))
+                    }
                     BinaryOp::Shl => lhs.checked_shl(rhs.try_into().ok()?),
                     _ => None,
                 }

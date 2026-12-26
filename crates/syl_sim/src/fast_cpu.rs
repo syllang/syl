@@ -15,6 +15,7 @@ fn mask(width: u32) -> u64 {
 
 /// A compiled program can be shared by any number of independent batches.
 pub struct FastProgram {
+    pub(crate) initial: Vec<(usize, u64)>,
     comb_ends: Vec<usize>,
     pub(crate) comb: Vec<FastOp>,
     pub(crate) edge: Vec<FastOp>,
@@ -27,6 +28,13 @@ pub struct FastProgram {
 }
 
 impl FastProgram {
+    fn initial_plane(&self, lanes: usize) -> Vec<u64> {
+        let mut plane = vec![0; self.slots * lanes];
+        for &(s, value) in &self.initial {
+            plane[s * lanes..(s + 1) * lanes].fill(value);
+        }
+        plane
+    }
     pub(crate) fn storage_bytes(&self, batch: usize) -> Option<usize> {
         self.slots
             .checked_add(1)?
@@ -158,7 +166,7 @@ impl FastBatchCpuSimulator {
                 FastTile {
                     lanes,
                     working: Mutex::new(Buffers {
-                        plane: vec![0; program.slots * lanes],
+                        plane: program.initial_plane(lanes),
                         scratch: vec![0; lanes],
                     }),
                     cycle: 0,

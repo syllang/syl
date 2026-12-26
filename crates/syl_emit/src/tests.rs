@@ -132,11 +132,15 @@ fn emits_synthesizable_unpacked_memories_and_enabled_ports() {
         ],
         vec![
             core(HwItem::MemoryDecl {
+                init: vec![],
+                init_file: None,
                 name: "storage".into(),
                 elem_width: "8".into(),
                 depth: "16".into(),
             }),
             core(HwItem::MemoryDecl {
+                init: vec![],
+                init_file: None,
                 name: "param_storage".into(),
                 elem_width: "8".into(),
                 depth: "DEPTH".into(),
@@ -146,6 +150,7 @@ fn emits_synthesizable_unpacked_memories_and_enabled_ports() {
                 width: "8".into(),
             }),
             core(HwItem::MemoryWrite {
+                mask: None,
                 clock: id("clk"),
                 memory: "storage".into(),
                 enable: id("en"),

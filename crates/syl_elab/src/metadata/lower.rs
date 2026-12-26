@@ -217,6 +217,9 @@ impl<'a> HardwareMetadataLowerer<'a> {
         match op {
             EirUnaryOp::Neg => "neg",
             EirUnaryOp::Not => "not",
+            EirUnaryOp::BitNot => "bit_not",
+            EirUnaryOp::Signed => "signed",
+            EirUnaryOp::Unsigned => "unsigned",
         }
     }
 
@@ -236,6 +239,8 @@ impl<'a> HardwareMetadataLowerer<'a> {
             EirBinaryOp::Div => "div",
             EirBinaryOp::Rem => "rem",
             EirBinaryOp::Shl => "shl",
+            EirBinaryOp::Shr => "shr",
+            EirBinaryOp::AShr => "ashr",
             EirBinaryOp::BitAnd => "bit_and",
             EirBinaryOp::BitOr => "bit_or",
             EirBinaryOp::BitXor => "bit_xor",

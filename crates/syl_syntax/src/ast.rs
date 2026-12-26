@@ -522,17 +522,21 @@ pub enum Stmt {
         span: Span,
     },
     Signal {
+        attrs: Vec<Attribute>,
         name: String,
         ty: Option<TypeExpr>,
         value: Option<Expr>,
         span: Span,
     },
     Mem {
+        attrs: Vec<Attribute>,
+        init: Option<Vec<Expr>>,
         name: String,
         ty: TypeExpr,
         span: Span,
     },
     Reg {
+        attrs: Vec<Attribute>,
         name: String,
         ty: Option<TypeExpr>,
         reset: Option<RegReset>,
@@ -805,6 +809,10 @@ pub enum BinaryOp {
     Rem,
     #[strum(serialize = "<<")]
     Shl,
+    #[strum(serialize = ">>")]
+    Shr,
+    #[strum(serialize = ">>>")]
+    AShr,
     #[strum(serialize = "and")]
     AndWord,
     #[strum(serialize = "or")]

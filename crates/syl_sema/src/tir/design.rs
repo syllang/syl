@@ -56,6 +56,18 @@ pub(crate) struct RemappedTirTables {
 }
 
 impl TirDesign {
+    pub(crate) fn constant_nat(
+        &self,
+        owner: syl_hir::DefId,
+        expr: &syl_hir::HirBodyExpr,
+    ) -> Option<u64> {
+        super::TypePhaseChecker::new(self.hir.clone()).nat_value(owner, expr)
+    }
+
+    pub(crate) fn width_resolver(&self) -> PackedWidthResolver {
+        PackedWidthResolver(self.hir.clone())
+    }
+
     /// Assembles a design from an aggregated HIR arena and remapped side tables.
     pub(crate) fn from_remapped(hir: Arc<HirDesign>, tables: RemappedTirTables) -> Self {
         TirDesignBuilder::default()
@@ -134,5 +146,14 @@ impl TirDesign {
             binding_kinds: self.binding_kinds.clone(),
             binding_types: self.binding_types.clone(),
         }
+    }
+}
+
+/// Resolve layouts for type arguments in software expressions, including const MIR.
+pub(crate) struct PackedWidthResolver(Arc<HirDesign>);
+impl PackedWidthResolver {
+    pub(crate) fn width(&self, owner: syl_hir::DefId, ty: &syl_hir::MirTypeRef) -> Option<u64> {
+        let checker = super::TypePhaseChecker::new(self.0.clone());
+        checker.packed_width(&checker.type_from_mir_type_ref(owner, ty).ok()?)
     }
 }

@@ -12,6 +12,9 @@ __device__ __forceinline__ Word mask(unsigned w) {
 }
 // Bit offset selects one or two consecutive 64-bit SoA slots.
 using Wide = unsigned __int128;
+__device__ __forceinline__ __int128 signed_bits(Wide x, unsigned width) {
+  return static_cast<__int128>(x << (128-width)) >> (128-width);
+}
 __device__ Wide wide_mask(unsigned w) { return ~Wide(0) >> (128-w); }
 struct Frame {
   Word *state, *mem, *failure;

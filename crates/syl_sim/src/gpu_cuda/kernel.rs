@@ -39,6 +39,21 @@ pub fn try_generate_cuda(d: &SimDesign, options: CodegenOptions) -> Result<Gener
         d.assertions.len().max(1)
     );
     source.push_str(include_str!("device.cuh"));
+    source.push_str("__device__ void load_image(Frame f){\n");
+    let mut offset = 0usize;
+    for mem in &d.memories {
+        for (&addr, v) in &mem.initial {
+            let n = v.clone().into_two_state().as_u64().unwrap_or(0);
+            writeln!(
+                source,
+                "f.mem[{}ull*f.batch+f.b]={n}ull;",
+                offset + addr as usize
+            )
+            .unwrap();
+        }
+        offset += mem.depth as usize;
+    }
+    source.push_str("}\n");
     let mut drive = String::new();
     let mut outputs = Vec::new();
     let mut port_end = 0u64;

@@ -160,6 +160,11 @@ where
             replacements,
         } = request;
         let mut type_lowerer = MapTypeLowerer::new();
+        for (name, ty) in replacements {
+            map_env
+                .type_replacements
+                .insert(name.clone(), type_lowerer.lower_type_ref(ty));
+        }
         for (idx, param) in map.params().iter().enumerate() {
             let actual = args
                 .iter()
@@ -185,6 +190,11 @@ where
             replacements,
         } = request;
         let mut type_lowerer = MapTypeLowerer::new();
+        for (name, ty) in replacements {
+            map_env
+                .type_replacements
+                .insert(name.clone(), type_lowerer.lower_type_ref(ty));
+        }
         for (idx, param) in map.params().iter().enumerate() {
             let actual = args
                 .iter()
@@ -240,21 +250,40 @@ where
         value
     }
 
+    fn map_signed(&self, expr: &MapExpr, env: &Env) -> bool {
+        match expr {
+            MapExpr::Ident(l) => env
+                .var(l.name())
+                .is_some_and(|v| v.ty.type_name() == Some("SInt")),
+            MapExpr::Unary { expr, .. } => self.map_signed(expr, env),
+            MapExpr::Binary { left, .. } => self.map_signed(left, env),
+            MapExpr::BitCall { name, args, .. } => {
+                matches!(name.as_str(), "as_sint" | "SInt")
+                    || matches!(name.as_str(), "sext" | "zext" | "truncate" | "resize")
+                        && args
+                            .first()
+                            .is_some_and(|a| self.map_signed(a.value(), env))
+            }
+            MapExpr::Call { callee, .. } => self
+                .callable_result_for(*callee)
+                .is_some_and(|r| r.ty.type_name() == Some("SInt")),
+            _ => false,
+        }
+    }
     fn map_expr(&self, expr: &MapExpr, env: &Env) -> EirExpr {
         match expr {
             MapExpr::Ident(local) => env
                 .vars
                 .get(local.name())
                 .map(|var| var.code.clone())
-                .unwrap_or_else(|| EirExpr::ident(local.name())),
+                .unwrap_or_else(|| self.elab_ident(local.name(), env)),
             MapExpr::Int(value) => EirExpr::Int(*value),
             MapExpr::Bool(value) => EirExpr::Bool(*value),
             MapExpr::Str(value) => EirExpr::Str(value.clone()),
             MapExpr::Unary { op, expr } => match op {
                 MapUnaryOp::Neg => EirExpr::unary(EirUnaryOp::Neg, self.map_expr(expr, env)),
-                MapUnaryOp::Not | MapUnaryOp::NotWord => {
-                    EirExpr::unary(EirUnaryOp::Not, self.map_expr(expr, env))
-                }
+                MapUnaryOp::NotWord => EirExpr::unary(EirUnaryOp::BitNot, self.map_expr(expr, env)),
+                MapUnaryOp::Not => EirExpr::unary(EirUnaryOp::Not, self.map_expr(expr, env)),
                 MapUnaryOp::Unsupported => EirExpr::unsupported("unsupported map unary operator"),
                 _ => EirExpr::unsupported("unsupported map unary operator"),
             },
@@ -262,7 +291,38 @@ where
                 let Ok(op) = EirBinaryOp::try_from(*op) else {
                     return EirExpr::unsupported("unsupported map binary operator");
                 };
-                EirExpr::binary(op, self.map_expr(left, env), self.map_expr(right, env))
+                self.hardware_binary(
+                    op,
+                    self.map_expr(left, env),
+                    self.map_expr(right, env),
+                    self.map_signed(left, env)
+                        || (!matches!(op, EirBinaryOp::Shl | EirBinaryOp::Shr)
+                            && self.map_signed(right, env)),
+                )
+            }
+            MapExpr::BitCall {
+                name,
+                generic_args,
+                args,
+            } => {
+                let ty = generic_args.first().map(|a| {
+                    MapTypeLowerer::new()
+                        .lower_type_ref(a.ty())
+                        .subst(&env.type_replacements)
+                });
+                if let Some(op) = syl_hir::math::NatBuiltin::resolve(name) {
+                    return self.math_expr(
+                        op,
+                        args.iter().map(|a| self.map_expr(a.value(), env)).collect(),
+                    );
+                }
+                self.bit_builtin(
+                    (name, ty.as_ref()),
+                    args.iter().map(|a| self.map_expr(a.value(), env)).collect(),
+                    args.first()
+                        .is_some_and(|a| self.map_signed(a.value(), env)),
+                    env,
+                )
             }
             MapExpr::BuiltinHighZ => EirExpr::high_z(),
             MapExpr::BuiltinZero => EirExpr::zero(),
@@ -274,7 +334,15 @@ where
             MapExpr::Aggregate { ty, fields } => self.map_aggregate_expr(ty, fields, env),
             MapExpr::Field { base, field } => self.map_field_expr(base, field, env),
             MapExpr::Index { base, index } => {
-                EirExpr::index(self.map_expr(base, env), self.map_expr(index, env))
+                let code = self.map_expr(base, env);
+                let index = self.map_expr(index, env);
+                if let MapExpr::Ident(local) = base.as_ref()
+                    && let Some((_, elem)) = env.var(local.name()).and_then(|v| v.ty.array())
+                {
+                    EirExpr::indexed_part_select(code, index, self.width_bound(env.owner, elem))
+                } else {
+                    EirExpr::index(code, index)
+                }
             }
             MapExpr::Match { value, arms } => self.map_match_expr(value, arms, env),
             MapExpr::Select { mode, arms } => self.map_select_expr(*mode, arms, env),
@@ -432,6 +500,8 @@ impl TryFrom<MapBinaryOp> for EirBinaryOp {
             MapBinaryOp::Div => Ok(Self::Div),
             MapBinaryOp::Rem => Ok(Self::Rem),
             MapBinaryOp::Shl => Ok(Self::Shl),
+            MapBinaryOp::Shr => Ok(Self::Shr),
+            MapBinaryOp::AShr => Ok(Self::AShr),
             MapBinaryOp::BitAnd => Ok(Self::BitAnd),
             MapBinaryOp::BitOr => Ok(Self::BitOr),
             MapBinaryOp::BitXor => Ok(Self::BitXor),

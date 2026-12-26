@@ -77,8 +77,12 @@ fn prepare_scope(items: &mut Vec<SvItem>, parent: &Scope) {
                 enable,
                 addr,
                 data,
+                mask,
                 ..
             } => {
+                if let Some((value, ..)) = mask {
+                    temps.expr(value);
+                }
                 for expr in [clock, enable, addr, data] {
                     temps.expr(expr);
                 }
@@ -129,7 +133,8 @@ fn prepare_scope(items: &mut Vec<SvItem>, parent: &Scope) {
     items.sort_by_key(|item| {
         !matches!(
             item,
-            SvItem::LocalParam { .. }
+            SvItem::Attributes(_)
+                | SvItem::LocalParam { .. }
                 | SvItem::Wire { .. }
                 | SvItem::Reg { .. }
                 | SvItem::MemoryDecl { .. }
@@ -238,10 +243,10 @@ impl Temps {
         use SvExpr::*;
         match std::mem::replace(value, Zero) {
             Unary {
-                op: SvUnaryOp::Not,
+                op: op @ (SvUnaryOp::BitNot | SvUnaryOp::Not),
                 mut expr,
             } => Unary {
-                op: SvUnaryOp::Not,
+                op,
                 expr: Box::new(self.project(&mut expr, distribute, select)),
             },
             // Unsized operands need the context of the full binary operation.
@@ -287,8 +292,14 @@ impl Temps {
             Slice { high, low, .. } => Some(format!("({high}) - ({low}) + 1")),
             IndexedPartSelect { width, .. } => Some(width.clone()),
             Unary { expr, .. } => self.width(expr),
+            Call { name, args } if name == "$resize" && args.len() == 2 => {
+                Some(printer::expression(&args[0]))
+            }
+            Call { name, args } if name == "$part_select" && args.len() == 3 => {
+                Some(printer::expression(&args[2]))
+            }
             Binary { op, left, right } => match op {
-                SvBinaryOp::Shl => self.width(left),
+                SvBinaryOp::Shl | SvBinaryOp::Shr | SvBinaryOp::AShr => self.width(left),
                 SvBinaryOp::Add
                 | SvBinaryOp::Sub
                 | SvBinaryOp::Div

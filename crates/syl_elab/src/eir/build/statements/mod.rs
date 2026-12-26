@@ -40,51 +40,14 @@ where
         self.emit_body_impl(body, env, false)
     }
 
-    fn index_controls(&self, body: &ElabBlock, env: &mut Env) {
-        // Hardware wires are concurrent. Resolve control aliases even when their
-        // declaration or continuous drive follows the sampling statement.
-        for stmt in &body.stmts {
-            if let ElabStmt::Signal {
-                name, ty: Some(ty), ..
-            } = stmt
-            {
-                let ty = self.subst_type_vars(ty, &env.type_replacements);
-                if matches!(ty.type_name(), Some("Clock" | "Reset")) {
-                    env.insert(name, EirExpr::ident(env.local_name(name)), ty);
-                }
+    fn annotate(attrs: &[syl_hir::HirAttribute], mut items: Vec<EirItem>) -> Vec<EirItem> {
+        for item in &mut items {
+            if let EirItem::Signal { origin, .. } | EirItem::Storage { origin, .. } = item {
+                *origin = origin.clone().with_attrs(attrs)
             }
         }
-        // Let bindings are lexical. Keep their wire sources local to the
-        // prepass so later bindings never leak into ordinary expression lowering.
-        let mut lets = std::collections::HashMap::new();
-        for stmt in &body.stmts {
-            let (name, value) = match stmt {
-                ElabStmt::Let {
-                    name,
-                    value: Some(value),
-                    ..
-                }
-                | ElabStmt::Signal {
-                    name,
-                    value: Some(value),
-                    ..
-                } => (name.as_str(), value),
-                ElabStmt::Drive { target, value, .. } if let Some(name) = target.wire_name() => {
-                    (name, value)
-                }
-                _ => continue,
-            };
-            let source = value
-                .wire_name()
-                .and_then(|name| lets.get(name).copied().unwrap_or(Some(name)));
-            if matches!(stmt, ElabStmt::Let { .. }) {
-                lets.insert(name, source);
-            } else if let Some(source) = source {
-                env.record_control_alias(name, source, self);
-            }
-        }
+        items
     }
-
     fn emit_body_impl(
         &self,
         body: &ElabBlock,
@@ -166,37 +129,43 @@ where
                     ));
                 }
                 ElabStmt::Signal {
+                    attrs,
                     name,
                     ty,
                     value,
                     span,
-                } => items.extend(self.emit_signal(
-                    SignalEmit {
-                        name,
-                        ty: ty.clone(),
-                        value: value.as_ref(),
-                        span: *span,
-                    },
-                    env,
-                )?),
-                ElabStmt::Mem { name, ty, span } => {
-                    items.extend(self.emit_mem(name, ty, *span, env)?)
-                }
+                } => items.extend(Self::annotate(
+                    attrs,
+                    self.emit_signal(
+                        SignalEmit {
+                            name,
+                            ty: ty.clone(),
+                            value: value.as_ref(),
+                            span: *span,
+                        },
+                        env,
+                    )?,
+                )),
+                ElabStmt::Mem { .. } => items.extend(self.emit_mem(stmt, env)?),
                 ElabStmt::Reg {
+                    attrs,
                     name,
                     ty,
                     reset,
                     span,
-                } => items.extend(self.emit_reg(
-                    RegEmit {
-                        name,
-                        ty: ty.clone(),
-                        reset: reset.as_ref(),
-                        span: *span,
-                        body,
-                    },
-                    env,
-                )?),
+                } => items.extend(Self::annotate(
+                    attrs,
+                    self.emit_reg(
+                        RegEmit {
+                            name,
+                            ty: ty.clone(),
+                            reset: reset.as_ref(),
+                            span: *span,
+                            body,
+                        },
+                        env,
+                    )?,
+                )),
                 ElabStmt::Drive {
                     target,
                     value,

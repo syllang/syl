@@ -60,12 +60,16 @@ impl<'a> AstNodeIndexBuilder<'a> {
                 }
             }
             Stmt::Signal {
+                attrs,
                 name,
                 ty,
                 value,
                 span,
             } => {
                 let id = self.push_name(super::AstNodeKind::SignalStmt, *span, Some(parent), name);
+                for a in attrs {
+                    self.visit_attribute(a, id)
+                }
                 if let Some(ty) = ty {
                     self.visit_type_expr(ty, id);
                 }
@@ -73,17 +77,33 @@ impl<'a> AstNodeIndexBuilder<'a> {
                     self.visit_expr(value, id);
                 }
             }
-            Stmt::Mem { name, ty, span } => {
+            Stmt::Mem {
+                name,
+                ty,
+                span,
+                attrs,
+                init,
+            } => {
                 let id = self.push_name(super::AstNodeKind::MemStmt, *span, Some(parent), name);
+                for a in attrs {
+                    self.visit_attribute(a, id)
+                }
+                for v in init.iter().flatten() {
+                    self.visit_expr(v, id)
+                }
                 self.visit_type_expr(ty, id);
             }
             Stmt::Reg {
+                attrs,
                 name,
                 ty,
                 reset,
                 span,
             } => {
                 let id = self.push_name(super::AstNodeKind::RegStmt, *span, Some(parent), name);
+                for a in attrs {
+                    self.visit_attribute(a, id)
+                }
                 if let Some(ty) = ty {
                     self.visit_type_expr(ty, id);
                 }

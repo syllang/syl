@@ -140,12 +140,33 @@ fn run(invocation: CliInvocation, cwd: &Path, report: &mut Report) -> Result<(),
         );
     if let RunMode::Sim(args) = invocation.mode {
         let params = sim::parameters(&args.params)?;
-        let design =
+        let mut design =
             syl_sim::SimDesign::from_hwir(hwir, &args.top, &params).map_err(sim::design_error)?;
+        let mut images = design
+            .memories
+            .iter()
+            .filter_map(|m| m.init_file.as_ref().map(PathBuf::from))
+            .collect::<Vec<_>>();
+        for spec in &args.mem_init {
+            let (path, file) = spec.split_once('=').ok_or_else(|| {
+                cli_error(
+                    "E_SIM",
+                    format!("expected --mem-init MEMORY=FILE, got {spec}"),
+                )
+            })?;
+            let hex = std::fs::read_to_string(file)
+                .map_err(|e| cli_error("E_SIM", format!("cannot read {file}: {e}")))?;
+            design
+                .load_memory_hex(path, &hex)
+                .map_err(sim::design_error)?;
+            images.push(PathBuf::from(file));
+        }
         return sim::run(
             &design,
             &args,
-            protected.chain(args.stimulus.as_deref()),
+            protected
+                .chain(args.stimulus.as_deref())
+                .chain(images.iter().map(PathBuf::as_path)),
             &mut report.diagnostics,
         );
     }

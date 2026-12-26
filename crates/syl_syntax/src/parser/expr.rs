@@ -55,6 +55,11 @@ impl Parser {
                         );
                     }
                 }
+                TokenKind::Semi | TokenKind::Eq | TokenKind::RBrace | TokenKind::LBrace
+                    if depth == 1 =>
+                {
+                    return false;
+                }
                 _ => {}
             }
             idx += 1;
@@ -367,6 +372,24 @@ impl Parser {
             }
             if self.consume(&TokenKind::LBracket).is_some() {
                 let mut index = self.parse_expr(0)?;
+                if self.consume(&TokenKind::Plus).is_some() {
+                    let op = self.expect(TokenKind::Colon)?.span;
+                    let width = self.parse_expr(0)?;
+                    let span = lhs.span().join(self.expect(TokenKind::RBracket)?.span);
+                    let args = [lhs, index, width]
+                        .into_iter()
+                        .map(|e| {
+                            let span = e.span();
+                            CallArg::new(None, e, span)
+                        })
+                        .collect();
+                    lhs = Expr::Call {
+                        callee: Box::new(Expr::Ident("$part_select".into(), op)),
+                        args,
+                        span,
+                    };
+                    continue;
+                }
                 if self.consume(&TokenKind::Colon).is_some() {
                     let low = self.parse_expr(0)?;
                     let span = index.span().join(low.span());
@@ -396,6 +419,15 @@ impl Parser {
                 continue;
             }
 
+            // Keep closing generic brackets separate in the token stream.
+            let gt_count = self.tokens[self.pos..]
+                .iter()
+                .take(3)
+                .enumerate()
+                .take_while(|(i, t)| {
+                    t.kind == TokenKind::Gt && t.span.start == self.tokens[self.pos].span.start + i
+                })
+                .count();
             let (l_bp, r_bp, op) = match self.peek_kind() {
                 Some(TokenKind::OrOr) => (1, 2, BinaryOp::OrOr),
                 Some(TokenKind::KwOr) => (1, 2, BinaryOp::OrWord),
@@ -406,8 +438,25 @@ impl Parser {
                 Some(TokenKind::BangEq) => (5, 6, BinaryOp::NotEq),
                 Some(TokenKind::Lt) => (7, 8, BinaryOp::Lt),
                 Some(TokenKind::LtEq) => (7, 8, BinaryOp::LtEq),
+                Some(TokenKind::Gt) if gt_count >= 2 => (
+                    11,
+                    12,
+                    if gt_count == 3 {
+                        BinaryOp::AShr
+                    } else {
+                        BinaryOp::Shr
+                    },
+                ),
                 Some(TokenKind::Gt) => (7, 8, BinaryOp::Gt),
                 Some(TokenKind::GtEq) => (7, 8, BinaryOp::GtEq),
+                Some(TokenKind::Plus)
+                    if matches!(
+                        self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                        Some(TokenKind::Colon)
+                    ) =>
+                {
+                    break;
+                }
                 Some(TokenKind::Plus) => (9, 10, BinaryOp::Add),
                 Some(TokenKind::Minus) => (9, 10, BinaryOp::Sub),
                 Some(TokenKind::KwXor) => (9, 10, BinaryOp::XorWord),
@@ -430,6 +479,9 @@ impl Parser {
                     return Err(std::mem::take(&mut self.diagnostics));
                 }
             };
+            for _ in 1..gt_count {
+                self.bump();
+            }
             let rhs = self.parse_expr(r_bp)?;
             let span = lhs.span().join(rhs.span()).join(op_span);
             lhs = Expr::Binary {

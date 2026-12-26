@@ -133,6 +133,7 @@ fn dual_clock_memory_and_cross_domain_controls_are_rejected() {
 #[test]
 fn drc_defensively_rejects_nonmemory_objects() {
     let item = EirItem::MemoryWrite {
+        mask: None,
         clock: EirExpr::ident("clk"),
         memory: "signal".into(),
         enable: EirExpr::Int(1),

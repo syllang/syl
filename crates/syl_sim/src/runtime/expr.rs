@@ -13,13 +13,20 @@ fn predicate(op: Op) -> bool {
 // concatenation or unsigned arm makes its enclosing operation unsigned.
 pub(crate) fn signed(e: &E) -> bool {
     match e {
-        E::Int(_) => true,
+        E::Int(_)
+        | E::Unary {
+            op: HwUnaryOp::Signed,
+            ..
+        } => true,
+        E::Resize { expr, .. } => signed(expr),
         E::Unary {
-            op: HwUnaryOp::Neg,
+            op: HwUnaryOp::Neg | HwUnaryOp::BitNot,
             expr,
         } => signed(expr),
         E::Binary {
-            op: Op::Shl, left, ..
+            op: Op::Shl | Op::Shr | Op::AShr,
+            left,
+            ..
         } => signed(left),
         E::Binary { op, left, right } => !predicate(*op) && signed(left) && signed(right),
         E::Mux {
@@ -47,6 +54,7 @@ impl Simulator<'_> {
     // conditional. Concatenation, predicates and shift distances are self-sized.
     fn natural(&self, e: &E) -> Result<u32> {
         Ok(match e {
+            E::PartSelect { width, .. } | E::Resize { width, .. } => *width,
             E::Read(t) => self.target_width(t),
             // Unsized decimal literals include their positive sign bit.
             E::Int(n) => (65 - n.leading_zeros()).max(32),
@@ -54,7 +62,9 @@ impl Simulator<'_> {
             E::Unary { expr, .. } => self.natural(expr)?,
             E::Binary { op, .. } if predicate(*op) => 1,
             E::Binary {
-                op: Op::Shl, left, ..
+                op: Op::Shl | Op::Shr | Op::AShr,
+                left,
+                ..
             } => self.natural(left)?,
             E::Binary { left, right, .. } => self.natural(left)?.max(self.natural(right)?),
             E::Mux {
@@ -164,10 +174,10 @@ impl Simulator<'_> {
                 &self.design.memories[memory.0].comb_reads[*port].address,
                 site,
             )?,
+            E::Resize { width, expr } => self.eval_as(expr, *width, site, mode)?.resized(*width),
             E::Unary { op, expr } => match op {
-                // Complement the operand before extending it for a surrounding
-                // comparison. Unsized fill literals inherit the target width.
-                HwUnaryOp::Not => {
+                HwUnaryOp::Signed | HwUnaryOp::Unsigned => self.eval_as(expr, 0, site, mode)?,
+                HwUnaryOp::BitNot => {
                     let width = if matches!(expr.as_ref(), E::Zero | E::HighZ) {
                         w
                     } else {
@@ -175,6 +185,7 @@ impl Simulator<'_> {
                     };
                     self.eval_as(expr, width, site, mode)?.bit_not()
                 }
+                HwUnaryOp::Not => self.eval_as(expr, 0, site, mode)?.logical_not(),
                 HwUnaryOp::Neg => Value::zero(w)
                     .binary(Op::Sub, &self.eval_typed(expr, ty, site, mode)?)
                     .map_err(RuntimeError::Invalid)?,
@@ -204,7 +215,7 @@ impl Simulator<'_> {
                 } else {
                     self.eval_typed(left, operand_type, site, mode)?
                 };
-                let b = if matches!(op, Op::Shl | Op::AndAnd | Op::OrOr) {
+                let b = if matches!(op, Op::Shl | Op::Shr | Op::AShr | Op::AndAnd | Op::OrOr) {
                     self.eval_as(right, 0, site, mode)?
                 } else {
                     self.eval_typed(right, operand_type, site, mode)?
@@ -279,6 +290,19 @@ impl Simulator<'_> {
                 Value::concat(&values)
                     .ok_or_else(|| RuntimeError::Invalid("concatenation too wide".into()))?
             }
+            E::PartSelect { value, base, width } => {
+                let v = self.eval_as(value, 0, site, mode)?;
+                let index = self.eval_as(base, 0, site, mode)?.as_u64();
+                let mut result = Value::x(*width);
+                if let Some(low) = index
+                    .and_then(|i| u32::try_from(i).ok())
+                    .filter(|i| *i < v.width())
+                {
+                    let count = (*width).min(v.width() - low);
+                    result.insert(0, &v.slice(low, count));
+                }
+                result
+            }
             E::Project { value, selector } => {
                 let v = self.eval_as(value, 0, site, mode)?;
                 let sw = selector.width();
@@ -288,7 +312,13 @@ impl Simulator<'_> {
                 }
             }
         };
-        let v = if v.width() == w { v } else { v.resized(w) };
+        let v = if v.width() == w {
+            v
+        } else if ty.signed && signed(e) {
+            v.sign_extended(w)
+        } else {
+            v.resized(w)
+        };
         Ok(if mode == StateMode::TwoState {
             v.into_two_state()
         } else {

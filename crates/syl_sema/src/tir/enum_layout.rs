@@ -223,6 +223,9 @@ impl<'a> EnumValueResolver<'a> {
             BinaryOp::Mul => lhs.checked_mul(rhs),
             BinaryOp::Div if rhs != 0 => Some(lhs / rhs),
             BinaryOp::Rem if rhs != 0 => Some(lhs % rhs),
+            BinaryOp::Shr | BinaryOp::AShr => {
+                Some(lhs.checked_shr(rhs.min(64) as u32).unwrap_or(0))
+            }
             BinaryOp::Shl => lhs.checked_shl(
                 u32::try_from(rhs).map_err(|_| self.nat_error(expr.span(), variant_name))?,
             ),

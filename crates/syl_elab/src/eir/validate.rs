@@ -41,6 +41,7 @@ impl<'a> EirValidator<'a> {
                 self.check_expr(depth.expr(), origin)
             }
             EirItem::MemoryWrite {
+                mask,
                 clock,
                 enable,
                 addr,
@@ -49,6 +50,9 @@ impl<'a> EirValidator<'a> {
                 origin,
                 ..
             } => {
+                if let Some((mask, _, _)) = mask {
+                    self.check_expr(mask, origin)?;
+                }
                 for expr in [clock, enable, addr, data] {
                     self.check_expr(expr, origin)?;
                 }

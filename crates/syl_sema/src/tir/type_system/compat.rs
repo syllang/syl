@@ -184,12 +184,20 @@ impl TypePhaseChecker {
             ..
         } = term
             && let Some(item) = self.hir.consts().get(def)
+            && self.active_widths.borrow_mut().insert(*def)
         {
+            // A layout queried by bits_of can depend on the constant currently being evaluated.
             let env = TirConstEnv::from_generics(*def, &[], self);
-            if let Some(n) = env.const_nat_value(&item.value, self) {
+            let value = env.const_nat_value(&item.value, self);
+            let boolean = value
+                .is_none()
+                .then(|| env.const_bool_value(&item.value, self))
+                .flatten();
+            self.active_widths.borrow_mut().remove(def);
+            if let Some(n) = value {
                 return TirConstTerm::NatLiteral(n);
             }
-            if let Some(b) = env.const_bool_value(&item.value, self) {
+            if let Some(b) = boolean {
                 return TirConstTerm::BoolLiteral(b);
             }
         }

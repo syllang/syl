@@ -169,7 +169,10 @@ impl FastFamilyProgram {
             );
             let p = compile::compile_scope(d, order, slots, owns, false)?;
             if let Some(ref sample) = first
-                && (p.comb != sample.comb || p.edge != sample.edge || p.slots != sample.slots)
+                && (p.comb != sample.comb
+                    || p.edge != sample.edge
+                    || p.slots != sample.slots
+                    || p.initial != sample.initial)
             {
                 return Err(invalid("member programs differ"));
             }
@@ -216,8 +219,8 @@ impl FastFamilyProgram {
 
     pub fn run_trajectory(&self, seed: u64, cycles: u64) -> crate::SingleTraceResult {
         let ports = &self.ports;
-        let mut scalar = vec![0; self.external.slots];
-        let mut members = vec![0; self.local.slots * self.lanes];
+        let mut scalar = self.external.initial_plane(1);
+        let mut members = self.local.initial_plane(self.lanes);
         let mut scratch = vec![0; self.lanes];
         let mut failure = None;
         let comb = |scalar: &mut [u64], members: &mut [u64], scratch: &mut [u64]| {

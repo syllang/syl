@@ -116,9 +116,13 @@ impl Graph {
                     enable,
                     addr,
                     data,
+                    mask,
                     ..
                 } => {
-                    for source in [enable, addr, data] {
+                    for source in [enable, addr, data]
+                        .into_iter()
+                        .chain(mask.iter().map(|(bits, ..)| bits))
+                    {
                         self.read(&prefix, source, &format!("{prefix}{memory}"), 0);
                     }
                 }

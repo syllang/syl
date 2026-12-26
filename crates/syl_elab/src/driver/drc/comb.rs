@@ -63,91 +63,187 @@ fn constant(expr: &EirExpr) -> Option<u64> {
     }
 }
 
-// Keep the affine bit correspondence only through wiring and bitwise operators.
-// A dynamic selector reads the entire object and its index expression.
-fn reads(expr: &EirExpr, range: Range, aligned: bool, out: &mut Vec<(Net, bool)>) {
-    use EirExpr::*;
-    match expr {
-        Ident(name) => out.push((
-            Net {
-                name: name.clone(),
-                range,
-            },
-            aligned,
-        )),
-        Slice { value, low, high } => {
-            let part = constant(low.expr())
-                .zip(constant(high.expr()))
-                .and_then(|(l, h)| offset(range, l, h));
-            reads(value, part, aligned && part.is_some(), out);
-        }
-        Index { value, index } | IndexedPartSelect { value, index, .. } => {
-            let part = constant(index).and_then(|i| match expr {
-                IndexedPartSelect { width, .. } => match constant(width.expr()) {
-                    Some(w) => {
-                        let start = i.checked_mul(w)?;
-                        offset(range, start, start.checked_add(w.checked_sub(1)?)?)
+#[derive(Default)]
+struct Widths(BTreeMap<String, u64>);
+impl Widths {
+    fn collect(&mut self, items: &[EirItem]) {
+        for item in items {
+            match item {
+                EirItem::Signal { name, width, .. } | EirItem::Storage { name, width, .. } => {
+                    if let Some(w) = constant(width.expr()) {
+                        self.0.insert(name.clone(), w);
                     }
-                    // For an unknown word width the array element index still
-                    // distinguishes disjoint words of the same array.
-                    None => Some((i, i)),
+                }
+                EirItem::CellExpansion(c) => self.collect(c.items()),
+                EirItem::SymbolicStaticFor { items, .. } => self.collect(items),
+                EirItem::SymbolicStaticIf {
+                    then_items,
+                    else_items,
+                    ..
+                } => {
+                    self.collect(then_items);
+                    self.collect(else_items);
+                }
+                _ => {}
+            }
+        }
+    }
+    fn last(&self, expr: &EirExpr) -> Option<u64> {
+        use EirExpr::*;
+        match expr {
+            Ident(name) => self.0.get(name)?.checked_sub(1),
+            Slice { low, high, .. } => constant(high.expr())?.checked_sub(constant(low.expr())?),
+            IndexedPartSelect { width, .. } => constant(width.expr())?.checked_sub(1),
+            Unary { expr, .. } => self.last(expr),
+            Binary {
+                op: EirBinaryOp::Shr | EirBinaryOp::AShr | EirBinaryOp::Shl,
+                left,
+                ..
+            } => self.last(left),
+            Call { name, args } if name == "$resize" => constant(args.first()?)?.checked_sub(1),
+            Call { name, args } if name == "$part_select" => constant(args.get(2)?)?.checked_sub(1),
+            _ => None,
+        }
+    }
+    // Keep the affine bit correspondence only through wiring and bitwise operators.
+    // A dynamic selector reads the entire object and its index expression.
+    fn reads(&self, expr: &EirExpr, range: Range, aligned: bool, out: &mut Vec<(Net, bool)>) {
+        use EirExpr::*;
+        match expr {
+            Ident(name) => out.push((
+                Net {
+                    name: name.clone(),
+                    range,
                 },
-                _ => Some((i, i)),
-            });
-            // A symbolic word number is not a bit offset. Preserve the word
-            // identity, but never project it as bit zero onto an alias.
-            let bit_offset =
-                !matches!(expr,IndexedPartSelect{width,..} if constant(width.expr()).is_none());
-            reads(value, part, aligned && part.is_some() && bit_offset, out);
-            reads(index, None, false, out);
-        }
-        Unary {
-            op: EirUnaryOp::Not,
-            expr,
-        } => reads(expr, range, aligned, out),
-        Unary { expr, .. } => reads(expr, None, false, out),
-        Binary { op, left, right } => {
-            let bitwise = matches!(
-                op,
-                EirBinaryOp::BitAnd | EirBinaryOp::BitOr | EirBinaryOp::BitXor
-            );
-            for part in [left, right] {
-                reads(
-                    part,
-                    if bitwise { range } else { None },
-                    aligned && bitwise,
-                    out,
+                aligned,
+            )),
+            Slice { value, low, high } => {
+                let part = constant(low.expr())
+                    .zip(constant(high.expr()))
+                    .and_then(|(l, h)| offset(range, l, h));
+                self.reads(value, part, aligned && part.is_some(), out);
+            }
+            Index { value, index } | IndexedPartSelect { value, index, .. } => {
+                let part = constant(index).and_then(|i| match expr {
+                    IndexedPartSelect { width, .. } => match constant(width.expr()) {
+                        Some(w) => {
+                            let start = i.checked_mul(w)?;
+                            offset(range, start, start.checked_add(w.checked_sub(1)?)?)
+                        }
+                        // For an unknown word width the array element index still
+                        // distinguishes disjoint words of the same array.
+                        None => Some((i, i)),
+                    },
+                    _ => Some((i, i)),
+                });
+                // A symbolic word number is not a bit offset. Preserve the word
+                // identity, but never project it as bit zero onto an alias.
+                let bit_offset =
+                    !matches!(expr,IndexedPartSelect{width,..} if constant(width.expr()).is_none());
+                self.reads(value, part, aligned && part.is_some() && bit_offset, out);
+                self.reads(index, None, false, out);
+            }
+            Unary {
+                op: EirUnaryOp::Not | EirUnaryOp::BitNot | EirUnaryOp::Signed | EirUnaryOp::Unsigned,
+                expr,
+            } => self.reads(expr, range, aligned, out),
+            Unary { expr, .. } => self.reads(expr, None, false, out),
+            Binary {
+                op: op @ (EirBinaryOp::Shr | EirBinaryOp::AShr),
+                left,
+                right,
+            } => {
+                // Shift distances are independent data dependencies. A fixed
+                // distance maps each surviving bit to a single source position.
+                self.reads(right, None, false, out);
+                if let (Some(distance), Some(last)) = (constant(right), self.last(left)) {
+                    let (l, h) = range.unwrap_or((0, last));
+                    let start = l.saturating_add(distance);
+                    let end = h.saturating_add(distance);
+                    if start <= last {
+                        self.reads(left, Some((start, end.min(last))), aligned, out);
+                    }
+                    if *op == EirBinaryOp::AShr && end > last {
+                        self.reads(left, Some((last, last)), false, out);
+                    }
+                } else {
+                    self.reads(left, None, false, out);
+                }
+            }
+            Call { name, args } if name == "$part_select" && args.len() == 3 => {
+                let part = constant(&args[1])
+                    .zip(constant(&args[2]))
+                    .and_then(|(i, w)| offset(range, i, i.checked_add(w.checked_sub(1)?)?));
+                self.reads(&args[0], part, aligned && part.is_some(), out);
+                self.reads(&args[1], None, false, out);
+            }
+            Call { name, args } if name == "$resize" && args.len() == 2 => {
+                // Truncation and zero extension only connect the shared low
+                // bits. Sign extension also fans out the original sign bit.
+                let source = &args[1];
+                let signed = matches!(
+                    source,
+                    Unary {
+                        op: EirUnaryOp::Signed,
+                        ..
+                    }
                 );
+                let requested = range.or_else(|| Some((0, self.last(expr)?)));
+                match (requested, self.last(source)) {
+                    (Some((lo, hi)), Some(last)) => {
+                        if lo <= last {
+                            self.reads(source, Some((lo, hi.min(last))), aligned, out);
+                        }
+                        if signed && hi > last {
+                            self.reads(source, Some((last, last)), false, out);
+                        }
+                    }
+                    _ if !signed => self.reads(source, requested, aligned, out),
+                    _ => self.reads(source, None, false, out),
+                }
             }
-        }
-        Mux {
-            cond,
-            then_value,
-            else_value,
-        } => {
-            reads(cond, None, false, out);
-            reads(then_value, range, aligned, out);
-            reads(else_value, range, aligned, out);
-        }
-        Select { arms, default, .. } => {
-            for arm in arms {
-                reads(arm.guard(), None, false, out);
-                reads(arm.value(), range, aligned, out);
+            Binary { op, left, right } => {
+                let bitwise = matches!(
+                    op,
+                    EirBinaryOp::BitAnd | EirBinaryOp::BitOr | EirBinaryOp::BitXor
+                );
+                for part in [left, right] {
+                    self.reads(
+                        part,
+                        if bitwise { range } else { None },
+                        aligned && bitwise,
+                        out,
+                    );
+                }
             }
-            reads(default, range, aligned, out);
-        }
-        Concat(parts) | Call { args: parts, .. } => {
-            for part in parts {
-                reads(part, None, false, out)
+            Mux {
+                cond,
+                then_value,
+                else_value,
+            } => {
+                self.reads(cond, None, false, out);
+                self.reads(then_value, range, aligned, out);
+                self.reads(else_value, range, aligned, out);
             }
+            Select { arms, default, .. } => {
+                for arm in arms {
+                    self.reads(arm.guard(), None, false, out);
+                    self.reads(arm.value(), range, aligned, out);
+                }
+                self.reads(default, range, aligned, out);
+            }
+            Concat(parts) | Call { args: parts, .. } => {
+                for part in parts {
+                    self.reads(part, None, false, out)
+                }
+            }
+            _ => {}
         }
-        _ => {}
     }
 }
-
 pub(super) fn read_names(expr: &EirExpr, out: &mut Vec<String>) {
     let mut nets = Vec::new();
-    reads(expr, None, false, &mut nets);
+    Widths::default().reads(expr, None, false, &mut nets);
     out.extend(nets.into_iter().map(|(n, _)| n.name));
 }
 
@@ -225,6 +321,7 @@ struct Edge {
 type Summary = BTreeMap<Relation, Vec<String>>;
 
 fn edges(
+    widths: &Widths,
     items: &[EirItem],
     guards: &Conditions,
     summaries: &BTreeMap<String, Summary>,
@@ -232,8 +329,10 @@ fn edges(
 ) {
     for item in items {
         match item {
-            EirItem::CellExpansion(cell) => edges(cell.items(), guards, summaries, out),
-            EirItem::SymbolicStaticFor { items, .. } => edges(items, guards, summaries, out),
+            EirItem::CellExpansion(cell) => edges(widths, cell.items(), guards, summaries, out),
+            EirItem::SymbolicStaticFor { items, .. } => {
+                edges(widths, items, guards, summaries, out)
+            }
             EirItem::SymbolicStaticIf {
                 cond,
                 then_items,
@@ -242,7 +341,7 @@ fn edges(
             } => {
                 let (cond, positive) = match cond {
                     EirExpr::Unary {
-                        op: EirUnaryOp::Not,
+                        op: EirUnaryOp::Not | EirUnaryOp::BitNot,
                         expr,
                     } => (expr.as_ref(), false),
                     _ => (cond, true),
@@ -250,7 +349,7 @@ fn edges(
                 for (arm, state) in [(then_items, positive), (else_items, !positive)] {
                     let mut guard = guards.clone();
                     if require(&mut guard, cond.fact_key(), state) {
-                        edges(arm, &guard, summaries, out);
+                        edges(widths, arm, &guard, summaries, out);
                     }
                 }
             }
@@ -258,12 +357,12 @@ fn edges(
                 lhs, rhs, origin, ..
             } => {
                 let mut nets = Vec::new();
-                reads(&lhs.to_expr(), None, true, &mut nets);
+                widths.reads(&lhs.to_expr(), None, true, &mut nets);
                 if nets.is_empty() {
                     continue;
                 }
                 let (target, aligned) = nets.remove(0);
-                reads(rhs, None, aligned, &mut nets);
+                widths.reads(rhs, None, aligned, &mut nets);
                 for (source, aligned) in nets {
                     out.push(Edge {
                         relation: Relation {
@@ -306,12 +405,12 @@ fn edges(
                         continue;
                     }
                     let mut nets = Vec::new();
-                    reads(place, link.target.range, true, &mut nets);
+                    widths.reads(place, link.target.range, true, &mut nets);
                     if nets.is_empty() {
                         continue;
                     }
                     let (target, aligned) = nets.remove(0);
-                    reads(value, link.source.range, aligned && link.aligned, &mut nets);
+                    widths.reads(value, link.source.range, aligned && link.aligned, &mut nets);
                     for (source, aligned) in nets {
                         out.push(Edge {
                             relation: Relation {
@@ -405,7 +504,20 @@ fn analyze(
         return Ok(summary);
     }
     let mut links = Vec::new();
-    edges(module.items(), &Conditions::new(), summaries, &mut links);
+    let mut widths = Widths::default();
+    for port in module.ports() {
+        if let Some(w) = constant(port.width_bound().expr()) {
+            widths.0.insert(port.name().into(), w);
+        }
+    }
+    widths.collect(module.items());
+    edges(
+        &widths,
+        module.items(),
+        &Conditions::new(),
+        summaries,
+        &mut links,
+    );
     let mut outgoing = BTreeMap::<&str, Vec<usize>>::new();
     for (id, edge) in links.iter().enumerate() {
         outgoing

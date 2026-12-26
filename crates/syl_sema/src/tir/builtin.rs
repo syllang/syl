@@ -54,7 +54,7 @@ impl<'a> BuiltinResolver<'a> {
             "zero" => Some(BuiltinIntrinsic::Zero),
             "assert" => Some(BuiltinIntrinsic::Assert),
             "log" => Some(BuiltinIntrinsic::Log),
-            "mem_write" => Some(BuiltinIntrinsic::MemWrite),
+            "mem_write" | "mem_write_masked" => Some(BuiltinIntrinsic::MemWrite),
             "mem_read_sync" => Some(BuiltinIntrinsic::MemReadSync),
             "error" => Some(BuiltinIntrinsic::Error),
             _ => None,

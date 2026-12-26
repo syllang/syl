@@ -103,6 +103,9 @@ pub(crate) struct SimArgs {
     pub cycles: u64,
     #[arg(long = "param", value_name = "K=V")]
     pub params: Vec<String>,
+    /// Overlay readmemh data before simulation (repeatable).
+    #[arg(long = "mem-init", value_name = "MEMORY=FILE")]
+    pub mem_init: Vec<String>,
     /// JSON array of steps with drive, clocks and expect fields.
     #[arg(long)]
     pub stimulus: Option<PathBuf>,
@@ -205,7 +208,7 @@ pub(crate) enum RunMode {
     Test(TestOptions),
     Check,
     Emit(OutputArgs),
-    Sim(SimArgs),
+    Sim(Box<SimArgs>),
 }
 #[derive(Debug)]
 pub(crate) struct CliInvocation {
@@ -259,7 +262,7 @@ impl SylcApp {
                     return Err("unexpected emit arguments before sim".into());
                 }
                 let inputs = vec![args.input.clone()];
-                (RunMode::Sim(args), inputs)
+                (RunMode::Sim(Box::new(args)), inputs)
             }
             Some(SylcCommand::Check(args)) => {
                 if self.legacy.output != OutputArgs::default() {

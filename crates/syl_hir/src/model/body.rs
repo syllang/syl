@@ -84,6 +84,7 @@ pub enum HirStmt {
         span: Span,
     },
     Signal {
+        attrs: Vec<super::HirAttribute>,
         id: Option<LocalId>,
         name: String,
         ty: Option<MirTypeRef>,
@@ -91,12 +92,15 @@ pub enum HirStmt {
         span: Span,
     },
     Mem {
+        attrs: Vec<super::HirAttribute>,
+        init: Option<Vec<HirExpr>>,
         id: Option<LocalId>,
         name: String,
         ty: MirTypeRef,
         span: Span,
     },
     Reg {
+        attrs: Vec<super::HirAttribute>,
         id: Option<LocalId>,
         name: String,
         ty: Option<MirTypeRef>,
@@ -206,11 +210,13 @@ impl HirStmt {
                 span: *span,
             },
             Stmt::Signal {
+                attrs,
                 name,
                 ty,
                 value,
                 span,
             } => HirStmt::Signal {
+                attrs: attrs.iter().map(super::HirAttribute::from).collect(),
                 id: None,
                 name: name.clone(),
                 ty: ty.as_ref().map(MirTypeRef::from),
@@ -219,18 +225,32 @@ impl HirStmt {
                     .map(|expr| HirExpr::from_syntax_with_context(expr, context)),
                 span: *span,
             },
-            Stmt::Mem { name, ty, span } => Self::Mem {
+            Stmt::Mem {
+                name,
+                ty,
+                span,
+                attrs,
+                init,
+            } => Self::Mem {
+                attrs: attrs.iter().map(super::HirAttribute::from).collect(),
+                init: init.as_ref().map(|v| {
+                    v.iter()
+                        .map(|e| HirExpr::from_syntax_with_context(e, context))
+                        .collect()
+                }),
                 id: None,
                 name: name.clone(),
                 ty: MirTypeRef::from(ty),
                 span: *span,
             },
             Stmt::Reg {
+                attrs,
                 name,
                 ty,
                 reset,
                 span,
             } => HirStmt::Reg {
+                attrs: attrs.iter().map(super::HirAttribute::from).collect(),
                 id: None,
                 name: name.clone(),
                 ty: ty.as_ref().map(MirTypeRef::from),

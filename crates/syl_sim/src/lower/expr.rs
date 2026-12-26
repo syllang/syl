@@ -25,6 +25,30 @@ impl Lower<'_> {
             HwExpr::Bool(b) => SimExpr::Bool(*b),
             HwExpr::Zero => SimExpr::Zero,
             HwExpr::HighZ => SimExpr::HighZ,
+            HwExpr::Call { name, args } if name == "$clog2" => {
+                SimExpr::Int(crate::constant::eval(expr, &scope.params)?)
+            }
+            HwExpr::Call { name, args } if name == "$part_select" && args.len() == 3 => {
+                let w = crate::constant::eval(&args[2], &scope.params)?;
+                let width = u32::try_from(w)
+                    .ok()
+                    .filter(|w| *w > 0)
+                    .ok_or_else(|| SimError::Invalid("invalid part-select width".into()))?;
+                let value = self.expression(&args[0], scope)?;
+                let index = self.expression(&args[1], scope)?;
+                indexed_part(value, index, width)
+            }
+            HwExpr::Call { name, args } if name == "$resize" && args.len() == 2 => {
+                let width = crate::constant::eval(&args[0], &scope.params)?;
+                let width = u32::try_from(width)
+                    .ok()
+                    .filter(|w| *w > 0)
+                    .ok_or_else(|| SimError::Invalid("invalid resize width".into()))?;
+                SimExpr::Resize {
+                    width,
+                    expr: self.boxed(&args[1], scope)?,
+                }
+            }
             HwExpr::Unary { op, expr } => SimExpr::Unary {
                 op: *op,
                 expr: self.boxed(expr, scope)?,
@@ -86,7 +110,11 @@ impl Lower<'_> {
                     SimExpr::MemoryRead { memory, port }
                 } else {
                     let value = self.expression(value, scope)?;
-                    self.project(value, index_selector(address, 1)?)?
+                    if matches!(address, SimExpr::Int(_)) {
+                        self.project(value, index_selector(address, 1)?)?
+                    } else {
+                        indexed_part(value, address, 1)
+                    }
                 }
             }
             HwExpr::IndexedPartSelect {
@@ -97,7 +125,16 @@ impl Lower<'_> {
                 let width = dimension(width, &scope.params)?;
                 let value = self.expression(value, scope)?;
                 let index = self.expression(index, scope)?;
-                self.project(value, index_selector(index, width)?)?
+                if matches!(index, SimExpr::Int(_)) {
+                    self.project(value, index_selector(index, width)?)?
+                } else {
+                    let offset = SimExpr::Binary {
+                        op: syl_hw::HwBinaryOp::Mul,
+                        left: Box::new(index),
+                        right: Box::new(SimExpr::Int(width.into())),
+                    };
+                    indexed_part(value, offset, width)
+                }
             }
             _ => return invalid(format!("unsupported value in {}: {expr:?}", scope.path)),
         })
@@ -116,13 +153,13 @@ impl Lower<'_> {
         // Projection commutes with bitwise complement. Expose the selected
         // interval to the scheduler instead of reading the entire vector.
         if let SimExpr::Unary {
-            op: syl_hw::HwUnaryOp::Not,
+            op: syl_hw::HwUnaryOp::BitNot,
             expr,
         } = &value
             && matches!(expr.as_ref(), SimExpr::Read(_))
         {
             Ok(SimExpr::Unary {
-                op: syl_hw::HwUnaryOp::Not,
+                op: syl_hw::HwUnaryOp::BitNot,
                 expr: Box::new(self.project((**expr).clone(), selector)?),
             })
         } else if let SimExpr::Read(mut target) = value {
@@ -147,6 +184,14 @@ impl Lower<'_> {
                 selector,
             })
         }
+    }
+}
+
+fn indexed_part(value: SimExpr, base: SimExpr, width: u32) -> SimExpr {
+    SimExpr::PartSelect {
+        value: Box::new(value),
+        base: Box::new(base),
+        width,
     }
 }
 

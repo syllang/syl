@@ -122,6 +122,7 @@ impl HwGuardFrame {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HwOrigin {
+    sv_attrs: Vec<(String, Option<String>)>,
     source_field: Option<String>,
     source: SourceId,
     span_start: usize,
@@ -130,6 +131,14 @@ pub struct HwOrigin {
 }
 
 impl HwOrigin {
+    pub fn sv_attrs(&self) -> &[(String, Option<String>)] {
+        &self.sv_attrs
+    }
+    pub fn with_sv_attrs(mut self, attrs: Vec<(String, Option<String>)>) -> Self {
+        self.sv_attrs = attrs;
+        self
+    }
+
     /// Syl field before flattening an interface or prefixing an in-place local.
     pub fn source_field(&self) -> Option<&str> {
         self.source_field.as_deref()
@@ -151,6 +160,7 @@ impl HwOrigin {
     ) -> Self {
         Self {
             source,
+            sv_attrs: vec![],
             source_field: None,
             span_start,
             span_end,
@@ -493,12 +503,15 @@ pub enum HwItem {
     InitialError { message: HwExpr },
     /// An unpacked memory array with a packed element width.
     MemoryDecl {
+        init: Vec<u64>,
+        init_file: Option<String>,
         name: String,
         elem_width: String,
         depth: String,
     },
     /// An enabled synchronous memory write port.
     MemoryWrite {
+        mask: Option<(HwExpr, u64, String)>,
         clock: HwExpr,
         memory: String,
         enable: HwExpr,

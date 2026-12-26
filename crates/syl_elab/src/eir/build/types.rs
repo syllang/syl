@@ -94,6 +94,8 @@ impl MapTypeLowerer {
                 MapBinaryOp::Div => MirBinaryOp::Div,
                 MapBinaryOp::Rem => MirBinaryOp::Rem,
                 MapBinaryOp::Shl => MirBinaryOp::Shl,
+                MapBinaryOp::Shr => MirBinaryOp::Shr,
+                MapBinaryOp::AShr => MirBinaryOp::AShr,
                 MapBinaryOp::BitAnd => MirBinaryOp::BitAnd,
                 MapBinaryOp::BitOr => MirBinaryOp::BitOr,
                 MapBinaryOp::BitXor => MirBinaryOp::BitXor,
@@ -155,7 +157,7 @@ where
         if let Some((len, elem)) = ty.array() {
             return format!(
                 "({})*({})",
-                self.array_len_key(owner, len),
+                self.length_bound(owner, len).source(),
                 self.width(owner, elem)
             );
         }
@@ -179,7 +181,7 @@ where
         if let Some((len, elem)) = ty.array() {
             return EirExpr::binary(
                 EirBinaryOp::Mul,
-                self.const_expr_value(owner, len),
+                self.length_bound(owner, len).expr().clone(),
                 self.width_expr(owner, elem),
             );
         }
@@ -224,6 +226,40 @@ where
     }
 
     pub(super) fn type_value(&self, owner: Option<DefId>, ty: &MirTypeRef) -> String {
+        if let Some(args) = ty.args() {
+            if ty.type_name() == Some("bits_of")
+                && let [arg] = args
+            {
+                return self.width(owner, arg);
+            }
+            if let Some(op) = ty.type_name().and_then(syl_hir::math::NatBuiltin::resolve) {
+                let a = args
+                    .iter()
+                    .map(|a| self.type_value(owner, a))
+                    .collect::<Vec<_>>();
+                if let Ok(ns) = a
+                    .iter()
+                    .map(|s| s.parse::<u64>())
+                    .collect::<Result<Vec<_>, _>>()
+                    && let Some(n) = op.evaluate(&ns)
+                {
+                    return n.to_string();
+                }
+                return match (op, a.as_slice()) {
+                    (syl_hir::math::NatBuiltin::Clog2, [n]) => format!("$clog2({n})"),
+                    (syl_hir::math::NatBuiltin::Pow2, [n]) => format!("(1 << ({n}))"),
+                    (syl_hir::math::NatBuiltin::Min | syl_hir::math::NatBuiltin::Max, [a, b]) => {
+                        let cmp = if op == syl_hir::math::NatBuiltin::Min {
+                            "<"
+                        } else {
+                            ">"
+                        };
+                        format!("(({a}) {cmp} ({b}) ? ({a}) : ({b}))")
+                    }
+                    _ => "0".into(),
+                };
+            }
+        }
         if ty.path().is_none() {
             return self.width(owner, ty);
         }
@@ -237,6 +273,21 @@ where
     }
 
     pub(super) fn type_value_expr(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
+        if let Some(args) = ty.args() {
+            if ty.type_name() == Some("bits_of")
+                && let [arg] = args
+            {
+                return self.width_expr(owner, arg);
+            }
+            if let Some(op) = ty.type_name().and_then(syl_hir::math::NatBuiltin::resolve) {
+                return self.math_expr(
+                    op,
+                    args.iter()
+                        .map(|a| self.type_value_expr(owner, a))
+                        .collect(),
+                );
+            }
+        }
         let Some(name) = ty.path_name() else {
             return self.width_expr(owner, ty);
         };
@@ -320,6 +371,22 @@ where
         self.type_value_expr(owner, ty)
     }
 
+    pub(super) fn length_bound(&self, owner: Option<DefId>, len: &MirConstExpr) -> EirBound {
+        if let Some(n) = len.eval_nat(&|name| {
+            let item = self.const_for_name(owner, name)?;
+            let def = self.program.resolve_def_id(owner?, name)?;
+            match self
+                .elab_const_value(&item.value, &self.type_env(Some(def)))
+                .ok()?
+            {
+                crate::const_eval::ConstValue::Nat(n) => Some(n),
+                _ => None,
+            }
+        }) {
+            return EirBound::new(n.to_string(), EirExpr::Int(n));
+        }
+        EirBound::new(self.array_len_key(owner, len), self.array_len_expr(owner, len))
+    }
     pub(super) fn array_len_key(&self, owner: Option<DefId>, len: &MirConstExpr) -> String {
         self.array_len_expr(owner, len).fact_key()
     }

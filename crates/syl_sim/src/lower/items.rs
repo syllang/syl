@@ -33,6 +33,8 @@ impl Lower<'_> {
                     }
                 }
                 HwItem::MemoryDecl {
+                    init,
+                    init_file,
                     name,
                     elem_width,
                     depth,
@@ -41,14 +43,31 @@ impl Lower<'_> {
                     if scope.memories.insert(name.clone(), id).is_some() {
                         return invalid(format!("duplicate memory {}.{name}", scope.path));
                     }
-                    self.design.memories.push(SimMem {
+                    let width = dimension(elem_width, &scope.params)?;
+                    let depth = dimension(depth, &scope.params)?;
+                    if !init.is_empty() && init.len() != depth as usize {
+                        return invalid("initializer length must equal memory depth");
+                    }
+                    let mut mem = SimMem {
+                        init_file: init_file.clone(),
+                        initial: init
+                            .iter()
+                            .enumerate()
+                            .map(|(i, n)| (i as u32, crate::Value::from_u64(width, *n)))
+                            .collect(),
                         source: scope.source(name, origin),
-                        width: dimension(elem_width, &scope.params)?,
-                        depth: dimension(depth, &scope.params)?,
+                        width,
+                        depth,
                         writes: vec![],
                         sync_reads: vec![],
                         comb_reads: vec![],
-                    });
+                    };
+                    if let Some(path) = init_file {
+                        let contents = std::fs::read_to_string(path)
+                            .map_err(|e| SimError::Invalid(format!("cannot read {path}: {e}")))?;
+                        mem.initial = mem.parse_hex(&contents).map_err(SimError::Invalid)?;
+                    }
+                    self.design.memories.push(mem);
                 }
                 _ => {}
             }
@@ -161,13 +180,24 @@ impl Lower<'_> {
                 });
             }
             HwItem::MemoryWrite {
+                mask,
                 clock,
                 memory,
                 enable,
                 addr,
                 data,
             } => {
+                let mask = if let Some((e, n, _)) = mask {
+                    let width = self.design.memories[scope.memory(memory)?.0].width;
+                    if *n == 0 || *n > u64::from(width) || !width.is_multiple_of(*n as u32) {
+                        return invalid("invalid write mask lane count");
+                    }
+                    Some((self.expression(e, scope)?, *n as u32))
+                } else {
+                    None
+                };
                 let port = MemWritePort {
+                    mask,
                     clock: self.clock(clock, scope)?,
                     enable: self.expression(enable, scope)?,
                     address: self.expression(addr, scope)?,
