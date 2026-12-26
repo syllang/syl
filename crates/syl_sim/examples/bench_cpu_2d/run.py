@@ -209,11 +209,17 @@ def completed_cases(data):
         raise ValueError("invalid cached throughput rows or builds")
     batches = {}
     for case, builds in data["builds"].items():
-        if (case not in THROUGHPUT_CASES or set(builds) != {"1", "2"}
+        # Historical reports may include retired workloads. Keep those
+        # measurements intact, but never reuse their results for new cases.
+        if case not in THROUGHPUT_CASES:
+            continue
+        if (set(builds) != {"1", "2"}
                 or not all(map(valid_seconds, builds.values()))):
             raise ValueError(f"{case}: invalid Verilator builds")
     for row in data["rows"]:
         case, batch = row["case"], row["batch"]
+        if case not in THROUGHPUT_CASES:
+            continue
         if case not in data["builds"]:
             raise ValueError(f"{case}: missing build times")
         validate_row(row, data["builds"][case])
