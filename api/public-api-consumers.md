@@ -1167,6 +1167,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_lsp|method|syl_lsp::SylLspServerRunner::new|fn() -> Self` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
 - `syl_lsp|method|syl_lsp::SylLspServerRunner::serve|fn(self: &Self)` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
 - `syl_lsp|method|syl_lsp::SylLspServerRunner::stdio|fn() -> Self` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
+- `syl_lsp|method|syl_lsp::SylLspServerRunner::with_no_std|fn(self: Self, no_std: bool) -> Self` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
 - `syl_lsp|struct|syl_lsp::SylLanguageServer|public` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
 - `syl_lsp|struct|syl_lsp::SylLspServerRunner|public` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
 - `syl_query|enum|syl_query::editor::InlayHintKind|public` - Editor-neutral query consumers, LSP adapter code, and integration tests that inspect analysis snapshots without owning workspace state.
@@ -2595,6 +2596,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|method|syl_session::config::ProjectConfig::new|fn() -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::config::ProjectConfig::package_roots|fn(self: &Self) -> &[PathBuf]` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::config::ProjectConfig::std_roots|fn(self: &Self) -> &[PathBuf]` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|method|syl_session::config::ProjectConfig::with_no_std|fn(self: Self, no_std: bool) -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::config::ProjectConfig::with_package_root|fn(self: Self, root: PathBuf) -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::config::ProjectConfig::with_std_root|fn(self: Self, root: PathBuf) -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::config::ProjectConfig::with_workspace_root|fn(self: Self, root: PathBuf) -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.

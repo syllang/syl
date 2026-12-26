@@ -53,3 +53,6 @@ impl StdRoot {
         Ok(Self::Embedded(dir))
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -37,6 +37,7 @@ use workspace::WorkspaceState;
 #[non_exhaustive]
 pub struct SylLanguageServer {
     client: Client,
+    no_std: bool,
     host: Arc<Mutex<AnalysisHost>>,
     diagnostics: Arc<Mutex<LspDiagnosticState>>,
     workspace: Arc<Mutex<WorkspaceState>>,
@@ -48,9 +49,15 @@ pub struct SylLanguageServer {
 
 impl SylLanguageServer {
     pub fn new(client: Client) -> Self {
+        Self::configured(client, false)
+    }
+
+    fn configured(client: Client, no_std: bool) -> Self {
+        let config = syl_session::ProjectConfig::new().with_no_std(no_std);
         Self {
             client,
-            host: Arc::new(Mutex::new(AnalysisHost::new())),
+            no_std,
+            host: Arc::new(Mutex::new(AnalysisHost::with_config(config))),
             diagnostics: Arc::new(Mutex::new(LspDiagnosticState::new())),
             workspace: Arc::new(Mutex::new(WorkspaceState::default())),
             initialization_error: Arc::new(Mutex::new(None)),
@@ -98,6 +105,7 @@ impl SylLanguageServer {
 impl LanguageServer for SylLanguageServer {
     async fn initialize(&self, params: InitializeParams) -> LspResult<InitializeResult> {
         let mut workspace = WorkspaceState::new(&params);
+        workspace.no_std = self.no_std;
         let error = workspace.configure_host(&mut *self.host.lock().await).err();
         *self.workspace.lock().await = workspace;
         *self.initialization_error.lock().await = error;
@@ -382,6 +390,7 @@ impl LanguageServer for SylLanguageServer {
 #[non_exhaustive]
 pub struct SylLspServerRunner {
     transport: LspServerTransport,
+    no_std: bool,
 }
 
 impl SylLspServerRunner {
@@ -392,7 +401,14 @@ impl SylLspServerRunner {
     pub fn stdio() -> Self {
         Self {
             transport: LspServerTransport::Stdio,
+            no_std: false,
         }
+    }
+
+    /// Disable implicit standard library discovery for this server and its workspaces.
+    pub fn with_no_std(mut self, no_std: bool) -> Self {
+        self.no_std = no_std;
+        self
     }
 
     pub async fn serve(&self) {
@@ -404,7 +420,8 @@ impl SylLspServerRunner {
     async fn serve_stdio(&self) {
         let stdin = tokio::io::stdin();
         let stdout = tokio::io::stdout();
-        let (service, socket) = LspService::new(SylLanguageServer::new);
+        let (service, socket) =
+            LspService::new(|client| SylLanguageServer::configured(client, self.no_std));
         Server::new(stdin, stdout, socket).serve(service).await;
     }
 }

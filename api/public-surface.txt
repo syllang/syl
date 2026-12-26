@@ -1093,6 +1093,7 @@ syl_lsp|method|syl_lsp::SylLanguageServer::new|fn(client: Client) -> Self
 syl_lsp|method|syl_lsp::SylLspServerRunner::new|fn() -> Self
 syl_lsp|method|syl_lsp::SylLspServerRunner::serve|fn(self: &Self)
 syl_lsp|method|syl_lsp::SylLspServerRunner::stdio|fn() -> Self
+syl_lsp|method|syl_lsp::SylLspServerRunner::with_no_std|fn(self: Self, no_std: bool) -> Self
 syl_lsp|struct|syl_lsp::SylLanguageServer|public
 syl_lsp|struct|syl_lsp::SylLspServerRunner|public
 syl_query|enum|syl_query::editor::InlayHintKind|public
@@ -2521,6 +2522,7 @@ syl_session|method|syl_session::config::ProjectConfig::builder|fn() -> ProjectCo
 syl_session|method|syl_session::config::ProjectConfig::new|fn() -> Self
 syl_session|method|syl_session::config::ProjectConfig::package_roots|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::config::ProjectConfig::std_roots|fn(self: &Self) -> &[PathBuf]
+syl_session|method|syl_session::config::ProjectConfig::with_no_std|fn(self: Self, no_std: bool) -> Self
 syl_session|method|syl_session::config::ProjectConfig::with_package_root|fn(self: Self, root: PathBuf) -> Self
 syl_session|method|syl_session::config::ProjectConfig::with_std_root|fn(self: Self, root: PathBuf) -> Self
 syl_session|method|syl_session::config::ProjectConfig::with_workspace_root|fn(self: Self, root: PathBuf) -> Self

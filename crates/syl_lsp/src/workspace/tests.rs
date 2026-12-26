@@ -335,3 +335,36 @@ async fn wire_manifest_error_clears_after_static_file_notification_recovers() {
             .is_empty()
     );
 }
+
+#[test]
+fn automatic_std_discovery_can_be_disabled_across_manifest_reloads() {
+    let tree = Tree::new();
+    tree.write("syl.toml", "[paths]\nworkspace_roots=['src']\n");
+    tree.write("share/syl/std/probe.syl", "bundle Packet { ready: Bit }\n");
+    tree.write("src/main.syl", "use std.probe.Packet\ncell Top() {}\n");
+    let mut workspace = WorkspaceState::new(&tree.params());
+    let mut host = AnalysisHost::new();
+    workspace.configure_host(&mut host).unwrap();
+    let snapshot = host.snapshot().unwrap();
+    assert!(
+        snapshot.diagnostics().is_empty(),
+        "{:?}",
+        snapshot.diagnostics()
+    );
+    workspace.no_std = true;
+    workspace.configure_host(&mut host).unwrap();
+    let snapshot = host.snapshot().unwrap();
+    assert!(
+        snapshot
+            .diagnostics()
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E_IMPORT_RESOLVE"))
+    );
+    tree.write(
+        "syl.toml",
+        "[paths]\nworkspace_roots=['src']\nstd_roots=['custom']\n",
+    );
+    tree.write("custom/probe.syl", "bundle Packet { data: Bit }\n");
+    workspace.configure_host(&mut host).unwrap();
+    assert!(host.snapshot().unwrap().diagnostics().is_empty());
+}

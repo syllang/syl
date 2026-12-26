@@ -47,6 +47,12 @@ impl ProjectConfig {
         self
     }
 
+    /// Disable automatic standard library discovery. Explicit roots still apply.
+    pub fn with_no_std(mut self, no_std: bool) -> Self {
+        self.no_std = no_std;
+        self
+    }
+
     pub fn with_std_root(mut self, root: PathBuf) -> Self {
         self.std_roots.push(root);
         self
