@@ -151,3 +151,47 @@ cell Other(clk: in Clock) { log("skip") }
     );
     success(&p.run("", &["test", "--filter", "Ok", "cases.syl"]));
 }
+
+#[test]
+fn readonly_source_and_hard_links_are_rejected_before_opening_any_output_for_write() {
+    let p = TestProject::new();
+    let src = p.write("top.syl", CLEAN);
+    let alias = p.0.join("alias.sv");
+    fs::hard_link(&src, &alias).unwrap();
+    let module = p.write("sv/Top.sv", "old output");
+    let permissions = |path: &Path| fs::metadata(path).unwrap().permissions();
+    let original = [permissions(&src), permissions(&module)];
+    for path in [&src, &module] {
+        let mut readonly = permissions(path);
+        readonly.set_readonly(true);
+        fs::set_permissions(path, readonly).unwrap();
+    }
+    let check = |output: &[&str]| {
+        let mut args = vec!["emit", "--no-std", "--diagnostics-format", "json"];
+        args.extend_from_slice(output);
+        args.push("top.syl");
+        p.run(".", &args)
+    };
+    let results = [
+        check(&["--out", "top.syl"]),
+        check(&["--out", "alias.sv"]),
+        check(&["--out-dir", "sv", "--filelist", "alias.sv"]),
+    ];
+    for (path, permissions) in [&src, &module].into_iter().zip(original) {
+        fs::set_permissions(path, permissions).unwrap();
+    }
+    for output in results {
+        failure(&output);
+        let diagnostic = &report(&output)["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "E_CLI", "{diagnostic}");
+        assert!(
+            diagnostic["message"]
+                .as_str()
+                .unwrap()
+                .contains("overwrite input")
+        );
+    }
+    assert_eq!(fs::read_to_string(&src).unwrap(), CLEAN);
+    assert_eq!(fs::read_to_string(alias).unwrap(), CLEAN);
+    assert_eq!(fs::read_to_string(module).unwrap(), "old output");
+}

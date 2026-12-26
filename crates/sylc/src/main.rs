@@ -256,11 +256,31 @@ fn write_outputs<'a>(
     use same_file::Handle;
     use std::collections::{HashMap, HashSet};
 
+    let conflict = |input: &Path| {
+        cli_error(
+            "E_CLI",
+            format!("refusing to overwrite input {}", input.display()),
+        )
+    };
+    let mut inputs = HashSet::new();
+    let mut identities = HashMap::new();
+    for input in protected {
+        let canonical = fs::canonicalize(input).map_err(project_error_io)?;
+        if inputs.insert(canonical) {
+            identities.insert(Handle::from_path(input).map_err(project_error_io)?, input);
+        }
+    }
+
+    // Check all aliases, including a custom filelist, using read-only handles.
+    // A read-only source must report an input collision before any write open.
     let mut targets = HashSet::new();
     let mut existing = HashMap::new();
-    let mut pending = Vec::new();
+    let mut plan = Vec::new();
     for (path, text) in outputs {
         let target = output_target(&path).map_err(project_error_io)?;
+        if inputs.contains(&target) {
+            return Err(conflict(&target));
+        }
         let collision = || {
             cli_error(
                 "E_CLI",
@@ -273,39 +293,47 @@ fn write_outputs<'a>(
         if !targets.insert(target.clone()) {
             return Err(collision());
         }
-        let file = match fs::File::options().write(true).open(&target) {
-            Ok(file) => {
-                let id = Handle::from_file(file.try_clone().map_err(project_error_io)?)
-                    .map_err(project_error_io)?;
-                if existing.insert(id, path.clone()).is_some() {
+        let exists = match Handle::from_path(&target) {
+            Ok(handle) => {
+                if let Some(input) = identities.get(&handle) {
+                    return Err(conflict(input));
+                }
+                if existing.insert(handle, plan.len()).is_some() {
                     return Err(collision());
                 }
-                Some(file)
+                true
             }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => false,
             Err(err) => return Err(project_error_io(err)),
         };
-        pending.push((target, file, text));
+        plan.push((target, text, exists));
     }
-    for input in protected {
-        let canonical = fs::canonicalize(input).map_err(project_error_io)?;
-        if targets.contains(&canonical)
-            || (!existing.is_empty()
-                && existing.contains_key(&Handle::from_path(input).map_err(project_error_io)?))
-        {
+
+    // Pin every destination before truncating any of them. Replacing an
+    // existing target or racing exclusive creation must fail closed.
+    let mut pending = Vec::new();
+    for (index, (target, text, exists)) in plan.into_iter().enumerate() {
+        let file = if exists {
+            fs::File::options().write(true).open(&target)
+        } else {
+            fs::File::create_new(&target)
+        }
+        .map_err(project_error_io)?;
+        let handle = Handle::from_file(file).map_err(project_error_io)?;
+        if let Some(input) = identities.get(&handle) {
+            return Err(conflict(input));
+        }
+        if exists && existing.get(&handle) != Some(&index) {
             return Err(cli_error(
                 "E_CLI",
-                format!("refusing to overwrite input {}", input.display()),
+                format!("output changed during preflight: {}", target.display()),
             ));
         }
+        pending.push((target, handle, text));
     }
-    for (target, file, text) in pending {
-        let mut file = if let Some(file) = file {
-            file.set_len(0).map_err(project_error_io)?;
-            file
-        } else {
-            fs::File::create_new(&target).map_err(project_error_io)?
-        };
+    for (target, mut handle, text) in pending {
+        let file = handle.as_file_mut();
+        file.set_len(0).map_err(project_error_io)?;
         file.write_all(text.as_bytes()).map_err(|err| {
             cli_error(
                 "E_IO",
