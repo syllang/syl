@@ -152,8 +152,8 @@ impl From<&Pattern> for MirPattern {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct MirTypeRef {
-    kind: MirTypeKind,
-    span: Span,
+    pub(super) kind: MirTypeKind,
+    pub(super) span: Span,
 }
 
 impl MirTypeRef {
@@ -375,8 +375,8 @@ impl From<&TypeExpr> for MirTypeRef {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct MirConstExpr {
-    kind: MirConstExprKind,
-    span: Span,
+    pub(super) kind: MirConstExprKind,
+    pub(super) span: Span,
 }
 
 impl MirConstExpr {

@@ -174,3 +174,38 @@ impl HirAnalysisOutput {
         self.output.diagnostics()
     }
 }
+
+fn relocated_diagnostics(
+    output: &[Diagnostic],
+    map: &dyn Fn(syl_span::Span) -> syl_span::Span,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = output.to_vec();
+    for diagnostic in &mut diagnostics {
+        diagnostic.span = map(diagnostic.span);
+        for related in &mut diagnostic.related {
+            related.span = map(related.span);
+        }
+    }
+    diagnostics
+}
+
+impl HirAnalysisOutput {
+    /// Project cached resolutions into the current document coordinates.
+    pub fn relocated(&self, map: &dyn Fn(syl_span::Span) -> syl_span::Span) -> Self {
+        Self::new(
+            HirAnalysis::new(self.stage().design().relocated(map)),
+            relocated_diagnostics(self.diagnostics(), map),
+        )
+    }
+}
+
+impl StageOutput<TirAnalysis> {
+    /// Preserve checked binding and expression tables while relocating the arena.
+    pub fn relocated(&self, map: &dyn Fn(syl_span::Span) -> syl_span::Span) -> Self {
+        Self::new(
+            self.stage()
+                .map(|stage| TirAnalysis::new(stage.design().relocated(map))),
+            relocated_diagnostics(self.diagnostics(), map),
+        )
+    }
+}

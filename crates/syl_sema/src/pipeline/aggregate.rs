@@ -84,10 +84,19 @@ struct OwnerAggregation<'a> {
 impl<'a> OwnerAggregation<'a> {
     fn new(slices: Vec<OwnerSlice<'a>>) -> Self {
         let chosen = choose(&slices);
-        let remaps = slices
+        let keys = chosen
             .iter()
             .enumerate()
-            .map(|(index, slice)| remap_for(slice.design, &chosen, index))
+            .map(|(slot, item)| (item.key.clone(), DefId::new(slot)))
+            .collect::<HashMap<_, _>>();
+        let mut copied = vec![HashSet::new(); slices.len()];
+        for item in &chosen {
+            copied[item.owner].insert(item.old_def);
+        }
+        let remaps = slices
+            .iter()
+            .zip(copied)
+            .map(|(slice, copied)| remap_for(slice.design, &keys, copied))
             .collect();
         Self {
             slices,
@@ -210,12 +219,11 @@ fn choose(slices: &[OwnerSlice<'_>]) -> Vec<Chosen> {
     chosen
 }
 
-fn remap_for(design: &HirDesign, chosen: &[Chosen], owner: usize) -> Remap {
-    let keys = chosen
-        .iter()
-        .enumerate()
-        .map(|(slot, item)| (item.key.clone(), DefId::new(slot)))
-        .collect::<HashMap<_, _>>();
+fn remap_for(
+    design: &HirDesign,
+    keys: &HashMap<SymbolKey, DefId>,
+    copied: HashSet<DefId>,
+) -> Remap {
     let mut defs = HashMap::new();
     for def_index in 0..design.defs().len() {
         let key = symbol_key_for(design, def_index);
@@ -223,11 +231,6 @@ fn remap_for(design: &HirDesign, chosen: &[Chosen], owner: usize) -> Remap {
             defs.insert(design.defs()[def_index].id, new_id);
         }
     }
-    let copied = chosen
-        .iter()
-        .filter(|item| item.owner == owner)
-        .map(|item| item.old_def)
-        .collect();
     Remap {
         defs,
         locals: HashMap::new(),

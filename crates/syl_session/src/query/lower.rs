@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use syl_sema::{
-    ContractProvider, DeclarationContract, HardwareContract, HirAnalysisOutput, SemanticSession,
-    SemanticSourceFile, StageOutput, SymbolKey, SymbolKind, TirAnalysis,
+    ContractProvider, DeclarationContract, HardwareContract, HirAnalysisOutput, SemanticSourceFile,
+    StageOutput, SymbolKey, SymbolKind, TirAnalysis,
 };
 use syl_syntax::{AstFile, Item};
 
@@ -39,9 +39,9 @@ pub(super) fn analysis_for_symbols<'db>(
     revision: RevisionInput,
     symbols: &[SymbolId<'db>],
 ) -> Arc<HirAnalysisOutput> {
-    let extra = duplicate_module_diagnostics(db, revision);
+    let extra = duplicate_module_diagnostics(db, revision).clone();
     if let [symbol] = symbols {
-        let hir = Arc::clone(super::owner_hir(db, revision, *symbol));
+        let hir = Arc::clone(super::anchors::located_hir(db, revision, *symbol));
         if extra.is_empty() {
             return hir;
         }
@@ -56,7 +56,7 @@ pub(super) fn analysis_for_symbols<'db>(
         .map(|symbol| {
             (
                 key_from_symbol(db, symbol),
-                Arc::clone(super::owner_hir(db, revision, symbol)),
+                Arc::clone(super::anchors::located_hir(db, revision, symbol)),
             )
         })
         .collect::<Vec<_>>();
@@ -73,7 +73,7 @@ pub(super) fn tir_for_symbols<'db>(
     symbols: &[SymbolId<'db>],
 ) -> Arc<StageOutput<TirAnalysis>> {
     if let [symbol] = symbols {
-        return Arc::clone(super::owner_tir(db, revision, *symbol));
+        return Arc::clone(super::anchors::located_tir(db, revision, *symbol));
     }
     let owners = symbols
         .iter()
@@ -81,7 +81,7 @@ pub(super) fn tir_for_symbols<'db>(
         .map(|symbol| {
             (
                 key_from_symbol(db, symbol),
-                Arc::clone(super::owner_tir(db, revision, symbol)),
+                Arc::clone(super::anchors::located_tir(db, revision, symbol)),
             )
         })
         .collect::<Vec<_>>();
@@ -95,14 +95,14 @@ pub(super) fn tir_for_symbols<'db>(
 pub(super) fn hir_from_sources(
     db: &dyn SylDb,
     revision: RevisionInput,
-    files: Vec<(Vec<String>, AstFile)>,
+    files: &[(Vec<String>, AstFile)],
 ) -> HirAnalysisOutput {
     let contracts = QueryContracts { db, revision };
     let sources = files
         .iter()
         .map(|(module, ast)| SemanticSourceFile::new(module.clone(), ast))
         .collect();
-    SemanticSession::new_sources(sources).resolve_hir_partial_with_contracts(&contracts)
+    super::SemanticSession::new_sources(sources).resolve_hir_partial_with_contracts(&contracts)
 }
 
 struct DemandWalk {
@@ -592,46 +592,31 @@ pub(super) fn file_for_module(
     revision: RevisionInput,
     module: &str,
 ) -> Option<SourceFileInput> {
-    files_for_module(db, revision, module).into_iter().next()
+    modules(db, revision).get(module)?.first().copied()
 }
 
-fn files_for_module(db: &dyn SylDb, revision: RevisionInput, module: &str) -> Vec<SourceFileInput> {
-    let mut files = revision
-        .files(db)
-        .iter()
-        .copied()
-        .filter(|file| {
-            file.module_path(db)
-                .iter()
-                .map(String::as_str)
-                .eq(module.split('.'))
-        })
-        .collect::<Vec<_>>();
-    files.sort_by(|a, b| a.uri(db).cmp(b.uri(db)));
-    files
-}
-
-fn duplicate_module_diagnostics(db: &dyn SylDb, revision: RevisionInput) -> Vec<Diagnostic> {
-    let files = revision.files(db);
-    // The normal single-owner path preserves its Arc and allocates no diagnostic state.
-    if !files.iter().enumerate().any(|(i, file)| {
-        files[..i].iter().any(|other| {
-            file.module_path(db) == other.module_path(db) && file.uri(db) != other.uri(db)
-        })
-    }) {
-        return Vec::new();
+/// The module set changes independently of file contents. Share this index
+/// across every name lookup, HIR shard and duplicate check in the revision.
+#[salsa::tracked(returns(ref))]
+fn modules(db: &dyn SylDb, revision: RevisionInput) -> BTreeMap<String, Vec<SourceFileInput>> {
+    let mut grouped: BTreeMap<String, Vec<SourceFileInput>> = BTreeMap::new();
+    for file in revision.files(db) {
+        grouped
+            .entry(file.module_path(db).join("."))
+            .or_default()
+            .push(*file);
     }
-    // File identity is a revision-wide invariant, including modules with no
-    // declarations. Every workspace/unit assembly must carry these diagnostics.
-    let mut grouped: BTreeMap<&[String], Vec<SourceFileInput>> = BTreeMap::new();
-    for file in files {
-        grouped.entry(file.module_path(db)).or_default().push(*file);
-    }
-    let mut diagnostics = Vec::new();
-    for (path, mut files) in grouped {
-        let module = path.join(".");
+    for files in grouped.values_mut().filter(|files| files.len() > 1) {
         files.sort_by(|a, b| a.uri(db).cmp(b.uri(db)));
         files.dedup_by(|a, b| a.uri(db) == b.uri(db));
+    }
+    grouped
+}
+
+#[salsa::tracked(returns(ref))]
+fn duplicate_module_diagnostics(db: &dyn SylDb, revision: RevisionInput) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    for (module, files) in modules(db, revision) {
         let Some((first, rest)) = files.split_first() else {
             continue;
         };

@@ -122,3 +122,17 @@ impl TirDesign {
             .and_then(|ty| (!matches!(ty, TirType::Unknown)).then(|| ty.label()))
     }
 }
+
+impl TirDesign {
+    pub(crate) fn relocated(&self, map: &dyn Fn(syl_span::Span) -> syl_span::Span) -> Self {
+        Self {
+            hir: Arc::new(self.hir.relocated(map)),
+            type_table: self.type_table.clone(),
+            enum_variant_values: self.enum_variant_values.clone(),
+            expr_phases: self.expr_phases.clone(),
+            expr_types: self.expr_types.clone(),
+            binding_kinds: self.binding_kinds.clone(),
+            binding_types: self.binding_types.clone(),
+        }
+    }
+}

@@ -7,6 +7,7 @@ use strum_macros::IntoStaticStr;
 use syl_span::{SourceId, Span};
 
 mod body;
+mod relocate;
 mod reset;
 pub use reset::{HirResetMode, HirResetPolarity};
 mod callable;
@@ -41,7 +42,7 @@ pub use item::{
 ///
 /// Built by `syl_sema::HirResolver`, then consumed read-only by TIR, elab, and
 /// query layers.
-#[derive(Getters, MutGetters)]
+#[derive(Clone, Getters, MutGetters)]
 #[getset(get = "pub", get_mut = "pub")]
 #[non_exhaustive]
 pub struct HirDesign {
@@ -463,6 +464,7 @@ impl HirImport {
 /// with a unique `DefId`, a human-readable `name`, a `canonical_path` for
 /// cross-referencing, and a `kind` that dispatches to the item's body.
 #[non_exhaustive]
+#[derive(Clone)]
 pub struct HirDef {
     pub id: DefId,
     pub name: String,
@@ -511,6 +513,7 @@ pub enum HirDefKind {
 /// Locals cover parameters, let-bindings, variables, signals, registers,
 /// loop variables, and instance names defined inside a function or cell.
 #[non_exhaustive]
+#[derive(Clone)]
 pub struct HirLocal {
     pub id: LocalId,
     pub owner: DefId,
@@ -569,6 +572,7 @@ impl HirExpr {
 
 /// A field access expression `base.field` in the HIR.
 #[non_exhaustive]
+#[derive(Clone)]
 pub struct HirFieldAccess {
     pub owner: DefId,
     pub base: HirBodyExpr,
@@ -592,6 +596,7 @@ impl HirFieldAccess {
 /// Member declarations associate field/view names with their owner type
 /// and provide the information needed for name resolution and completion.
 #[non_exhaustive]
+#[derive(Clone)]
 pub struct HirMemberDecl {
     pub owner: DefId,
     pub doc: Option<String>,

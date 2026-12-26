@@ -12,15 +12,16 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
 use syl_elab::ElaborationOutput;
+use syl_sema::SemanticSession;
 use syl_sema::{
-    DeclarationContract, HardwareContract, HirAnalysisOutput, OpaqueSummaryTable, SemanticSession,
-    StageOutput, SymbolKey, SymbolKind, TirAnalysis, declaration_contracts, file_symbol_keys,
-    item_has_storage,
+    DeclarationContract, HardwareContract, HirAnalysisOutput, OpaqueSummaryTable, StageOutput,
+    SymbolKey, SymbolKind, TirAnalysis, declaration_contracts, file_symbol_keys, item_has_storage,
 };
 use syl_span::{Diagnostic, SourceId};
 use syl_syntax::parser::SourceParser;
 use syl_syntax::{AstFile, AstNodeIndex, ErrorItem, Item};
 
+mod anchors;
 #[cfg(test)]
 mod cycle_probe;
 mod elab;
@@ -380,7 +381,7 @@ fn declaration_contract<'db>(
 fn owner_item<'db>(db: &'db dyn SylDb, file: SourceFileInput, symbol: SymbolId<'db>) -> EqItem {
     observe_cancel(db);
     let ast = &parsed_file(db, file).file;
-    let keys = file_item_index(db, file).keys.clone();
+    let keys = &file_item_index(db, file).keys;
     ast.items
         .iter()
         .zip(keys)
@@ -412,26 +413,6 @@ fn hardware_contract<'db>(
         lower::key_from_symbol(db, symbol),
         item_has_storage(&item.0),
     )
-}
-
-#[salsa::tracked(returns(ref), no_eq)]
-fn owner_hir<'db>(
-    db: &'db dyn SylDb,
-    revision: RevisionInput,
-    symbol: SymbolId<'db>,
-) -> Arc<HirAnalysisOutput> {
-    observe_cancel(db);
-    Arc::new(hir_for_owner(db, revision, symbol))
-}
-
-#[salsa::tracked(returns(ref), no_eq)]
-fn owner_tir<'db>(
-    db: &'db dyn SylDb,
-    revision: RevisionInput,
-    symbol: SymbolId<'db>,
-) -> Arc<StageOutput<TirAnalysis>> {
-    observe_cancel(db);
-    Arc::new(owner_hir(db, revision, symbol).stage().check_tir_partial())
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -588,14 +569,4 @@ fn package_diagnostics<'db>(
         None
     };
     lower::diagnostics_from(hir, tir, elaboration)
-}
-
-fn hir_for_owner(db: &dyn SylDb, revision: RevisionInput, symbol: SymbolId) -> HirAnalysisOutput {
-    let module = symbol.module(db).clone();
-    let Some(file) = lower::file_for_module(db, revision, &module) else {
-        return SemanticSession::new(&[]).resolve_hir_partial();
-    };
-    let owner = owner_item(db, file, symbol);
-    let files = lower::demanded_files(db, revision, file, symbol, &owner.0);
-    lower::hir_from_sources(db, revision, files)
 }
