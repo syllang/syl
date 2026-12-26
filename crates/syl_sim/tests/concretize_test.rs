@@ -34,6 +34,23 @@ const LANES: &str = include_str!("../../../examples/mvp/lane_array.syl");
 const RAM: &str = include_str!("../../../examples/std/mem.syl");
 const CDC: &str = include_str!("../../../examples/std/cdc.syl");
 
+fn std_params(top: &str) -> BTreeMap<String, ParamValue> {
+    match top {
+        "SkidBuffer"
+        | "SinglePortRam"
+        | "SimpleDualPortRam"
+        | "DistributedRam"
+        | "DualClockSdpRam"
+        | "SyncFifo"
+        | "StreamSyncFifo"
+        | "AsyncFifo"
+        | "StreamAsyncFifo"
+        | "StreamPriorityArbiter"
+        | "StreamRoundRobinArbiter" => BTreeMap::from([("T_WIDTH".into(), ParamValue::Nat(8))]),
+        _ => BTreeMap::new(),
+    }
+}
+
 #[test]
 fn standard_library_concretizes_every_simulation_top() {
     let sources = [
@@ -54,10 +71,10 @@ fn standard_library_concretizes_every_simulation_top() {
         "FallingEdgeDetector",
         "EdgeDetector",
         "PulseStretcher",
-        "WordSkidBuffer",
-        "FixedPriorityArbiter4",
-        "RoundRobinArbiter4",
-        "Sync2FF",
+        "SkidBuffer",
+        "PriorityArbiter",
+        "RoundRobinArbiter",
+        "TwoStageBitSync",
         "Sync2FFAsyncLow",
         "PulseSynchronizer",
         "SinglePortRam",
@@ -65,8 +82,16 @@ fn standard_library_concretizes_every_simulation_top() {
         "DistributedRam",
         "SyncFifo",
         "StreamSyncFifo",
+        "AsyncFifo",
+        "StreamAsyncFifo",
+        "ByteMaskedRam",
+        "DualClockSdpRam",
+        "GraySync",
+        "ResetSynchronizer",
+        "StreamPriorityArbiter",
+        "StreamRoundRobinArbiter",
     ] {
-        let design = SimDesign::lower(&output, top, &BTreeMap::new())
+        let design = SimDesign::lower(&output, top, &std_params(top))
             .unwrap_or_else(|e| panic!("{top}: {e}"));
         assert_eq!(
             design.comb_eval_order.iter().collect::<BTreeSet<_>>().len(),
@@ -157,7 +182,11 @@ fn generated_lanes_share_templates_preserve_slices_and_paths() {
 fn sequential_domains_memory_ports_and_origins() {
     let output = compile(&[("cdc", CDC), ("mem", RAM)]);
     for (top, mode, polarity) in [
-        ("Sync2FF", HwResetMode::Sync, HwResetPolarity::ActiveHigh),
+        (
+            "TwoStageBitSync",
+            HwResetMode::Sync,
+            HwResetPolarity::ActiveHigh,
+        ),
         (
             "Sync2FFAsyncLow",
             HwResetMode::Async,
@@ -181,7 +210,7 @@ fn sequential_domains_memory_ports_and_origins() {
             &output,
             top,
             &BTreeMap::from([
-                ("W".into(), ParamValue::Nat(37)),
+                ("T_WIDTH".into(), ParamValue::Nat(37)),
                 ("DEPTH".into(), ParamValue::Nat(13)),
             ]),
         )

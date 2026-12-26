@@ -275,13 +275,13 @@ fn rejects_directed_this_receiver() {
 
 #[test]
 fn path_segments_accept_contextual_keywords() {
-    let file = SourceParser::new("use std.bundle.ReadyValidWord\n")
+    let file = SourceParser::new("use std.bundle.ReadyValid\n")
         .parse_file()
         .unwrap();
 
     assert_eq!(file.items.len(), 1);
     match &file.items[0] {
-        Item::Use(item) => assert_eq!(item.path, ["std", "bundle", "ReadyValidWord"]),
+        Item::Use(item) => assert_eq!(item.path, ["std", "bundle", "ReadyValid"]),
         other => panic!("unexpected item: {other:?}"),
     }
 }

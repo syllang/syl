@@ -11,10 +11,10 @@
 use std.stream.Stream
 use std.stage.Stage
 use std.stage.stage_from_stream
-use std.stage.stage_link
+use std.pipeline.stage_link
 use std.stage.stage_to_stream
-use std.stage.halt_link
-use std.stage.drop_link
+use std.pipeline.halt_link
+use std.pipeline.drop_link
 
 const DATA_W: nat = 32
 

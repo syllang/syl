@@ -5,8 +5,6 @@ mod support;
 #[path = "../examples/bench_cpu_2d/workload.rs"]
 mod workload;
 
-#[path = "fixtures/shapes_test.rs"]
-mod shapes;
 #[path = "fixtures/trace_test.rs"]
 mod trace;
 use syl_sim::*;
@@ -14,7 +12,7 @@ use syl_sim::*;
 #[test]
 fn every_settled_output_limb_matches_at_zero_and_after_each_rising_edge() {
     for case in [
-        "RoundRobinArbiter4",
+        "RoundRobinArbiter",
         "SimpleDualPortRam",
         "SyncFifo-D8",
         "SyncFifo-D64",
@@ -27,17 +25,8 @@ fn every_settled_output_limb_matches_at_zero_and_after_each_rising_edge() {
         "SharedRamArbiter",
         "FaultHuntPipeline",
     ] {
-        let d = if let Some((top, src)) = shapes::SHAPES.iter().find(|(top, _)| *top == case) {
-            SimDesign::lower(
-                &support::compile(&[("fixture", src)]),
-                top,
-                &Default::default(),
-            )
-            .unwrap()
-        } else {
-            let (ir, top, params) = workload::fixture(case);
-            SimDesign::lower(&ir, top, &params).unwrap()
-        };
+        let (ir, top, params) = workload::fixture(case);
+        let d = SimDesign::lower(&ir, top, &params).unwrap();
         let family = FastFamilyProgram::new(&d).ok();
         assert_eq!(
             family.is_some(),

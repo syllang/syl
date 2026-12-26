@@ -11,7 +11,7 @@
 // - package, use, const, if, for, compile_error, module, let, signal, place // - nat, Bit, UInt<W>, Domain, Clock<D>, Reset<D>, [N] T arrays
 
 use std.stream.Stream
-use std.stream.stream_skid_buffer
+use std.stream.FallThroughBuffer
 
 const DEFAULT_W: nat = 32
 const DEFAULT_LANES: nat = 4
@@ -36,7 +36,7 @@ cell Lane<W: nat, D: Domain>(
     up: in Stream<LaneWord<W>>.sink,
     down: out Stream<LaneWord<W>>.source,
 ) {
-    let buffered = place stream_skid_buffer<LaneWord<W>, D>(
+    let buffered = place FallThroughBuffer<LaneWord<W>, D>(
         clk: clk,
         rst: rst,
         up: up,

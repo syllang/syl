@@ -1,0 +1,132 @@
+use std.arbiter.OneHotMux
+use std.arbiter.PriorityArbiter
+
+// AXI4-Lite. Each of the five channels transfers independently on VALID and
+// READY. The write address and write data need not arrive on the same edge.
+// DATA_W is 32 or 64. Strobe bit zero qualifies the low byte.
+interface Axi4Lite<ADDR_W: nat, DATA_W: nat> {
+    awaddr: UInt<ADDR_W>
+    awprot: UInt<3>
+    awvalid: Bit
+    awready: Bit
+    wdata: UInt<DATA_W>
+    wstrb: [DATA_W / 8] Bit
+    wvalid: Bit
+    wready: Bit
+    bresp: UInt<2>
+    bvalid: Bit
+    bready: Bit
+    araddr: UInt<ADDR_W>
+    arprot: UInt<3>
+    arvalid: Bit
+    arready: Bit
+    rdata: UInt<DATA_W>
+    rresp: UInt<2>
+    rvalid: Bit
+    rready: Bit
+
+    view master {
+        out awaddr out awprot out awvalid in awready
+        out wdata out wstrb out wvalid in wready
+        in bresp in bvalid out bready
+        out araddr out arprot out arvalid in arready
+        in rdata in rresp in rvalid out rready
+    }
+    view slave {
+        in awaddr in awprot in awvalid out awready
+        in wdata in wstrb in wvalid out wready
+        out bresp out bvalid in bready
+        in araddr in arprot in arvalid out arready
+        out rdata out rresp out rvalid in rready
+    }
+}
+
+// One response per request, including writes. Hold each valid channel and
+// its data until ready. A response may coincide with request acceptance.
+interface SimpleBus<ADDR_W: nat, DATA_W: nat> {
+    addr: UInt<ADDR_W>
+    write: Bit
+    wdata: UInt<DATA_W>
+    wstrb: [DATA_W / 8] Bit
+    req_valid: Bit
+    req_ready: Bit
+    rdata: UInt<DATA_W>
+    err: Bit
+    rsp_valid: Bit
+    rsp_ready: Bit
+
+    view master {
+        out addr out write out wdata out wstrb out req_valid in req_ready
+        in rdata in err in rsp_valid out rsp_ready
+    }
+    view slave {
+        in addr in write in wdata in wstrb in req_valid out req_ready
+        out rdata out err out rsp_valid in rsp_ready
+    }
+}
+
+cell AddressMatch<ADDR_W: nat>(
+    addr: in UInt<ADDR_W>, base: in UInt<ADDR_W>, mask: in UInt<ADDR_W>, hit: out Bit,
+) {
+    hit := (addr and mask) eq (base and mask)
+}
+
+cell AddressDecode<ADDR_W: nat, N: nat>(
+    addr: in UInt<ADDR_W>, bases: in [N] UInt<ADDR_W>, masks: in [N] UInt<ADDR_W>,
+) -> hits: UInt<N> {
+    let regions = for i in 0..N {
+        place AddressMatch<ADDR_W>(addr: addr, base: bases[i], mask: masks[i], hit: hits[i])
+    }
+}
+
+cell BusTarget<ADDR_W: nat, DATA_W: nat>(
+    addr: in UInt<ADDR_W>, write: in Bit, wdata: in UInt<DATA_W>, wstrb: in [DATA_W / 8] Bit,
+    issue: in Bit, selected: in Bit, returning: in Bit, ready: in Bit,
+    port: out SimpleBus<ADDR_W, DATA_W>.master,
+) {
+    port.addr := addr
+    port.write := write
+    port.wdata := wdata
+    port.wstrb := wstrb
+    port.req_valid := issue and selected
+    port.rsp_ready := returning and ready
+}
+
+// Lowest matching region wins. A miss completes locally with err. Keep the
+// winning target until the response handshake even if the address changes.
+cell SimpleBusDecoder<ADDR_W: nat = 8, DATA_W: nat = 16, N: nat = 3, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    bases: in [N] UInt<ADDR_W>, masks: in [N] UInt<ADDR_W>,
+    up: in SimpleBus<ADDR_W, DATA_W>.slave, ports: out [N] SimpleBus<ADDR_W, DATA_W>.master,
+) {
+    if N < 1 || DATA_W < 8 || DATA_W % 8 != 0 { compile_error("Invalid SimpleBus geometry") }
+    signal accept: Bit
+    signal active: Bit
+    signal response: Bit
+    let hits = place AddressDecode<ADDR_W, N>(addr: up.addr, bases: bases, masks: masks)
+    let target = place PriorityArbiter<N>(req: hits)
+    reg busy: Bit reset(rst, 0)
+    reg owner: UInt<N> reset(rst, 0)
+    signal idle: Bit := not busy and not rst
+    signal can_issue: Bit := idle and ((target eq 0) or not ((target and ports.req_ready) eq 0))
+    accept := up.req_valid and can_issue
+    signal route: UInt<N> := select priority { busy => owner, default => target, }
+    active := (busy or accept) and not rst
+    signal miss: Bit := route eq 0
+    response := active and (miss or not ((route and ports.rsp_valid) eq 0))
+    let data = place OneHotMux<UInt<DATA_W>, N>(words: ports.rdata, grant: route)
+    up.req_ready := can_issue
+    up.rsp_valid := response
+    up.rdata := data
+    up.err := active and (miss or not ((route and ports.err) eq 0))
+    next owner := select priority { accept => target, default => owner, }
+    next busy := active and not (response and up.rsp_ready)
+
+    let targets = for i in 0..N {
+        place BusTarget<ADDR_W, DATA_W>(
+            addr: up.addr, write: up.write, wdata: up.wdata, wstrb: up.wstrb,
+            issue: idle and up.req_valid, selected: target[i], returning: route[i],
+            ready: active and up.rsp_ready, port: ports[i],
+        )
+    }
+}

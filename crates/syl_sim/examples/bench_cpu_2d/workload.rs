@@ -26,8 +26,8 @@ pub fn fixture(
             "SimpleDualPortRam",
             include_str!("../../../../examples/std/mem.syl"),
         ),
-        "RoundRobinArbiter4" => (
-            "RoundRobinArbiter4",
+        "RoundRobinArbiter" => (
+            "RoundRobinArbiter",
             include_str!("../../../../examples/std/arbiter.syl"),
         ),
         "WideAluArray" => (
@@ -58,13 +58,28 @@ pub fn fixture(
             params.insert(k.into(), ParamValue::Nat(v));
         }
     }
-    let sources = [
+    if matches!(top, "SyncFifo" | "SimpleDualPortRam") {
+        params.insert("T_WIDTH".into(), ParamValue::Nat(8));
+    }
+    let mut sources = vec![
         (
             "std.stream",
             include_str!("../../../../examples/std/stream.syl"),
         ),
         ("fixture", src),
     ];
+    if top == "SyncFifo" {
+        sources.push(("std.cdc", include_str!("../../../../examples/std/cdc.syl")));
+    }
+    if top == "SharedRamArbiter" {
+        sources.push((
+            "std.arbiter",
+            include_str!("../../../../examples/std/arbiter.syl"),
+        ));
+    }
+    if matches!(top, "SharedRamArbiter" | "SyncFifo") {
+        sources.push(("std.mem", include_str!("../../../../examples/std/mem.syl")));
+    }
     let ast: Vec<_> = sources
         .iter()
         .enumerate()

@@ -53,7 +53,7 @@ fn drive_tile(
 #[test]
 fn every_output_word_matches_reference_before_and_after_each_edge() {
     for case in [
-        "RoundRobinArbiter4",
+        "RoundRobinArbiter",
         "SyncFifo-D8",
         "SyncFifo-D64",
         "SimpleDualPortRam",

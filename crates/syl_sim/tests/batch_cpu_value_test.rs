@@ -34,27 +34,40 @@ fn compile(files: &[(&str, &str)]) -> ElaborationOutput {
 
 fn arbiter() -> SimDesign {
     SimDesign::lower(
-        &compile(&[(
-            "std.arbiter",
-            include_str!("../../../examples/std/arbiter.syl"),
-        )]),
-        "RoundRobinArbiter4",
+        &compile(&[
+            (
+                "std.stream",
+                include_str!("../../../examples/std/stream.syl"),
+            ),
+            (
+                "std.arbiter",
+                include_str!("../../../examples/std/arbiter.syl"),
+            ),
+        ]),
+        "RoundRobinArbiter",
         &BTreeMap::new(),
     )
     .expect("arbiter lowers")
 }
 
 fn standard(top: &str, source: &str) -> SimDesign {
+    let mut sources = vec![
+        (
+            "std.stream",
+            include_str!("../../../examples/std/stream.syl"),
+        ),
+        ("fixture", source),
+    ];
+    if top == "SyncFifo" {
+        sources.extend([
+            ("std.cdc", include_str!("../../../examples/std/cdc.syl")),
+            ("std.mem", include_str!("../../../examples/std/mem.syl")),
+        ]);
+    }
     SimDesign::lower(
-        &compile(&[
-            (
-                "std.stream",
-                include_str!("../../../examples/std/stream.syl"),
-            ),
-            ("fixture", source),
-        ]),
+        &compile(&sources),
         top,
-        &BTreeMap::new(),
+        &BTreeMap::from([("T_WIDTH".into(), syl_sim::ParamValue::Nat(8))]),
     )
     .expect("standard cell lowers")
 }
@@ -104,13 +117,16 @@ fn batch_round_robin_matches_independent_reference_lanes() {
             let value = Value::from_u64(4, request);
             batch.drive_named(lane, "req", value.clone()).unwrap();
             sim.drive_named("req", value).unwrap();
+            let ready = Value::from_u64(1, u64::from(!(cycle + lane as u64).is_multiple_of(3)));
+            batch.drive_named(lane, "ready", ready.clone()).unwrap();
+            sim.drive_named("ready", ready).unwrap();
         }
         batch.eval_comb().unwrap();
         for sim in &mut reference {
             sim.eval_comb().unwrap();
         }
         for (lane, sim) in reference.iter().enumerate() {
-            for name in ["grant", "grant_valid", "grant_idx"] {
+            for name in ["grant", "grant_valid"] {
                 assert_eq!(
                     batch.read_named(lane, name).unwrap(),
                     sim.read_named(name).unwrap(),

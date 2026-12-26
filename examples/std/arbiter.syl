@@ -1,42 +1,100 @@
-map first_request(req: UInt<4>) -> UInt<4> =
-    select priority {
-        (req and 1) eq 1 => 1,
-        (req and 2) eq 2 => 2,
-        (req and 4) eq 4 => 4,
-        default => req and 8,
-    }
+use std.stream.Stream
 
-cell FixedPriorityArbiter4(req: in UInt<4>) -> grant: UInt<4> {
-    grant := first_request(req)
+// The least significant request wins. For a combinational priority mux,
+// request priority must remain stable while the consumer stalls.
+map first_request<N: nat>(req: UInt<N>) -> UInt<N> =
+    req and (zero<UInt<N>>() - req)
+
+cell PriorityArbiter<N: nat = 4,>(req: in UInt<N>) -> grant: UInt<N> {
+    if N < 1 { compile_error("PriorityArbiter requires N >= 1") }
+    grant := first_request<N>(req)
 }
 
-cell RoundRobinArbiter4<D: Domain>(
-    clk: in Clock<D>, rst: in Reset<D>, req: in UInt<4>,
-    grant: out UInt<4>, grant_valid: out Bit, grant_idx: out UInt<2>,
+// Requesters hold valid and payload until granted and accepted. A stalled
+// grant overrides new contenders. Only an accepted transfer changes the mask.
+cell RoundRobinArbiter<N: nat = 4, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, req: in UInt<N>, ready: in Bit,
+    grant: out UInt<N>, grant_valid: out Bit,
 ) {
-    reg ptr: UInt<2> reset(rst, 0)
-    signal eligible: UInt<4> := select priority {
-        ptr eq 1 => req and 14,
-        ptr eq 2 => req and 12,
-        ptr eq 3 => req and 8,
-        default => req,
+    if N < 1 { compile_error("RoundRobinArbiter requires N >= 1") }
+    signal winner: UInt<N>
+    signal valid: Bit
+    reg mask: UInt<N> reset(rst, 0)
+    reg held: UInt<N> reset(rst, 0)
+    signal eligible: UInt<N> := req and mask
+    winner := select priority {
+        rst => 0,
+        not (held eq 0) => held,
+        eligible eq 0 => first_request<N>(req),
+        default => first_request<N>(eligible),
     }
-    signal candidates: UInt<4> := select priority {
-        eligible eq 0 => req,
-        default => eligible,
-    }
-    signal winner: UInt<4> := first_request(candidates)
-    signal idx: UInt<2> := select priority {
-        winner eq 8 => 3,
-        winner eq 4 => 2,
-        winner eq 2 => 1,
-        default => 0,
-    }
+    valid := not (winner eq 0)
     grant := winner
-    grant_idx := idx
-    grant_valid := not (req eq 0)
-    next ptr := select priority {
-        req eq 0 => ptr,
-        default => idx + 1,
+    grant_valid := valid
+    next held := select priority { ready => 0, default => winner, }
+    // Two's complement of the next one-hot bit selects all higher lanes.
+    next mask := select priority {
+        valid and ready => zero<UInt<N>>() - (winner + winner),
+        default => mask,
     }
+}
+
+// Transpose the packed words one bit at a time. Each output bit is an OR
+// reduction of the granted column. Constant masks become wires in synthesis.
+cell ColumnBit<W: nat>(mask: in UInt<W>, word: in UInt<W>, bit_out: out Bit) {
+    bit_out := not ((word and mask) eq 0)
+}
+
+cell BitColumn<W: nat, N: nat>(
+    mask: in UInt<W>, words: in [N] UInt<W>,
+) -> column: UInt<N> {
+    let lanes = for i in 0..N {
+        place ColumnBit<W>(mask: mask, word: words[i], bit_out: column[i])
+    }
+}
+
+cell GrantedBit<W: nat, N: nat>(
+    mask: in UInt<W>, words: in [N] UInt<W>, grant: in UInt<N>, bit_out: out Bit,
+) {
+    let column = place BitColumn<W, N>(mask: mask, words: words)
+    bit_out := not ((column and grant) eq 0)
+}
+
+cell GrantedWord<W: nat, N: nat>(
+    masks: out [W] UInt<W>, words: in [N] UInt<W>, grant: in UInt<N>,
+) -> word: UInt<W> {
+    let bits = for k in 0..W {
+        masks[k] := 1 << k
+        place GrantedBit<W, N>(words: words, mask: masks[k], grant: grant, bit_out: word[k])
+    }
+}
+
+cell OneHotMux<T, N: nat>(words: in [N] T, grant: in UInt<N>) -> word: T {
+    // T_WIDTH is the packed width parameter of T.
+    signal masks: [T_WIDTH] UInt<T_WIDTH>
+    let selected = place GrantedWord<T_WIDTH, N>(masks: masks, words: words, grant: grant)
+    word := selected
+}
+
+cell StreamPriorityArbiter<T, N: nat = 4,>(
+    up: in [N] Stream<T>.sink,
+) -> down: Stream<T>.source {
+    let grant = place PriorityArbiter<N>(req: up.valid)
+    let selected = place OneHotMux<T, N>(words: up.payload, grant: grant)
+    down.valid := not (grant eq 0)
+    down.payload := selected
+    up.ready := select priority { down.ready => grant, default => 0, }
+}
+
+cell StreamRoundRobinArbiter<T, N: nat = 4, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, up: in [N] Stream<T>.sink,
+) -> down: Stream<T>.source {
+    signal grant: UInt<N>
+    place RoundRobinArbiter<N, D>(
+        clk: clk, rst: rst, req: up.valid, ready: down.ready,
+        grant: grant, grant_valid: down.valid,
+    )
+    let selected = place OneHotMux<T, N>(words: up.payload, grant: grant)
+    down.payload := selected
+    up.ready := select priority { down.ready => grant, default => 0, }
 }

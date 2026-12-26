@@ -49,6 +49,7 @@ pub fn sources() -> ElaborationOutput {
             "std.fifo",
             include_str!("../../../../examples/std/fifo.syl"),
         ),
+        ("std.cdc", include_str!("../../../../examples/std/cdc.syl")),
         ("std.mem", include_str!("../../../../examples/std/mem.syl")),
         (
             "std.arbiter",
@@ -64,6 +65,7 @@ pub fn lower(ir: &ElaborationOutput, top: &str, size: u64) -> SimDesign {
             p.insert("N".into(), ParamValue::Nat(size));
         }
         "SyncFifo" | "SimpleDualPortRam" => {
+            p.insert("T_WIDTH".into(), ParamValue::Nat(8));
             p.insert("DEPTH".into(), ParamValue::Nat(size));
             p.insert("ADDR_W".into(), ParamValue::Nat(size.ilog2().into()));
             if top == "SyncFifo" {

@@ -1,6 +1,9 @@
 // Two independent ready/valid request ports. A contested edge services the
 // port that did not win last. Read data is valid for the winning port after
 // that edge. Writes and idle cycles clear both response-valid bits.
+use std.arbiter.RoundRobinArbiter
+use std.mem.SimpleDualPortRam
+
 cell SharedRamArbiter<W: nat = 32, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>,
     req_a: in Bit, we_a: in Bit, addr_a: in UInt<ADDR_W>, data_a: in UInt<W>,
@@ -8,12 +11,17 @@ cell SharedRamArbiter<W: nat = 32, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
     grant_a: out Bit, grant_b: out Bit,
     valid_a: out Bit, valid_b: out Bit, rsp_a: out UInt<W>, rsp_b: out UInt<W>,
 ) {
-    signal take_a: Bit
-    signal take_b: Bit
-    reg prefer_b: Bit reset(rst, 0)
-    take_a := not rst and req_a and not (req_b and prefer_b)
-    take_b := not rst and req_b and not take_a
-    next prefer_b := select priority { take_a => 1, take_b => 0, default => prefer_b, }
+    signal requests: UInt<2>
+    requests[0] := req_a
+    requests[1] := req_b
+    signal grants: UInt<2>
+    signal valid: Bit
+    signal ready: Bit := 1
+    place RoundRobinArbiter<2, D>(
+        clk: clk, rst: rst, req: requests, ready: ready, grant: grants, grant_valid: valid,
+    )
+    signal take_a: Bit := grants[0]
+    signal take_b: Bit := grants[1]
     grant_a := take_a
     grant_b := take_b
 
@@ -21,10 +29,10 @@ cell SharedRamArbiter<W: nat = 32, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
     signal data: UInt<W> := select priority { take_b => data_b, default => data_a, }
     signal read_a: Bit := take_a and not we_a
     signal read_b: Bit := take_b and not we_b
-    mem storage: [DEPTH] UInt<W>
-    signal rdata: UInt<W>
-    mem_write(storage, clk, (take_a and we_a) or (take_b and we_b), addr, data)
-    mem_read_sync(storage, clk, read_a or read_b, addr, rdata)
+    let rdata = place SimpleDualPortRam<UInt<W>, DEPTH, ADDR_W, D>(
+        clk: clk, we: (take_a and we_a) or (take_b and we_b), waddr: addr, wdata: data,
+        re: read_a or read_b, raddr: addr,
+    )
 
     reg owner_a: Bit reset(rst, 0)
     reg owner_b: Bit reset(rst, 0)

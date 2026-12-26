@@ -38,7 +38,8 @@ cell stream_connect<T>(
     up.ready := down.ready
 }
 
-cell stream_skid_buffer<T, D: Domain>(
+// Fall-through buffer. The registered two-slot buffer lives in std.skid.
+cell FallThroughBuffer<T, D: Domain>(
     clk: in Clock<D>,
     rst: in Reset<D>,
     up: in Stream<T>.sink,

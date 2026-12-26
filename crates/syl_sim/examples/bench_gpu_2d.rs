@@ -27,7 +27,7 @@ fn main() {
         ("SimpleDualPortRam", 16),
         ("SimpleDualPortRam", 256),
         ("SimpleDualPortRam", 4096),
-        ("RoundRobinArbiter4", 1),
+        ("RoundRobinArbiter", 1),
     ] {
         let start = Instant::now();
         let design = lower(&ir, top, size);

@@ -1,28 +1,44 @@
+use std.cdc.GraySync
+use std.mem.DualClockSdpRam
 use std.stream.Stream
 
-// FWFT FIFO: DEPTH = 2^ADDR_W, ADDR_W >= 1, and CNT_W must represent DEPTH.
+// FWFT FIFO, including single-entry and non-power-of-two depths.
 // Acceptance uses the pre-edge count: full rejects push even with pop; empty
 // rejects pop even with push. At intermediate occupancy both can succeed.
 // Reset clears pointers/count, suppresses writes, and discards queued data.
-cell SyncFifo<W: nat = 8, DEPTH: nat = 8, ADDR_W: nat = 3, CNT_W: nat = 4, D: Domain>(
+cell SyncFifo<T, DEPTH: nat = 8, ADDR_W: nat = 3, CNT_W: nat = 4, D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>, push: in Bit, pop: in Bit,
-    wdata: in UInt<W>, rdata: out UInt<W>,
+    wdata: in T, rdata: out T,
     full: out Bit, empty: out Bit, count: out UInt<CNT_W>,
 ) {
-    mem storage: [DEPTH] UInt<W>
+    if DEPTH < 1 { compile_error("SyncFifo requires DEPTH >= 1") }
+    if ADDR_W < 1 || (1 << ADDR_W) < DEPTH { compile_error("SyncFifo ADDR_W too small") }
+    if CNT_W < 1 || (1 << CNT_W) <= DEPTH { compile_error("SyncFifo CNT_W too small") }
+
+    signal last_addr: UInt<ADDR_W>
+    if DEPTH == (1 << ADDR_W) {
+        last_addr := zero<UInt<ADDR_W>>() - 1
+    } else {
+        last_addr := DEPTH - 1
+    }
+    mem storage: [DEPTH] T
+    signal write_en: Bit
+    signal read_en: Bit
     reg wptr: UInt<ADDR_W> reset(rst, 0)
     reg rptr: UInt<ADDR_W> reset(rst, 0)
     reg used: UInt<CNT_W> reset(rst, 0)
     signal is_full: Bit := used eq DEPTH
     signal is_empty: Bit := used eq 0
-    signal write_en: Bit := push and not is_full and not rst
-    signal read_en: Bit := pop and not is_empty and not rst
+    write_en := push and not is_full and not rst
+    read_en := pop and not is_empty and not rst
     mem_write(storage, clk, write_en, wptr, wdata)
     next wptr := select priority {
+        write_en and (wptr eq last_addr) => 0,
         write_en => wptr + 1,
         default => wptr,
     }
     next rptr := select priority {
+        read_en and (rptr eq last_addr) => 0,
         read_en => rptr + 1,
         default => rptr,
     }
@@ -35,21 +51,101 @@ cell SyncFifo<W: nat = 8, DEPTH: nat = 8, ADDR_W: nat = 3, CNT_W: nat = 4, D: Do
     empty := is_empty
     count := used
     rdata := select priority {
-        is_empty => 0,
+        is_empty => zero<T>(),
         default => storage[rptr],
     }
 }
 
-cell StreamSyncFifo<W: nat = 8, DEPTH: nat = 8, ADDR_W: nat = 3, CNT_W: nat = 4, D: Domain>(
-    clk: in Clock<D>, rst: in Reset<D>, up: in Stream<UInt<W>>.sink,
-) -> down: Stream<UInt<W>>.source {
+cell StreamSyncFifo<T, DEPTH: nat = 8, ADDR_W: nat = 3, CNT_W: nat = 4, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, up: in Stream<T>.sink,
+) -> down: Stream<T>.source {
     signal full: Bit
     signal empty: Bit
     signal count: UInt<CNT_W>
-    place SyncFifo<W, DEPTH, ADDR_W, CNT_W, D>(
+    place SyncFifo<T, DEPTH, ADDR_W, CNT_W, D>(
         clk: clk, rst: rst, push: up.valid, pop: down.ready, wdata: up.payload,
         rdata: down.payload, full: full, empty: empty, count: count,
     )
     up.ready := not full and not rst
     down.valid := not empty and not rst
+}
+
+// A binary pointer contains one phase bit above its RAM address.
+@layout(packed)
+bundle FifoPointer<ADDR_W: nat> {
+    phase: Bit,
+    addr: UInt<ADDR_W>,
+}
+
+// Assert both synchronous resets together for at least two edges in each
+// domain. Independent resets lose pointer coherence. Deassert locally.
+// Only registered Gray pointers cross. The read port prefetches the head,
+// but the read pointer advances only on consumption, preserving DEPTH slots.
+cell AsyncFifo<T, DEPTH: nat = 8, ADDR_W: nat = 3, W_DOM: Domain, R_DOM: Domain>(
+    wclk: in Clock<W_DOM>, wrst: in Reset<W_DOM>, push: in Bit, wdata: in T,
+    rclk: in Clock<R_DOM>, rrst: in Reset<R_DOM>, pop: in Bit,
+    full: out Bit, empty: out Bit, rdata: out T,
+) {
+    if ADDR_W < 1 || DEPTH != (1 << ADDR_W) {
+        compile_error("AsyncFifo requires DEPTH == 2^ADDR_W and ADDR_W >= 1")
+    }
+    const PTR_W: nat = ADDR_W + 1
+    signal wnext: UInt<PTR_W>
+    signal rnext: UInt<PTR_W>
+    signal next_gray: UInt<PTR_W>
+    signal available: Bit
+    reg wbin: UInt<PTR_W> reset(wrst, 0)
+    reg wgray: UInt<PTR_W> reset(wrst, 0)
+    reg rbin: UInt<PTR_W> reset(rrst, 0)
+    reg rgray: UInt<PTR_W> reset(rrst, 0)
+    reg valid: Bit reset(rrst, 0)
+
+    let rgray_w = place GraySync<PTR_W, W_DOM>(dst_clk: wclk, dst_rst: wrst, async_in: rgray)
+    let wgray_r = place GraySync<PTR_W, R_DOM>(dst_clk: rclk, dst_rst: rrst, async_in: wgray)
+
+    // A distance of DEPTH in binary inverts the top two Gray bits.
+    signal is_full: Bit := wgray eq (rgray_w xor (DEPTH + DEPTH / 2))
+    signal write_en: Bit := push and not is_full and not wrst
+    wnext := select priority {
+        write_en => wbin + 1,
+        default => wbin,
+    }
+    next wbin := wnext
+    next wgray := wnext xor (wnext / 2)
+
+    signal consume: Bit := pop and valid and not rrst
+    rnext := select priority {
+        consume => rbin + 1,
+        default => rbin,
+    }
+    next_gray := rnext xor (rnext / 2)
+    available := not (next_gray eq wgray_r)
+    next rbin := rnext
+    next rgray := next_gray
+    next valid := available
+
+    signal wptr: FifoPointer<ADDR_W> := wbin
+    signal rptr: FifoPointer<ADDR_W> := rnext
+    let head = place DualClockSdpRam<T, DEPTH, ADDR_W, W_DOM, R_DOM>(
+        wclk: wclk, we: write_en, waddr: wptr.addr, wdata: wdata,
+        rclk: rclk, re: available and (not valid or consume) and not rrst, raddr: rptr.addr,
+    )
+    full := is_full
+    empty := not valid
+    rdata := select priority { valid => head, default => zero<T>(), }
+}
+
+cell StreamAsyncFifo<T, DEPTH: nat = 8, ADDR_W: nat = 3, W_DOM: Domain, R_DOM: Domain>(
+    wclk: in Clock<W_DOM>, wrst: in Reset<W_DOM>, up: in Stream<T>.sink,
+    rclk: in Clock<R_DOM>, rrst: in Reset<R_DOM>,
+) -> down: Stream<T>.source {
+    signal full: Bit
+    signal empty: Bit
+    place AsyncFifo<T, DEPTH, ADDR_W, W_DOM, R_DOM>(
+        wclk: wclk, wrst: wrst, push: up.valid, wdata: up.payload,
+        rclk: rclk, rrst: rrst, pop: down.ready,
+        full: full, empty: empty, rdata: down.payload,
+    )
+    up.ready := not full and not wrst
+    down.valid := not empty and not rrst
 }
