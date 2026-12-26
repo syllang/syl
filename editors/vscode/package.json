@@ -1,0 +1,38 @@
+{
+  "name": "syl",
+  "displayName": "Syl",
+  "publisher": "syllang",
+  "description": "Syl hardware language support with the official Syl language server.",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/syllang/syl.git", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.82.0" },
+  "categories": ["Programming Languages", "Formatters"],
+  "activationEvents": ["onLanguage:syl"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false }
+  },
+  "contributes": {
+    "languages": [
+      { "id": "syl", "aliases": ["Syl", "syl"], "extensions": [".syl"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "syl", "scopeName": "source.syl", "path": "./syntaxes/syl.tmLanguage.json" }
+    ],
+    "configuration": {
+      "title": "Syl",
+      "properties": {
+        "syl.lsp.path": {
+          "type": "string",
+          "scope": "machine",
+          "default": "syl_lsp",
+          "description": "Path to the Syl language server. Reload the window after changing it."
+        }
+      }
+    }
+  },
+  "scripts": { "test": "node --test test/smoke.test.js" },
+  "dependencies": { "vscode-languageclient": "^9.0.1" },
+  "devDependencies": { "vscode-oniguruma": "^2.0.1", "vscode-textmate": "^9.2.0" }
+}
