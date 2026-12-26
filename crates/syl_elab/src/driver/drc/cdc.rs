@@ -151,21 +151,7 @@ impl<'a> CdcChecker<'a> {
     ) -> (ModuleCdcSummary, BTreeMap<String, Flow>, Vec<Sample>) {
         let mut items = Vec::new();
         flatten(module.items(), &mut items);
-        let aliases = items
-            .iter()
-            .filter_map(|i| {
-                if let EirItem::Drive {
-                    lhs: crate::eir::EirPlace::Ident(name),
-                    rhs: EirExpr::Ident(source),
-                    ..
-                } = i
-                {
-                    Some((name.clone(), source.clone()))
-                } else {
-                    None
-                }
-            })
-            .collect::<BTreeMap<_, _>>();
+        let aliases = aliases_for(&items);
         let clock_key = |expr: &EirExpr| canonical_clock(&expr.fact_key(), &aliases);
         let mut summary = ModuleCdcSummary::default();
         for crossing in self.crossings(module).iter().filter(|_| module.is_extern()) {
@@ -388,6 +374,7 @@ impl<'a> CdcChecker<'a> {
         let mut protected = structure::Protection::default();
         if !module.is_extern() {
             let implementation = structure::Implementation {
+                design: self.eir,
                 module,
                 crossings: self.crossings(module),
                 aliases: &aliases,
@@ -558,6 +545,24 @@ pub(super) fn dependency_order(design: &EirDesign) -> Vec<&EirModule> {
         visit(module, &modules, &mut seen, &mut ordered);
     }
     ordered
+}
+
+fn aliases_for(items: &[&EirItem]) -> BTreeMap<String, String> {
+    items
+        .iter()
+        .filter_map(|i| {
+            if let EirItem::Drive {
+                lhs: crate::eir::EirPlace::Ident(name),
+                rhs: EirExpr::Ident(source),
+                ..
+            } = i
+            {
+                Some((name.clone(), source.clone()))
+            } else {
+                None
+            }
+        })
+        .collect::<BTreeMap<_, _>>()
 }
 
 fn canonical_clock(name: &str, aliases: &BTreeMap<String, String>) -> String {

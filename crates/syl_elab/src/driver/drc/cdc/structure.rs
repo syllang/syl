@@ -1,10 +1,12 @@
 //! Prove an annotation against the implemented path before removing any sample
 //! from the summary. The minimum number of destination flops covers bypasses
 //! even when a second (longer) path also reaches the output.
+mod hierarchy;
+mod reset;
 use super::{Flow, Sample, canonical_clock, expression_flow, place_root};
 use crate::{
     CompileError, DriverError,
-    eir::{EirDirection, EirExpr, EirItem, EirModule},
+    eir::{EirDesign, EirDirection, EirExpr, EirItem, EirModule},
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use syl_sema::SummaryCdcCrossing;
@@ -24,19 +26,25 @@ struct Graph {
 impl Graph {
     fn add(&mut self, sources: &[EirExpr], target: &str, weight: usize) {
         for source in sources {
-            let mut names = Vec::new();
-            super::super::comb::read_names(source, &mut names);
-            for name in names {
-                self.forward
-                    .entry(name.clone())
-                    .or_default()
-                    .push((target.into(), weight));
-                self.backward
-                    .entry(target.into())
-                    .or_default()
-                    .push((name, weight));
-            }
+            self.read("", source, target, weight);
         }
+    }
+    fn read(&mut self, prefix: &str, source: &EirExpr, target: &str, weight: usize) {
+        let mut names = Vec::new();
+        super::super::comb::read_names(source, &mut names);
+        for name in names {
+            self.connect(format!("{prefix}{name}"), target, weight);
+        }
+    }
+    fn connect(&mut self, source: String, target: &str, weight: usize) {
+        self.forward
+            .entry(source.clone())
+            .or_default()
+            .push((target.into(), weight));
+        self.backward
+            .entry(target.into())
+            .or_default()
+            .push((source, weight));
     }
 }
 
@@ -63,6 +71,7 @@ fn distances(
 }
 
 pub(super) struct Implementation<'a> {
+    pub design: &'a EirDesign,
     pub module: &'a EirModule,
     pub crossings: &'a [SummaryCdcCrossing],
     pub aliases: &'a BTreeMap<String, String>,
@@ -102,11 +111,25 @@ impl Implementation<'_> {
         };
         let mut items = Vec::new();
         super::flatten(self.module.items(), &mut items);
+        let release = reset::release_chain(self.module, &items, self.aliases, crossing, &clock);
+        let crossed_reset = reset::crosses_domain(self.module, src, &clock);
         let mut registers = BTreeSet::new();
         let mut writes = BTreeSet::new();
         let mut sync_reads = Vec::new();
         for item in items {
             match item {
+                EirItem::Instance(instance) => {
+                    graph.expand(
+                        self.design,
+                        instance,
+                        hierarchy::Frame {
+                            prefix: "",
+                            aliases: self.aliases,
+                            clocks: &BTreeSet::from([clock.clone()]),
+                        },
+                        &mut BTreeSet::new(),
+                    );
+                }
                 EirItem::ClockedStorage {
                     clock: clk,
                     target,
@@ -120,11 +143,26 @@ impl Implementation<'_> {
                     let dest = canonical_clock(&clk.fact_key(), self.aliases) == clock;
                     graph.add(std::slice::from_ref(next), &root, usize::from(dest));
                     if let Some(reset) = reset {
-                        graph.add(
-                            &[reset.condition().clone(), reset.value().clone()],
-                            &root,
-                            0,
-                        );
+                        // Asynchronous assertion is intentional only on the verified
+                        // reset chain. Its release enters at the first stage.
+                        if release.first() == Some(&root) {
+                            graph.connect(src.into(), &root, 1);
+                        } else if !release.contains(&root) {
+                            if crossed_reset
+                                && dest
+                                && canonical_clock(&reset.condition().fact_key(), self.aliases)
+                                    == src
+                            {
+                                return Err(error(format!(
+                                    "asynchronous reset of {root} is outside the synchronized release chain"
+                                )));
+                            }
+                            graph.add(
+                                &[reset.condition().clone(), reset.value().clone()],
+                                &root,
+                                0,
+                            );
+                        }
                     }
                     if dest {
                         registers.insert(root);
@@ -175,7 +213,7 @@ impl Implementation<'_> {
             .module
             .ports()
             .iter()
-            .filter(|p| p.direction() == EirDirection::Out)
+            .filter(|p| p.direction() != EirDirection::In)
         {
             // A separately declared sink is checked against its own clock.
             if port.name() != dst
@@ -209,6 +247,26 @@ impl Implementation<'_> {
             protected.ram_reads.insert(target);
         } else if depth.contains_key(dst) {
             let upstream = distances(&graph.backward, dst);
+            for target in release {
+                protected
+                    .first_stages
+                    .insert((src.into(), target, clock.clone()));
+            }
+            // A child summary names its input as the sample point. Only
+            // protect the specific instance input on the proven path.
+            for sample in self.samples {
+                if sample.clock == clock
+                    && sample.target.contains('.')
+                    && upstream.contains_key(&sample.target)
+                    && depth.get(&sample.target) == Some(&0)
+                {
+                    protected.first_stages.insert((
+                        src.into(),
+                        sample.target.clone(),
+                        clock.clone(),
+                    ));
+                }
+            }
             for target in registers {
                 if upstream.contains_key(&target) && depth.get(&target) == Some(&1) {
                     protected

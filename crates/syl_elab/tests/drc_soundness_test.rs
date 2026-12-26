@@ -115,3 +115,145 @@ fn separate_destinations_each_require_their_own_clock() {
     check(src, None);
     check(&src.replace("ob:=b2", "ob:=b1"), CDC);
 }
+
+#[test]
+fn bidirectional_ports_have_independent_read_and_drive_paths() {
+    check(
+        "cell C(p:inout Bit,x:in Bit){p:=not x} cell T()->z:Bit{signal a:Bit place C(a,a) z:=a}",
+        LOOP,
+    );
+    check(
+        "cell C(p:inout Bit,x:in Bit){p:=z()} cell T()->z:Bit{signal a:Bit place C(a,a) z:=a}",
+        None,
+    );
+    check(
+        "cell C(p:inout Bit)->y:Bit{y:=not p} cell T()->z:Bit{signal a:Bit let b=place C(a) a:=b z:=a}",
+        LOOP,
+    );
+    for (driver, expected) in [("i", CDC), ("a", CDC), ("b", None), ("z()", None)] {
+        check(
+            &format!(
+                "@cdc_sync(i,o,c) cell T(i:in Bit,o:out Bit,c:in Clock,p:inout Bit){{reg a:Bit reg b:Bit next a:=i next b:=a o:=b p:={driver}}}"
+            ),
+            expected,
+        );
+    }
+}
+
+#[test]
+fn hierarchical_synchronizers_count_the_shortest_destination_path() {
+    let flop = "cell D(c:in Clock,x:in Bit)->y:Bit{reg q:Bit next q:=x y:=q}";
+    for (out, leak, code) in [("b", "a", CDC), ("b xor a", "0", CDC), ("b", "0", None)] {
+        let bridge = format!(
+            "@cdc_sync(i,o,c) cell S(c:in Clock,i:in Bit,o:out Bit,leak:out Bit){{let a=place D(c,i) let b=place D(c,a) o:={out} leak:={leak}}}"
+        );
+        check(&format!("{flop} {bridge}"), code);
+    }
+    for (out, leak) in [("b", "d"), ("b xor d", "0")] {
+        check(
+            &format!(
+                "{flop} @cdc_sync(i,o,c) cell S(c:in Clock,i:in Bit,o:out Bit,leak:out Bit){{reg a:Bit reg b:Bit next a:=i next b:=a let d=place D(c,i) o:={out} leak:={leak}}}"
+            ),
+            CDC,
+        );
+    }
+    check(
+        &format!(
+            "{flop} @cdc_sync(i,o,c) cell S(c:in Clock,k:in Clock,i:in Bit)->o:Bit{{let a=place D(k,i) let b=place D(c,a) o:=b}}"
+        ),
+        CDC,
+    );
+    check(&format!("{flop}
+        cell Wrapper(c:in Clock,x:in Bit)->y:Bit{{let q=place D(c,x) y:=q}}
+        @cdc_sync(i,o,c) cell S(c:in Clock,i:in Bit)->o:Bit{{let a=place Wrapper(c,i) let b=place D(c,a) o:=b}}
+        cell Top(a:in Clock,b:in Clock,x:in Bit)->y:Bit{{let q=place D(a,x) let s=place S(b,q) y:=s}}"),None);
+}
+
+#[test]
+fn reset_bridges_require_a_constant_inactive_input_and_full_release_chain() {
+    for (polarity, active, inactive, output) in [
+        ("ActiveHigh", 1, 0, "Reset<D>"),
+        ("ActiveLow", 0, 1, "Reset<D,Async,ActiveLow>"),
+    ] {
+        for (first, second, result, code) in [
+            (inactive, "s1", "s2", None),
+            (active, "s1", "s2", CDC),
+            (inactive, "s1", "s1", CDC),
+            (inactive, "0", "s2", CDC),
+        ] {
+            check(&format!("@cdc_sync(r,o,c) cell Bridge<D:Domain>(c:in Clock<D>,r:in Reset<D,Async,{polarity}>)->o:{output}{{
+                reg s1:Bit reset(r,{active}) reg s2:Bit reset(r,{active})
+                next s1:={first} next s2:={second} o:={result} }}"),code);
+        }
+    }
+}
+
+#[test]
+fn bit_projection_survives_aliases_fields_and_instances() {
+    for (field, code) in [("x", None), ("y", LOOP)] {
+        check(
+            &format!(
+                "bundle B{{x:Bit y:Bit}} cell T(i:in Bit)->o:Bit{{signal b:B b.x:=i b.y:=b.{field} o:=b.y}}"
+            ),
+            code,
+        );
+    }
+    for (alias, rhs) in [
+        ("signal w:UInt<2>:=v", "w"),
+        ("let w=place Id(v)", "w"),
+        ("", "(not v)"),
+    ] {
+        for (bit, code) in [(0, None), (1, LOOP)] {
+            check(
+                &format!(
+                    "cell Id(x:in UInt<2>)->z:UInt<2>{{z:=x}} cell T(i:in Bit)->y:UInt<2>{{signal v:UInt<2> v[0]:=i {alias} v[1]:={rhs}[{bit}] y:=v}}"
+                ),
+                code,
+            );
+        }
+    }
+}
+
+#[test]
+fn mutually_exclusive_generate_branches_cannot_complete_a_cycle() {
+    for (source, code) in [("i", None), ("b", LOOP)] {
+        check(
+            &format!(
+                "cell T<C:bool>(i:in Bit)->y:Bit{{signal a:Bit signal b:Bit if C {{a:={source} b:=a}} else {{b:=i a:=b}} y:=a}}"
+            ),
+            code,
+        );
+    }
+}
+
+#[test]
+fn constant_indices_distinguish_symbolic_width_array_words() {
+    let valid =
+        "cell T<W:nat>(i:in UInt<W>)->z:[2]UInt<W>{signal y:[2]UInt<W> y[0]:=i y[1]:=y[0] z:=y}";
+    check(valid, None);
+    check(&valid.replace(":=y[0]", ":=y[1]"), LOOP);
+    check(
+        &valid.replace("y[1]:=y[0]", ""),
+        Some("E_MIDDLE_UNDRIVEN_SIGNAL"),
+    );
+    check(
+        &valid.replace("y[1]:=", "y[2]:="),
+        Some("E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS"),
+    );
+}
+
+#[test]
+fn only_validated_release_stages_may_use_a_foreign_async_reset() {
+    let bridge="@cdc_sync(r,o,c) cell Bridge<A:Domain,B:Domain>(c:in Clock<B>,r:in Reset<A,Async,ActiveHigh>)->o:Reset<B>{
+        reg s1:Bit reset(r,1) reg s2:Bit reset(r,1) next s1:=0 next s2:=s1 o:=s2 }";
+    check(bridge, None);
+    check(&bridge.replace("o:=s2", "o:=s1"), CDC);
+    check(
+        &bridge.replace("o:=s2", "reg extra:Bit reset(r,1) next extra:=0 o:=s2"),
+        CDC,
+    );
+    check(
+        &bridge.replace("Async", "Sync"),
+        Some("E_MIDDLE_RESET_DOMAIN_MISMATCH"),
+    );
+}
