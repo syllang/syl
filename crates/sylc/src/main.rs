@@ -70,6 +70,7 @@ fn run(invocation: CliInvocation, cwd: &Path, report: &mut Report) -> Result<(),
     config = ProjectConfig::builder()
         .workspace_roots(config.workspace_roots().to_vec())
         .std_roots(std_roots)
+        .no_std(invocation.common.no_std)
         .package_roots(package_roots)
         .build();
     let inputs = if !invocation.inputs.is_empty() {

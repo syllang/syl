@@ -112,3 +112,13 @@ including full replacements, CRLF lines, and surrogate pairs.
 hardware diagnostics for one package and its import closure, independently of
 errors in unrelated packages. Ordinary package stage diagnostics remain free of
 elaboration work.
+
+### Standard library lookup
+
+Explicit standard roots take precedence over automatic discovery. With no
+explicit roots, sessions consult `SYL_STD_ROOT`, then search upward from
+workspace roots and the executable for `share/syl/std` or `examples/std`.
+Standalone installations unpack the build-time source snapshot into a private
+temporary directory held by the resolver. The package's `std` link tracks
+`examples/std` without duplicating sources. Set the builder's `no_std(true)`
+to disable implicit roots for isolated sessions.

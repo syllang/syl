@@ -330,7 +330,7 @@ impl ModulePath {
     }
 
     fn for_path<V: crate::vfs::Vfs>(resolver: &ProjectResolver<V>, path: &Path) -> Option<Self> {
-        for root in resolver.import_resolver.config().std_roots() {
+        for root in resolver.import_resolver.std_roots() {
             if let Some(mut parts) = Self::relative_to_root(resolver, path, root) {
                 parts.insert(0, "std".to_string());
                 return Some(Self { parts });

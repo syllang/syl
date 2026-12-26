@@ -726,3 +726,28 @@ fn emit_never_truncates_sources_imports_or_manifest_even_through_aliases() {
     assert_eq!(fs::read_to_string(src).unwrap(), top);
     assert_eq!(fs::read_to_string(imported).unwrap(), types);
 }
+
+#[test]
+fn standard_library_discovery_and_isolation() {
+    let p = TestProject::new();
+    p.write("top.syl", "use std.stream.Stream\ncell Top() {}\n");
+    let check = |args: &[&str], env: Option<&Path>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sylc"));
+        cmd.current_dir(&p.0).args(args).env_remove("SYL_STD_ROOT");
+        if let Some(root) = env {
+            cmd.env("SYL_STD_ROOT", root);
+        }
+        cmd.output().unwrap()
+    };
+    success(&check(&["check", "top.syl"], None));
+    failure(&check(&["check", "--no-std", "top.syl"], None));
+    p.write("syl.toml", "[paths]\nworkspace_roots=['top.syl']\n");
+    success(&check(&["check"], None));
+    p.write("top.syl", "use std.fixture.Word\ncell Top(a: in Word) {}\n");
+    p.write("lib/fixture.syl", "bundle Word { data: Bit }\n");
+    success(&check(&["check", "top.syl"], Some(&p.0.join("lib"))));
+    success(&check(
+        &["check", "--std-root", "lib", "top.syl"],
+        Some(&p.0.join("missing")),
+    ));
+}

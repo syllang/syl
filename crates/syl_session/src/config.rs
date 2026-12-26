@@ -12,6 +12,8 @@ pub struct ProjectConfig {
     #[builder(default)]
     std_roots: Vec<PathBuf>,
     #[builder(default)]
+    no_std: bool,
+    #[builder(default)]
     package_roots: Vec<PathBuf>,
 }
 
@@ -30,6 +32,10 @@ impl ProjectConfig {
 
     pub fn std_roots(&self) -> &[PathBuf] {
         &self.std_roots
+    }
+
+    pub(crate) fn no_std(&self) -> bool {
+        self.no_std
     }
 
     pub fn package_roots(&self) -> &[PathBuf] {

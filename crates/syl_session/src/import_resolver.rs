@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 #[non_exhaustive]
 pub struct ImportResolver<V: Vfs = FsVfs> {
     config: ProjectConfig,
+    default_std: Option<crate::stdlib::StdRoot>,
     vfs: V,
 }
 
@@ -19,7 +20,12 @@ impl ImportResolver<FsVfs> {
 
 impl<V: Vfs> ImportResolver<V> {
     pub fn with_vfs(config: ProjectConfig, vfs: V) -> Self {
-        Self { config, vfs }
+        let default_std = crate::stdlib::StdRoot::discover(&config);
+        Self {
+            config,
+            vfs,
+            default_std,
+        }
     }
 
     pub fn config(&self) -> &ProjectConfig {
@@ -28,6 +34,14 @@ impl<V: Vfs> ImportResolver<V> {
 
     pub fn vfs(&self) -> &V {
         &self.vfs
+    }
+
+    pub(crate) fn std_roots(&self) -> impl Iterator<Item = &Path> {
+        self.config
+            .std_roots()
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(self.default_std.iter().map(crate::stdlib::StdRoot::path))
     }
 
     pub fn resolve_use<F>(&self, parts: &[String], mut overlay_exists: F) -> Option<PathBuf>
@@ -40,7 +54,7 @@ impl<V: Vfs> ImportResolver<V> {
                 return Some(path);
             }
         }
-        for base in self.config.std_roots() {
+        for base in self.std_roots() {
             let Some(candidate_parts) = source_module.strip_prefix(&["std".to_string()]) else {
                 continue;
             };

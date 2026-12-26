@@ -16,6 +16,9 @@ pub(crate) struct CommonArgs {
     pub manifest: Option<PathBuf>,
     #[arg(long = "std-root", value_name = "PATH", global = true)]
     pub std_roots: Vec<PathBuf>,
+    /// Disable implicit standard library discovery (explicit roots still work).
+    #[arg(long, global = true)]
+    pub no_std: bool,
     #[arg(long = "package-root", value_name = "PATH", global = true)]
     pub package_roots: Vec<PathBuf>,
     #[arg(long = "diagnostics-format", value_enum, default_value_t = DiagnosticsFormat::Human, global = true)]

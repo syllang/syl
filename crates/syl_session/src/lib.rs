@@ -12,6 +12,7 @@ mod manifest;
 mod query;
 mod resolver;
 mod snapshot;
+mod stdlib;
 mod text_edit;
 mod uri;
 mod vfs;
