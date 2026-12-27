@@ -24,6 +24,49 @@ const LOOP: Option<&str> = Some("E_MIDDLE_COMBINATIONAL_CYCLE");
 const CDC: Option<&str> = Some("E_MIDDLE_CDC_VIOLATION");
 
 #[test]
+fn read_and_drive_offsets_share_the_whole_signal_origin() {
+    let source = r#"
+        bundle Packet { flag:Bit, data:UInt<3> }
+        cell Top(x:in UInt<3>, i:in Bit, y:out UInt<3>, z:out UInt<3>) {
+            signal a:[2]Packet
+            a[0].flag:=0 a[1].flag:=1
+            a[0].data:=x
+            a[1].data:=a[0].data
+            y:=a[1].data
+            z:=a[i].data
+        }
+    "#;
+    check(source, None);
+    check(
+        &source.replace("i:in Bit", "i:in UInt<2>"),
+        Some("E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS"),
+    );
+    check(
+        &source.replace("a[1].data:=a[0].data", "a[1].data:=a[i].data"),
+        LOOP,
+    );
+}
+
+#[test]
+fn a_drive_on_another_lane_or_another_branch_does_not_cover_a_read() {
+    for body in [
+        "s[0]:=x y:=s[1]",
+        "s[0]:=x y:=s[i]",
+        "s[0]:=x if P { s[1]:=x y:=x } else { y:=s[1] }",
+        "s[0]:=x if P { s[1]:=x } y:=s[1]",
+    ] {
+        for ty in ["Bit", "UInt<5>"] {
+            check(
+                &format!(
+                    "cell Top<P:bool>(x:in {ty}, i:in Bit, y:out {ty}) {{ signal s:[2] {ty} {body} }}"
+                ),
+                Some("E_MIDDLE_UNDRIVEN_READ"),
+            );
+        }
+    }
+}
+
+#[test]
 fn local_and_nested_feedback_have_closed_paths() {
     assert!(check("cell T()->y:Bit {signal a:Bit a:=not a y:=a}", LOOP).contains("a -> a"));
     for op in ["place", "inplace"] {
