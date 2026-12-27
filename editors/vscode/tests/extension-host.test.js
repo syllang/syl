@@ -27,6 +27,10 @@ exports.run = async () => {
   select('q:')
   await vscode.commands.executeCommand('syl.goToDriver')
   assert.equal(editor.selection.start.line, 2, 'go to the driver of q')
+  editor.selection = new vscode.Selection(2, 7, 2, 12)
+  assert.equal(document.getText(editor.selection), 'state')
+  await vscode.commands.executeCommand('syl.goToDriver')
+  assert.equal(editor.selection.start.line, 1, 'navigate from a selected reference')
 
   await editor.edit(edit => edit.insert(new vscode.Position(1, 0), '  // unsaved 💡\n'))
   select('d:')

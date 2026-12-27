@@ -20,7 +20,7 @@ function fromEditor(mode) {
     throw new Error('Open a Syl source file or an untitled Syl buffer first.')
   }
   const cursor = ['drivers', 'consumers', 'signal', 'paths'].includes(mode)
-  return { mode, document: editor.document, position: cursor ? editor.selection.active : undefined }
+  return { mode, document: editor.document, selection: cursor ? editor.selection : undefined }
 }
 
 function registerHardware(context, client) {
@@ -78,7 +78,9 @@ function registerHardware(context, client) {
     }
   }
 
-  function run({ mode, document, position, signal, top }) {
+  function run({ mode, document, selection, signal, top }) {
+    // The active end of a forward selection lies outside a half-open symbol.
+    const position = selection?.start
     return task(async active => {
       if (document.isClosed) {
         if (document.isUntitled) throw new Error('The source buffer is closed.')
@@ -93,8 +95,12 @@ function registerHardware(context, client) {
         parameters: config.get('parameters'),
         maxDepth: config.get('maxDepth'), maxPaths: config.get('maxPaths')
       }
-      const current = () => !active.token.isCancellationRequested && !document.isClosed &&
-        document.version === params.textDocument.version
+      const current = () => {
+        const editor = vscode.window.activeTextEditor
+        return !active.token.isCancellationRequested && !document.isClosed &&
+          document.version === params.textDocument.version &&
+          (!selection || (editor?.document === document && editor.selection.isEqual(selection)))
+      }
       const data = await vscode.window.withProgress({
         location: vscode.ProgressLocation.Notification, title: 'Inspecting Syl hardware', cancellable: true
       }, async (_, progress) => {
@@ -112,8 +118,6 @@ function registerHardware(context, client) {
       }
       if (!data) return
       if (mode === 'drivers' || mode === 'consumers') {
-        const editor = vscode.window.activeTextEditor
-        if (editor?.document !== document || !editor.selection.active.isEqual(position)) return
         const targets = navigationTargets(data, mode)
         if (!targets.length) {
           vscode.window.showInformationMessage('No source locations for ' + mode + ' of ' + data.selected + '.')

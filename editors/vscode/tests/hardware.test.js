@@ -136,3 +136,30 @@ test('real stdio queries navigate an unsaved overlay and reject stale edits', { 
   const latest = await inspect(client, { textDocument: next, signal: 'Top.q' }, assert.fail, CancellationToken.None)
   assert.equal(latest.signals[0].drivers[0].signal, 'Top.d')
 })
+
+test('SerialLogger references resolve clocked state and an imported FIFO through stdio', { timeout: 15000 }, async t => {
+  const root = fs.realpathSync(path.resolve(__dirname, '../../../examples/soc'))
+  const file = path.join(root, 'serial_logger.syl')
+  const uri = pathToFileURL(file).href
+  const text = fs.readFileSync(file, 'utf8')
+  const client = await server(t, pathToFileURL(root).href)
+  const textDocument = { uri, version: 1 }
+  assert.deepEqual(await client.change('didOpen', { ...textDocument, languageId: 'syl', text }), [])
+  const lines = text.split('\n')
+  const line = lines.findIndex(row => row.includes('log_index := index'))
+  const position = { line, character: lines[line].lastIndexOf('index') }
+  const params = { textDocument, position, top: 'SerialLogger' }
+  const data = await inspect(client, params, assert.fail, CancellationToken.None)
+  const [signal] = hardwareTree('signal', data)
+  assert.equal(signal.label, 'SerialLogger.index')
+  assert.match(signal.description, /register · 4 bits/)
+  assert.match(signal.tooltip, /SerialLogger\.clk/)
+  assert.match(signal.tooltip, /Unknown latency · feedback/)
+  const uses = navigationTargets(data, 'consumers')
+  assert.ok(uses.some(site => site.uri === uri && site.range.start.line === line))
+  const queue = data.hierarchy.find(instance => instance.id === 'SerialLogger.queue')
+  assert.equal(queue.source.uri, uri)
+  assert.equal(queue.canonical_path, 'std.fifo.StreamSyncFifo')
+  assert.match(queue.definition.uri, /\/fifo\.syl$/)
+  assert.equal(queue.parameters.DEPTH, '6')
+})
