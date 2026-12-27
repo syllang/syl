@@ -316,7 +316,7 @@ fn extract_blobs(
         }
         let mut newline = [0];
         response.read_exact(&mut newline)?;
-        if newline != [b'\n'] {
+        if newline[0] != b'\n' {
             return Err(invalid());
         }
     }
