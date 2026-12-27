@@ -1,0 +1,109 @@
+use examples.soc.serial_logger.Packet
+use examples.soc.serial_logger.SerialLogger
+use std.bus.SimpleBus
+use std.cdc.Sync2FFAsyncLow
+use std.stream.Stream
+
+const CLOCK_HZ: nat = 12000000
+const BAUD: nat = 115200
+
+// iCEBreaker v1.0b. The onboard FTDI receives 115200 8N1 on its second
+// channel. Each four-byte record is 'S', 'Y', sequence, ~sequence.
+cell IcebreakerLogger<D: Domain>(
+    clk: in Clock<D>, button_n: in Reset<D, Async, ActiveLow>,
+    tx: out Bit, led_n: out Bit, error_n: out Bit,
+) {
+    // 104 cycles per bit, +0.16% baud error. Keep every cell on clk.
+    const DIVISOR: nat = (CLOCK_HZ + BAUD / 2) / BAUD
+
+    signal index: UInt<4>
+    signal high: Bit := 1
+    let rst = place IcebreakerReset<D>(clk: clk, button_n: button_n, run: high)
+    let dma = place LoggerSources<D>(clk: clk, rst: rst)
+    let bus = place LoggerReadback<D>(
+        clk: clk, rst: rst, index: index, led_n: led_n, error_n: error_n,
+    )
+    place SerialLogger<D, DIVISOR>(
+        clk: clk, rst: rst, dma: dma, bus: bus, tx: tx, log_index: index,
+    )
+}
+
+// The two async-clear flops start low on iCE40. In a four-state RTL
+// simulation, assert button_n low at startup. Wait for 2^17 consecutive
+// clocks (~11 ms) after synchronized release, restarting on button bounce.
+@cdc_sync(run, rst, clk)
+cell IcebreakerReset<D: Domain>(
+    clk: in Clock<D>, button_n: in Reset<D, Async, ActiveLow>, run: in Bit,
+) -> rst: Reset<D> {
+    let released = place Sync2FFAsyncLow<D>(
+        dst_clk: clk, dst_rst_n: button_n, async_in: run,
+    )
+    reg stable: UInt<18>
+    next stable := select priority {
+        not released => 0,
+        stable[17] => stable,
+        default => stable + 1,
+    }
+    rst := not released or not stable[17]
+}
+
+// Always offer both lanes. Each holds its packet until the round-robin
+// arbiter grants it, including during backpressure from the six-entry FIFO.
+cell LoggerSources<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+) -> dma: [2] Stream<Packet>.source {
+    reg left: UInt<9> reset(rst, 0)
+    reg right: UInt<9> reset(rst, 0)
+    next left := select priority { dma.ready[0] => left + 1, default => left, }
+    next right := select priority { dma.ready[1] => right + 1, default => right, }
+    signal seq: UInt<8> := left[8:1]
+    signal inv: UInt<8> := right[8:1] xor 255
+    signal first: UInt<8> := select priority { left[0] => seq, default => 83, }
+    signal second: UInt<8> := select priority { right[0] => inv, default => 89, }
+    signal words: [2] Packet
+    words[0] := Packet { tag: seq, data: first, }
+    words[1] := Packet { tag: inv, data: second, }
+    dma.valid[0] := not rst
+    dma.valid[1] := not rst
+    dma.payload := words
+}
+
+// Read each word only after the logger has advanced past it. At 104
+// clocks/bit, the single outstanding read finishes well before the next
+// frame. Independently reconstruct both tag and data from the read count.
+cell LoggerReadback<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, index: in UInt<4>,
+    led_n: out Bit, error_n: out Bit,
+) -> bus: SimpleBus<4, 16>.master {
+    const DATA_W: nat = 16
+    signal issue: Bit
+    signal response: Bit
+    signal mismatch: Bit
+    reg busy: Bit reset(rst, 0)
+    reg checked: UInt<13> reset(rst, 0)
+    reg fault: Bit reset(rst, 0)
+
+    issue := not busy and not rst and not (checked[3:0] eq index)
+    bus.req_valid := issue
+    bus.addr := checked[3:0]
+    bus.write := 0
+    bus.wdata := 0
+    bus.wstrb := zero<[DATA_W / 8] Bit>()
+    bus.rsp_ready := busy
+    response := busy and bus.rsp_valid
+    next busy := (issue and bus.req_ready) or (busy and not response)
+    next checked := select priority { response => checked + 1, default => checked, }
+
+    signal seq: UInt<8> := checked[9:2]
+    signal tag: UInt<8> := select priority { checked[0] => seq xor 255, default => seq, }
+    signal data: UInt<8> := select priority {
+        checked[1] => tag,
+        checked[0] => 89,
+        default => 83,
+    }
+    mismatch := not (bus.rdata[7:0] eq data) or not (bus.rdata[15:8] eq tag)
+    next fault := fault or (response and (bus.err or mismatch))
+    // Active-low green heartbeat and sticky red error. Press to clear.
+    led_n := not checked[12]
+    error_n := not fault
+}

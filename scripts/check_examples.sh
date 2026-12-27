@@ -30,3 +30,4 @@ for top in CombAlu32 CounterPair BufferedWordPipe LaneArray; do
 done
 
 "$workspace/scripts/check_std_sim.sh"
+"$workspace/scripts/check_icebreaker.sh"
