@@ -200,3 +200,141 @@ fn deps_reports_machine_readable_cycles_revisions_and_visibility_errors() {
     p.write("vendor/bits/syl.toml", "schema_version=1\n[project]\nname='bits'\nversion='1.0.0'\n[dependencies]\nmy_logic={path='../logic IP'}\n");
     error(&["deps", "check", "--json"], "E_DEPENDENCY_CYCLE");
 }
+
+fn blocked(project: &TestProject, args: &[&str], code: &str) {
+    let mut command = args.to_vec();
+    command.extend(["--diagnostics-format", "json"]);
+    let result = project.run("", &command);
+    failure(&result);
+    let diagnostics = report(&result);
+    let error = &diagnostics["diagnostics"][0];
+    assert_eq!(error["code"], code, "{command:?} {diagnostics}");
+    assert!(
+        error["message"].as_str().unwrap().contains("input"),
+        "{command:?} {diagnostics}"
+    );
+}
+
+#[test]
+fn every_project_writer_preflights_unloaded_package_inputs_and_conditional_outputs() {
+    let p = fixture();
+    p.write("top.syl", CLEAN);
+    p.write(
+        "plan.json",
+        r#"{"schema_version":1,"top":"Top","steps":[{"drive":{"a":1},"expect":{"y":1}}]}"#,
+    );
+    p.write(
+        "model_top.syl",
+        "extern cell External(d:in Bit, y:out Bit)\ncell ModelTop(d:in Bit, y:out Bit) { let ip = place External(d:d, y:y) }\n",
+    );
+    p.write(
+        "model_test.py",
+        "from pathlib import Path\nPath(__file__).with_suffix('.started').touch()\n",
+    );
+    let old = p.write("preserve.json", "previous run");
+    p.write("syl.toml", &format!("{MANIFEST}[ip]\nfiles=['pins.bin']\n"));
+    fs::write(p.0.join("pins.bin"), [0xff, 0x00, 0x01]).unwrap();
+    success(&p.run("", &["deps", "update", "--offline"]));
+    let alias = p.0.join("alias.out");
+    for input in [
+        "syl.toml",
+        "syl.lock",
+        "pins.bin",
+        "vendor/logic IP/syl.toml",
+        "vendor/logic IP/unused.syl",
+        "vendor/logic IP/Vendor.sv",
+        "vendor/bits/wires.syl",
+    ] {
+        let bytes = fs::read(p.0.join(input)).unwrap();
+        fs::hard_link(p.0.join(input), &alias).unwrap();
+        for args in [
+            &[
+                "emit",
+                "top.syl",
+                "--top",
+                "Top",
+                "--out",
+                "preserve.json",
+                "--source-map",
+                "alias.out",
+            ][..],
+            &[
+                "build",
+                "top.syl",
+                "--top",
+                "Top",
+                "--source-map",
+                "alias.out",
+            ],
+            &[
+                "test",
+                "top.syl",
+                "--plan",
+                "plan.json",
+                "--replay",
+                "alias.out",
+            ],
+            &[
+                "test",
+                "top.syl",
+                "--plan",
+                "plan.json",
+                "--replay",
+                "preserve.json",
+                "--failure-vcd",
+                "alias.out",
+            ],
+        ] {
+            blocked(&p, args, "E_CLI");
+        }
+        for args in [
+            &["sim", "top.syl", "--top", "Top", "--vcd", "alias.out"][..],
+            &[
+                "sim",
+                "top.syl",
+                "--top",
+                "Top",
+                "--batch",
+                "1",
+                "--replay-vcd",
+                "alias.out",
+            ],
+            &[
+                "sim",
+                "model_top.syl",
+                "--top",
+                "ModelTop",
+                "--extern-model",
+                "ModelTop.ip=model_test.py",
+                "--vcd",
+                "alias.out",
+            ],
+        ] {
+            blocked(&p, args, "E_SIM");
+        }
+        assert_eq!(fs::read(&alias).unwrap(), bytes, "{input}");
+        assert_eq!(fs::read_to_string(&old).unwrap(), "previous run");
+        assert!(!p.0.join("model_test.started").exists());
+        assert!(!p.0.join("build/Top.sv").exists());
+        assert!(!p.0.join("build/report.json").exists());
+        fs::remove_file(&alias).unwrap();
+    }
+}
+
+#[test]
+fn synthesis_protects_an_unreferenced_locked_ip_alias_before_publishing() {
+    if !super::synth_test::available("yosys", "-V") {
+        return;
+    }
+    let p = fixture();
+    p.write("top.syl", CLEAN);
+    success(&p.run("", &["deps", "update", "--offline"]));
+    let prior = p.write("build/report.json", "previous report");
+    let ip = p.0.join("vendor/logic IP/Vendor.sv");
+    let bytes = fs::read(&ip).unwrap();
+    fs::hard_link(&ip, p.0.join("build/netlist.json")).unwrap();
+    blocked(&p, &["synth", "top.syl", "--top", "Top"], "E_CLI");
+    assert_eq!(fs::read(&ip).unwrap(), bytes);
+    assert_eq!(fs::read_to_string(prior).unwrap(), "previous report");
+    assert!(!p.0.join("build/Top.sv").exists());
+}

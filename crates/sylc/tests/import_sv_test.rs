@@ -603,3 +603,28 @@ fn prior_generated_files_protected_by_the_project_cannot_be_replaced() {
     );
     assert_eq!([&syl, &sv, &manifest].map(|p| fs::read(p).unwrap()), before);
 }
+
+#[test]
+fn regenerated_bindings_cannot_overwrite_a_locked_adapter() {
+    if !available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(dir.join("vendor.sv"), "module Vendor(input a); endmodule").unwrap();
+    success(import(dir, &[]));
+    let manifest = dir.join("syl.toml");
+    fs::write(
+        &manifest,
+        "schema_version=1\n[ip]\nfiles=['generated/Bias.sv']\n",
+    )
+    .unwrap();
+    syl_session::ProjectManifest::update_lockfile(&manifest).unwrap();
+    let files = ["Bias.syl", "Bias.sv", "Bias.json"].map(|name| dir.join("generated").join(name));
+    let before = files.each_ref().map(|file| fs::read(file).unwrap());
+    let result = import(dir, &["--port", "a=x"]);
+    assert!(!result.status.success());
+    let report: Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(report["diagnostics"][0]["code"], "E_CLI", "{report}");
+    assert_eq!(files.each_ref().map(|file| fs::read(file).unwrap()), before);
+}

@@ -597,3 +597,37 @@ fn solver_internal_undefined_choices_are_never_driven_into_native_state() {
     p.write(CASE_PATH, &case.to_string());
     result(&replay(&p, "fault", &[]), "invalid", false);
 }
+
+#[test]
+fn replay_cannot_replace_dependency_locks_manifests_or_unused_ip() {
+    let p = Project::stream();
+    p.write(CASE_PATH, CASE);
+    p.write(
+        "syl.toml",
+        "schema_version=1\n[paths]\nworkspace_roots=['src']\n[dependencies]\nchip={path='vendor/chip'}\n",
+    );
+    p.write(
+        "vendor/chip/syl.toml",
+        "schema_version=1\n[project]\nname='chip'\nversion='1.0.0'\n[ip]\nfiles=['device.sv']\n",
+    );
+    p.write("vendor/chip/device.sv", "module Device; endmodule\n");
+    p.write("saved.json", "keep");
+    let update = p.run(&["deps", "update", "--offline"]);
+    assert!(update.status.success(), "{update:?}");
+    let root = p.0.path();
+    let alias = root.join("alias.vcd");
+    for path in ["syl.lock", "vendor/chip/syl.toml", "vendor/chip/device.sv"] {
+        let original = p.read(path);
+        fs::hard_link(root.join(path), &alias).unwrap();
+        let out = replay(
+            &p,
+            "fault",
+            &["--stimulus-out", "saved.json", "--vcd", "alias.vcd"],
+        );
+        result(&out, "error", false);
+        assert_eq!(report(&out)["diagnostics"][0]["code"], "E_CLI");
+        assert_eq!(p.read(path), original);
+        assert_eq!(p.read("saved.json"), "keep");
+        fs::remove_file(&alias).unwrap();
+    }
+}
