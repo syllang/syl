@@ -444,3 +444,55 @@ fn a_child_package_constant_does_not_rebind_an_outer_parameter() {
         }
     }
 }
+
+#[test]
+fn dependent_packed_layouts_track_the_overridden_field_widths_and_lengths() {
+    for mode in ["place", "inplace"] {
+        for (ty, width, expected) in [
+            ("Pair<M>", "M+M+1", [3, 9, 17, 25]),
+            ("[M]UInt<2>", "M*2+1", [3, 9, 17, 25]),
+            ("[M+1]Bit", "M+1+1", [3, 6, 10, 14]),
+            ("Row<M>", "M*2+1+1", [4, 10, 18, 26]),
+            (
+                "Pair<max(1,clog2(M))>",
+                "max(1,clog2(M))+max(1,clog2(M))+1",
+                [3, 5, 7, 9],
+            ),
+        ] {
+            let src = format!(
+                "
+                @layout(packed)
+                bundle Pair<T:nat>{{lo:UInt<T>,hi:UInt<T>}}
+                @layout(packed)
+                bundle Row<T:nat>{{bits:[T]UInt<2>,flag:Bit}}
+                cell Source<N:nat,W:nat=N+1>()->q:UInt<W>{{q:=not zero<UInt<W>>()}}
+                cell Top<M:nat=8,K:nat=8>()->z:Bit{{
+                    const WIDTH:nat={width}
+                    let v={mode} Source<bits_of<{ty}>(),_>()
+                    signal expected:UInt<WIDTH>:=not zero<UInt<WIDTH>>()
+                    z:=v eq expected
+                }}"
+            );
+            let design = MiddleCompiler::new()
+                .compile_sources(&[&src])
+                .unwrap_or_else(|e| panic!("{e}\n{src}"));
+            let rtl = SystemVerilogBackend::new().emit(&design).unwrap();
+            assert!(!rtl.contains("wire [((N + 1))"), "{rtl}");
+            for (m, expected_width) in [1, 4, 8, 12].into_iter().zip(expected) {
+                let params = [("M".into(), ParamValue::Nat(m))].into();
+                let d = SimDesign::from_hwir(&design, "Top", &params).unwrap();
+                let signal = d.signals.iter().find(|s| s.source.name == "v").unwrap();
+                assert_eq!(signal.width, expected_width, "{mode} {ty} M={m}");
+                let mut sim = Simulator::new(&d);
+                sim.eval_comb().unwrap();
+                assert_eq!(sim.read_named("z").unwrap().as_u64(), Some(1));
+            }
+            for wrong in [width.replace('M', "K"), expected[2].to_string()] {
+                reject(
+                    &src.replace(&format!("WIDTH:nat={width}"), &format!("WIDTH:nat={wrong}")),
+                    "type mismatch",
+                );
+            }
+        }
+    }
+}

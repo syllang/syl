@@ -538,6 +538,22 @@ impl MirConstExpr {
         }
     }
 
+    /// Construct a natural-valued dimension intrinsic with checked arity.
+    /// Predicates, unknown names and invalid argument counts are rejected.
+    pub fn nat_builtin(name: &str, args: Vec<Self>, span: Span) -> Option<Self> {
+        let op = crate::math::NatBuiltin::resolve(name)?;
+        if op == crate::math::NatBuiltin::IsPow2 || args.len() != op.arity() {
+            return None;
+        }
+        Some(Self {
+            kind: MirConstExprKind::Builtin {
+                name: name.into(),
+                args,
+            },
+            span,
+        })
+    }
+
     /// The mathematical intrinsic and its operands in an array dimension.
     pub fn builtin(&self) -> Option<(&str, &[Self])> {
         match &self.kind {
@@ -649,7 +665,7 @@ impl MirConstExpr {
     }
 
     fn from_nat_body(expr: &crate::HirBodyExpr) -> Option<Self> {
-        use crate::{HirExprNode as E, math::NatBuiltin};
+        use crate::HirExprNode as E;
         let span = expr.span();
         match &expr.node {
             E::Group(inner) => Self::from_nat_body(inner),
@@ -679,21 +695,11 @@ impl MirConstExpr {
                 let E::Ident(name) = &callee.node else {
                     return None;
                 };
-                let op = NatBuiltin::resolve(name)?;
-                if op == NatBuiltin::IsPow2 || args.len() != op.arity() {
-                    return None;
-                }
                 let args = args
                     .iter()
                     .map(|a| Self::from_nat_body(&a.value))
                     .collect::<Option<_>>()?;
-                Some(Self {
-                    kind: MirConstExprKind::Builtin {
-                        name: name.clone(),
-                        args,
-                    },
-                    span,
-                })
+                Self::nat_builtin(name, args, span)
             }
             _ => None,
         }
@@ -707,21 +713,11 @@ impl MirConstExpr {
         }
         if let Some(args) = ty.args() {
             let name = ty.type_name()?;
-            let op = crate::math::NatBuiltin::resolve(name)?;
-            if op.arity() != args.len() {
-                return None;
-            }
             let args = args
                 .iter()
                 .map(Self::from_type_arg)
                 .collect::<Option<_>>()?;
-            return Some(Self {
-                kind: MirConstExprKind::Builtin {
-                    name: name.into(),
-                    args,
-                },
-                span: ty.span(),
-            });
+            return Self::nat_builtin(name, args, ty.span());
         }
         let [name] = ty.path()? else {
             return None;

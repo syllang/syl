@@ -73,7 +73,7 @@ impl TirConstTerm {
         }
     }
 
-    fn binary(op: MirBinaryOp, left: Self, right: Self) -> Self {
+    pub(in crate::tir) fn binary(op: MirBinaryOp, left: Self, right: Self) -> Self {
         if let (Self::NatLiteral(a), Self::NatLiteral(b)) = (&left, &right)
             && let Some(n) = op.eval_nat(*a, *b)
         {
@@ -85,6 +85,14 @@ impl TirConstTerm {
             return Self::NatLiteral(0);
         }
         if matches!(op, MirBinaryOp::Add | MirBinaryOp::Sub) && right == Self::NatLiteral(0) {
+            return left;
+        }
+        if (op == MirBinaryOp::Add && left == Self::NatLiteral(0))
+            || (op == MirBinaryOp::Mul && left == Self::NatLiteral(1))
+        {
+            return right;
+        }
+        if op == MirBinaryOp::Mul && right == Self::NatLiteral(1) {
             return left;
         }
         Self::Binary {

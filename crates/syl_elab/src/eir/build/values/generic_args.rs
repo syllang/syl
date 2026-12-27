@@ -2,8 +2,8 @@
 use super::{EirBuilder, Env};
 use crate::{
     const_eval::ConstValue,
-    eir::{EirExpr, EirParamBind},
-    mir::{MirConstExpr, MirTypeRef},
+    eir::{EirBinaryOp, EirExpr, EirParamBind},
+    mir::{MirBinaryOp, MirConstExpr, MirTypeRef},
     program::{ElabExpr, ElabExprNode, ElabSignatureGenericParam},
 };
 use std::collections::HashMap;
@@ -92,7 +92,84 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             }
             _ => Self::eval_local_nat_expr(&value, &Env::default()).map(|n| n.to_string()),
         };
-        replacement.map_or(actual, |name| MirTypeRef::path_type(vec![name], arg.span()))
+        if let Some(name) = replacement {
+            return MirTypeRef::path_type(vec![name], arg.span());
+        }
+        if actual.type_name() == Some("bits_of") {
+            if let Some(width) = Self::layout_expr(&value, arg.span()) {
+                return MirTypeRef::nat_expression(width);
+            }
+            self.constant_error.borrow_mut().get_or_insert_with(|| {
+                crate::CompileError::lowering_at(
+                    crate::EirError::InvalidElaborationExpression,
+                    arg.span(),
+                )
+            });
+        }
+        actual
+    }
+
+    // Packing concatenates fields and repeats elements. Keep those
+    // additions and multiplications intact in a dependent width.
+    fn layout_expr(value: &EirExpr, span: syl_span::Span) -> Option<MirConstExpr> {
+        match value {
+            EirExpr::Int(n) => Some(MirConstExpr::nat(*n, span)),
+            EirExpr::Ident(name) if name.chars().all(|c| c.is_alphanumeric() || c == '_') => {
+                Some(MirConstExpr::ident_expr(name.clone(), span))
+            }
+            EirExpr::Call { name, args } if name == "$clog2" => MirConstExpr::nat_builtin(
+                "clog2",
+                args.iter()
+                    .map(|a| Self::layout_expr(a, span))
+                    .collect::<Option<_>>()?,
+                span,
+            ),
+            EirExpr::Mux {
+                cond,
+                then_value,
+                else_value,
+            } => {
+                let EirExpr::Binary { op, left, right } = cond.as_ref() else {
+                    return None;
+                };
+                if left != then_value || right != else_value {
+                    return None;
+                }
+                let name = match op {
+                    EirBinaryOp::Lt => "min",
+                    EirBinaryOp::Gt => "max",
+                    _ => return None,
+                };
+                MirConstExpr::nat_builtin(
+                    name,
+                    vec![
+                        Self::layout_expr(left, span)?,
+                        Self::layout_expr(right, span)?,
+                    ],
+                    span,
+                )
+            }
+            EirExpr::Binary { op, left, right } => {
+                let op = match op {
+                    EirBinaryOp::Add => MirBinaryOp::Add,
+                    EirBinaryOp::Sub => MirBinaryOp::Sub,
+                    EirBinaryOp::Mul => MirBinaryOp::Mul,
+                    EirBinaryOp::Div => MirBinaryOp::Div,
+                    EirBinaryOp::Rem => MirBinaryOp::Rem,
+                    EirBinaryOp::Shl => MirBinaryOp::Shl,
+                    EirBinaryOp::Shr => MirBinaryOp::Shr,
+                    EirBinaryOp::AShr => MirBinaryOp::AShr,
+                    _ => return None,
+                };
+                Some(MirConstExpr::binary_expr(
+                    op,
+                    Self::layout_expr(left, span)?,
+                    Self::layout_expr(right, span)?,
+                    span,
+                ))
+            }
+            _ => None,
+        }
     }
 
     pub(in crate::eir::build) fn generic_actuals_for_elab(

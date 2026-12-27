@@ -199,21 +199,27 @@ where
     }
 
     pub(super) fn width_expr(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
+        self.width_expr_inner(owner, ty, false)
+    }
+
+    // Local array bounds may remain opaque to the driver checker. A layout
+    // used as a parameter must carry its arithmetic into the caller.
+    fn width_expr_inner(&self, owner: Option<DefId>, ty: &MirTypeRef, parameter: bool) -> EirExpr {
         if let Some(path) = ty.path() {
-            return self.path_width_expr(owner, ty, path);
+            return self.path_width_expr(owner, ty, path, parameter);
         }
         if let Some((len, elem)) = ty.array() {
             return EirExpr::binary(
                 EirBinaryOp::Mul,
-                self.length_bound(owner, len).expr().clone(),
-                self.width_expr(owner, elem),
+                self.dimension_bound(owner, len, parameter).expr().clone(),
+                self.width_expr_inner(owner, elem, parameter),
             );
         }
         if ty.view_select().is_some() {
             return EirExpr::Int(1);
         }
         if ty.args().is_some() {
-            return self.generic_width_expr(owner, ty);
+            return self.generic_width_expr(owner, ty, parameter);
         }
         EirExpr::Int(1)
     }
@@ -234,7 +240,7 @@ where
         }
     }
 
-    pub(super) fn bundle_width_expr(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
+    fn bundle_width_expr(&self, owner: Option<DefId>, ty: &MirTypeRef, parameter: bool) -> EirExpr {
         let Some(bundle) = self.bundle_for_type(owner, ty) else {
             return EirExpr::Int(1);
         };
@@ -243,10 +249,17 @@ where
             return EirExpr::Int(1);
         };
         let first_ty = self.subst_field_type(owner, ty, &first.ty);
-        fields.fold(self.width_expr(owner, &first_ty), |sum, field| {
-            let field_ty = self.subst_field_type(owner, ty, &field.ty);
-            EirExpr::binary(EirBinaryOp::Add, sum, self.width_expr(owner, &field_ty))
-        })
+        fields.fold(
+            self.width_expr_inner(owner, &first_ty, parameter),
+            |sum, field| {
+                let field_ty = self.subst_field_type(owner, ty, &field.ty);
+                EirExpr::binary(
+                    EirBinaryOp::Add,
+                    sum,
+                    self.width_expr_inner(owner, &field_ty, parameter),
+                )
+            },
+        )
     }
 
     fn math_source(op: syl_hir::math::NatBuiltin, a: &[String]) -> String {
@@ -311,7 +324,7 @@ where
             if ty.type_name() == Some("bits_of")
                 && let [arg] = args
             {
-                return self.width_expr(owner, arg);
+                return self.width_expr_inner(owner, arg, true);
             }
             if let Some(op) = ty.type_name().and_then(syl_hir::math::NatBuiltin::resolve) {
                 return self.math_expr(
@@ -418,7 +431,13 @@ where
         }
     }
 
-    fn path_width_expr(&self, owner: Option<DefId>, ty: &MirTypeRef, path: &[String]) -> EirExpr {
+    fn path_width_expr(
+        &self,
+        owner: Option<DefId>,
+        ty: &MirTypeRef,
+        path: &[String],
+        parameter: bool,
+    ) -> EirExpr {
         match path.last().map(String::as_str) {
             Some("Bit" | "bool" | "Clock" | "Reset") => EirExpr::Int(1),
             Some("nat") => EirExpr::Int(32),
@@ -426,7 +445,7 @@ where
                 if let Some(enm) = self.enum_for_type(owner, ty) {
                     self.enum_width_expr(owner, enm)
                 } else if self.bundle_for_type(owner, ty).is_some() {
-                    self.bundle_width_expr(owner, ty)
+                    self.bundle_width_expr(owner, ty, parameter)
                 } else {
                     EirExpr::ident(format!("{name}_WIDTH"))
                 }
@@ -447,7 +466,12 @@ where
         self.bundle_width(owner, ty)
     }
 
-    fn generic_width_expr(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
+    fn generic_width_expr(
+        &self,
+        owner: Option<DefId>,
+        ty: &MirTypeRef,
+        parameter: bool,
+    ) -> EirExpr {
         let is_int = matches!(ty.type_name(), Some("UInt" | "Bits" | "SInt"));
         if is_int {
             return ty
@@ -456,7 +480,7 @@ where
                 .map(|arg| self.type_value_expr(owner, arg))
                 .unwrap_or(EirExpr::Int(1));
         }
-        self.bundle_width_expr(owner, ty)
+        self.bundle_width_expr(owner, ty, parameter)
     }
 
     pub(super) fn type_def_id(&self, owner: Option<DefId>, ty: &MirTypeRef) -> Option<DefId> {

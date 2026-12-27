@@ -571,6 +571,7 @@ syl_hir|method|syl_hir::model::type_ref::MirConstExpr::builtin|fn(self: &Self) -
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::eval_nat|fn(self: &Self, resolve: &impl Fn(&str) -> Option<u64>) -> Option<u64>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::ident_expr|fn(name: String, span: Span) -> Self
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::ident|fn(self: &Self) -> Option<&str>
+syl_hir|method|syl_hir::model::type_ref::MirConstExpr::nat_builtin|fn(name: &str, args: Vec<Self>, span: Span) -> Option<Self>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::nat_value|fn(self: &Self) -> Option<u64>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::nat|fn(value: u64, span: Span) -> Self
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::span|fn(self: &Self) -> Span
