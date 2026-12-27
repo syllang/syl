@@ -194,7 +194,7 @@ impl TypePhaseChecker {
                 if let Some(default) = &generic.default {
                     self.check_const_initializer(default, errors)?;
                     // A specialized call checks only the defaults it actually uses.
-                    if !self.specialization_stack.contains(&owner) {
+                    if self.pending_specializations.is_none() {
                         let env = TirConstEnv::from_generics(owner, &[], self);
                         Self::record_recoverable(
                             errors,
