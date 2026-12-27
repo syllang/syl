@@ -63,6 +63,7 @@ pub(crate) struct TraceArgs {
     changes: bool,
     /// Compare the selected paths and exit 1 on the first difference. By default
     /// compare the union of settled timestamps over identical recording intervals.
+    /// An unequal duration or edge count fails, preserving any earlier mismatch.
     #[arg(long, value_name = "VCD", conflicts_with_all = ["at", "changes"])]
     compare: Option<PathBuf>,
     /// Strip an enclosing scope from the second recording.
@@ -138,7 +139,15 @@ fn run(options: &TraceArgs, links: Option<&Links<'_>>) -> Result<()> {
     }
     crate::output::write_stdout(&report.render(options.json))?;
     if let Some(diff) = &report.mismatch {
-        let mut diagnostic = cli_error("E_TRACE_MISMATCH", diff.description());
+        let mut message = diff.description();
+        if let Some(warning) = report
+            .comparison
+            .as_ref()
+            .and_then(|c| c.coverage.warning.as_ref())
+        {
+            message.push_str(&format!(" (incomplete coverage, {warning})"));
+        }
+        let mut diagnostic = cli_error("E_TRACE_MISMATCH", message);
         if let Some(links) = links {
             diagnostic.span = links.span(&diff.path);
         }

@@ -63,7 +63,16 @@ pub(super) struct Comparison {
     pub alignment: &'static str,
     pub clock: Option<String>,
     pub samples: String,
+    pub coverage: Coverage,
     pub equal: bool,
+}
+
+#[derive(Serialize)]
+pub(super) struct Coverage {
+    pub complete: bool,
+    pub left_edges: Option<String>,
+    pub right_edges: Option<String>,
+    pub warning: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -159,6 +168,9 @@ impl Report {
                 if other.equal { "equal" } else { "different" }
             )
             .unwrap();
+            if let Some(warning) = &other.coverage.warning {
+                writeln!(output, "  Incomplete coverage ({warning})").unwrap();
+            }
             if self.top.is_some() {
                 writeln!(
                     output,
