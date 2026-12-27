@@ -1,3 +1,6 @@
+#[path = "dma_pipeline_test.rs"]
+mod pipeline;
+
 use super::{HwDirection, Simulator, Workload, drive, record_edge, rtl};
 
 // Generate a trace interactively with the four-state simulator. Replay all

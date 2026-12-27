@@ -1,0 +1,90 @@
+// Byte addresses and byte count. A final partial word needs readable
+// padding in the source. Destination byte strobes preserve adjacent data.
+@layout(packed)
+bundle DmaDescriptor {
+    source: UInt<32>,
+    destination: UInt<32>,
+    length: UInt<32>,
+    gain: UInt<8>,
+    bias: SInt<8>,
+}
+
+enum DmaCode: UInt<3> {
+    Ok = 0,
+    Empty = 1,
+    Alignment = 2,
+    Wrap = 3,
+    Overlap = 4,
+    Read = 5,
+    Last = 6,
+    Write = 7,
+}
+
+@layout(packed)
+bundle DmaFault {
+    code: DmaCode,
+    address: UInt<32>,
+}
+
+// Check both *exclusive* ends in 33 bits. Ending exactly at 2^32 is
+// legal. Reading a complete burst first makes in-place transforms safe.
+cell ValidateTransfer(job: in DmaDescriptor) -> fault: DmaFault {
+    signal src: UInt<33> := zext<33>(job.source)
+    signal dst: UInt<33> := zext<33>(job.destination)
+    signal size: UInt<33> := zext<33>(job.length)
+    signal src_end: UInt<33> := src + size
+    signal dst_end: UInt<33> := dst + size
+    signal overlap: Bit := (src != dst) and (src < dst_end) and (dst < src_end)
+    signal src_misaligned: Bit := src[1:0] != 0
+    signal dst_misaligned: Bit := dst[1:0] != 0
+    signal src_wrap: Bit := src_end > UInt<33>(0x1_0000_0000)
+    signal dst_wrap: Bit := dst_end > UInt<33>(0x1_0000_0000)
+    fault.code := select priority {
+        size eq 0 => DmaCode.Empty,
+        src_misaligned or dst_misaligned => DmaCode.Alignment,
+        src_wrap or dst_wrap => DmaCode.Wrap,
+        overlap => DmaCode.Overlap,
+        default => DmaCode.Ok,
+    }
+    fault.address := select priority {
+        size eq 0 => 0,
+        src_misaligned => job.source,
+        dst_misaligned => job.destination,
+        src_wrap => job.source,
+        dst_wrap or overlap => job.destination,
+        default => 0,
+    }
+}
+
+@layout(packed)
+bundle DmaBurst {
+    bytes: UInt<32>,
+    last: UInt<4>,
+    tail: UInt<4>,
+}
+
+// The read and write share AxLEN. Limit both to the nearest 4 KiB edge,
+// the 16-word store and the number of bytes left in this descriptor.
+cell PlanBurst(
+    src: in UInt<32>, dst: in UInt<32>, remaining: in UInt<32>,
+) -> burst: DmaBurst {
+    signal read_room: UInt<32> := 4096 - zext<32>(src[11:0])
+    signal write_room: UInt<32> := 4096 - zext<32>(dst[11:0])
+    signal room: UInt<32> := select priority {
+        read_room < write_room => read_room,
+        default => write_room,
+    }
+    signal cap: UInt<32> := select priority { room < 64 => room, default => 64, }
+    signal size: UInt<32> := select priority { remaining < cap => remaining, default => cap, }
+    signal mask: UInt<4> := select priority {
+        size[1:0] eq 1 => 1,
+        size[1:0] eq 2 => 3,
+        size[1:0] eq 3 => 7,
+        default => 15,
+    }
+    burst := DmaBurst {
+        bytes: size,
+        last: truncate<4>((size - 1) >> 2),
+        tail: mask,
+    }
+}
