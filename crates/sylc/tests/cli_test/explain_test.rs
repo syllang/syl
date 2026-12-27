@@ -25,6 +25,11 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         "E_MIDDLE_FSM_MISSING_TRANSITION",
         "E_MIDDLE_PIPELINE_FLOW_MISMATCH",
         "E_MIDDLE_COMPILE_ERROR",
+        "E_TEST_SCOREBOARD",
+        "E_TEST_TIMEOUT",
+        "E_REPLAY_INPUT",
+        "E_TRACE_MISMATCH",
+        "E_TEST_COVERAGE",
         "E_SIM",
         "E_TEST",
         "W_SIM_UNIQUE",
@@ -84,6 +89,29 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         let after = run(example["after"].as_str().unwrap());
         success(&after);
         assert_eq!(report(&after)["diagnostics"], json!([]), "{code}");
+        if args.contains(&"replay") {
+            let replayed: Value = serde_json::from_slice(&after.stdout).unwrap();
+            assert_eq!(replayed["status"], "reproduced");
+            assert_eq!(replayed["failure"]["cycle"], 1);
+        }
+        if code == "E_TRACE_MISMATCH" {
+            let different: Value = serde_json::from_slice(&before.stdout).unwrap();
+            let equal: Value = serde_json::from_slice(&after.stdout).unwrap();
+            assert_eq!(different["mismatch"]["path"], "Top.y");
+            assert_eq!(equal["comparison"]["equal"], true);
+        }
+        if args.contains(&"--plan") {
+            if code == "E_TEST_PLAN" {
+                assert!(before.stdout.is_empty());
+            } else {
+                let failed: Value = serde_json::from_slice(&before.stdout).unwrap();
+                assert_eq!(failed["status"], "FAIL");
+                assert_eq!(failed["failure"]["code"], code);
+            }
+            let fixed: Value = serde_json::from_slice(&after.stdout).unwrap();
+            assert_eq!(fixed["status"], "PASS");
+            assert!(fixed["failure"].is_null());
+        }
     }
 }
 

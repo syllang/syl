@@ -1,6 +1,8 @@
 //! Offline diagnostic explanations with executable, illustrative corrections.
 mod catalog;
+mod debug;
 mod hardware;
+mod verification;
 
 use crate::cli_error;
 use serde::Serialize;
@@ -43,7 +45,11 @@ struct Fixture {
 }
 
 fn entries() -> impl Iterator<Item = &'static Explanation> {
-    catalog::ENTRIES.iter().chain(hardware::ENTRIES)
+    catalog::ENTRIES
+        .iter()
+        .chain(hardware::ENTRIES)
+        .chain(verification::ENTRIES)
+        .chain(debug::ENTRIES)
 }
 
 pub(crate) fn codes() -> Vec<&'static str> {

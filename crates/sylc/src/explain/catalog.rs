@@ -448,11 +448,23 @@ cell Top() -> y: Bit {
     Explanation {
         code: "E_SIM",
         summary: "Simulation setup or execution failed.",
-        suggestion: "Read the accompanying message for the specific failure. For an assertion, reproduce the input sequence and inspect the failing cycle and preceding state. This example requires ready high after one active edge.",
+        suggestion: "Check the reported step or cycle. Verify stimulus port names, widths and clock pulses. For a reference model mismatch, compare the expected and observed bits at the reported sample. In this example ready must be high after one active edge.",
         example: Example {
             args: &[
-                "sim", "--no-std", "top.syl", "--top", "Top", "--cycles", "3",
+                "sim",
+                "--no-std",
+                "top.syl",
+                "--top",
+                "Top",
+                "--stimulus",
+                "steps.json",
             ],
+            supporting_file: Some(Fixture {
+                file: "steps.json",
+                contents: r#"[{"drive":{"rst":1},"clocks":["clk"]},
+ {"drive":{"rst":0},"clocks":["clk"]},
+ {"clocks":["clk"]}]"#,
+            }),
             ..source(
                 r#"cell Top(clk: in Clock, rst: in Reset) {
     reg ready: Bit reset(rst, 0)
