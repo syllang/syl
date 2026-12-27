@@ -3,6 +3,8 @@
 
 Run after cargo build -p sylc. Supply --out-dir for a stable, new result tree.
 All artifact paths in result.json are relative to that directory.
+Icarus compares both ordinary RTL builds when available. Use --require-rtl
+in CI or --no-rtl to run only the formal and native stages.
 """
 
 from __future__ import annotations
@@ -15,15 +17,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+from rtl_test import compare_rtl, require
+
 ROOT = Path(__file__).resolve().parents[2]
 DESIGN = ROOT / "examples/formal/checked_skid.syl"
 STD = ROOT / "examples/std"
 TOP = "CheckedSkid"
-
-
-def require(ok: bool, message: str) -> None:
-    if not ok:
-        raise ValueError(message)
 
 
 def mutate(std: Path) -> None:
@@ -47,8 +46,10 @@ def verify(args: argparse.Namespace, out: Path) -> dict:
     def run(name: str, command: str, *options, std=STD, error=None, status=None):
         cmd = [
             args.sylc, command, DESIGN, "--no-std", "--std-root", std,
-            "--top", TOP, "--diagnostics-format", "json", *options,
+            "--diagnostics-format", "json", *options,
         ]
+        if command != "emit":
+            cmd.extend(["--top", TOP])
         if status:
             cmd.append("--json")
         proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=args.timeout + 30)
@@ -139,6 +140,11 @@ def verify(args: argparse.Namespace, out: Path) -> dict:
     checked.write_text(json.dumps(steps, indent=2) + "\n", encoding="utf-8")
     run("checked", "sim", "--stimulus", checked, "--strict-unique", "--fail-on-x")
 
+    def emit(name: str, destination: Path) -> None:
+        run(f"emit-{name}", "emit", "--out", destination,
+            std=STD if name == "fixed" else mutant)
+
+    rtl = compare_rtl(out, args.rtl, args.timeout, emit)
     artifacts = {
         "proof": "proof/result.json",
         "cover": "cover/result.json",
@@ -154,6 +160,11 @@ def verify(args: argparse.Namespace, out: Path) -> dict:
         "fault_vcd": "fault.vcd",
         "fixed_vcd": "fixed.vcd",
     }
+    if rtl["status"] == "compared":
+        artifacts.update(
+            rtl_comparison="rtl/result.json", rtl_fixed_vcd="rtl/fixed.vcd",
+            rtl_fault_vcd="rtl/fault.vcd", rtl_fixed_sv="rtl/fixed.sv", rtl_fault_sv="rtl/fault.sv",
+        )
     for path in artifacts.values():
         require((out / path).stat().st_size > 0, f"empty artifact {path}")
     return {
@@ -163,14 +174,21 @@ def verify(args: argparse.Namespace, out: Path) -> dict:
         "mutant_bmc": bad["status"], "failure": failure, "replay": replay["status"],
         "witness_steps": replay["witness_steps"], "stimulus_steps": len(steps),
         "stalled_payload": first["up_payload"], "overwrite_payload": second["up_payload"],
-        "mutant_sim": "failed", "fixed_sim": "passed",
+        "mutant_sim": "failed", "fixed_sim": "passed", "rtl": rtl,
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sylc", type=Path, default=ROOT / "target/debug/sylc")
-    parser.add_argument("--out-dir", type=Path, help="new directory, defaults under target/")
+    parser.add_argument("--out-dir", type=Path,
+                        help="new directory for results and waveforms, defaults under target/")
+    rtl = parser.add_mutually_exclusive_group()
+    rtl.add_argument("--require-rtl", dest="rtl", action="store_const", const="required",
+                     help="fail if iverilog or vvp is unavailable")
+    rtl.add_argument("--no-rtl", dest="rtl", action="store_const", const="off",
+                     help="skip independent Icarus simulation")
+    parser.set_defaults(rtl="auto")
     parser.add_argument("--solver", choices=["yices", "z3"], default="yices")
     parser.add_argument("--depth", type=int, default=8)
     parser.add_argument("--timeout", type=int, default=60, help="seconds per solver job")

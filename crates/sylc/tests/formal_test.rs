@@ -546,12 +546,14 @@ mod hardware_test;
 
 #[test]
 fn public_stream_example_replays_both_designs_and_preserves_a_completed_run() {
+    let require_rtl = std::env::var_os("SYL_REQUIRE_RTL").is_some();
     if !tools_available() {
+        assert!(!require_rtl, "formal tools missing for RTL replay");
         return;
     }
     if Command::new("python3").arg("--version").output().is_err() {
         assert!(
-            std::env::var_os("SYL_REQUIRE_FORMAL").is_none(),
+            !require_rtl && std::env::var_os("SYL_REQUIRE_FORMAL").is_none(),
             "python3 missing"
         );
         eprintln!("skipping the Stream example because python3 is missing");
@@ -563,6 +565,7 @@ fn public_stream_example_replays_both_designs_and_preserves_a_completed_run() {
         Command::new("python3")
             .current_dir(tmp.path())
             .arg(&script)
+            .args(require_rtl.then_some("--require-rtl"))
             .args([
                 "--sylc",
                 env!("CARGO_BIN_EXE_sylc"),
@@ -590,6 +593,29 @@ fn public_stream_example_replays_both_designs_and_preserves_a_completed_run() {
         fs::read(root.join("regression.json")).unwrap(),
         fs::read(root.join("bmc/stimulus.json")).unwrap()
     );
+    let rtl = &value["rtl"];
+    if rtl["status"] == "skipped" {
+        assert!(!require_rtl);
+        assert!(!root.join("rtl").exists());
+    } else {
+        assert_eq!(rtl["status"], "compared");
+        assert_eq!(rtl["clock"], "Tb.CheckedSkid.clk");
+        let diff = &rtl["first_difference"];
+        assert_eq!(diff["cycle"], 3);
+        assert_eq!(diff["phase"], "after");
+        assert_eq!(diff["path"], "Tb.CheckedSkid.down_payload");
+        assert_eq!(diff["fixed"], value["stalled_payload"]);
+        assert_eq!(diff["fault"], value["overwrite_payload"]);
+        let rtl_report: Value =
+            serde_json::from_slice(&fs::read(root.join("rtl/result.json")).unwrap()).unwrap();
+        let stall = &rtl_report["history"][2];
+        assert_eq!(stall["accepted"], true);
+        assert_eq!(stall["transferred"], false);
+        for name in ["fixed", "fault"] {
+            assert!(root.join(format!("rtl/{name}.vcd")).is_file());
+            assert_eq!(stall["after"][name]["down_payload"], diff[name]);
+        }
+    }
     assert!(!run().status.success(), "existing run must never be reused");
     assert_eq!(fs::read(root.join("result.json")).unwrap(), summary);
 }
