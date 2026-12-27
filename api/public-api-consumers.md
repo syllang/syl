@@ -2686,6 +2686,10 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|enum|syl_session::config::ProjectConfigBuilderError|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|enum|syl_session::document::DocumentOrigin|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|enum|syl_session::error::ProjectError|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|field|syl_session::hardware::location::SourceLocation::byte_end|usize` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::location::SourceLocation::byte_start|usize` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::location::SourceLocation::range|syl_span::SourceRange` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::location::SourceLocation::uri|String` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|method|syl_session::cancel::CancellationToken::cancel|fn(self: &Self)` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::cancel::CancellationToken::is_cancelled|fn(self: &Self) -> bool` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::cancel::CancellationToken::new|fn() -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2743,6 +2747,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|method|syl_session::document::SourceDocument::text|fn(self: &Self) -> &str` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::document::SourceDocument::uri|fn(self: &Self) -> &DocumentUri` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::document::SourceDocument::version|fn(self: &Self) -> DocumentVersion` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|method|syl_session::hardware::location::SourceLocation::from_span|fn(map: &SourceMap, span: Span) -> Option<Self>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|method|syl_session::host::AnalysisHost::apply_document_changes_at_version|fn(self: &mut Self, uri: &DocumentUri, changes: &[TextDocumentEdit], version: DocumentVersion) -> Result<DocumentVersion, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::host::AnalysisHost::apply_manifest|fn(self: &mut Self, manifest: &ProjectManifest) -> Result<(), ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::host::AnalysisHost::clear_opaque_summaries|fn(self: &mut Self)` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2882,6 +2887,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|struct|syl_session::database::revision::DatabaseRevision|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::document::DocumentVersion|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::document::SourceDocument|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|struct|syl_session::hardware::location::SourceLocation|public` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|struct|syl_session::host::AnalysisHost|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::import_resolver::ImportResolver|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::manifest::ProjectManifest|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2939,6 +2945,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|SourceDatabase|named|source=snapshot::SourceDatabase` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|SourceDatabase|named|source=workspace::SourceDatabase` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|SourceDocument|named|source=document::SourceDocument` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|SourceLocation|named|source=location::SourceLocation` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|use|TextDocumentEdit|named|source=text_edit::TextDocumentEdit` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|Vfs|named|source=vfs::Vfs` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|WorkspacePackage|named|source=snapshot::WorkspacePackage` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
