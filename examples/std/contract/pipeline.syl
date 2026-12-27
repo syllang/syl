@@ -35,7 +35,10 @@ cell StageLinkContract<T, D: Domain, COLLAPSE_BUBBLE: bool = true,>(
     signal incoming: Bit := up_valid and up_ready and not up_cancel
     signal outgoing: Bit := down_valid and (down_ready or down_cancel)
     next occupied := incoming or (occupied and not outgoing)
-    next word := select priority { incoming => up_payload, default => word, }
+    next word := select priority {
+        incoming => up_payload,
+        default => word,
+    }
 
     assert(down_valid eq occupied, "Stage lost or duplicated a word")
     assert(not occupied or (down_payload eq word),
@@ -74,7 +77,9 @@ cell ElasticDelayContract<T, LATENCY: nat = 1, D: Domain>(
     up_valid: in Bit, up_ready: in Bit, up_cancel: in Bit, up_payload: in T,
     down_valid: in Bit, down_ready: in Bit, down_cancel: in Bit, down_payload: in T,
 ) {
-    if LATENCY < 1 { compile_error("ElasticDelayContract requires LATENCY >= 1") }
+    if LATENCY < 1 {
+        compile_error("ElasticDelayContract requires LATENCY >= 1")
+    }
     const COUNT_W: nat = clog2(LATENCY + 1)
     signal accepted: Bit := up_valid and up_ready
     signal removed: Bit := down_valid and (down_ready or down_cancel)

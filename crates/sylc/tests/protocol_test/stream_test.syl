@@ -24,7 +24,10 @@ cell FaultyLink(
 ) -> down: Stream<UInt<8>>.source {
     up.ready := down.ready
     down.valid := up.valid and not withdraw
-    down.payload := select priority { corrupt => up.payload xor 128, default => up.payload, }
+    down.payload := select priority {
+        corrupt => up.payload xor 128,
+        default => up.payload,
+    }
 }
 
 cell StreamProbe<D: Domain>(

@@ -13,7 +13,10 @@ cell QueueToken<T, CNT_W: nat, D: Domain>(
     reg word: T reset(rst, zero<T>())
     signal oldest: Bit := live and (distance eq 0)
     next live := not clear and (capture or (live and not (remove and oldest)))
-    next word := select priority { capture => wdata, default => word, }
+    next word := select priority {
+        capture => wdata,
+        default => word,
+    }
     next distance := select priority {
         capture => ahead,
         remove and live and not oldest => distance - 1,
@@ -32,8 +35,12 @@ cell QueueOrder<T, DEPTH: nat = 8, CNT_W: nat = 4, D: Domain>(
     push: in Bit, pop: in Bit, present: in Bit, wdata: in T, rdata: in T,
 ) -> occupancy: UInt<CNT_W> {
     const MIN_COUNT: nat = clog2(DEPTH + 1)
-    if DEPTH < 1 { compile_error("QueueOrder requires DEPTH >= 1") }
-    if CNT_W < MIN_COUNT { compile_error("QueueOrder CNT_W too small") }
+    if DEPTH < 1 {
+        compile_error("QueueOrder requires DEPTH >= 1")
+    }
+    if CNT_W < MIN_COUNT {
+        compile_error("QueueOrder CNT_W too small")
+    }
 
     reg used: UInt<CNT_W> reset(rst, 0)
     next used := select priority {
@@ -57,7 +64,10 @@ cell QueueOrder<T, DEPTH: nat = 8, CNT_W: nat = 4, D: Domain>(
         shifted eq 0 => 1,
         default => shifted,
     }
-    signal ahead: UInt<CNT_W> := select priority { pop => used - 1, default => used, }
+    signal ahead: UInt<CNT_W> := select priority {
+        pop => used - 1,
+        default => used,
+    }
     let tokens = for i in 0..DEPTH {
         place QueueToken<T, CNT_W, D>(
             clk: clk, rst: rst, clear: clear, capture: push and slot[i],

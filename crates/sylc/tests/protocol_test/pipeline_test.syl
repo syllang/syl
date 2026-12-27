@@ -32,8 +32,13 @@ cell SampleStage<D: Domain, HOLD: bool, COLLAPSE: bool>(
     let link = place stage_link<UInt<8>, D, HOLD, COLLAPSE>(clk: clk, rst: rst, up: source)
     link.ready := ready
     link.cancel := cancel
-    sample := Sample { ready: ack, cancel: kill, valid: link.valid, payload: link.payload, }
-    signal observed: UInt<8> := select priority { fault eq 4 => payload, default => link.payload, }
+    sample := Sample {
+        ready: ack, cancel: kill, valid: link.valid, payload: link.payload,
+    }
+    signal observed: UInt<8> := select priority {
+        fault eq 4 => payload,
+        default => link.payload,
+    }
     place StageLinkContract<UInt<8>, D, COLLAPSE>(
         clk: clk, rst: rst, up_valid: valid, up_payload: payload,
         up_ready: ack xor (fault eq 1), up_cancel: kill xor (fault eq 2),
@@ -70,7 +75,10 @@ cell PipelineProbe<D: Domain>(
     let filtered = place drop_link<UInt<8>>(up: source, drop: drop)
     filtered.ready := ready
     filtered.cancel := cancel
-    signal forwarded: UInt<8> := select priority { fault eq 5 => 0, default => filtered.payload, }
+    signal forwarded: UInt<8> := select priority {
+        fault eq 5 => 0,
+        default => filtered.payload,
+    }
     place DropLinkContract<UInt<8>, D>(
         clk: clk, rst: rst, drop: drop,
         up_valid: valid, up_ready: ack, up_cancel: kill, up_payload: payload,
