@@ -5,36 +5,43 @@ use super::super::{
 use super::Bench;
 use std::{fs, path::Path, process::Command};
 
-#[test]
-fn all_descriptor_ranges_and_burst_boundaries() {
+fn prove(source: &str, wrapper: &str, top: &str, sequence: &str) {
     if !tool_available("yosys") {
-        eprintln!("SKIP descriptor proof: Yosys unavailable");
+        eprintln!("SKIP {top}: Yosys unavailable");
         return;
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dir = SimulationDir::new("DmaPlanTest");
+    let dir = SimulationDir::new(top);
     run(
         Command::new(env!("CARGO_BIN_EXE_sylc"))
             .current_dir(&dir.0)
             .arg("emit")
-            .arg(root.join("examples/dma/plan.syl"))
-            .args(["--out", "plan.sv"]),
-        "emit DMA planner",
+            .arg(root.join("examples/dma").join(source))
+            .args(["--out", "design.sv"]),
+        "emit DMA component",
     );
-    fs::copy(
-        root.join("tests/sim/dma_plan_test.sv"),
-        dir.0.join("proof.sv"),
-    )
-    .unwrap();
+    fs::copy(root.join("tests/sim").join(wrapper), dir.0.join("proof.sv")).unwrap();
     run(
         Command::new("yosys").current_dir(&dir.0).args([
             "-Q",
             "-p",
-            "read_verilog -sv plan.sv proof.sv; prep -flatten -top DmaPlanTest;
-                         check -assert; sat -verify -prove ok 1 -show-inputs -show-outputs",
+            &format!(
+                "read_verilog -sv design.sv proof.sv; prep -flatten -top {top};
+                 check -assert; sat {sequence} -verify -prove ok 1 -show-inputs -show-outputs"
+            ),
         ]),
-        "prove descriptor validation and burst planning",
+        top,
     );
+}
+
+#[test]
+fn all_descriptor_ranges_and_burst_boundaries() {
+    prove("plan.syl", "dma_plan_test.sv", "DmaPlanTest", "");
+}
+
+#[test]
+fn all_four_pixel_lanes_gain_and_bias_values_in_two_stages() {
+    prove("adjust.syl", "dma_pixel_test.sv", "DmaPixelTest", "-seq 4");
 }
 
 pub(super) fn adjust(pixel: u8, gain: u8, bias: i8) -> u8 {
