@@ -1,4 +1,5 @@
 //! Hierarchical four-state Value Change Dump input and output.
+pub mod compare;
 mod header;
 mod reader;
 mod tokens;

@@ -48,10 +48,19 @@ impl<R: BufRead> VcdReader<R> {
         Ok(Self { tokens, header })
     }
 
-    /// All signal paths in lexical order. A dot separates scope components.
+    /// Retained signal paths in lexical order. A dot separates scope components.
     /// Literal dots and backslashes within a component are backslash-escaped.
     pub fn signals(&self) -> &BTreeMap<String, VcdSignal> {
         &self.header.signals
+    }
+
+    /// Release unwanted declaration paths before opening another recording.
+    /// Remaining aliases keep their original codes and IDs. Later reads
+    /// still validate every value change, even for removed declarations.
+    pub fn retain_signals(&mut self, mut include: impl FnMut(&str, &VcdSignal) -> bool) {
+        self.header
+            .signals
+            .retain(|path, signal| include(path, signal));
     }
 
     /// Femtoseconds per tick, or None if the file did not declare a timescale.
@@ -97,15 +106,11 @@ impl<R: BufRead> VcdReader<R> {
         Ok(index)
     }
 
-    fn filter(&mut self, mut include: impl FnMut(&str, &VcdSignal) -> bool) {
-        self.header.signals.retain(|path, signal| {
-            if include(path, signal) {
-                self.header.nets.get_mut(&signal.code).unwrap().selected = true;
-                true
-            } else {
-                false
-            }
-        });
+    fn filter(&mut self, include: impl FnMut(&str, &VcdSignal) -> bool) {
+        self.retain_signals(include);
+        for signal in self.header.signals.values() {
+            self.header.nets.get_mut(&signal.code).unwrap().selected = true;
+        }
     }
 
     fn stream(self) -> VcdStream<R> {

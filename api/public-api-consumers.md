@@ -3303,6 +3303,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|variant|syl_session::hardware::model::SignalKind::Register|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::model::SignalKind::Wire|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_sim|constant|syl_sim::bench::MAX_PLAN_BYTES|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|constant|syl_sim::vcd::compare::DEFAULT_VALUE_BYTES|u64` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
 - `syl_sim|enum|syl_sim::backend::CpuSimdMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::GpuKernelMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::ResolvedBackend|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3318,6 +3319,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|enum|syl_sim::runtime::RuntimeError|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::runtime::StateMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::value::Logic|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|enum|syl_sim::vcd::compare::Alignment|public` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|enum|syl_sim::vcd::compare::Error|public` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|enum|syl_sim::vcd::compare::Unit|public` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
 - `syl_sim|field|syl_sim::backend::BackendRequest::batch|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::backend::BackendRequest::choice|SimBackendChoice` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::backend::BackendRequest::cpu_mode|CpuSimdMode` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3531,6 +3535,31 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::runtime::UniqueOverlapViolation::cycle|u64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::UniqueOverlapViolation::path|String` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::UniqueOverlapViolation::span|syl_span::Span` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::vcd::compare::Comparison::coverage|Coverage` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|field|syl_sim::vcd::compare::Comparison::left_range|(u64, u64)` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|field|syl_sim::vcd::compare::Comparison::left_tick|u64` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|field|syl_sim::vcd::compare::Comparison::mismatch|Option<Mismatch>` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|field|syl_sim::vcd::compare::Comparison::right_range|(u64, u64)` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|field|syl_sim::vcd::compare::Comparison::right_tick|u64` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|field|syl_sim::vcd::compare::Coverage::left|u128` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|field|syl_sim::vcd::compare::Coverage::right|u128` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|field|syl_sim::vcd::compare::Coverage::samples|u128` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|field|syl_sim::vcd::compare::Coverage::unit|Unit` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|field|syl_sim::vcd::compare::Mismatch::context|Vec<Sample>` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Mismatch::path|String` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Mismatch::sample|Sample` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Options::alignment|Alignment<'a>` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::compare::Options::context|u16` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::compare::Options::max_value_bytes|u64` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::compare::Options::signals|&[Signal<'a>]` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::compare::Sample::left_tick|u64` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Sample::left|crate::Value` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Sample::right_tick|u64` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Sample::right|crate::Value` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Sample::time|u128` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Signal::left|&str` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::compare::Signal::path|&str` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::compare::Signal::right|&str` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
 - `syl_sim|field|syl_sim::vcd::reader::VcdSignal::code|String` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|field|syl_sim::vcd::reader::VcdSignal::id|VcdId` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|field|syl_sim::vcd::reader::VcdSignal::range|Option<(i64, i64)>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
@@ -3641,13 +3670,18 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::vcd::VcdWriter::finish|fn(self: Self) -> io::Result<W>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::vcd::VcdWriter::new|fn(out: W, design: &SimDesign) -> io::Result<Self>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::vcd::VcdWriter::sample|fn(self: &mut Self, time: u64, sim: &Simulator<'_>) -> io::Result<()>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::vcd::compare::Comparison::signals|fn(self: &Self) -> impl ExactSizeIterator<Item = (&str, &Value, &Value)>` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|method|syl_sim::vcd::compare::Coverage::complete|fn(self: &Self) -> bool` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|method|syl_sim::vcd::compare::Options::new|fn(alignment: Alignment<'a>, signals: &[Signal<'a>]) -> Self` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
 - `syl_sim|method|syl_sim::vcd::reader::VcdIndex::changes|fn(self: &Self, path: &str) -> Option<&[(u64, Value)]>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|method|syl_sim::vcd::reader::VcdIndex::range|fn(self: &Self) -> Option<(u64, u64)>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|method|syl_sim::vcd::reader::VcdIndex::signals|fn(self: &Self) -> &BTreeMap<String, VcdSignal>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|method|syl_sim::vcd::reader::VcdIndex::timescale_fs|fn(self: &Self) -> Option<u64>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|method|syl_sim::vcd::reader::VcdIndex::value_at|fn(self: &Self, path: &str, tick: u64) -> Option<&Value>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::compare|fn(self: Self, other: VcdReader<impl io::BufRead>, options: &Options<'_>) -> Result<Comparison, Error>` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
 - `syl_sim|method|syl_sim::vcd::reader::VcdReader::index|fn(self: Self, include: impl FnMut(&str, &VcdSignal) -> bool) -> io::Result<VcdIndex>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|method|syl_sim::vcd::reader::VcdReader::new|fn(input: R) -> io::Result<Self>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::retain_signals|fn(self: &mut Self, include: impl FnMut(&str, &VcdSignal) -> bool)` - Rust hosts and sylc trace release unwanted hierarchy names before opening another recording while retaining event validation.
 - `syl_sim|method|syl_sim::vcd::reader::VcdReader::select|fn(self: Self, include: impl FnMut(&str, &VcdSignal) -> bool) -> VcdStream<R>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|method|syl_sim::vcd::reader::VcdReader::signals|fn(self: &Self) -> &BTreeMap<String, VcdSignal>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|method|syl_sim::vcd::reader::VcdReader::source_digest|fn(self: &Self) -> Option<(u32, &str)>` - Native waveform tools record and read optional versioned source digests to detect stale source links.
@@ -3716,6 +3750,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::runtime::UniqueOverlapViolation|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::value::Value|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::vcd::VcdWriter|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|struct|syl_sim::vcd::compare::Comparison|public` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|struct|syl_sim::vcd::compare::Coverage|public` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|struct|syl_sim::vcd::compare::Mismatch|public` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|struct|syl_sim::vcd::compare::Options|public` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|struct|syl_sim::vcd::compare::Sample|public` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|struct|syl_sim::vcd::compare::Signal|public` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
 - `syl_sim|struct|syl_sim::vcd::reader::VcdId|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|struct|syl_sim::vcd::reader::VcdIndex|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|struct|syl_sim::vcd::reader::VcdReader|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
@@ -3864,6 +3904,22 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|variant|syl_sim::value::Logic::X|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::value::Logic::Zero|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::value::Logic::Z|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|variant|syl_sim::vcd::compare::Alignment::Falling|(&str, &str)` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Alignment::Rising|(&str, &str)` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Alignment::Tick|unit` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Alignment::Time|unit` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::ComparisonLimit|(u64)` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::DifferentStarts|unit` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::Incomplete|(Coverage)` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::Invalid|(String)` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::Left|(io::Error)` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::MissingTimescale|unit` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::Right|(io::Error)` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::SignalLimit|(u64)` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Unit::FallingEdge|unit` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|variant|syl_sim::vcd::compare::Unit::Femtosecond|unit` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|variant|syl_sim::vcd::compare::Unit::RisingEdge|unit` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|variant|syl_sim::vcd::compare::Unit::Tick|unit` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
 - `syl_span|assoc_const|syl_span::SourceId::UNKNOWN|public` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|enum|syl_span::DiagnosticSeverity|public` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|field|syl_span::Diagnostic::code|Option<String>` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
