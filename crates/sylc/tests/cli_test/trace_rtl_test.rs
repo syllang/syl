@@ -338,3 +338,50 @@ cell Top<N: nat = 4, E: bool = true,>(y: out [N] Bit) {
         assert!(text.contains(name));
     }
 }
+
+#[test]
+fn sv_keyword_escaping_leaves_usable_source_signal_and_identifier_ranges() {
+    let p = TestProject::new();
+    p.write(
+        "counter.syl",
+        r#"cell module(input: in UInt<4>) -> output: UInt<4> {
+    signal wire: UInt<4> := input
+    output := wire
+}"#,
+    );
+    emit(&p, &["--top", "module", "--out", "generated.sv"]);
+    // A VCD from Icarus contains the SV module name and the unescaped identifier.
+    p.write(
+        "generated.vcd",
+        "$scope module Tb $end $scope module syl_module $end
+         $var wire 4 % wire [3:0] $end
+         $upscope $end $upscope $end $enddefinitions $end #0 b1010 %",
+    );
+    let data = trace(&p.run(
+        "",
+        &[
+            "trace",
+            "counter.syl",
+            "--top",
+            "module",
+            "--scope",
+            "Tb",
+            "--source-map",
+            "map.json",
+            "--vcd",
+            "generated.vcd",
+            "--signal",
+            "module.wire",
+            "--json",
+        ],
+    ));
+    let item = &data["signals"][0];
+    assert_eq!(item["path"], "module.wire");
+    assert_eq!(item["vcd_path"], "Tb.syl_module.wire");
+    assert_eq!(item["value"], "1010");
+    assert_eq!(item["source"]["range"]["start"]["line"], 1);
+    assert_eq!(item["rtl"]["path"], "syl_module.wire");
+    let text = fs::read_to_string(p.0.join("generated.sv")).unwrap();
+    assert!(text.contains(r"\wire "));
+    check_location(&item["rtl"], &text, "wire");
+}

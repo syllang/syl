@@ -110,9 +110,19 @@ fn verify_paths(binding: &str) {
 
 #[test]
 fn trace_cross_probes_the_stream_field_and_child_register_independently() {
+    for binding in ["= place", "= inplace"] {
+        verify_trace(binding);
+    }
+}
+
+fn verify_trace(binding: &str) {
     let dir = tempdir().unwrap();
     let root = dir.path();
-    fs::write(root.join("checked_stream.syl"), STREAM).unwrap();
+    fs::write(
+        root.join("checked_stream.syl"),
+        STREAM.replace("= place", binding),
+    )
+    .unwrap();
     fs::write(
         root.join("steps.json"),
         r#"[
@@ -168,10 +178,12 @@ fn trace_cross_probes_the_stream_field_and_child_register_independently() {
     );
     let inspected = report(&request(root, &["checked_stream.syl", "--top", "Checked"]));
     let text = fs::read_to_string(root.join("rtl.sv")).unwrap();
-    for (id, path) in [
-        (local, "Checked.buffered_inst.valid"),
-        (public, "Checked.buffered_valid"),
-    ] {
+    let local_scope = if binding == "= place" {
+        "Checked.buffered_inst"
+    } else {
+        "Checked"
+    };
+    for (id, scope) in [(local, local_scope), (public, "Checked")] {
         let item = signals.iter().find(|s| s["path"] == id).unwrap();
         let source = &item["source"];
         let origin = &signal(&inspected, id)["source"];
@@ -179,9 +191,10 @@ fn trace_cross_probes_the_stream_field_and_child_register_independently() {
             assert_eq!(source[field], origin[field], "{id} {field}");
         }
         let rtl = &item["rtl"];
-        assert_eq!(rtl["path"], path);
+        let identifier = signal(&inspected, id)["physical_name"].as_str().unwrap();
+        assert_eq!(rtl["path"], format!("{scope}.{identifier}"));
         let start = rtl["byte_start"].as_u64().unwrap() as usize;
         let end = rtl["byte_end"].as_u64().unwrap() as usize;
-        assert_eq!(&text[start..end], path.rsplit('.').next().unwrap());
+        assert_eq!(&text[start..end], identifier);
     }
 }
