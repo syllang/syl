@@ -1,69 +1,50 @@
 use super::{EirBound, EirExpr, EirGuard, EirGuardFrame, EirOrigin, EirPlace};
 use super::{
     EirDesignFacts, EirDirection, EirDrive, EirDriveInput, EirDriveKind, EirInstance, EirItem,
-    EirModule, EirObject, EirObjectKind, EirRead, EirSignalActivity,
+    EirModule, EirObject, EirObjectKind, EirPort, EirRead, EirSignalActivity,
 };
 use crate::{CompileError, DriverError, EirError};
 use std::collections::{BTreeMap, BTreeSet};
 use syl_sema::OpaqueSummaryTable;
 
 #[non_exhaustive]
-pub(crate) struct EirFactCollector {
-    pub(crate) objects: Vec<EirObject>,
-    pub(crate) drives: Vec<EirDrive>,
-    pub(crate) reads: Vec<EirRead>,
-    opaque_summaries: OpaqueSummaryTable,
-    module_ports: BTreeMap<String, Vec<(String, EirDirection)>>,
+pub(crate) struct EirFactCollector<'design> {
+    objects: Vec<EirObject>,
+    drives: Vec<EirDrive>,
+    reads: Vec<EirRead>,
+    opaque_summaries: &'design OpaqueSummaryTable,
+    module_ports: BTreeMap<&'design str, &'design [EirPort]>,
     guard_stack: Vec<EirGuardFrame>,
     module: String,
 }
 
-impl EirFactCollector {
+impl<'design> EirFactCollector<'design> {
     pub(crate) fn collect(
-        modules: &[EirModule],
-        opaque_summaries: &OpaqueSummaryTable,
+        modules: &'design [EirModule],
+        opaque_summaries: &'design OpaqueSummaryTable,
     ) -> Result<EirDesignFacts, CompileError> {
-        let mut collector = Self::new(opaque_summaries);
-        collector.collect_modules(modules)?;
+        let mut collector = Self {
+            objects: Vec::new(),
+            drives: Vec::new(),
+            reads: Vec::new(),
+            opaque_summaries,
+            module_ports: modules
+                .iter()
+                .map(|module| (module.name(), module.ports()))
+                .collect(),
+            guard_stack: Vec::new(),
+            module: String::new(),
+        };
+        for module in modules {
+            collector.module = module.name().to_string();
+            collector.guard_stack.clear();
+            collector.collect_items(module.items())?;
+        }
         Ok(EirDesignFacts::new(
             collector.objects,
             collector.drives,
             collector.reads,
         ))
-    }
-
-    pub(crate) fn new(opaque_summaries: &OpaqueSummaryTable) -> Self {
-        Self {
-            objects: Vec::new(),
-            drives: Vec::new(),
-            reads: Vec::new(),
-            opaque_summaries: opaque_summaries.clone(),
-            module_ports: BTreeMap::new(),
-            guard_stack: Vec::new(),
-            module: String::new(),
-        }
-    }
-
-    pub(crate) fn collect_modules(&mut self, modules: &[EirModule]) -> Result<(), CompileError> {
-        self.index_module_ports(modules);
-        for module in modules {
-            self.module = module.name().to_string();
-            self.guard_stack.clear();
-            self.collect_items(module.items())?;
-        }
-        Ok(())
-    }
-
-    fn index_module_ports(&mut self, modules: &[EirModule]) {
-        self.module_ports.clear();
-        for module in modules {
-            let ports = module
-                .ports()
-                .iter()
-                .map(|port| (port.name().to_string(), port.direction()))
-                .collect();
-            self.module_ports.insert(module.name().to_string(), ports);
-        }
     }
 
     fn collect_items(&mut self, items: &[EirItem]) -> Result<(), CompileError> {
@@ -221,8 +202,8 @@ impl EirFactCollector {
     }
 
     fn record_instance_facts(&mut self, instance: &EirInstance) -> Result<(), CompileError> {
-        if let Some(summary) = self.opaque_summaries.get(instance.module()).cloned() {
-            return self.record_summary_instance_facts(instance, &summary);
+        if let Some(summary) = self.opaque_summaries.get(instance.module()) {
+            return self.record_summary_instance_facts(instance, summary);
         }
         self.record_signature_instance_facts(instance)
     }
@@ -235,7 +216,7 @@ impl EirFactCollector {
         let ports = self
             .module_ports
             .get(instance.module())
-            .cloned()
+            .copied()
             .ok_or_else(|| {
                 CompileError::lowering_at(
                     DriverError::UnknownHardwareObject {
@@ -247,10 +228,7 @@ impl EirFactCollector {
             })?;
         let hardware_roots = self.hardware_read_roots();
         for connection in instance.connections() {
-            let Some((_, direction)) = ports
-                .iter()
-                .find(|(formal, _)| formal == connection.formal())
-            else {
+            let Some(port) = ports.iter().find(|port| port.name() == connection.formal()) else {
                 return Err(CompileError::lowering_at(
                     DriverError::UnknownParameter {
                         name: connection.formal().to_string(),
@@ -259,7 +237,7 @@ impl EirFactCollector {
                     instance.origin().span(),
                 ));
             };
-            match direction {
+            match port.direction() {
                 EirDirection::In => {
                     for place in
                         EirReadPlaceCollector::new(&hardware_roots).collect(connection.actual())
@@ -382,9 +360,9 @@ impl EirFactCollector {
 
     fn hardware_read_roots(&self) -> BTreeSet<String> {
         let mut roots = BTreeSet::new();
-        if let Some(ports) = self.module_ports.get(&self.module) {
-            for (port, _) in ports {
-                roots.insert(port.clone());
+        if let Some(ports) = self.module_ports.get(self.module.as_str()) {
+            for port in *ports {
+                roots.insert(port.name().to_string());
             }
         }
         for object in &self.objects {

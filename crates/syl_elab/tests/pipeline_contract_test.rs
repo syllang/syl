@@ -229,3 +229,30 @@ fn missing_child_module_stops_after_validation_and_before_facts() {
     );
     assert_eq!(diagnostic.span.source, SourceId::new(17));
 }
+
+#[test]
+fn cached_modules_pick_up_new_overlays_without_changing_older_metadata() {
+    use syl_sema::{OpaqueItemKind, OpaqueItemSummary, TrustBoundary};
+
+    let tir = analyze(VALID);
+    let modules = build_modules(&tir, &["Child", "Top"]);
+    let stages = modules.iter().collect::<Vec<_>>();
+    let mut compiler = HardwareCompiler::with_opaque_summaries(tir.opaque_summaries().clone());
+    let before = compiler.output_from_modules(&stages, &|| false);
+    let overlay = OpaqueItemSummary::builder(OpaqueItemKind::PrecompiledCell, "Child")
+        .trust_boundary(TrustBoundary::VendorBlackBox {
+            vendor: "acme".into(),
+        })
+        .build();
+    compiler.register_opaque_summary(overlay.clone());
+    let after = compiler.output_from_modules(&stages, &|| false);
+    let direct = HardwareCompiler::with_opaque_summaries([overlay].into_iter().collect())
+        .output_for_tir(&tir);
+
+    assert_eq!(before.opaque_summaries(), Some(tir.opaque_summaries()));
+    assert_eq!(after.opaque_summaries(), Some(compiler.opaque_summaries()));
+    assert_ne!(before.opaque_summaries(), after.opaque_summaries());
+    assert_eq!(after.metadata(), direct.metadata());
+    assert!(after.hwir().is_some());
+    assert!(direct.hwir().is_some());
+}

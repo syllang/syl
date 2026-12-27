@@ -142,7 +142,7 @@ impl<'a, C: Fn() -> bool + ?Sized> StageRunner<'a, C> {
         // Metadata is an independent sidecar. Its diagnostics do not prevent
         // lowering a design that passed DRC.
         if matches!(goal, Goal::AllStages) {
-            match HardwareMetadataPass::run(drivers, &summaries) {
+            match HardwareMetadataPass::run(drivers, summaries.into_owned()) {
                 Ok(metadata) => output.metadata = Some(metadata),
                 Err(error) => output.diagnostics.push(error.into()),
             }
@@ -256,7 +256,7 @@ impl DriverFactsPass {
         eir: &EirStage,
         opaque_summaries: &OpaqueSummaryTable,
     ) -> Result<DriverFactsStage, Vec<CompileError>> {
-        DriverFactsCollector::with_opaque_summaries(&eir.design, opaque_summaries)
+        DriverFactsCollector::new(&eir.design, opaque_summaries)
             .collect()
             .map(DriverFactsStage::new)
     }
@@ -283,7 +283,7 @@ struct HardwareMetadataPass;
 impl HardwareMetadataPass {
     fn run(
         driver_facts: &DriverFactsStage,
-        opaque_summaries: &OpaqueSummaryTable,
+        opaque_summaries: OpaqueSummaryTable,
     ) -> Result<HardwareMetadata, CompileError> {
         HardwareMetadataLowerer::new(&driver_facts.facts).lower(opaque_summaries)
     }
