@@ -52,6 +52,46 @@ impl TestCompiler {
 }
 
 #[test]
+fn producer_arrays_bind_to_matching_consumer_views() {
+    let source = r#"
+interface Lane<T> {
+    data: T
+    ready: Bit
+    view source { out data in ready }
+    view sink { in data out ready }
+}
+cell Producer(x: in [2] UInt<4>, r: out [2] Bit) -> lanes: [2] Lane<UInt<4>>.source {
+    lanes.data := x
+    r := lanes.ready
+}
+cell Consumer(lanes: in [2] Lane<UInt<4>>.sink, en: in [2] Bit) -> y: [2] UInt<4> {
+    y := lanes.data
+    lanes.ready := en
+}
+cell Top(x: in [2] UInt<4>, en: in [2] Bit, r: out [2] Bit) -> y: [2] UInt<4> {
+    let streams = place Producer(x:x, r:r)
+    let result = place Consumer(lanes:streams, en:en)
+    y := result
+}
+"#;
+    let compiler = TestCompiler::new();
+    let sv = compiler.compile(source).expect("source feeds sink");
+    assert!(sv.contains("streams_data"), "{sv}");
+    assert!(sv.contains("streams_ready"), "{sv}");
+    for incompatible in [
+        "[3] Lane<UInt<4>>.sink",
+        "[2] Lane<UInt<5>>.sink",
+        "Lane<UInt<4>>.sink",
+    ] {
+        let source = source.replace("[2] Lane<UInt<4>>.sink", incompatible);
+        let message = compiler
+            .compile(&source)
+            .expect_err("incompatible endpoint");
+        assert!(message.contains("type mismatch"), "{message}");
+    }
+}
+
+#[test]
 fn flattens_array_view_connections() {
     let verilog = TestCompiler::new()
         .compile(

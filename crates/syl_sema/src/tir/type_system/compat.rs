@@ -80,6 +80,25 @@ impl TypePhaseChecker {
         }
     }
 
+    /// A producer may feed a consumer, or a parent may forward its own
+    /// view. Every array dimension, interface and payload must still match.
+    pub(in crate::tir) fn compatible_view_arguments(
+        &self,
+        expected: &TirType,
+        actual: &TirType,
+    ) -> bool {
+        use TirType::{Array, View};
+        let same_shape = match (expected, actual) {
+            (Array { len: a, .. }, Array { len: b, .. }) => self.const_terms_compatible(a, b),
+            (View { .. }, View { .. }) => true,
+            _ => false,
+        };
+        same_shape
+            && matches!((expected.endpoint_element(), actual.endpoint_element()),
+                (View { base: a, .. }, View { base: b, .. })
+                if self.types_compatible_for_return(a, b, false))
+    }
+
     pub(in crate::tir) fn types_compatible_for_return(
         &self,
         expected: &TirType,
@@ -287,6 +306,15 @@ impl TypePhaseChecker {
 }
 
 impl TirType {
+    /// Interface arrays flatten to one vector per field. The direction of
+    /// each field follows its element view, while the layout keeps the count.
+    pub(crate) fn endpoint_element(&self) -> &Self {
+        match self {
+            Self::Array { elem, .. } if matches!(elem.as_ref(), Self::View { .. }) => elem,
+            _ => self,
+        }
+    }
+
     pub(in crate::tir) fn substitute(&self, bindings: &BTreeMap<LocalId, TirGenericArg>) -> Self {
         match self {
             Self::Named {

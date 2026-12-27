@@ -221,11 +221,7 @@ impl TypePhaseChecker {
                 .type_from_mir_type_ref(def, &formal.ty)?
                 .substitute(&bindings);
             let actual = self.infer_expr_type(owner, value);
-            // A producer can feed a consumer, or a parent may forward its own view.
-            // Both endpoints must instantiate the same interface and payload.
-            if let (TirType::View { base: a, .. }, TirType::View { base: b, .. }) = (&ty, &actual)
-                && self.types_compatible_for_return(a, b, false)
-            {
+            if self.compatible_view_arguments(&ty, &actual) {
                 continue;
             }
             self.check_hardware_type(&ty, value)?;
