@@ -1,0 +1,169 @@
+// A packed value represents raw / 2^F. W includes the sign bit for
+// SFixed, so F < W. UFixed may use all W bits for the fractional part.
+// The binary point is part of the type even when two raw widths agree.
+@layout(packed)
+bundle SFixed<W: nat, F: nat> {
+    raw: SInt<W>,
+}
+
+@layout(packed)
+bundle UFixed<W: nat, F: nat> {
+    raw: UInt<W>,
+}
+
+const ROUND_NEAREST_EVEN: bool = true
+const ROUND_TOWARD_ZERO: bool = false
+const SATURATE_OVERFLOW: bool = true
+const WRAP_OVERFLOW: bool = false
+
+// Add with a common binary point and a carry bit. The result needs
+// max(AW - AF, BW - BF) integer bits plus max(AF, BF) fractional bits
+// and the carry. The equivalent default avoids unsigned underflow.
+cell SFixedAdd<
+    AW: nat = 8, AF: nat = 4, BW: nat = AW, BF: nat = AF,
+    OUT_W: nat = max(AW + BF, BW + AF) - min(AF, BF) + 1,
+    OUT_F: nat = max(AF, BF),
+>(a: in SFixed<AW, AF>, b: in SFixed<BW, BF>) -> sum: SFixed<OUT_W, OUT_F> {
+    if AW < 1 || AF >= AW || BW < 1 || BF >= BW {
+        compile_error("invalid signed fixed-point format")
+    }
+    const EXACT_F: nat = max(AF, BF)
+    const EXACT_W: nat = max(AW + BF, BW + AF) - min(AF, BF) + 1
+    if OUT_W != EXACT_W || OUT_F != EXACT_F {
+        compile_error("SFixedAdd requires the exact sum format")
+    }
+    const ASHIFT: nat = EXACT_F - AF
+    const BSHIFT: nat = EXACT_F - BF
+    signal aligned_a: SInt<OUT_W> := sext<OUT_W>(a.raw) << ASHIFT
+    signal aligned_b: SInt<OUT_W> := sext<OUT_W>(b.raw) << BSHIFT
+    sum := SFixed<OUT_W, OUT_F> {
+        raw: aligned_a + aligned_b
+    }
+}
+
+cell UFixedAdd<
+    AW: nat = 8, AF: nat = 4, BW: nat = AW, BF: nat = AF,
+    OUT_W: nat = max(AW + BF, BW + AF) - min(AF, BF) + 1,
+    OUT_F: nat = max(AF, BF),
+>(a: in UFixed<AW, AF>, b: in UFixed<BW, BF>) -> sum: UFixed<OUT_W, OUT_F> {
+    if AW < 1 || AF > AW || BW < 1 || BF > BW {
+        compile_error("invalid unsigned fixed-point format")
+    }
+    const EXACT_F: nat = max(AF, BF)
+    const EXACT_W: nat = max(AW + BF, BW + AF) - min(AF, BF) + 1
+    if OUT_W != EXACT_W || OUT_F != EXACT_F {
+        compile_error("UFixedAdd requires the exact sum format")
+    }
+    const ASHIFT: nat = EXACT_F - AF
+    const BSHIFT: nat = EXACT_F - BF
+    signal aligned_a: UInt<OUT_W> := zext<OUT_W>(a.raw) << ASHIFT
+    signal aligned_b: UInt<OUT_W> := zext<OUT_W>(b.raw) << BSHIFT
+    sum := UFixed<OUT_W, OUT_F> {
+        raw: aligned_a + aligned_b
+    }
+}
+
+// Keep every product bit. Precision loss always requires a rescale.
+cell SFixedMul<
+    AW: nat = 8, AF: nat = 4, BW: nat = AW, BF: nat = AF,
+    OUT_W: nat = AW + BW, OUT_F: nat = AF + BF,
+>(a: in SFixed<AW, AF>, b: in SFixed<BW, BF>) -> product: SFixed<OUT_W, OUT_F> {
+    if AW < 1 || AF >= AW || BW < 1 || BF >= BW {
+        compile_error("invalid signed fixed-point format")
+    }
+    if OUT_W != AW + BW || OUT_F != AF + BF {
+        compile_error("SFixedMul requires the exact product format")
+    }
+    signal wide_a: SInt<OUT_W> := sext<OUT_W>(a.raw)
+    signal wide_b: SInt<OUT_W> := sext<OUT_W>(b.raw)
+    product := SFixed<OUT_W, OUT_F> {
+        raw: wide_a * wide_b
+    }
+}
+
+cell UFixedMul<
+    AW: nat = 8, AF: nat = 4, BW: nat = AW, BF: nat = AF,
+    OUT_W: nat = AW + BW, OUT_F: nat = AF + BF,
+>(a: in UFixed<AW, AF>, b: in UFixed<BW, BF>) -> product: UFixed<OUT_W, OUT_F> {
+    if AW < 1 || AF > AW || BW < 1 || BF > BW {
+        compile_error("invalid unsigned fixed-point format")
+    }
+    if OUT_W != AW + BW || OUT_F != AF + BF {
+        compile_error("UFixedMul requires the exact product format")
+    }
+    signal wide_a: UInt<OUT_W> := zext<OUT_W>(a.raw)
+    signal wide_b: UInt<OUT_W> := zext<OUT_W>(b.raw)
+    product := UFixed<OUT_W, OUT_F> {
+        raw: wide_a * wide_b
+    }
+}
+
+// Round before reducing the integer range. ROUND_EVEN selects nearest
+// with ties to even or truncation toward zero. SATURATE selects clamping
+// or wrapping modulo 2^OUT_W. Both policies are static parameters.
+cell SFixedRescale<
+    W: nat = 8, F: nat = 4, OUT_W: nat = W, OUT_F: nat = F,
+    ROUND_EVEN: bool = true, SATURATE: bool = true,
+>(x: in SFixed<W, F>) -> y: SFixed<OUT_W, OUT_F> {
+    if W < 1 || F >= W || OUT_W < 1 || OUT_F >= OUT_W {
+        compile_error("SFixedRescale requires W > F and OUT_W > OUT_F")
+    }
+    const SHIFT_DOWN: nat = max(F, OUT_F) - OUT_F
+    const SHIFT_UP: nat = max(F, OUT_F) - F
+    const WORK_W: nat = max(W + SHIFT_UP, OUT_W)
+    signal wide: SInt<WORK_W> := sext<WORK_W>(x.raw)
+    // Arithmetic shift gives floor. XOR removes the retained bits, leaving
+    // a nonnegative remainder even for negative inputs. With no discarded
+    // bits, remainder is zero and the increment is always disabled.
+    signal quotient: SInt<WORK_W> := wide >> SHIFT_DOWN
+    signal discarded: UInt<WORK_W> := as_uint(wide) xor (as_uint(quotient) << SHIFT_DOWN)
+    signal half: UInt<WORK_W> := UInt<WORK_W>(1) << (max(1, SHIFT_DOWN) - 1)
+    signal odd: Bit := (as_uint(quotient) and UInt<WORK_W>(1)) != 0
+    signal increment: Bit
+    if ROUND_EVEN && SHIFT_DOWN > 0 {
+        increment := (discarded > half) or ((discarded eq half) and odd)
+    } else {
+        increment := (wide < SInt<WORK_W>(0)) and (discarded != 0)
+    }
+    signal rounded: SInt<WORK_W> := select priority {
+        increment => quotient + as_sint(UInt<WORK_W>(1)),
+        default => quotient,
+    }
+    signal scaled: SInt<WORK_W> := rounded << SHIFT_UP
+    // Equality after a round trip through OUT_W proves it still fits.
+    signal narrow: SInt<OUT_W> := truncate<OUT_W>(scaled)
+    signal minimum: SInt<OUT_W> := as_sint(UInt<OUT_W>(1) << (OUT_W - 1))
+    signal result: SInt<OUT_W>
+    if SATURATE {
+        result := select priority {
+            scaled eq sext<WORK_W>(narrow) => narrow,
+            scaled < SInt<WORK_W>(0) => minimum,
+            default => not minimum,
+        }
+    } else {
+        result := narrow
+    }
+    y := SFixed<OUT_W, OUT_F> {
+        raw: result
+    }
+}
+
+// A zero sign bit turns unsigned bounds into the nonnegative half
+// of the signed range. Dropping that bit after wrapping preserves low bits.
+cell UFixedRescale<
+    W: nat = 8, F: nat = 4, OUT_W: nat = W, OUT_F: nat = F,
+    ROUND_EVEN: bool = true, SATURATE: bool = true,
+>(x: in UFixed<W, F>) -> y: UFixed<OUT_W, OUT_F> {
+    if W < 1 || F > W || OUT_W < 1 || OUT_F > OUT_W {
+        compile_error("UFixedRescale requires 0 < W, OUT_W and F <= W, OUT_F <= OUT_W")
+    }
+    const IW: nat = W + 1
+    const OW: nat = OUT_W + 1
+    signal extended: SFixed<IW, F> := SFixed<IW, F> {
+        raw: as_sint(zext<IW>(x.raw))
+    }
+    let scaled = place SFixedRescale<IW, F, OW, OUT_F, ROUND_EVEN, SATURATE>(x: extended)
+    y := UFixed<OUT_W, OUT_F> {
+        raw: truncate<OUT_W>(as_uint(scaled.raw))
+    }
+}
