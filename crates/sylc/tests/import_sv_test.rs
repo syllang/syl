@@ -49,7 +49,7 @@ fn failure(output: Output, expected: &str) {
     );
 }
 
-fn import(dir: &Path, extra: &[&str]) -> Output {
+fn import_command(dir: &Path, extra: &[&str]) -> Command {
     let mut args = vec![
         "import-sv",
         "vendor.sv",
@@ -63,7 +63,13 @@ fn import(dir: &Path, extra: &[&str]) -> Output {
         "json",
     ];
     args.extend(extra);
-    run(dir, SYLC, &args)
+    let mut command = Command::new(SYLC);
+    command.current_dir(dir).args(args);
+    command
+}
+
+fn import(dir: &Path, extra: &[&str]) -> Output {
+    import_command(dir, extra).output().unwrap()
 }
 
 fn checked_rtl(dir: &Path, files: &[&str]) {
@@ -108,6 +114,31 @@ fn checked_rtl(dir: &Path, files: &[&str]) {
     } else {
         eprintln!("SKIP runtime checks: install Icarus or make and g++ for Verilator");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn import_and_check_agree_across_nontrivial_temporary_paths() {
+    if !available() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    fs::write(
+        dir.join("vendor.sv"),
+        "module Vendor(input logic signed [3:0] x, output logic signed [3:0] y); assign y=x; endmodule",
+    )
+    .unwrap();
+    success(import(dir, &[]));
+    let tmp = dir.join("temporary root 路径 #1");
+    fs::create_dir(&tmp).unwrap();
+    success(
+        import_command(dir, &["--check"])
+            .env("TMPDIR", &tmp)
+            .output()
+            .unwrap(),
+    );
+    assert!(fs::read_dir(tmp).unwrap().next().is_none());
 }
 
 #[test]

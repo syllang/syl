@@ -8,7 +8,7 @@ use super::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 #[derive(Deserialize)]
 struct Netlist {
@@ -78,6 +78,34 @@ pub(super) fn has_signed_types(bytes: &[u8]) -> Result<bool> {
     Ok(basic && packed)
 }
 
+// Verilator 5.052 prints non-ASCII path bytes as C octal escapes in
+// tree.meta.json, even in the realpath field that serde skips. Translate
+// only high bytes. ASCII escapes, including literal backslashes, remain
+// subject to normal JSON parsing and staged filenames are still checked.
+fn metadata_json(bytes: &[u8]) -> Cow<'_, [u8]> {
+    let mut normalized = Vec::new();
+    let mut start = 0;
+    let mut pos = 0;
+    while let Some(&byte) = bytes.get(pos) {
+        if byte != b'\\' {
+            pos += 1;
+        } else if let [a @ b'2'..=b'3', b @ b'0'..=b'7', c @ b'0'..=b'7', ..] = bytes[pos + 1..] {
+            normalized.extend_from_slice(&bytes[start..pos]);
+            normalized.push(((a - b'0') << 6) | ((b - b'0') << 3) | (c - b'0'));
+            pos += 4;
+            start = pos;
+        } else {
+            // Keep an existing escape together, e.g. \\ followed by digits.
+            pos += 2;
+        }
+    }
+    if start == 0 {
+        return Cow::Borrowed(bytes);
+    }
+    normalized.extend_from_slice(&bytes[start..]);
+    Cow::Owned(normalized)
+}
+
 pub(super) fn decode(
     bytes: &[u8],
     meta: &[u8],
@@ -92,7 +120,7 @@ pub(super) fn decode(
     struct Source {
         filename: String,
     }
-    let metadata: Metadata = serde_json::from_slice(meta)
+    let metadata: Metadata = serde_json::from_slice(&metadata_json(meta))
         .map_err(|err| invalid(format!("unsupported Verilator file metadata: {err}")))?;
     boundary::sources(
         names,
