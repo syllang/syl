@@ -287,3 +287,49 @@ fn linked_mismatch_reports_the_same_origin_in_json_and_diagnostics() {
         assert_eq!(diagnostic["location"][field], source[field]);
     }
 }
+
+#[test]
+fn native_and_canonical_top_spellings_use_the_selected_syl_identity() {
+    let p = TestProject::new();
+    simulate(&p);
+    let qualified = "counter.CounterPair";
+    let absolute = "counter.CounterPair.right.count";
+    let relative = "CounterPair.right.count";
+    let read = |top: &str, signal: &str| {
+        let output = p.run(
+            "",
+            &[
+                "trace", "--top", top, "--vcd", "wave.vcd", "--param", "W=4", "--signal", signal,
+                "--json",
+            ],
+        );
+        success(&output);
+        let data = trace(&output);
+        assert_eq!(data["top"], top);
+        assert_eq!(data["vcd"]["provenance"]["status"], "verified");
+        assert_eq!(data["signals"][0]["path"], signal);
+        data
+    };
+    let first = read(qualified, absolute);
+    assert_eq!(first["signals"][0]["vcd_path"], relative);
+    success(&p.run(
+        "",
+        &[
+            "sim",
+            "src/counter.syl",
+            "--top",
+            qualified,
+            "--param",
+            "W=4",
+            "--vcd",
+            "wave.vcd",
+        ],
+    ));
+    let second = read("CounterPair", relative);
+    assert_eq!(second["signals"][0]["vcd_path"], absolute);
+    assert_eq!(
+        first["signals"][0]["source"],
+        second["signals"][0]["source"]
+    );
+    assert_eq!(first["vcd"]["provenance"], second["vcd"]["provenance"]);
+}

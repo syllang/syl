@@ -168,6 +168,17 @@ impl Report {
                 .unwrap();
             }
         }
+        if self
+            .signals
+            .iter()
+            .any(|signal| signal.rtl.as_ref().is_some_and(|rtl| rtl.file.is_some()))
+        {
+            writeln!(
+                output,
+                "RTL ranges use the regenerated output. Check file digests before navigation."
+            )
+            .unwrap();
+        }
         if let Some(diff) = &self.mismatch {
             writeln!(output, "{}", diff.description()).unwrap();
             for entry in &diff.context {

@@ -34,19 +34,23 @@ pub(crate) struct TraceArgs {
     /// Four-state VCD from sylc sim or an external simulator.
     #[arg(long, value_name = "PATH")]
     vcd: PathBuf,
-    /// Link to the selected Syl cell. Select paths by their full Syl hierarchy.
+    /// Link signals to Syl. Use full paths beginning with this exact top name.
+    /// The report counts unmatched VCD names.
     #[arg(long, value_name = "CELL")]
     pub(crate) top: Option<String>,
     /// Specialize the selected Syl cell, as for sim. Repeat for more parameters.
     #[arg(long = "param", value_name = "K=V", requires = "top")]
     params: Vec<String>,
-    /// Validate an emit --source-map JSON file and include SystemVerilog ranges.
+    /// Check an emit --source-map file against RTL regenerated in memory.
+    /// The CLI never opens files named inside the map. Verify the reported
+    /// SHA-256 digests before navigating to the generated ranges.
     #[arg(long, value_name = "PATH", requires = "top")]
     source_map: Option<PathBuf>,
     /// Strip this enclosing VCD scope before selecting paths (for example TOP).
     #[arg(long, value_name = "PREFIX")]
     scope: Option<String>,
-    /// Exact hierarchical path after stripping the scope. Repeat to select more.
+    /// Exact path after scope removal and optional --top linking. Repeat for
+    /// more signals. In raw paths prefix literal dots and backslashes with a backslash.
     #[arg(long = "signal", value_name = "PATH")]
     signals: Vec<String>,
     /// Sample at this VCD tick after settling (default last recorded tick).

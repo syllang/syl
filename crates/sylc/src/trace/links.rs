@@ -49,6 +49,7 @@ struct Target {
 pub(super) struct Links<'a> {
     pub digest: String,
     top: String,
+    alternate_roots: Vec<String>,
     sources: &'a SourceMap,
     targets: BTreeMap<String, Target>,
     generated: BTreeMap<String, String>,
@@ -60,11 +61,10 @@ impl<'a> Links<'a> {
         let hwir = snapshot.hwir().ok_or_else(missing_graph)?;
         let selected = hwir.select_top(top).map_err(|err| error(err.to_string()))?;
         let module = selected.top();
-        let selector = if module.canonical_path().join(".") == top {
-            top
-        } else {
-            module.name()
-        };
+        let selector = module.name();
+        let mut alternate_roots = vec![selector.to_owned(), module.canonical_path().join(".")];
+        alternate_roots.dedup();
+        alternate_roots.retain(|name| !name.is_empty() && name != top);
         let params = sim::parameters(&options.params)?;
         let (design, bindings) = SimDesign::from_hwir_with_bindings(hwir, selector, &params)
             .map_err(sim::design_error)?;
@@ -79,9 +79,14 @@ impl<'a> Links<'a> {
         let mut targets = BTreeMap::new();
         let mut generated = BTreeMap::new();
         for (signal, physical) in design.signals.iter().zip(&bindings.signals) {
-            let path = &signal.source.path;
+            let suffix = signal
+                .source
+                .path
+                .strip_prefix(selector)
+                .ok_or_else(|| error("missing simulation top in concrete signal path"))?;
+            let path = format!("{top}{suffix}");
             let rtl = index.signal(signal, physical)?;
-            if rtl.path != *path && generated.insert(rtl.path.clone(), path.clone()).is_some() {
+            if rtl.path != path && generated.insert(rtl.path.clone(), path.clone()).is_some() {
                 return Err(error(format!(
                     "ambiguous generated signal path {}",
                     rtl.path
@@ -98,7 +103,8 @@ impl<'a> Links<'a> {
         }
         Ok(Self {
             digest,
-            top: selector.to_owned(),
+            top: top.to_owned(),
+            alternate_roots,
             sources: snapshot.source_map(),
             targets,
             generated,
@@ -107,17 +113,31 @@ impl<'a> Links<'a> {
     }
 
     pub fn resolve(&self, path: &str, width: u32, native: bool) -> Result<Option<&str>> {
-        let name = if !native && let Some(name) = self.generated.get(path) {
-            if self.targets.contains_key(path) {
+        // The native writer uses the top spelling supplied to simulation.
+        // Both the emitted module and its exact canonical Syl path identify this
+        // same selected cell. No prefix outside that pair may be inferred.
+        let mut candidate = self.targets.get_key_value(path);
+        for root in &self.alternate_roots {
+            if let Some(rest) = path
+                .strip_prefix(root)
+                .and_then(|text| text.strip_prefix('.'))
+                && let Some(entry) = self.targets.get_key_value(&format!("{}.{rest}", self.top))
+            {
+                if candidate.is_some_and(|(name, _)| name != entry.0) {
+                    return Err(error(format!("ambiguous VCD top and instance path {path}")));
+                }
+                candidate = Some(entry);
+            }
+        }
+        if !native && let Some(generated) = self.generated.get(path) {
+            if candidate.is_some_and(|(name, _)| name != generated) {
                 return Err(error(format!(
                     "ambiguous native and generated VCD path {path}"
                 )));
             }
-            name
-        } else {
-            path
-        };
-        let Some((name, target)) = self.targets.get_key_value(name) else {
+            candidate = self.targets.get_key_value(generated);
+        }
+        let Some((name, target)) = candidate else {
             return Ok(None);
         };
         if target.width != width {

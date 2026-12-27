@@ -153,6 +153,21 @@ fn wrong_top_forged_and_stale_maps_are_diagnostics_before_navigation() {
     p.write("map.json", &text);
     // Navigation validates artifact hashes when the client opens a file. A
     // command importing a map never opens the map's generated destinations.
+    p.write("counter.sv", "// drifted artifact");
+    let output = linked(&p, &["--json"]);
+    let data = trace(&output);
+    let expected: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        data["signals"][0]["rtl"]["sha256"],
+        expected["modules"][0]["sha256"]
+    );
+    let human = linked(&p, &[]);
+    success(&human);
+    assert!(
+        String::from_utf8(human.stdout)
+            .unwrap()
+            .contains("Check file digests")
+    );
     fs::remove_file(p.0.join("counter.sv")).unwrap();
     success(&linked(&p, &["--json"]));
     p.write("counter.syl", &format!("// changed\n{COUNTER}"));
