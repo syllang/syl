@@ -189,3 +189,55 @@ fn serial_logger_filelist_is_standalone_and_dependency_only() {
     }
     lint_filelist(&dir, "filelist.f");
 }
+
+const GENERATED: &str = r#"
+cell A(y: out Bit) { y := 0 }
+cell B(y: out Bit) { y := 1 }
+cell Hidden(y: out Bit) { y := 1 }
+cell Top<N: nat = 4, E: bool = true,>(y: out [N] Bit) {
+    if E {
+        let then_lanes = for i in 0..N {
+            place A(y: y[i])
+        }
+    } else {
+        let else_lanes = for j in 0..N {
+            place B(y: y[j])
+        }
+    }
+}
+"#;
+
+#[test]
+fn nested_generate_is_legal_and_keeps_both_possible_implementations() {
+    let project = TestProject::new();
+    project.write("top.syl", GENERATED);
+    success(&project.run(
+        ".",
+        &[
+            "emit",
+            "--top",
+            "Top",
+            "--out-dir",
+            "sv",
+            "top.syl",
+            "--source-comments",
+        ],
+    ));
+    let dir = project.0.join("sv");
+    assert_eq!(
+        fs::read_to_string(dir.join("filelist.f")).unwrap(),
+        "A.sv\nB.sv\nTop.sv\n"
+    );
+    let top = fs::read_to_string(dir.join("Top.sv")).unwrap();
+    assert_eq!(
+        top.lines().filter(|line| line.trim() == "generate").count(),
+        1
+    );
+    assert_eq!(
+        top.lines()
+            .filter(|line| line.trim().starts_with("for ("))
+            .count(),
+        2
+    );
+    lint_filelist(&dir, "filelist.f");
+}

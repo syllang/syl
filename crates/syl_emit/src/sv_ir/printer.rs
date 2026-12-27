@@ -125,7 +125,7 @@ impl<'a> SvPrinter<'a> {
             self.out.push_str(");\n");
         }
         for item in &module.items {
-            self.item(item, 2);
+            self.item(item, 2, false);
         }
         if self.uses_hex {
             self.out.push_str(include_str!("hex.sv"));
@@ -176,20 +176,31 @@ impl<'a> SvPrinter<'a> {
         }
     }
 
-    fn item(&mut self, item: &SvItem, indent: usize) {
+    fn item(&mut self, item: &SvItem, indent: usize, in_generate: bool) {
         // Keep temporaries in their generate block, after any declarations
         // referenced by the receiver and before the item that uses them.
         let start = self.out.len();
         let wires = self.select_wires.len();
-        self.render_item(item, indent);
+        self.render_item(item, indent, in_generate);
         if self.select_wires.len() > wires {
             self.out.insert_str(start, &self.select_wires[wires..]);
             self.select_wires.truncate(wires);
         }
     }
 
-    fn render_item(&mut self, item: &SvItem, indent: usize) {
-        let pad = " ".repeat(indent);
+    fn render_item(&mut self, item: &SvItem, indent: usize, in_generate: bool) {
+        let mut pad = " ".repeat(indent);
+        if let SvItem::GenerateFor { genvar, .. } = item {
+            self.out.push_str(&format!("{pad}genvar {genvar};\n"));
+        }
+        // Nested conditional and loop constructs share the enclosing SV
+        // generate region. Only a module-level construct opens a new region.
+        let region =
+            !in_generate && matches!(item, SvItem::GenerateIf { .. } | SvItem::GenerateFor { .. });
+        if region {
+            self.out.push_str(&format!("{pad}generate\n"));
+            pad.push_str("  ");
+        }
         match item {
             SvItem::Source(comment) => self.doc(indent, Some(comment)),
             SvItem::LocalParam { name, value } => {
@@ -396,22 +407,20 @@ impl<'a> SvPrinter<'a> {
                 then_items,
                 else_items,
             } => {
-                self.out.push_str(&format!("{pad}generate\n"));
-                self.out.push_str(&format!("{pad}  if ("));
+                self.out.push_str(&format!("{pad}if ("));
                 self.out.push_str(&parameter_expression(cond));
                 self.out.push_str(&format!(") begin : {label}\n"));
                 for item in then_items {
-                    self.item(item, indent + 4);
+                    self.item(item, pad.len() + 2, true);
                 }
                 if !else_items.is_empty() {
                     self.out
-                        .push_str(&format!("{pad}  end else begin : {label}_else\n"));
+                        .push_str(&format!("{pad}end else begin : {label}_else\n"));
                     for item in else_items {
-                        self.item(item, indent + 4);
+                        self.item(item, pad.len() + 2, true);
                     }
                 }
-                self.out
-                    .push_str(&format!("{pad}  end\n{pad}endgenerate\n"));
+                self.out.push_str(&format!("{pad}end\n"));
             }
             SvItem::GenerateFor {
                 genvar,
@@ -420,19 +429,16 @@ impl<'a> SvPrinter<'a> {
                 label,
                 items,
             } => {
-                self.out.push_str(&format!("{pad}genvar {genvar};\n"));
-                self.out.push_str(&format!("{pad}generate\n"));
-                self.out.push_str(&format!("{pad}  for ({genvar} = "));
+                self.out.push_str(&format!("{pad}for ({genvar} = "));
                 self.expr(start);
                 self.out.push_str(&format!("; {genvar} < "));
                 self.expr(end);
                 self.out
                     .push_str(&format!("; {genvar} = {genvar} + 1) begin : {label}\n"));
                 for item in items {
-                    self.item(item, indent + 4);
+                    self.item(item, pad.len() + 2, true);
                 }
-                self.out
-                    .push_str(&format!("{pad}  end\n{pad}endgenerate\n"));
+                self.out.push_str(&format!("{pad}end\n"));
             }
             SvItem::InitialError { message } => {
                 self.out
@@ -440,6 +446,10 @@ impl<'a> SvPrinter<'a> {
                 self.expr(message);
                 self.out.push_str(&format!(");\n{pad}end\n"));
             }
+        }
+        if region {
+            pad.truncate(indent);
+            self.out.push_str(&format!("{pad}endgenerate\n"));
         }
     }
 
