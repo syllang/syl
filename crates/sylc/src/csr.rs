@@ -8,8 +8,11 @@ use syl_csr::RegisterMap;
 use syl_session::DocumentUri;
 use syl_span::Diagnostic;
 
-const EXAMPLE: &str = r#"Use aligned byte offsets and field bit positions. Stored rw and w1c fields
-require reset. Live ro inputs and one-cycle pulse outputs omit reset.
+const EXAMPLE: &str = r#"Start the cell name with A–Z. Use 1–32 address bits and 8, 16, 32 or 64
+data bits. Offsets count bytes and must align to a full data word.
+Stored rw and w1c fields require reset. Use a nonnegative TOML integer
+or quoted hex such as "0xffffffffffffffff" for a full 64-bit value.
+Live ro inputs and one-cycle pulse outputs omit reset.
 
 Example map
 

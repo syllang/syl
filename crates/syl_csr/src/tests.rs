@@ -260,3 +260,27 @@ fields = [{{ name = "level", access = "{access}", lsb = 0, width = {width}{reset
         }
     }
 }
+
+#[test]
+fn invalid_register_names_do_not_create_secondary_field_collisions() {
+    for (name, code) in [
+        ("FLAGS", "E_CSR_DUPLICATE"),
+        ("not-portable", "E_CSR_NAME"),
+        (&"L".repeat(65), "E_CSR_NAME"),
+    ] {
+        let source = format!(
+            r#"{SAMPLE}
+[[registers]]
+name = "{name}"
+offset = 16
+fields = [
+    {{ name = "active", access = "ro", lsb = 31, width = 1 }},
+    {{ name = "done", access = "w1c", lsb = 8, width = 4, reset = 5 }},
+]
+"#
+        );
+        let errors = parse(&source).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code.as_deref(), Some(code));
+    }
+}
