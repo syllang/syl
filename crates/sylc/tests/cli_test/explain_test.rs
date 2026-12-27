@@ -23,6 +23,7 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         "E_MIDDLE_DUPLICATE_HARDWARE_DRIVER",
         "E_MIDDLE_CDC_VIOLATION",
         "E_MIDDLE_DYNAMIC_INOUT_CONNECTION",
+        "E_MIDDLE_HIDDEN_INOUT_ENABLE",
         "E_MIDDLE_INOUT_DECODE_LIMIT",
         "E_MIDDLE_FSM_MISSING_TRANSITION",
         "E_MIDDLE_PIPELINE_FLOW_MISMATCH",
@@ -104,6 +105,13 @@ fn verify_example(code: &str) {
     assert_eq!(issues.len(), 1, "{code} {diagnostics}");
     assert_eq!(issues[0]["code"], code, "{diagnostics}");
     assert_eq!(issues[0]["severity"], example["severity"], "{diagnostics}");
+    if code == "E_MIDDLE_HIDDEN_INOUT_ENABLE" {
+        assert_eq!(issues[0]["location"]["start_line"], 3, "{diagnostics}");
+        assert_eq!(
+            issues[0]["related"][0]["location"]["start_line"], 2,
+            "{diagnostics}"
+        );
+    }
     let after = run(example["after"].as_str().unwrap());
     success(&after);
     assert_eq!(report(&after)["diagnostics"], json!([]), "{code}");
