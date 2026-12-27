@@ -100,6 +100,7 @@ fn dtype<'a>(node: Node<'a, '_>) -> Result<Type<'a>> {
             signed: node.attribute("signed") == Some("true"),
         },
         "refdtype" => Type::Alias(attr(node, "sub_dtype_id")?),
+        "unpackarraydtype" => Type::Unpacked(attr(node, "sub_dtype_id")?, range(node)?),
         "packarraydtype" => Type::Packed(attr(node, "sub_dtype_id")?, range(node)?, None),
         kind => Type::Unsupported(kind),
     })

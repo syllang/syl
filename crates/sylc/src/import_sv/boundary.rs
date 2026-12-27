@@ -16,6 +16,7 @@ pub(super) enum Type<'a> {
     },
     Alias(&'a str),
     Packed(&'a str, Range, Option<bool>),
+    Unpacked(&'a str, Range),
     Unsupported(&'a str),
 }
 
@@ -30,6 +31,13 @@ pub(super) fn shape<'a>(
     while visited.insert(id) {
         match lookup(id)? {
             Type::Alias(next) => id = next,
+            Type::Unpacked(next, range) => {
+                if !shape.packed.is_empty() {
+                    return Err(unsupported("packed array of unpacked values", name));
+                }
+                shape.unpacked.push(range);
+                id = next;
+            }
             Type::Packed(next, range, signed) => {
                 if shape.packed.is_empty() {
                     packed_sign = signed;
@@ -62,6 +70,7 @@ pub(super) fn shape<'a>(
                     return Err(invalid(format!("missing width for '{name}'")));
                 }
                 shape.signed = packed_sign.unwrap_or(signed);
+                shape.two_state = !matches!(keyword, "logic" | "integer");
                 return Ok(shape);
             }
             Type::Unsupported(kind) => return Err(unsupported(kind, name)),

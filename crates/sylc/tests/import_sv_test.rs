@@ -430,3 +430,6 @@ fn unsupported_parameter_types_and_implicit_file_dependencies_are_rejected() {
     failure(import(dir, &[]), "unexpected SV dependency");
     assert!(!dir.join("generated").exists());
 }
+
+#[path = "import_sv_test/array_test.rs"]
+mod array_test;

@@ -151,6 +151,9 @@ fn dtype(node: &Value) -> Result<Type<'_>> {
             signed: node["signed"] == true,
         },
         "REFDTYPE" => Type::Alias(field(node, "refDTypep")?),
+        "UNPACKARRAYDTYPE" => {
+            Type::Unpacked(field(node, "refDTypep")?, range(field(node, "declRange")?)?)
+        }
         "PACKARRAYDTYPE" => Type::Packed(
             field(node, "refDTypep")?,
             range(field(node, "declRange")?)?,

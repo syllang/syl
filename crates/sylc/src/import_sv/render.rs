@@ -1,4 +1,4 @@
-use super::abi::{Abi, Direction};
+use super::abi::{Abi, ArrayLayout, Direction, Port};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
@@ -13,6 +13,9 @@ pub(super) fn header(abi: &Abi) -> String {
 
 pub(super) fn declaration(abi: &Abi) -> String {
     let mut text = header(abi);
+    if abi.ports.iter().any(|p| p.unpacked.is_some()) {
+        text.push_str("// Unpacked arrays use ascending indices, rightmost dimension fastest, lane 0 at the LSB.\n");
+    }
     write!(text, "extern cell {}", abi.cell).unwrap();
     if let Some(domain) = &abi.domain {
         write!(text, "<{domain}: Domain>").unwrap();
@@ -44,7 +47,11 @@ pub(super) fn adapter(abi: &Abi) -> String {
             Direction::Output => "output",
             Direction::Inout => "inout",
         };
-        let sign = if port.signed { " signed" } else { "" };
+        let sign = if port.signed && port.unpacked.is_none() {
+            " signed"
+        } else {
+            ""
+        };
         write!(text, "    {direction} wire{sign} ").unwrap();
         if port.width != 1 {
             write!(text, "[{}:0] ", port.width - 1).unwrap();
@@ -53,6 +60,11 @@ pub(super) fn adapter(abi: &Abi) -> String {
         writeln!(text, "{}{comma}", port.syl_name).unwrap();
     }
     text.push_str(");\n");
+    for (i, port) in abi.ports.iter().enumerate() {
+        if let Some(layout) = &port.unpacked {
+            array_wiring(&mut text, i, port, layout);
+        }
+    }
     write!(text, "  {}", abi.module).unwrap();
     let params: Vec<_> = abi
         .parameters
@@ -67,8 +79,68 @@ pub(super) fn adapter(abi: &Abi) -> String {
     text.push_str(" syl$ip (\n");
     for (i, port) in abi.ports.iter().enumerate() {
         let comma = if i + 1 == abi.ports.len() { "" } else { "," };
-        writeln!(text, "    .{}({}){comma}", port.sv_name, port.syl_name).unwrap();
+        let signal = if port.unpacked.is_some() {
+            format!("syl$array{i}")
+        } else {
+            port.syl_name.clone()
+        };
+        writeln!(text, "    .{}({signal}){comma}", port.sv_name).unwrap();
     }
     text.push_str("  );\nendmodule\n");
     text
+}
+
+// Reconstruct the exact SV element type and declared ranges. The Syl side
+// is a single row-major array to keep its indexing and ABI unambiguous.
+fn array_wiring(text: &mut String, id: usize, port: &Port, layout: &ArrayLayout) {
+    let kind = if layout.two_state { "bit" } else { "wire" };
+    let sign = if port.signed { " signed" } else { "" };
+    write!(text, "  {kind}{sign}").unwrap();
+    if !port.packed.is_empty() {
+        text.push(' ');
+    }
+    for range in &port.packed {
+        write!(text, "[{}:{}]", range.left, range.right).unwrap();
+    }
+    write!(text, " syl$array{id} ").unwrap();
+    for range in &layout.dimensions {
+        write!(text, "[{}:{}]", range.left, range.right).unwrap();
+    }
+    text.push_str(";\n");
+
+    let index = format!("syl$i{id}");
+    writeln!(
+        text,
+        "  for (genvar {index} = 0; {index} < {}; ++{index}) begin : syl$map{id}",
+        layout.lanes
+    )
+    .unwrap();
+    let mut element = format!("syl$array{id}");
+    let mut stride = layout.lanes;
+    for (dim, range) in layout.dimensions.iter().enumerate() {
+        stride /= range.len();
+        let base = range.left.min(range.right);
+        let mut subscript = index.clone();
+        if stride > 1 {
+            write!(subscript, " / {stride}").unwrap();
+        }
+        if dim > 0 {
+            write!(subscript, " % {}", range.len()).unwrap();
+        }
+        if base > 0 {
+            subscript = format!("{base} + {subscript}");
+        }
+        write!(element, "[{subscript}]").unwrap();
+    }
+    let mut flat = port.syl_name.clone();
+    if port.width > 1 {
+        let bits = layout.element_width;
+        write!(flat, "[{index} * {bits} +: {bits}]").unwrap();
+    }
+    let (dst, src) = if port.direction == Direction::Input {
+        (element, flat)
+    } else {
+        (flat, element)
+    };
+    writeln!(text, "    assign {dst} = {src};\n  end").unwrap();
 }

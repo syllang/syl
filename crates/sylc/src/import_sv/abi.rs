@@ -53,8 +53,27 @@ pub(super) struct Port {
     pub role: Role,
     pub syl_type: String,
     pub signed: bool,
+    /// Total packed width at the Syl adapter boundary.
     pub width: u32,
     pub packed: Vec<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpacked: Option<ArrayLayout>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ArrayLayout {
+    pub dimensions: Vec<Range>,
+    pub element_width: u32,
+    pub lanes: u32,
+    pub order: LaneOrder,
+    pub two_state: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum LaneOrder {
+    AscendingRightmostFastestLsbFirst,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -73,23 +92,28 @@ impl Range {
 #[derive(Default)]
 pub(super) struct Shape {
     pub signed: bool,
+    pub two_state: bool,
     pub packed: Vec<Range>,
+    pub unpacked: Vec<Range>,
 }
 
-impl Shape {
-    pub fn width(&self, name: &str) -> Result<u32> {
-        self.packed.iter().try_fold(1u32, |w, dim| {
-            w.checked_mul(dim.len())
-                .filter(|w| *w <= i32::MAX as u32)
-                .ok_or_else(|| invalid(format!("width of '{name}' exceeds the SV index range")))
-        })
-    }
+fn width<'a>(name: &str, mut dimensions: impl Iterator<Item = &'a Range>) -> Result<u32> {
+    dimensions.try_fold(1u32, |w, dim| {
+        w.checked_mul(dim.len())
+            .filter(|w| *w <= i32::MAX as u32)
+            .ok_or_else(|| invalid(format!("width of '{name}' exceeds the SV index range")))
+    })
 }
 
 impl Parameter {
     pub fn new(request: &Request, name: &str, shape: Shape, bits: u64) -> Result<Self> {
         sv_identifier(name)?;
-        let width = shape.width(name)?;
+        if !shape.unpacked.is_empty() {
+            return Err(invalid(format!(
+                "unsupported unpacked array parameter '{name}'"
+            )));
+        }
+        let width = width(name, shape.packed.iter())?;
         if width > 64 || (width < 64 && bits >> width != 0) {
             return Err(invalid(format!(
                 "unsupported width or value for parameter '{name}'"
@@ -125,8 +149,9 @@ impl Port {
         sv_identifier(name)?;
         let syl_name = request.ports.get(name).map_or(name, String::as_str);
         syl_identifier(syl_name)?;
-        let width = shape.width(name)?;
-        let (role, syl_type) = if request.clock.as_deref() == Some(name) {
+        let element_width = width(name, shape.packed.iter())?;
+        let width = width(name, shape.packed.iter().chain(&shape.unpacked))?;
+        let (role, mut syl_type) = if request.clock.as_deref() == Some(name) {
             let ty = request
                 .domain
                 .as_ref()
@@ -144,18 +169,41 @@ impl Port {
             let polarity = if reset.low { "ActiveLow" } else { "ActiveHigh" };
             (Role::Reset, format!("Reset<{domain}{mode}, {polarity}>"))
         } else {
-            let ty = match (shape.signed, width) {
-                (true, _) => format!("SInt<{width}>"),
+            let ty = match (shape.signed, element_width) {
+                (true, _) => format!("SInt<{element_width}>"),
                 (false, 1) => "Bit".into(),
-                (false, _) => format!("UInt<{width}>"),
+                (false, _) => format!("UInt<{element_width}>"),
             };
             (Role::Data, ty)
         };
-        if role != Role::Data && (direction != Direction::Input || width != 1 || shape.signed) {
+        if role != Role::Data
+            && (direction != Direction::Input
+                || width != 1
+                || shape.signed
+                || !shape.unpacked.is_empty())
+        {
             return Err(invalid(format!(
                 "control port '{name}' must be a one-bit unsigned input"
             )));
         }
+        let unpacked = if shape.unpacked.is_empty() {
+            None
+        } else {
+            if direction == Direction::Inout {
+                return Err(invalid(format!(
+                    "unsupported unpacked inout port '{name}', use a packed pad bus"
+                )));
+            }
+            let lanes = width / element_width;
+            syl_type = format!("[{lanes}] {syl_type}");
+            Some(ArrayLayout {
+                dimensions: shape.unpacked,
+                element_width,
+                lanes,
+                order: LaneOrder::AscendingRightmostFastestLsbFirst,
+                two_state: shape.two_state,
+            })
+        };
         Ok(Self {
             sv_name: name.into(),
             syl_name: syl_name.into(),
@@ -165,6 +213,7 @@ impl Port {
             signed: shape.signed,
             width,
             packed: shape.packed,
+            unpacked,
         })
     }
 }
