@@ -1513,6 +1513,7 @@ name = "sylc"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "same-file",
  "serde",
  "serde_json",
  "sha2",

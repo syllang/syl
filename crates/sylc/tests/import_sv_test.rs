@@ -1,0 +1,274 @@
+use serde_json::Value;
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+const SYLC: &str = env!("CARGO_BIN_EXE_sylc");
+const VENDOR: &str = include_str!("import_sv_test/vendor_test.sv");
+
+fn available() -> bool {
+    let supported = Command::new("verilator")
+        .args(["--json-only", "--version"])
+        .output()
+        .is_ok_and(|result| result.status.success());
+    if !supported {
+        eprintln!("SKIP import-sv integration: no Verilator with --json-only support");
+    }
+    supported
+}
+
+fn run(dir: &Path, tool: &str, args: &[&str]) -> Output {
+    Command::new(tool)
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn success(output: Output) -> String {
+    assert!(
+        output.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn failure(output: Output, expected: &str) {
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty());
+    let report: Value = serde_json::from_slice(&output.stderr).unwrap();
+    let error = &report["diagnostics"][0];
+    assert_eq!(error["code"], "E_IMPORT_SV", "{report}");
+    assert!(
+        error["message"].as_str().unwrap().contains(expected),
+        "{report}"
+    );
+}
+
+fn import(dir: &Path, extra: &[&str]) -> Output {
+    let mut args = vec![
+        "import-sv",
+        "vendor.sv",
+        "--top",
+        "Vendor",
+        "--name",
+        "Bias",
+        "--out-dir",
+        "generated",
+        "--diagnostics-format",
+        "json",
+    ];
+    args.extend(extra);
+    run(dir, SYLC, &args)
+}
+
+fn checked_rtl(dir: &Path, files: &[&str]) {
+    let mut lint = vec!["--lint-only", "--sv", "--top-module", "Top"];
+    lint.extend(files);
+    success(run(dir, "verilator", &lint));
+    if Command::new("iverilog").arg("-V").output().is_ok() {
+        let mut build = vec!["-g2012", "-s", "tb", "-o", "sim"];
+        build.extend(files);
+        build.push("tb.sv");
+        success(run(dir, "iverilog", &build));
+        assert!(success(run(dir, "vvp", &["sim"])).contains("PASS"));
+    }
+}
+
+#[test]
+fn emitted_syl_links_to_clocked_signed_vendor_rtl_and_preserves_the_declared_reset() {
+    if !available() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    fs::write(dir.join("vendor.sv"), VENDOR).unwrap();
+    fs::write(
+        dir.join("top.syl"),
+        include_str!("import_sv_test/top_test.syl"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("tb.sv"),
+        include_str!("import_sv_test/bench_test.sv"),
+    )
+    .unwrap();
+    let args = [
+        "--param",
+        "W=8",
+        "--param",
+        "BIAS=-2",
+        "--port",
+        "signal=x",
+        "--domain",
+        "D",
+        "--clock",
+        "clk",
+        "--reset",
+        "rst_n:async-low",
+    ];
+    success(import(dir, &args));
+    let binding: Value =
+        serde_json::from_slice(&fs::read(dir.join("generated/Bias.json")).unwrap()).unwrap();
+    assert_eq!(binding["schema_version"], 1);
+    assert_eq!(binding["abi"]["cell"], "Bias");
+    assert_eq!(binding["abi"]["parameters"][1]["value"], "-2");
+    assert_eq!(binding["abi"]["parameters"][1]["literal"], "4'she");
+    assert_eq!(binding["abi"]["parameters"][2]["width"], 1);
+    assert_eq!(binding["abi"]["parameters"][2]["overridden"], false);
+    assert_eq!(
+        binding["abi"]["ports"][1]["syl_type"],
+        "Reset<D, Async, ActiveLow>"
+    );
+    assert_eq!(binding["abi"]["ports"][2]["sv_name"], "signal");
+    assert_eq!(binding["abi"]["ports"][2]["syl_name"], "x");
+    assert_eq!(binding["abi"]["ports"][2]["syl_type"], "SInt<8>");
+    assert_eq!(
+        binding["sources"][0]["path"],
+        Path::new("..").join("vendor.sv").to_str().unwrap()
+    );
+    success(run(dir, SYLC, &["emit", "top.syl", "--out", "top.sv"]));
+    let top = fs::read_to_string(dir.join("top.sv")).unwrap();
+    assert!(top.contains("Bias bias_inst"));
+    assert!(!top.contains("module Bias"));
+    checked_rtl(dir, &["vendor.sv", "generated/Bias.sv", "top.sv"]);
+}
+
+#[test]
+fn unchanged_import_is_reproducible_and_check_does_not_update_modified_inputs_or_outputs() {
+    if !available() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let vendor = dir.join("vendor.sv");
+    let source = "module Vendor(input a, output y); assign y = a; endmodule\n";
+    fs::write(&vendor, source).unwrap();
+    success(import(dir, &[]));
+    let json = dir.join("generated/Bias.json");
+    let declaration = dir.join("generated/Bias.syl");
+    let bytes = fs::read(&json).unwrap();
+    success(import(dir, &[]));
+    assert_eq!(fs::read(&json).unwrap(), bytes);
+    success(import(dir, &["--check"]));
+    let mut tampered: Value = serde_json::from_slice(&bytes).unwrap();
+    tampered["abi"]["ports"][0]["width"] = Value::from(42);
+    fs::write(&json, serde_json::to_vec(&tampered).unwrap()).unwrap();
+    failure(import(dir, &["--check"]), "binding ABI");
+    fs::write(&json, &bytes).unwrap();
+    failure(import(dir, &["--port", "a=x", "--check"]), "stale");
+    fs::write(&vendor, format!("{source}// modified\n")).unwrap();
+    failure(import(dir, &["--check"]), "stale");
+    assert_eq!(fs::read(&json).unwrap(), bytes);
+    success(import(dir, &[]));
+    assert_ne!(fs::read(&json).unwrap(), bytes);
+    fs::write(&declaration, "// hand edited\n").unwrap();
+    failure(import(dir, &[]), "modified");
+    assert_eq!(fs::read_to_string(declaration).unwrap(), "// hand edited\n");
+}
+
+#[test]
+fn unsafe_or_ambiguous_arguments_fail_before_running_any_frontend() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    for (args, expected) in [
+        (
+            vec!["--param", "W=8", "--param", "W=9"],
+            "duplicate --param",
+        ),
+        (vec!["--param", "W=-2;"], "decimal"),
+        (vec!["--param", "W=18446744073709551616"], "64-bit"),
+        (vec!["--port", "a=map"], "invalid Syl identifier"),
+        (vec!["--port", "a=xx", "--port", "a=yy"], "duplicate --port"),
+        (vec!["--port", "a=../foo"], "invalid Syl identifier"),
+        (
+            vec!["--clock", "clk", "--reset", "clk:sync-low"],
+            "distinct",
+        ),
+        (vec!["--clock", "clk", "--reset", "rst"], "SV:MODE"),
+        (vec!["--domain", "D"], "require --clock"),
+    ] {
+        failure(import(dir, &args), expected);
+    }
+    fs::write(dir.join("vendor.sv"), VENDOR).unwrap();
+    let output = Command::new(SYLC)
+        .current_dir(dir)
+        .env("PATH", dir)
+        .args([
+            "import-sv",
+            "vendor.sv",
+            "--top",
+            "Vendor",
+            "--out-dir",
+            "generated",
+            "--diagnostics-format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    failure(output, "requires Verilator");
+    assert!(!dir.join("generated").exists());
+}
+
+#[test]
+fn parameter_truncation_bad_directions_and_unsupported_interfaces_fail_before_output() {
+    if !available() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let vendor = dir.join("vendor.sv");
+    fs::write(&vendor, "module Vendor #(parameter int W=8, parameter signed [3:0] B=0) (input [W-1:0] a, output [W-1:0] y); assign y=a; endmodule").unwrap();
+    for (args, expected) in [
+        (vec!["--param", "B=8"], "implicit conversion"),
+        (vec!["--param", "W=4294967304"], "implicit conversion"),
+        (vec!["--param", "W=0"], "range"),
+        (vec!["--param", "BAD=1"], "BAD"),
+        (vec!["--clock", "y"], "one-bit unsigned input"),
+        (vec!["--clock", "a"], "one-bit unsigned input"),
+        (vec!["--port", "a=y"], "duplicate Syl"),
+        (vec!["--port", "bad=x"], "unknown SV port"),
+        (vec!["--port", "a=always"], "Verilator failed"),
+    ] {
+        failure(import(dir, &args), expected);
+    }
+    fs::write(&vendor, "module Vendor(input real a); endmodule").unwrap();
+    failure(import(dir, &[]), "unsupported SV type");
+    fs::write(&vendor, VENDOR).unwrap();
+    failure(
+        import(
+            dir,
+            &[
+                "--port",
+                "signal=x",
+                "--clock",
+                "clk",
+                "--reset",
+                "rst_n:async-high",
+            ],
+        ),
+        "edge",
+    );
+    assert!(!dir.join("generated").exists());
+}
+
+#[test]
+fn a_hard_link_to_the_input_cannot_be_overwritten_even_if_it_is_the_last_planned_output() {
+    if !available() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let source = "module Vendor(input a); endmodule\n";
+    fs::write(dir.join("vendor.sv"), source).unwrap();
+    fs::create_dir(dir.join("generated")).unwrap();
+    fs::hard_link(dir.join("vendor.sv"), dir.join("generated/Bias.json")).unwrap();
+    failure(import(dir, &[]), "binding");
+    assert_eq!(fs::read_to_string(dir.join("vendor.sv")).unwrap(), source);
+    assert!(!dir.join("generated/Bias.syl").exists());
+    assert!(!dir.join("generated/Bias.sv").exists());
+}
