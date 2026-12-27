@@ -3,7 +3,7 @@
 use crate::{
     Report, build,
     cli::{CliInvocation, RunMode},
-    emit, import_sv,
+    emit, import_sv, inspect,
     project::{ResolvedProject, missing_graph},
     runner, sim, workflow,
 };
@@ -44,6 +44,9 @@ pub(crate) fn run(
         RunMode::Synth(options) => resolve()?.with_analysis(report, |analysis, _| {
             build::synthesize(&analysis.snapshot, &options, analysis.protected())
         }),
+        RunMode::Inspect(options) => {
+            resolve()?.with_analysis(report, |analysis, _| inspect::run(&options, analysis))
+        }
         RunMode::Emit(output) => {
             resolve()?.with_analysis(report, |analysis, _| emit::run(analysis, output))
         }

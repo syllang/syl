@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl hardware inspection v1",
+  "description": "Concrete source paths are relative to the requested top. Without a selected signal, signals covers the full specialization and paths is empty. A selection returns one signal and bounded paths in both directions. Hierarchy and crossings always cover the whole specialization.",
+  "type": "object",
+  "required": ["schema_version", "top", "selected", "hierarchy", "signals", "cdc_edges", "paths", "truncated"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "top": {"type": "string"},
+    "selected": {"type": ["string", "null"]},
+    "hierarchy": {"type": "array", "items": {"$ref": "#/$defs/instance"}},
+    "signals": {"type": "array", "items": {"$ref": "#/$defs/signal"}},
+    "cdc_edges": {"type": "array", "items": {"$ref": "#/$defs/crossing"}},
+    "paths": {"type": "array", "items": {"$ref": "#/$defs/path"}},
+    "truncated": {"type": "boolean", "description": "A depth, count or traversal work limit stopped path enumeration."}
+  },
+  "$defs": {
+    "index": {"type": "integer", "minimum": 0},
+    "position": {
+      "type": "object",
+      "required": ["line", "character"],
+      "properties": {
+        "line": {"$ref": "#/$defs/index"},
+        "character": {"$ref": "#/$defs/index"}
+      }
+    },
+    "source": {
+      "type": ["object", "null"],
+      "description": "Half-open range in zero-based UTF-16 coordinates and UTF-8 byte offsets, or null if no concrete source survived.",
+      "required": ["uri", "range", "byte_start", "byte_end"],
+      "properties": {
+        "uri": {"type": "string"},
+        "range": {
+          "type": "object",
+          "required": ["start", "end"],
+          "properties": {
+            "start": {"$ref": "#/$defs/position"},
+            "end": {"$ref": "#/$defs/position"}
+          }
+        },
+        "byte_start": {"$ref": "#/$defs/index"},
+        "byte_end": {"$ref": "#/$defs/index"}
+      }
+    },
+    "instance": {
+      "type": "object",
+      "required": ["id", "parent", "kind", "module", "canonical_path", "parameters", "source", "definition"],
+      "properties": {
+        "id": {"type": "string"},
+        "parent": {"type": ["string", "null"]},
+        "kind": {"enum": ["module", "inline", "extern"]},
+        "module": {"type": "string"},
+        "canonical_path": {"type": ["string", "null"]},
+        "parameters": {
+          "type": "object",
+          "description": "Surviving scalar bindings. Natural numbers are decimal strings to preserve all 64 bits. Inline expansions can have no preserved bindings.",
+          "additionalProperties": {"oneOf": [{"type": "boolean"}, {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}]}
+        },
+        "source": {"$ref": "#/$defs/source", "description": "Instantiation site, or the definition for the top."},
+        "definition": {"$ref": "#/$defs/source"}
+      }
+    },
+    "signal": {
+      "type": "object",
+      "required": ["id", "instance", "name", "physical_name", "kind", "width", "depth", "source", "is_clock", "domain", "clocks", "unknown_clock", "reset", "latency", "drivers", "consumers"],
+      "properties": {
+        "id": {"type": "string", "description": "Case-sensitive source path accepted by --signal."},
+        "instance": {"type": "string"},
+        "name": {"type": "string"},
+        "physical_name": {"type": "string", "description": "Local HWIR name before backend-specific escaping and optimization."},
+        "kind": {"enum": ["input", "output", "inout", "wire", "register", "memory"]},
+        "width": {"type": "integer", "minimum": 1, "description": "Packed bits per value or memory word."},
+        "depth": {"type": ["integer", "null"], "minimum": 1},
+        "source": {"$ref": "#/$defs/source"},
+        "is_clock": {"type": "boolean"},
+        "domain": {"type": ["string", "null"], "description": "Declared domain parameter on clock and reset nets."},
+        "clocks": {"type": "array", "items": {"type": "string"}, "description": "Known launch clock IDs after following control aliases."},
+        "unknown_clock": {"type": "boolean", "description": "An uncharacterized launch can also reach this signal."},
+        "reset": {"$ref": "#/$defs/reset"},
+        "latency": {"$ref": "#/$defs/latency"},
+        "drivers": {"type": "array", "items": {"$ref": "#/$defs/dependency"}},
+        "consumers": {"type": "array", "items": {"$ref": "#/$defs/dependency"}}
+      }
+    },
+    "reset": {
+      "type": ["object", "null"],
+      "required": ["signal", "mode", "polarity"],
+      "properties": {
+        "signal": {"type": "string"},
+        "mode": {"enum": ["sync", "async"]},
+        "polarity": {"enum": ["active_high", "active_low"]}
+      }
+    },
+    "latency": {
+      "type": "object",
+      "description": "Structural register count from a top data input, only when all contributing paths agree. No guarantee about physical timing or protocol transfer time.",
+      "required": ["cycles", "reason"],
+      "oneOf": [
+        {"properties": {"cycles": {"$ref": "#/$defs/index"}, "reason": {"type": "null"}}},
+        {"properties": {"cycles": {"type": "null"}, "reason": {"enum": ["clock_crossing", "feedback", "memory", "opaque", "bidirectional", "dynamic_selection", "undriven", "mixed_depth", "constant", "control"]}}}
+      ]
+    },
+    "bits": {
+      "type": "object",
+      "description": "Inclusive zero-based packed bit interval. Dynamic selections report a conservative enclosing range.",
+      "required": ["low", "high", "dynamic"],
+      "properties": {
+        "low": {"$ref": "#/$defs/index"},
+        "high": {"$ref": "#/$defs/index"},
+        "dynamic": {"type": "boolean"}
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "required": ["signal", "kind", "role", "bits", "related_bits", "source", "expansions"],
+      "properties": {
+        "signal": {"type": ["string", "null"], "description": "Peer ID, or null for a constant, memory initializer, opaque port or terminal observation."},
+        "kind": {"enum": ["continuous", "connection", "register", "memory_init", "memory_write", "memory_read", "inout", "assertion", "log", "extern"]},
+        "role": {"enum": ["data", "condition", "address", "enable", "mask", "clock", "reset", "reset_value", "message"]},
+        "bits": {"$ref": "#/$defs/bits"},
+        "related_bits": {"oneOf": [{"$ref": "#/$defs/bits"}, {"type": "null"}]},
+        "source": {"$ref": "#/$defs/source", "description": "Assignment, connection or observation site."},
+        "expansions": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "crossing": {
+      "type": "object",
+      "description": "Declared channel or observed data-to-storage edge. A sample alone makes no claim about synchronization.",
+      "required": ["from", "to", "source_clock", "destination_clock", "kind", "evidence", "source"],
+      "properties": {
+        "from": {"type": "string"},
+        "to": {"type": "string"},
+        "source_clock": {"type": ["string", "null"]},
+        "destination_clock": {"type": "string"},
+        "kind": {"enum": ["two_flop_sync", "handshake", "async_fifo", "custom", "sample"]},
+        "evidence": {"enum": ["checked_source", "trusted_extern", "connection"]},
+        "source": {"$ref": "#/$defs/source"}
+      }
+    },
+    "path": {
+      "type": "object",
+      "description": "Starts at the selected signal. IDs, locations and bit intervals are aligned by array index. Traversal stops at a storage boundary.",
+      "required": ["direction", "signals", "locations", "bits", "stop"],
+      "properties": {
+        "direction": {"enum": ["upstream", "downstream"]},
+        "signals": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "locations": {"type": "array", "items": {"$ref": "#/$defs/source"}},
+        "bits": {"type": "array", "items": {"$ref": "#/$defs/bits"}},
+        "stop": {"enum": ["input", "output", "constant", "sequential", "memory", "opaque", "bidirectional", "cycle", "depth_limit", "undriven", "unused", "observation"]}
+      }
+    }
+  }
+}
