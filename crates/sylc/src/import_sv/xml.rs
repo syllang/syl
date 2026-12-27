@@ -7,7 +7,7 @@ use super::{
     options::Request,
 };
 use roxmltree::{Document, Node};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn decode(text: &str, names: &[String], request: &Request) -> Result<Abi> {
     let tree = Document::parse(text)
@@ -29,12 +29,16 @@ pub(super) fn decode(text: &str, names: &[String], request: &Request) -> Result<
         })
         .ok_or_else(|| invalid(format!("missing SV module '{}'", request.module)))?;
     let mut types = BTreeMap::new();
+    let mut enum_bases = BTreeSet::new();
     for ty in child(netlist, "typetable")?
         .children()
         .filter(Node::is_element)
     {
         if ty.has_tag_name("paramtypedtype") {
             return Err(invalid("unsupported SV type parameters"));
+        }
+        if ty.has_tag_name("enumdtype") {
+            enum_bases.insert(attr(ty, "sub_dtype_id")?);
         }
         types.insert(attr(ty, "id")?, ty);
     }
@@ -51,6 +55,14 @@ pub(super) fn decode(text: &str, names: &[String], request: &Request) -> Result<
                 let node = types
                     .get(id)
                     .ok_or_else(|| invalid(format!("unknown SV type '{id}' for '{name}'")))?;
+                // Legacy XML redirects enum ports to their shared integral
+                // base type. A typedef at this boundary could be a nominal
+                // enum or an alias of one, even if its width is known.
+                if enum_bases.contains(id) && var.attribute("vartype") != node.attribute("name") {
+                    return Err(invalid(format!(
+                        "unsupported SV type for '{name}', Verilator XML cannot distinguish an enum from a typedef here"
+                    )));
+                }
                 dtype(*node)
             })
         };

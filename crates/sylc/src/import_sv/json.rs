@@ -40,7 +40,8 @@ struct Statement {
     valuep: Vec<Constant>,
     #[serde(default)]
     sentreep: Vec<Value>,
-    #[serde(default)]
+    // Verilator switched from BEGIN.stmtsp to GENBLOCK.itemsp.
+    #[serde(default, alias = "stmtsp")]
     itemsp: Vec<Statement>,
 }
 
@@ -55,6 +56,20 @@ struct Constant {
 struct Misc {
     #[serde(default)]
     typesp: Vec<Value>,
+}
+
+pub(super) fn has_signed_types(bytes: &[u8]) -> Result<bool> {
+    let tree: Netlist = serde_json::from_slice(bytes)
+        .map_err(|err| invalid(format!("unsupported Verilator probe JSON: {err}")))?;
+    let mut basic = false;
+    let mut packed = false;
+    for ty in tree.miscsp.iter().flat_map(|m| &m.typesp) {
+        if ty["signed"] == true {
+            basic |= ty["type"] == "BASICDTYPE" && ty["keyword"] == "logic" && ty["range"] == "2:0";
+            packed |= ty["type"] == "PACKARRAYDTYPE" && ty["declRange"] == "[1:0]";
+        }
+    }
+    Ok(basic && packed)
 }
 
 pub(super) fn decode(

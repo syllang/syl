@@ -61,7 +61,7 @@ pub(super) fn shape<'a>(
                 // node, making this indistinguishable from a signed vector.
                 if !shape.packed.is_empty() && packed_sign.is_none() && signed {
                     return Err(invalid(format!(
-                        "ambiguous signed packed array '{name}' in Verilator XML, use a Verilator with --json-only support"
+                        "ambiguous signed packed array '{name}' in Verilator XML, use a Verilator with signed JSON types"
                     )));
                 }
                 if let Some(range) = range {

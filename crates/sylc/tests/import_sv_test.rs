@@ -341,16 +341,18 @@ fn signedness_comes_from_the_outer_packed_type_or_an_explicit_error_on_legacy_xm
     )
     .unwrap();
     let result = import(dir, &[]);
-    if run(dir, "verilator", &["--json-only", "--version"])
-        .status
-        .success()
-    {
+    if result.status.success() {
         success(result);
         let declaration = fs::read_to_string(dir.join("generated/Bias.syl")).unwrap();
         assert!(declaration.contains("a: in UInt<9>"));
         assert!(declaration.contains("y: out UInt<9>"));
         assert!(declaration.contains("b: in SInt<6>"));
     } else {
+        assert!(
+            run(dir, "verilator", &["--xml-only", "--version"])
+                .status
+                .success()
+        );
         failure(result, "ambiguous signed packed array");
     }
 }
@@ -417,6 +419,19 @@ fn unsupported_parameter_types_and_implicit_file_dependencies_are_rejected() {
     )
     .unwrap();
     failure(import(dir, &[]), "unsupported SV type");
+    fs::write(
+        &vendor,
+        r#"typedef enum logic signed [2:0] { A=3'd1, B=3'd2 } state_t;
+        module Vendor(input state_t a, output state_t y); assign y=a; endmodule"#,
+    )
+    .unwrap();
+    failure(import(dir, &[]), "unsupported SV type");
+    fs::write(
+        &vendor,
+        "module Vendor #(parameter logic [7:0] UNKNOWN='x)(input a); endmodule",
+    )
+    .unwrap();
+    failure(import(dir, &[]), "known integral");
     let header = dir.join("defs.svh");
     fs::write(&header, "typedef logic [6:0] data_t;").unwrap();
     fs::write(

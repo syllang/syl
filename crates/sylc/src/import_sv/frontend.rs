@@ -75,21 +75,43 @@ impl Frontend {
         Ok(())
     }
 
-    pub fn elaborate(&self, request: &Request) -> Result<Abi> {
-        let mut command = self.command(&request.module);
-        // Probe without inputs. A failed elaboration must never be treated
-        // as a reason to switch frontends or suppress diagnostics.
-        let json = Command::new("verilator")
+    // Verilator 5.032 accepts --json-only but omits *all* signed flags.
+    // Check both forms in a private probe. A failed user elaboration is
+    // never a reason to switch frontends or suppress its diagnostics.
+    fn signed_json_available(&self) -> Result<bool> {
+        fs::write(
+            self.work.path().join("probe.sv"),
+            "module SylImportProbe(input logic signed [2:0] x, input logic signed [1:0][2:0] lanes); endmodule\n",
+        ).map_err(project_error_io)?;
+        let output = Command::new("verilator")
             .current_dir(self.work.path())
-            .args(["--json-only", "--version"])
+            .args([
+                "--json-only",
+                "--sv",
+                "--no-std",
+                "--top-module",
+                "SylImportProbe",
+                "--Mdir",
+                "probe",
+                "probe.sv",
+            ])
             .output()
             .map_err(|err| {
                 invalid(format!(
                     "import-sv requires Verilator, failed to run 'verilator': {err}"
                 ))
-            })?
-            .status
-            .success();
+            })?;
+        if !output.status.success() {
+            return Ok(false);
+        }
+        let bytes = fs::read(self.work.path().join("probe/VSylImportProbe.tree.json"))
+            .map_err(project_error_io)?;
+        json::has_signed_types(&bytes)
+    }
+
+    pub fn elaborate(&self, request: &Request) -> Result<Abi> {
+        let mut command = self.command(&request.module);
+        let json = self.signed_json_available()?;
         // -G decimal values may be wider than a legal narrow override. Check
         // the actual elaborated constant for exact equality, then re-enable
         // width diagnostics for the generated, explicitly sized adapter.
