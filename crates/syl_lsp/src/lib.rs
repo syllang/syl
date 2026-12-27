@@ -167,7 +167,10 @@ impl LanguageServer for SylLanguageServer {
                 }),
                 ..ServerCapabilities::default()
             },
-            server_info: None,
+            server_info: Some(editor_types::ServerInfo {
+                name: env!("CARGO_PKG_NAME").into(),
+                version: Some(env!("CARGO_PKG_VERSION").into()),
+            }),
         })
     }
 

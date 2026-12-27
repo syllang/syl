@@ -1,0 +1,5 @@
+use std.logic.word_increment
+
+cell Increment(x: in UInt<8>) -> y: UInt<8> {
+    y := word_increment<8>(value: x)
+}
