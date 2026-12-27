@@ -49,6 +49,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         value: EirExpr,
         env: &Env,
     ) -> EirExpr {
+        use EirBinaryOp::*;
         // Each concatenation element is self-determined. Give constants and
         // expressions their field width before packing them into the bundle.
         match value {
@@ -57,6 +58,11 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             | EirExpr::Slice { .. }
             | EirExpr::IndexedPartSelect { .. }
             | EirExpr::Bool(_) => value,
+            // Comparisons and logical operators always produce one bit in SV.
+            EirExpr::Binary {
+                op: Eq | NotEq | Lt | LtEq | Gt | GtEq | OrOr | AndAnd,
+                ..
+            } if field.type_name() == Some("Bit") => value,
             EirExpr::Call { ref name, .. } if name == "$resize" => value,
             _ => {
                 let ty = self
