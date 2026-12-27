@@ -137,3 +137,50 @@ fn readonly_aliases_are_checked_before_direct_or_replay_wave_open() {
     }
     assert_eq!(fs::read_to_string(source).unwrap(), CLEAN);
 }
+
+#[test]
+fn closed_stdout_reports_io_errors_without_corrupting_json_diagnostics() {
+    let project = TestProject::new();
+    project.write(
+        "top.syl",
+        r#"cell Plain(i:in Bit)->q:Bit {q:=i}
+cell TestEcho(clk:in Clock) { log("sampled") }
+cell Fault(clk:in Clock, i:in Bit) { log("before fault") assert(i and not i) }
+"#,
+    );
+    let run = |args: &[&str]| {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = Command::new(env!("CARGO_BIN_EXE_sylc"))
+            .current_dir(&project.0)
+            .arg("--diagnostics-format=json")
+            .args(args)
+            .stdout(writer)
+            .output()
+            .unwrap();
+        failure(&output);
+        let parsed = report(&output);
+        let diagnostic = &parsed["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "E_IO", "{args:?}: {parsed}");
+        assert!(diagnostic["message"].as_str().unwrap().contains("stdout"));
+        parsed
+    };
+    for args in [
+        &["emit", "top.syl"][..],
+        &["test", "top.syl"],
+        &["test", "top.syl", "--json"],
+        &["sim", "top.syl", "--top", "Plain"],
+        &["sim", "top.syl", "--top", "Plain", "--backend", "cpu-ref"],
+        &["sim", "top.syl", "--top", "TestEcho"],
+    ] {
+        run(args);
+    }
+    for command in [
+        &["sim", "top.syl", "--top", "Fault"][..],
+        &["sim", "top.syl", "--top", "Fault", "--backend", "cpu-ref"],
+    ] {
+        let fault = run(command);
+        assert_eq!(fault["diagnostics"][1]["code"], "E_SIM", "{fault}");
+        assert_eq!(fault["diagnostics"][1]["location"]["start_line"], 3);
+    }
+}

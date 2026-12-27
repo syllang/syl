@@ -10,9 +10,17 @@ use std::{
 use syl_span::Diagnostic;
 
 pub(crate) fn write_stdout(text: &str) -> Result<(), Box<Diagnostic>> {
-    io::stdout()
-        .lock()
-        .write_all(text.as_bytes())
+    write_stdout_args(format_args!("{text}"))
+}
+
+pub(crate) fn write_stdout_line(line: impl fmt::Display) -> Result<(), Box<Diagnostic>> {
+    write_stdout_args(format_args!("{line}\n"))
+}
+
+fn write_stdout_args(args: fmt::Arguments<'_>) -> Result<(), Box<Diagnostic>> {
+    let mut out = io::stdout().lock();
+    out.write_fmt(args)
+        .and_then(|()| out.flush())
         .map_err(|err| cli_error("E_IO", format!("failed to write stdout: {err}")))
 }
 

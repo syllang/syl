@@ -2,10 +2,11 @@ mod batch;
 use crate::{
     cli::SimArgs,
     cli_error,
-    output::{Destination, OutputError},
+    output::{Destination, OutputError, write_stdout_line},
 };
 use serde::Deserialize;
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     fs::{self, File},
     io::BufWriter,
@@ -137,11 +138,16 @@ pub(super) fn run<'a>(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<()> {
     let protected: Vec<_> = protected.collect();
-    if batch::run(design, args, &protected)? {
+    if batch::run(design, args, &protected, diagnostics)? {
         return Ok(());
     }
+    // The simulator's log callback cannot return an error. Keep the first
+    // failed write and surface it immediately after the current pulse.
+    let log_error = Cell::new(None);
     let mut sim = Simulator::new(design);
-    sim.set_log_sink(|line| println!("{line}"));
+    sim.set_log_sink(|line| {
+        log_error.set(log_error.take().or_else(|| write_stdout_line(line).err()));
+    });
     sim.strict_unique = args.strict_unique;
     let steps = args
         .stimulus
@@ -162,6 +168,17 @@ pub(super) fn run<'a>(
                 VcdWriter::new(BufWriter::new(f), design).map_err(error)
             })
             .transpose()?,
+    };
+    let mut pulse = |sim: &mut Simulator, clocks: &[DomainId]| {
+        let result = waves.pulse(sim, clocks);
+        if let Some(error) = log_error.take() {
+            if result.is_ok() {
+                return Err(error);
+            }
+            // Retain both diagnostics when an assertion also failed.
+            diagnostics.push(*error);
+        }
+        result
     };
     let top_input = |id| {
         design
@@ -211,8 +228,7 @@ pub(super) fn run<'a>(
     };
     if let Some(steps) = steps {
         if steps.is_empty() {
-            sim.eval_comb().map_err(runtime)?;
-            waves.sample(&sim)?;
+            pulse(&mut sim, &[])?;
             check(&sim)?
         }
         for (i, step) in steps.into_iter().enumerate() {
@@ -230,7 +246,7 @@ pub(super) fn run<'a>(
                 .map(|n| sim.clock(n))
                 .collect::<std::result::Result<Vec<_>, _>>()
                 .map_err(runtime)?;
-            waves.pulse(&mut sim, &clocks)?;
+            pulse(&mut sim, &clocks)?;
             for (name, literal) in step.expect {
                 let id = sim.port(&name).map_err(runtime)?;
                 let expected = literal.value(design.signal(id).width)?;
@@ -262,12 +278,11 @@ pub(super) fn run<'a>(
                 sim.drive(r.signal, Value::from_u64(1, high.into()))
                     .map_err(runtime)?;
             }
-            waves.pulse(&mut sim, &clocks)?;
+            pulse(&mut sim, &clocks)?;
             check(&sim)?;
         }
         if args.cycles == 0 {
-            sim.eval_comb().map_err(runtime)?;
-            waves.sample(&sim)?;
+            pulse(&mut sim, &[])?;
             check(&sim)?
         }
     }
@@ -282,13 +297,13 @@ pub(super) fn run<'a>(
                 .with_source("sylc"),
         );
     }
-    println!("{} cycles={}", args.top, sim.cycle());
+    write_stdout_line(format_args!("{} cycles={}", args.top, sim.cycle()))?;
     for p in design
         .top_ports()
         .iter()
         .filter(|p| p.direction != HwDirection::In)
     {
-        println!("{}={}", p.name, sim.read(p.signal))
+        write_stdout_line(format_args!("{}={}", p.name, sim.read(p.signal)))?;
     }
     Ok(())
 }
