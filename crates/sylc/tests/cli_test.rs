@@ -712,6 +712,9 @@ mod build_test;
 #[path = "cli_test/synth_test.rs"]
 mod synth_test;
 
+#[path = "cli_test/board_test.rs"]
+mod board_test;
+
 #[path = "cli_test/binding_test.rs"]
 mod binding_test;
 
