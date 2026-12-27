@@ -64,7 +64,7 @@ pub(super) struct RtlPath {
     nodes: Vec<String>,
 }
 
-fn error(message: impl Into<String>) -> Box<Diagnostic> {
+pub(super) fn error(message: impl Into<String>) -> Box<Diagnostic> {
     cli_error("E_SYNTH", message)
 }
 
@@ -75,7 +75,11 @@ pub(crate) fn synthesize<'a>(
 ) -> Result<()> {
     let mut bundle = Bundle::emit(snapshot, &options.build)?;
     let params = crate::sim::parameters(&options.params).map_err(|e| error(e.message))?;
-    let concrete = ConcreteTop::resolve(snapshot, &bundle.report.top, &params)?;
+    let concrete = {
+        let design = specialize(snapshot, &bundle.report.top, &params)?;
+        bundle.canonicalize_images(&design)?;
+        ConcreteTop::from_design(&design)?
+    };
     let script = build_script(&bundle.report, options.target, &params);
     bundle.files.push(("synth.ys".into(), script));
     let workspace = Workspace::new(bundle.artifacts())?;
@@ -116,24 +120,35 @@ pub(crate) fn synthesize<'a>(
 
 /// Use the native specializer before synthesis. In SV a zero bit width can
 /// silently become a two-bit range. Compare the concrete interface with Yosys.
+pub(super) fn specialize(
+    snapshot: &AnalysisSnapshot,
+    top: &str,
+    params: &BTreeMap<String, ParamValue>,
+) -> Result<SimDesign> {
+    let hw = snapshot
+        .hwir()
+        .ok_or_else(|| error("missing hardware graph"))?;
+    SimDesign::from_hwir(hw, top, params).map_err(|e| match e {
+        SimError::Invalid(reason) => error(reason),
+        other => error(other.to_string()),
+    })
+}
+
+pub(super) fn port_widths(design: &SimDesign) -> BTreeMap<String, u32> {
+    design
+        .top_ports()
+        .iter()
+        .map(|p| (p.name.clone(), design.signal(p.signal).width))
+        .collect()
+}
+
 struct ConcreteTop {
     parameters: BTreeMap<String, ParameterValue>,
     widths: BTreeMap<String, u32>,
 }
 
 impl ConcreteTop {
-    fn resolve(
-        snapshot: &AnalysisSnapshot,
-        top: &str,
-        params: &BTreeMap<String, ParamValue>,
-    ) -> Result<Self> {
-        let hw = snapshot
-            .hwir()
-            .ok_or_else(|| error("missing hardware graph"))?;
-        let design = SimDesign::from_hwir(hw, top, params).map_err(|e| match e {
-            SimError::Invalid(reason) => error(reason),
-            other => error(other.to_string()),
-        })?;
+    fn from_design(design: &SimDesign) -> Result<Self> {
         let family = design
             .instances
             .first()
@@ -150,12 +165,10 @@ impl ConcreteTop {
                 (name.clone(), value)
             })
             .collect();
-        let widths = design
-            .top_ports()
-            .iter()
-            .map(|p| (p.name.clone(), design.signal(p.signal).width))
-            .collect();
-        Ok(Self { parameters, widths })
+        Ok(Self {
+            parameters,
+            widths: port_widths(design),
+        })
     }
 }
 

@@ -1,9 +1,15 @@
 //! A readmemh path in emitted RTL is relative to the tool working directory.
 //! Preserve it both in the private workspace and in the portable bundle.
-use super::{Bundle, Result, error, report};
+use super::{Bundle, Result, error, report, synthesis};
 use crate::{project_error_io, source_map::sha256};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, fs, io, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    fs, io,
+    path::Path,
+};
+use syl_sim::{SimDesign, SimMem};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,7 +31,82 @@ fn portable(name: &str) -> bool {
     })
 }
 
+// Yosys can stop reading at the last address, silently losing later
+// overwrites. Use the native parser's final sparse state in address order.
+// Keep an explicit zero before a short X/Z word. Yosys extends the leading
+// unknown digit into otherwise unfilled bits. Avoid redundant high digits
+// when multiple memory widths share a single file.
+fn canonical_hex(memory: &SimMem) -> String {
+    let mut text = String::new();
+    let mut next = None;
+    for (&address, value) in &memory.initial {
+        if next != Some(address) {
+            writeln!(text, "@{address:x}").unwrap();
+        }
+        let digits = value.to_hex();
+        let significant = digits.trim_start_matches('0');
+        if significant.is_empty()
+            || (digits.starts_with('0') && significant.starts_with(['x', 'z']))
+        {
+            text.push('0');
+        }
+        writeln!(text, "{significant}").unwrap();
+        next = address.checked_add(1);
+    }
+    text
+}
+
 impl Bundle {
+    pub(super) fn canonicalize_images(&mut self, design: &SimDesign) -> Result<()> {
+        let mut active = BTreeMap::<&str, &SimMem>::new();
+        for memory in &design.memories {
+            let Some(name) = memory.init_file.as_deref() else {
+                continue;
+            };
+            // A single file may initialize several widths. The native parser
+            // checks each use for overflow. Retain its widest zero extension.
+            if let Some(other) = active.get(name) {
+                let width = memory.width.max(other.width);
+                if other.initial.len() != memory.initial.len()
+                    || other
+                        .initial
+                        .iter()
+                        .zip(&memory.initial)
+                        .any(|((a, x), (b, y))| {
+                            a != b || (x != y && x.resized(width) != y.resized(width))
+                        })
+                {
+                    return Err(synthesis::error(format!(
+                        "conflicting reads of memory image {name}"
+                    )));
+                }
+                if other.width >= memory.width {
+                    continue;
+                }
+            }
+            active.insert(name, memory);
+        }
+        for image in &mut self.report.memory_images {
+            let Some(memory) = active.remove(image.file.as_str()) else {
+                // Symbolic RTL retains branches excluded by this specialization.
+                continue;
+            };
+            let (_, contents) = self
+                .files
+                .iter_mut()
+                .find(|(name, _)| *name == image.file)
+                .ok_or_else(|| synthesis::error(format!("missing staged image {}", image.file)))?;
+            *contents = canonical_hex(memory);
+            image.sha256 = sha256(contents.as_bytes());
+        }
+        if let Some(name) = active.keys().next() {
+            return Err(synthesis::error(format!(
+                "missing memory image {name} from selected RTL"
+            )));
+        }
+        Ok(())
+    }
+
     pub(super) fn attach_images(&mut self, paths: &[&str]) -> Result<()> {
         for &name in paths {
             if !portable(name) {
