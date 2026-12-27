@@ -18,22 +18,22 @@ const WRAP_OVERFLOW: bool = false
 
 // Add with a common binary point and a carry bit. The result needs
 // max(AW - AF, BW - BF) integer bits plus max(AF, BF) fractional bits
-// and the carry. The equivalent default avoids unsigned underflow.
+// and the carry. Compute the aligned widths before adding the carry.
 cell SFixedAdd<
     AW: nat = 8, AF: nat = 4, BW: nat = AW, BF: nat = AF,
-    OUT_W: nat = max(AW + BF, BW + AF) - min(AF, BF) + 1,
+    OUT_W: nat = max(AW + (max(AF, BF) - AF), BW + (max(AF, BF) - BF)) + 1,
     OUT_F: nat = max(AF, BF),
 >(a: in SFixed<AW, AF>, b: in SFixed<BW, BF>) -> sum: SFixed<OUT_W, OUT_F> {
     if AW < 1 || AF >= AW || BW < 1 || BF >= BW {
         compile_error("invalid signed fixed-point format")
     }
     const EXACT_F: nat = max(AF, BF)
-    const EXACT_W: nat = max(AW + BF, BW + AF) - min(AF, BF) + 1
+    const ASHIFT: nat = EXACT_F - AF
+    const BSHIFT: nat = EXACT_F - BF
+    const EXACT_W: nat = max(AW + ASHIFT, BW + BSHIFT) + 1
     if OUT_W != EXACT_W || OUT_F != EXACT_F {
         compile_error("SFixedAdd requires the exact sum format")
     }
-    const ASHIFT: nat = EXACT_F - AF
-    const BSHIFT: nat = EXACT_F - BF
     signal aligned_a: SInt<OUT_W> := sext<OUT_W>(a.raw) << ASHIFT
     signal aligned_b: SInt<OUT_W> := sext<OUT_W>(b.raw) << BSHIFT
     sum := SFixed<OUT_W, OUT_F> {
@@ -43,19 +43,19 @@ cell SFixedAdd<
 
 cell UFixedAdd<
     AW: nat = 8, AF: nat = 4, BW: nat = AW, BF: nat = AF,
-    OUT_W: nat = max(AW + BF, BW + AF) - min(AF, BF) + 1,
+    OUT_W: nat = max(AW + (max(AF, BF) - AF), BW + (max(AF, BF) - BF)) + 1,
     OUT_F: nat = max(AF, BF),
 >(a: in UFixed<AW, AF>, b: in UFixed<BW, BF>) -> sum: UFixed<OUT_W, OUT_F> {
     if AW < 1 || AF > AW || BW < 1 || BF > BW {
         compile_error("invalid unsigned fixed-point format")
     }
     const EXACT_F: nat = max(AF, BF)
-    const EXACT_W: nat = max(AW + BF, BW + AF) - min(AF, BF) + 1
+    const ASHIFT: nat = EXACT_F - AF
+    const BSHIFT: nat = EXACT_F - BF
+    const EXACT_W: nat = max(AW + ASHIFT, BW + BSHIFT) + 1
     if OUT_W != EXACT_W || OUT_F != EXACT_F {
         compile_error("UFixedAdd requires the exact sum format")
     }
-    const ASHIFT: nat = EXACT_F - AF
-    const BSHIFT: nat = EXACT_F - BF
     signal aligned_a: UInt<OUT_W> := zext<OUT_W>(a.raw) << ASHIFT
     signal aligned_b: UInt<OUT_W> := zext<OUT_W>(b.raw) << BSHIFT
     sum := UFixed<OUT_W, OUT_F> {

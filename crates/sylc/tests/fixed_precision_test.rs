@@ -1,7 +1,8 @@
 mod support;
 
 use support::MiddleCompiler;
-use syl_sim::{SimDesign, Simulator, Value};
+use syl_emit::SystemVerilogBackend;
+use syl_sim::{ParamValue, SimDesign, Simulator, Value};
 use syl_syntax::format_source;
 
 const LIB: &str = include_str!("../../../examples/std/fixed.syl");
@@ -119,6 +120,94 @@ fn rescale_rejects_unrepresentable_storage_widths_before_rtl_emission() {
                 error.contains("positive natural bit width") || error.contains("requires W > F"),
                 "{src}\n{error}",
             );
+        }
+    }
+}
+
+#[test]
+fn parameterized_saturating_sum_tracks_both_format_parameters() {
+    let src = "
+    use std.fixed.SFixed
+    use std.fixed.SFixedAdd
+    use std.fixed.SFixedRescale
+    cell Top<W:nat=8,F:nat=4>(x:in SFixed<W,F>,y:in SFixed<W,F>)->z:SFixed<W,F>{
+        const SUM_W:nat=W+1
+        let sum=place SFixedAdd<W,F>(a:x,b:y)
+        let sat=place SFixedRescale<SUM_W,F,W,F>(x:sum)
+        z:=sat
+    }";
+    for mode in ["place", "inplace"] {
+        let top = src.replace("place", mode);
+        let design = MiddleCompiler::new()
+            .compile_sources_with_paths(&sources(&top))
+            .unwrap();
+        SystemVerilogBackend::new().emit(&design).unwrap();
+        for (width, frac) in [(1u32, 0), (5, 3), (8, 4), (12, 0), (24, 23)] {
+            let args = [
+                ("W".into(), ParamValue::Nat(width.into())),
+                ("F".into(), ParamValue::Nat(frac)),
+            ]
+            .into();
+            let d = SimDesign::from_hwir(&design, "Top", &args).unwrap();
+            let mut sim = Simulator::new(&d);
+            let min = -(1i64 << (width - 1));
+            let max = -min - 1;
+            for x in [min, -1, 0, max] {
+                for y in [min, -1, 0, max] {
+                    sim.drive_named("x", Value::from_u64(width, x as u64))
+                        .unwrap();
+                    sim.drive_named("y", Value::from_u64(width, y as u64))
+                        .unwrap();
+                    sim.eval_comb().unwrap();
+                    assert_eq!(
+                        sim.read_named("z").unwrap(),
+                        &Value::from_u64(width, (x + y).clamp(min, max) as u64)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn unsigned_product_can_be_rescaled_from_an_open_input_format() {
+    let source = "
+    use std.fixed.UFixed
+    use std.fixed.UFixedMul
+    use std.fixed.UFixedRescale
+    use std.fixed.ROUND_TOWARD_ZERO
+    cell Top<W:nat=8,F:nat=4>(x:in UFixed<W,F>,y:in UFixed<W,F>)->z:UFixed<W,F>{
+        const PRODUCT_W:nat=W+W
+        const PRODUCT_F:nat=F+F
+        let product=place UFixedMul<W,F>(a:x,b:y)
+        let result=place UFixedRescale<PRODUCT_W,PRODUCT_F,W,F,ROUND_TOWARD_ZERO>(x:product)
+        z:=result
+    }";
+    for mode in ["place", "inplace"] {
+        let top = source.replace("place", mode);
+        let design = MiddleCompiler::new()
+            .compile_sources_with_paths(&sources(&top))
+            .unwrap();
+        SystemVerilogBackend::new().emit(&design).unwrap();
+        for (width, frac) in [(1u32, 1), (5, 4), (8, 8), (12, 0), (24, 17)] {
+            let args = [
+                ("W".into(), ParamValue::Nat(width.into())),
+                ("F".into(), ParamValue::Nat(frac)),
+            ]
+            .into();
+            let d = SimDesign::from_hwir(&design, "Top", &args).unwrap();
+            let mut sim = Simulator::new(&d);
+            let max = (1u64 << width) - 1;
+            for (x, y) in [(max, max), (max, 1), (max / 2, max), (0, max)] {
+                sim.drive_named("x", Value::from_u64(width, x)).unwrap();
+                sim.drive_named("y", Value::from_u64(width, y)).unwrap();
+                sim.eval_comb().unwrap();
+                let expected = ((x * y) >> frac).min(max);
+                assert_eq!(
+                    sim.read_named("z").unwrap(),
+                    &Value::from_u64(width, expected)
+                );
+            }
         }
     }
 }
