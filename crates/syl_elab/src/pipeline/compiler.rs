@@ -3,7 +3,10 @@ use syl_hw::ParametricHwDesign;
 use syl_sema::{OpaqueItemSummary, OpaqueSummaryTable, TirAnalysis};
 use syl_span::Diagnostic;
 
-use super::{ConstMirStage, EirBuildStage, ElaborationOutput, MapIrStage, runner::TirStageRunner};
+use super::{
+    ConstMirStage, EirBuildStage, ElaborationOutput, MapIrStage,
+    runner::{StageInput, StageRunner},
+};
 
 /// Top-level entry for hardware elaboration from typed IR.
 ///
@@ -92,13 +95,12 @@ impl HardwareCompiler {
         tir: &TirAnalysis,
         cancellation: &F,
     ) -> Result<Option<ParametricHwDesign>, CompileError> {
-        TirStageRunner::new(tir, &self.opaque_summaries, cancellation).compile_hwir()
+        StageRunner::new(&self.opaque_summaries, cancellation).compile_hwir(tir)
     }
 
     /// Returns the full pipeline output (all stages) for a given TIR.
     pub fn output_for_tir(&self, tir: &TirAnalysis) -> ElaborationOutput {
-        let cancellation = || false;
-        TirStageRunner::new(tir, &self.opaque_summaries, &cancellation).stage_output()
+        self.output_for_tir_with_token(tir, &|| false)
     }
 
     /// Returns the full pipeline output while honoring cooperative cancellation.
@@ -107,13 +109,12 @@ impl HardwareCompiler {
         tir: &TirAnalysis,
         cancellation: &F,
     ) -> ElaborationOutput {
-        TirStageRunner::new(tir, &self.opaque_summaries, cancellation).stage_output()
+        StageRunner::new(&self.opaque_summaries, cancellation).stage_output(StageInput::Tir(tir))
     }
 
     /// Returns diagnostics from the elaboration pipeline.
     pub fn diagnostics(&self, tir: &TirAnalysis) -> Vec<Diagnostic> {
-        let cancellation = || false;
-        TirStageRunner::new(tir, &self.opaque_summaries, &cancellation).diagnostics()
+        self.output_for_tir(tir).into_diagnostics()
     }
 
     /// Returns diagnostics from the elaboration pipeline while honoring cooperative cancellation.
@@ -122,7 +123,8 @@ impl HardwareCompiler {
         tir: &TirAnalysis,
         cancellation: &F,
     ) -> Vec<Diagnostic> {
-        TirStageRunner::new(tir, &self.opaque_summaries, cancellation).diagnostics()
+        self.output_for_tir_with_token(tir, cancellation)
+            .into_diagnostics()
     }
 
     /// Const MIR for one owner's typechecked arena.
@@ -159,12 +161,15 @@ impl HardwareCompiler {
         modules: &[&EirBuildStage],
         cancellation: &F,
     ) -> ElaborationOutput {
-        super::runner::output_from_modules(&self.opaque_summaries, modules, cancellation)
+        StageRunner::new(&self.opaque_summaries, cancellation)
+            .stage_output(StageInput::Modules(modules))
     }
 
     /// Elaboration that stopped before HWIR because a module stage failed.
     pub fn diagnostics_output(&self, diagnostics: Vec<Diagnostic>) -> ElaborationOutput {
-        let _ = self;
-        super::runner::diagnostics_output(diagnostics)
+        ElaborationOutput {
+            diagnostics,
+            ..ElaborationOutput::empty()
+        }
     }
 }

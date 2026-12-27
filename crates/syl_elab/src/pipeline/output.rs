@@ -57,6 +57,22 @@ pub struct ElaborationOutput {
 }
 
 impl ElaborationOutput {
+    pub(super) fn empty() -> Self {
+        Self {
+            const_mir: None,
+            map_ir: None,
+            eir_build: None,
+            eir_validation: None,
+            eir_facts: None,
+            eir: None,
+            driver_facts: None,
+            drc: None,
+            metadata: None,
+            hwir: None,
+            diagnostics: Vec::new(),
+        }
+    }
+
     pub fn const_mir(&self) -> Option<&ConstMirStage> {
         self.const_mir.as_ref()
     }
@@ -283,12 +299,16 @@ impl EirBuildStage {
 /// Output of the EIR validation stage — checks structural correctness.
 #[non_exhaustive]
 pub struct EirValidationStage {
-    pub(super) module_count: usize,
+    pub(super) design: Arc<EirRawDesign>,
 }
 
 impl EirValidationStage {
-    pub(super) fn new(module_count: usize) -> Self {
-        Self { module_count }
+    // Fact collection and composition must use the exact design checked
+    // by the validation pass. Keep a shared handle to that input.
+    pub(super) fn new(build: &EirBuildStage) -> Self {
+        Self {
+            design: Arc::clone(&build.design),
+        }
     }
 
     pub fn debug_dump(&self) -> String {
@@ -296,7 +316,7 @@ impl EirValidationStage {
     }
 
     pub fn module_count(&self) -> usize {
-        self.module_count
+        self.design.modules().len()
     }
 }
 
