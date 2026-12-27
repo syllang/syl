@@ -103,6 +103,19 @@ where
         index: &str,
         symbolic: bool,
     ) -> Result<Vec<EirItem>, CompileError> {
+        // Keep generated bindings such as slots[j_0] in the source origin.
+        // Local declarations, inline temporaries and result connections must
+        // all see the same legal physical prefix.
+        if request.binding.is_some()
+            && let Some(prefix) = &env.prefix
+        {
+            let candidate = if symbolic {
+                self.sanitize(&format!("{prefix}[{index}]"))
+            } else {
+                prefix.clone()
+            };
+            env.prefix = Some(env.generated_binding(candidate, request.span));
+        }
         let mut filtered = request.body.clone();
         let tail = filtered.tail.take();
         let mut items = self.emit_body_impl(&filtered, env, symbolic)?;
@@ -115,8 +128,7 @@ where
         {
             let inst_name = env
                 .prefix
-                .as_deref()
-                .map(|prefix| prefix.replace(&format!("[{}]", request.name), &format!("[{index}]")))
+                .clone()
                 .unwrap_or_else(|| format!("place_{index}"));
             let element = request.binding.map(|name| format!("{name}[{index}]"));
             items.extend(self.emit_named_expr_place(

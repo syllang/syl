@@ -491,7 +491,7 @@ where
             MirTypeRef::path_type(vec!["Bit".to_string()], span),
         );
         let mut loop_env = env.clone();
-        loop_env.prefix = Some(format!("{local_name}[{loop_name}]"));
+        loop_env.prefix = Some(local_name);
         self.emit_for(
             ForEmit {
                 binding: Some(binding_name),
@@ -527,8 +527,15 @@ where
             EirExpr::ident(&physical_name),
             result_ty.clone(),
         );
-        let mut items =
-            self.emit_result_signals(&physical_name, &result_ty, request.value.span(), env);
+        let mut items = self.emit_result_signals(
+            ViewSignalSpec {
+                binding: &physical_name,
+                physical_prefix: &physical_name,
+                ty: &result_ty,
+                span: request.value.span(),
+            },
+            env,
+        );
         items.extend(self.emit_instance(InstanceEmitRequest {
             source_name: None,
             inst_name: &physical_name,

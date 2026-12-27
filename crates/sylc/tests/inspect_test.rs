@@ -494,3 +494,77 @@ fn standalone_inspection_uses_stable_embedded_uris_even_in_paths_and_contracts()
         assert_eq!(&site["uri"], embedded);
     }
 }
+
+#[test]
+fn generated_result_source_paths_survive_legal_rtl_names_and_collisions() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    for op in ["place", "inplace"] {
+        for (count, source_slot) in [("N", "slots[j_0]"), ("2", "slots[1]")] {
+            let source = format!(
+                "cell Item(clk:in Clock, i:in Bit) -> y:Bit {{
+                reg q:Bit
+                next q := i
+                y := q
+            }}
+            cell Top<N:nat=2,>(clk:in Clock, spare:in Bit, i:in [{count}] Bit) -> y:Bit {{
+                signal slots_j_0_: Bit := spare
+                let slots = for j in 0..{count} {{
+                    signal sampled:Bit := i[j]
+                    {op} Item(clk,sampled)
+                }}
+                y := slots_j_0_
+            }}"
+            );
+            fs::write(root.join("design.syl"), source).unwrap();
+            let data = report(&request(root, &["design.syl", "--top", "Top"]));
+            let binding = signal(&data, "Top.slots[1]");
+            assert_eq!(signal(&data, "Top.slots[1].q")["latency"]["cycles"], 1);
+            let physical = binding["physical_name"].as_str().unwrap();
+            assert_ne!(physical, "slots_j_0_");
+            assert!(
+                physical
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            );
+            let emitted = Command::new(env!("CARGO_BIN_EXE_sylc"))
+                .current_dir(root)
+                .args([
+                    "emit",
+                    "design.syl",
+                    "--top",
+                    "Top",
+                    "--source-map",
+                    "design.map.json",
+                    "--out",
+                    "design.sv",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                emitted.status.success(),
+                "{}",
+                String::from_utf8_lossy(&emitted.stderr)
+            );
+            let sv = fs::read_to_string(root.join("design.sv")).unwrap();
+            let map: Value =
+                serde_json::from_slice(&fs::read(root.join("design.map.json")).unwrap()).unwrap();
+            let module = map["modules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|module| module["name"] == "Top")
+                .unwrap();
+            let symbol = module["symbols"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|symbol| symbol["name"] == physical)
+                .unwrap();
+            assert_eq!(symbol["source_name"], source_slot);
+            assert_eq!(symbol["source"]["range"], binding["source"]["range"]);
+            let offset = |name: &str| symbol["generated"][name].as_u64().unwrap() as usize;
+            assert_eq!(&sv[offset("start_byte")..offset("end_byte")], physical);
+        }
+    }
+}

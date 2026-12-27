@@ -5,7 +5,7 @@ use crate::{
 };
 use syl_span::Span;
 
-use super::super::connections::InstanceEmitRequest;
+use super::super::connections::{InstanceEmitRequest, ViewSignalSpec};
 use super::{EirBuilder, Env, ExprPlaceEmit};
 
 #[non_exhaustive]
@@ -50,9 +50,12 @@ where
         if let Some(result_ty) = self.callable_result_type_from_elab(request.callee, env) {
             let mut signal_env = env.clone();
             items.extend(self.emit_result_signals(
-                request.inst_name,
-                &result_ty,
-                request.span,
+                ViewSignalSpec {
+                    binding: request.source_name.unwrap_or(request.inst_name),
+                    physical_prefix: request.inst_name,
+                    ty: &result_ty,
+                    span: request.span,
+                },
                 &mut signal_env,
             ));
         }

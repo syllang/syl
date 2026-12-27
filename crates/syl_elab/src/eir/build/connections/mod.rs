@@ -184,27 +184,26 @@ where
 
     pub(super) fn emit_result_signals(
         &self,
-        prefix: &str,
-        ty: &MirTypeRef,
-        span: Span,
+        spec: ViewSignalSpec<'_>,
         env: &mut Env,
     ) -> Vec<EirItem> {
-        self.emit_view_signals(
-            ViewSignalSpec {
-                binding: prefix,
-                physical_prefix: prefix,
-                ty,
-                span,
-            },
-            env,
-        )
-        .unwrap_or_else(|| {
+        let ViewSignalSpec {
+            binding,
+            physical_prefix,
+            ty,
+            span,
+        } = spec;
+        self.emit_view_signals(spec, env).unwrap_or_else(|| {
+            let mut origin = env.origin(span);
+            if binding != physical_prefix {
+                origin = origin.with_field(binding);
+            }
             vec![EirItem::Signal {
                 domain: self.port_domain(ty),
                 width: self.width_bound(env.owner, ty),
-                name: prefix.to_string(),
+                name: physical_prefix.to_owned(),
                 activity: EirSignalActivity::Optional,
-                origin: env.origin(span),
+                origin,
             }]
         })
     }

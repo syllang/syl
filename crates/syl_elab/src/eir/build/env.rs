@@ -302,6 +302,14 @@ impl Env {
         }
     }
 
+    pub(super) fn generated_binding(&self, name: String, span: Span) -> String {
+        if self.is_reserved(&self.reserved, &name) || self.nested_names.contains(&name) {
+            self.wire_label(&name, span)
+        } else {
+            name
+        }
+    }
+
     pub(super) fn wire_label(&self, prefix: &str, span: Span) -> String {
         self.allocate_label(prefix, span, &self.nested_names)
     }
