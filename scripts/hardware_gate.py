@@ -6,19 +6,21 @@ See .github/workflows/hardware.yml for the pinned Linux builds.
 import argparse
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-
+import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RTL = {"verilator", "make", "g++", "iverilog", "vvp", "yosys"}
+LOGIC = {"verilator", "iverilog", "vvp", "yosys"}
+RTL = LOGIC | {"make", "g++"}
 FORMAL = {"sby", "yosys", "yosys-smtbmc", "yices-smt2"}
 GROUPS = {
+    "logic": LOGIC,
     "rtl": RTL | {"cc"},
     "formal": FORMAL | {"z3", "iverilog", "vvp"},
     "dma": RTL | {"abc"},
@@ -41,19 +43,26 @@ def preflight(groups, work):
             name = os.environ.get("ABC") or next((n for n in candidates if shutil.which(n)), tool)
             os.environ["ABC"] = name
         cmd = [name, *PROBES.get(tool, ["--version"])]
-        result = subprocess.run(cmd, cwd=work, text=True, stdout=subprocess.PIPE,
+        result = subprocess.run(cmd, cwd=work, text=True, check=False, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=20)
         output = result.stdout.strip()
         # icepack prints usage and exits 1 even for -h.
         if tool == "icepack":
             ok = result.returncode == 1 and "Usage:" in output and "icepack" in output
-        else:
+        elif tool == "yosys-config":
             ok = result.returncode == 0 and bool(output)
+            if ok and not (Path(output) / "ice40/cells_sim.v").is_file():
+                raise RuntimeError(f"missing iCE40 simulation cells under {output}")
+        elif tool == "yosys-smtbmc":
+            ok = result.returncode == 0 and "yosys-smtbmc" in output
+        else:
+            version = re.search(r"^.*\d+\.\d+.*$", output, re.MULTILINE)
+            ok = result.returncode == 0 and version is not None
+            if version:
+                output = version.group().strip()
         if not ok:
-            raise RuntimeError(f"{shlex.join(cmd)} exited {result.returncode}: {output}")
+            raise RuntimeError(f"invalid probe {shlex.join(cmd)} (exit {result.returncode}): {output}")
         print(f"{name}: {output.splitlines()[0]}", flush=True)
-        if tool == "yosys-config" and not (Path(output) / "ice40/cells_sim.v").is_file():
-            raise RuntimeError(f"missing iCE40 simulation cells under {output}")
     if "rv32" in groups:
         # Check that this clang targets RV32IM and can link with LLD.
         subprocess.run([sys.executable, "examples/rv32/firmware/build.py", work / "boot"],
@@ -62,7 +71,7 @@ def preflight(groups, work):
 
 def run(*cmd):
     print(f"\n$ {shlex.join(cmd)}", flush=True)
-    result = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    result = subprocess.run(cmd, text=True, check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     print(result.stdout, end="", flush=True)
     result.check_returncode()
     if not result.stdout.strip():
@@ -72,8 +81,8 @@ def run(*cmd):
     return result.stdout
 
 
-def cargo_test(suite, *filters):
-    output = run("cargo", "test", "--locked", "-p", "sylc", "--test", suite,
+def cargo_test(suite, *filters, package="sylc"):
+    output = run("cargo", "test", "--locked", "-p", package, "--test", suite,
                  "--", "--show-output", *filters)
     if not re.search(r"^test result: ok\. [1-9]", output, re.MULTILINE):
         raise RuntimeError(f"no tests passed for {suite} {' '.join(filters)}")
@@ -95,7 +104,12 @@ def compiler():
 
 def check(group, work):
     print(f"\n=== {group} ===", flush=True)
-    if group == "rtl":
+    if group == "logic":
+        for suite in (
+            "fixed_point_test", "checked_fsm_test", "elastic_pipeline_test", "fixed_pipeline_test",
+        ):
+            cargo_test(suite, package="syl_sim")
+    elif group == "rtl":
         for suite in ("import_sv_test", "csr_test", "model_examples_test"):
             cargo_test(suite)
         for module in ("build_test", "build_image_test", "synth_test"):
@@ -126,7 +140,8 @@ def check(group, work):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--group", choices=GROUPS, action="append", help="repeat to combine groups")
+    parser.add_argument("--group", choices=GROUPS, action="append",
+                        help="repeat to combine groups. Logic covers FIR, FSM and typed pipelines")
     parser.add_argument("--preflight", action="store_true",
                         help="only probe tools and build firmware if rv32 is selected")
     args = parser.parse_args()
@@ -142,7 +157,9 @@ def main():
         if not args.preflight:
             os.environ["SYLC"] = compiler()
             for group in groups:
+                started = time.monotonic()
                 check(group, Path(work))
+                print(f"PASS {group} in {time.monotonic() - started:.1f}s", flush=True)
     print(f"PASS {'preflight' if args.preflight else 'hardware'} ({', '.join(groups)})")
 
 
