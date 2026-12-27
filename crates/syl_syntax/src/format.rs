@@ -1,6 +1,7 @@
 //! Whitespace-only layout. Keep user line breaks (including those which
 //! attach documentation), strings, and every non-whitespace lexeme verbatim.
-use crate::lexer::{Lexeme, LexemeKind, LosslessLexer};
+use crate::angles::{self, Angle};
+use crate::lexer::{Lexeme, LexemeKind, LosslessLexer, TokenKind as K};
 
 /// Format a source document with four-space indentation. Leave unlexable
 /// documents and any layout that would change tokenization untouched.
@@ -23,50 +24,136 @@ pub fn format_source(source: &str) -> String {
     }
 }
 
-// Pair generic brackets before layout. An unmatched comparison such as
-// `count < limit` must not tighten spaces or swallow a later type's `>`.
-fn generic_delimiters(tokens: &[Lexeme]) -> Vec<bool> {
-    use crate::token::TokenKind as K;
-    let mut paired = vec![false; tokens.len()];
-    let mut stack = Vec::new();
-    let mut after_ident = false;
-    for (i, token) in tokens.iter().enumerate() {
-        let LexemeKind::Token(kind) = &token.kind else {
-            continue;
-        };
-        match kind {
-            K::Lt if after_ident => stack.push(i),
-            K::Gt => {
-                if let Some(open) = stack.pop() {
-                    paired[open] = true;
-                    paired[i] = true;
-                }
-            }
-            K::Ident(_)
-            | K::Int(_)
-            | K::Bool(_)
-            | K::Dot
-            | K::Comma
-            | K::Colon
-            | K::LParen
-            | K::RParen
-            | K::LBracket
-            | K::RBracket
-            | K::Eq => {}
-            _ => stack.clear(),
-        }
-        after_ident = matches!(kind, K::Ident(_));
+#[derive(Clone, Copy, PartialEq)]
+enum Group {
+    Block,
+    Compact,
+    Parens,
+    Generic,
+    ArrayType,
+    Index,
+}
+
+#[derive(Default)]
+struct Previous<'a> {
+    text: &'a str,
+    ends_value: bool,
+    tight_right: bool,
+    continues: bool,
+}
+
+impl Previous<'_> {
+    fn joins(&self, text: &str) -> bool {
+        self.tight_right
+            || matches!(text, ")" | "]" | "," | ";" | ".." | ":")
+            || (self.text == "{" && text == "}")
+            || (self.ends_value && matches!(text, "(" | "[" | "."))
     }
-    paired
+
+    fn split(&self, text: &str, enclosing: Option<Group>, closed: Option<Group>) -> bool {
+        (self.text == "{" && text != "}" && enclosing != Some(Group::Compact))
+            || (text == "}" && self.text != "{" && closed != Some(Group::Compact))
+            || self.text == ";"
+            || (self.text == "}"
+                && matches!(
+                    text,
+                    "cell"
+                        | "fn"
+                        | "map"
+                        | "struct"
+                        | "bundle"
+                        | "interface"
+                        | "view"
+                        | "enum"
+                        | "extern"
+                ))
+    }
+
+    fn open(&self, text: &str, generic: bool, nested: bool, rest: &[Lexeme]) -> Option<Group> {
+        match text {
+            "{" if (nested || matches!(self.text, "select" | "unique" | "priority"))
+                && compact_body(rest) =>
+            {
+                Some(Group::Compact)
+            }
+            "{" => Some(Group::Block),
+            "(" => Some(Group::Parens),
+            "<" if generic => Some(Group::Generic),
+            "[" if self.ends_value => Some(Group::Index),
+            "[" => Some(Group::ArrayType),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Frame {
+    group: Group,
+    // Align a closer with the line where its group opened. Several opening
+    // parentheses on one line still need just one level on the next line.
+    indent: usize,
+    statement: usize,
+}
+
+fn compact_body(rest: &[Lexeme]) -> bool {
+    // Keep one-line guard clauses, select expressions and simple generated
+    // wiring compact. Stop at the next opening brace to avoid rescanning.
+    for token in rest {
+        match token.text.as_ref() {
+            "}" => return true,
+            "{" | ";" => return false,
+            text if text.contains('\n') => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn operator(text: &str) -> bool {
+    matches!(
+        text,
+        "+" | "-"
+            | "*"
+            | "/"
+            | "%"
+            | "<<"
+            | ">"
+            | "<"
+            | "<="
+            | ">="
+            | "=="
+            | "!="
+            | "&&"
+            | "||"
+            | "and"
+            | "or"
+            | "eq"
+            | "xor"
+            | "."
+            | ".."
+            | "="
+            | ":="
+            | "=>"
+            | "->"
+    )
 }
 
 fn layout(tokens: &[Lexeme]) -> String {
-    let mut out = String::new();
-    let mut depth = 0usize;
+    let mut out = String::with_capacity(tokens.last().map_or(0, |t| t.span.end));
+    let mut groups = Vec::<Frame>::new();
+    let mut indent = 0;
+    let mut header_indent = None;
+    let mut statement = 0;
     let mut breaks = 0;
-    let mut prev = "";
-    let delimiters = generic_delimiters(tokens);
-    let mut tight_right = false;
+    let mut prev = Previous::default();
+    let syntax = tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(i, token)| match &token.kind {
+            LexemeKind::Token(kind) => Some((i, kind)),
+            _ => None,
+        });
+    let delimiters = angles::classify(tokens.len(), syntax);
     for (i, token) in tokens.iter().enumerate() {
         let text = token.text.as_ref();
         if token.kind == LexemeKind::Whitespace {
@@ -77,97 +164,91 @@ fn layout(tokens: &[Lexeme]) -> String {
             token.kind,
             LexemeKind::LineComment | LexemeKind::DocComment | LexemeKind::InnerDocComment
         );
-        if matches!(text, "}" | ")" | "]") {
-            depth = depth.saturating_sub(1);
+        let generic = delimiters[i] != Angle::Plain;
+        let closing = matches!(text, "}" | ")" | "]") || (generic && text != "<");
+        let closed = if closing { groups.pop() } else { None };
+        if let Some(frame) = closed {
+            statement = frame.statement;
         }
-        let open_angle = text == "<" && delimiters[i];
-        let close_angle = text == ">" && delimiters[i];
-        // The parser recognizes right shifts only for adjacent > tokens.
+        let enclosing = groups.last().map(|f| f.group);
+        let closed_group = closed.map(|f| f.group);
+        let infix = !generic && operator(text);
+        // Right shifts are lexed as adjacent greater-than tokens. Separating
+        // those tokens would change the expression even after re-lexing.
         let shift = text == ">" && i > 0 && tokens[i - 1].text.as_ref() == ">";
-        let split = !comment
-            && ((prev == "{" && text != "}")
-                || (text == "}" && prev != "{")
-                || prev == ";"
-                || (prev == "}"
-                    && matches!(
-                        text,
-                        "cell"
-                            | "fn"
-                            | "map"
-                            | "struct"
-                            | "bundle"
-                            | "interface"
-                            | "view"
-                            | "enum"
-                            | "extern"
-                    )));
+        let split = !comment && prev.split(text, enclosing, closed_group);
         if !out.is_empty() {
             if breaks > 0 || split {
                 out.push('\n');
                 if breaks > 1 {
                     out.push('\n');
                 }
-                out.push_str(&"    ".repeat(depth));
-            } else if comment
-                || !(tight_right
-                    || shift
-                    || open_angle
-                    || close_angle
-                    || (joins(prev, text)
-                        && !(prev == ">" && text == "(" && !delimiters[i.saturating_sub(1)])))
-            {
+                let base = groups.last().map_or(0, |frame| frame.indent + 1);
+                indent = if let Some(closed) = closed {
+                    closed.indent
+                } else if prev.continues || (prev.ends_value && infix) {
+                    // Long operator chains share one hanging indent. A call
+                    // already broken over lines supplies at least that much.
+                    base.max(statement + 1)
+                } else {
+                    statement = base;
+                    base
+                };
+                out.extend(std::iter::repeat_n(' ', indent * 4));
+            } else if comment || !(shift || generic || prev.joins(text)) {
                 out.push(' ');
             }
         }
         out.push_str(text);
-        if matches!(text, "{" | "(" | "[") {
-            depth += 1;
-        }
-        tight_right = open_angle;
-        prev = text;
         breaks = 0;
+        if comment {
+            continue;
+        }
+        // A continued condition must not shift the entire generated
+        // block. Anchor it at its controlling keyword, including when
+        // `for` or `select` itself starts on a continuation line.
+        match text {
+            "if" | "while" | "for" | "match" | "select" | "cell" | "fn" => {
+                header_indent = Some(indent);
+            }
+            "map" | "const" | ";" | "}" => header_indent = None,
+            _ => {}
+        }
+        if let Some(group) = prev.open(text, generic, enclosing.is_some(), &tokens[i + 1..]) {
+            groups.push(Frame {
+                group,
+                indent: if text == "{" {
+                    header_indent.take().unwrap_or(indent)
+                } else {
+                    indent
+                },
+                statement,
+            });
+        }
+        // A type prefix `[N] [M] T` and a projection `lanes[i][7:0]` have
+        // different spacing. A named argument inside an index retains its
+        // own colon spacing. Indexed part selects read `data[base +: width]`.
+        let slice = text == ":" && enclosing == Some(Group::Index) && prev.text != "+";
+        let unary_minus = text == "-" && !prev.ends_value;
+        prev = Previous {
+            text,
+            ends_value: matches!(
+                token.kind,
+                LexemeKind::Token(K::Ident(_) | K::Int(_) | K::Bool(_) | K::Str(_) | K::KwThis)
+            ) || matches!(text, ")" | "}")
+                || closed_group == Some(Group::Index)
+                || (text == ">" && generic),
+            tight_right: matches!(text, "(" | "[" | "." | ".." | "@" | "!")
+                || (generic && text == "<")
+                || unary_minus
+                || slice,
+            continues: infix || matches!(text, "not" | "!" | "return" | ":" | "in"),
+        };
     }
     if !out.is_empty() {
         out.push('\n');
     }
     out
-}
-
-fn joins(left: &str, right: &str) -> bool {
-    matches!(left, "(" | "[" | "." | ".." | "@" | "!")
-        || matches!(right, ")" | "]" | "," | ";" | "." | ".." | ":")
-        || (left == "{" && right == "}")
-        || (matches!(right, "(" | "[")
-            && !matches!(
-                left,
-                "if" | "while"
-                    | "for"
-                    | "match"
-                    | "not"
-                    | "return"
-                    | "in"
-                    | "out"
-                    | "="
-                    | ":="
-                    | "->"
-                    | "=>"
-                    | ":"
-                    | ","
-                    | "+"
-                    | "-"
-                    | "*"
-                    | "/"
-                    | "and"
-                    | "or"
-                    | "xor"
-                    | "eq"
-                    | "=="
-                    | "!="
-                    | "<<"
-                    | "<="
-                    | ">="
-                    | "<"
-            ))
 }
 
 #[cfg(test)]
