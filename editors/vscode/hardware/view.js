@@ -2,6 +2,7 @@
 
 const vscode = require('vscode')
 const { realpath } = require('node:fs/promises')
+const { verifyContent } = require('./report')
 
 async function sourceLocations(sources) {
   // Syl canonicalizes file paths. Match a dirty symlink buffer before opening
@@ -22,7 +23,7 @@ function sourceLocation(source, aliases) {
     uri = aliases.get(uri.fsPath)
     if (!uri) throw new Error('Multiple edited buffers refer to the same source file.')
   }
-  if (uri.scheme !== 'file' && uri.scheme !== 'untitled') {
+  if (!['file', 'untitled'].includes(uri.scheme) && !(uri.scheme === 'syl-std' && source.sha256)) {
     throw new Error('This source link does not refer to a local file or open buffer.')
   }
   const { start, end } = source.range
@@ -36,6 +37,7 @@ async function revealSource(source, current) {
   if (uri.scheme === 'untitled' && !open) throw new Error('This buffer has been closed.')
   const doc = open || await vscode.workspace.openTextDocument(uri)
   if (!current()) return
+  if (source.sha256) verifyContent(doc.getText(), source)
   if (!doc.validateRange(range).isEqual(range)) throw new Error('The source location is stale. Refresh the hardware view.')
   await vscode.window.showTextDocument(doc, { selection: range, preview: true })
 }
@@ -52,9 +54,10 @@ class HardwareView {
 
   getTreeItem(node) {
     const state = vscode.TreeItemCollapsibleState
-    const item = new vscode.TreeItem(node.label, node.children?.length
+    const item = new vscode.TreeItem(node.label, (typeof node.children === 'function' || node.children?.length)
       ? (node.expanded ? state.Expanded : state.Collapsed)
       : state.None)
+    if (node.id) item.id = node.id
     item.description = node.description
     item.tooltip = node.tooltip
     item.iconPath = new vscode.ThemeIcon(node.icon)
@@ -62,11 +65,16 @@ class HardwareView {
     if (node.location) {
       item.command = { command: 'syl.hardware.open', title: 'Open source', arguments: [node] }
     }
+    if (node.tick) {
+      item.command = { command: 'syl.sampleTrace', title: 'Sample at tick', arguments: [node] }
+      item.tooltip = 'Sample all signals at tick ' + node.tick
+    }
     return item
   }
 
   getChildren(node) {
     if (node && !this.items.has(node)) return []
+    if (typeof node?.children === 'function') node.children = node.children()
     const children = node ? node.children || [] : this.roots
     for (const child of children) this.items.add(child)
     return children
@@ -84,10 +92,14 @@ class HardwareView {
     this.roots = roots
     this.items = new WeakSet()
     this.tree.description = description
-    this.tree.message = roots.length ? undefined : emptyMessage
+    this.tree.message = roots.length ? origin.report?.warning : emptyMessage
     this.changed.fire()
-    await vscode.commands.executeCommand('setContext', 'syl.hardwareVisible', true)
-    await vscode.commands.executeCommand('syl.hardware.focus')
+    await Promise.all([
+      vscode.commands.executeCommand('setContext', 'syl.traceHistory', !!origin.report?.history),
+      vscode.commands.executeCommand('setContext', 'syl.mappedSources', !!origin.report?.mappings.length),
+      vscode.commands.executeCommand('setContext', 'syl.hardwareVisible', true)
+    ])
+    if (this.origin === origin) await vscode.commands.executeCommand('syl.hardware.focus')
   }
 }
 

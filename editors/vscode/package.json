@@ -28,6 +28,9 @@
       { "command": "syl.showHierarchy", "title": "Show Instance Hierarchy", "category": "Syl" },
       { "command": "syl.showClockDomains", "title": "Show Clock Domains", "category": "Syl" },
       { "command": "syl.showCdc", "title": "Show Clock Domain Crossings", "category": "Syl" },
+      { "command": "syl.openHardwareReport", "title": "Open RTL Map or Trace Report…", "category": "Syl" },
+      { "command": "syl.goToMappedSource", "title": "Switch Between Syl and Generated RTL", "category": "Syl" },
+      { "command": "syl.sampleTrace", "title": "Sample Trace at Tick…", "category": "Syl", "icon": "$(clock)" },
       { "command": "syl.hardware.refresh", "title": "Refresh Hardware View", "category": "Syl", "icon": "$(refresh)" },
       { "command": "syl.hardware.close", "title": "Close Hardware View", "category": "Syl", "icon": "$(close)" }
     ],
@@ -40,8 +43,12 @@
       { "id": "syl.hardwareActions", "label": "Syl Hardware" }
     ],
     "menus": {
+      "explorer/context": [
+        { "command": "syl.openHardwareReport", "when": "resourceExtname == .json && resourceScheme == file", "group": "syl" }
+      ],
       "editor/context": [
-        { "submenu": "syl.hardwareActions", "when": "editorLangId == syl", "group": "navigation@10" }
+        { "command": "syl.goToMappedSource", "when": "syl.hardwareVisible && syl.mappedSources && (resourceScheme == file || resourceScheme == syl-std)", "group": "navigation@9" },
+        { "submenu": "syl.hardwareActions", "when": "editorLangId == syl && (resourceScheme == file || resourceScheme == untitled)", "group": "navigation@10" }
       ],
       "syl.hardwareActions": [
         { "command": "syl.goToDriver", "group": "navigation@1" },
@@ -53,6 +60,7 @@
         { "command": "syl.showCdc", "group": "2_design@3" }
       ],
       "view/title": [
+        { "command": "syl.sampleTrace", "when": "view == syl.hardware && syl.traceHistory", "group": "navigation@0" },
         { "command": "syl.hardware.refresh", "when": "view == syl.hardware", "group": "navigation@1" },
         { "command": "syl.hardware.close", "when": "view == syl.hardware", "group": "navigation@2" }
       ],
@@ -60,6 +68,8 @@
         { "command": "syl.inspectSignal", "when": "view == syl.hardware && viewItem == syl.signal", "group": "inline" }
       ],
       "commandPalette": [
+        { "command": "syl.sampleTrace", "when": "syl.hardwareVisible && syl.traceHistory" },
+        { "command": "syl.goToMappedSource", "when": "syl.hardwareVisible && syl.mappedSources && (resourceScheme == file || resourceScheme == syl-std)" },
         { "command": "syl.hardware.refresh", "when": "syl.hardwareVisible" },
         { "command": "syl.hardware.close", "when": "syl.hardwareVisible" }
       ]
@@ -107,7 +117,7 @@
       }
     }
   },
-  "scripts": { "test": "node --test tests/smoke.test.js tests/hardware.test.js" },
+  "scripts": { "test": "node --test tests/smoke.test.js tests/hardware.test.js tests/report.test.js" },
   "dependencies": { "vscode-languageclient": "^9.0.1" },
   "devDependencies": { "vscode-jsonrpc": "8.2.0", "vscode-oniguruma": "^2.0.1", "vscode-textmate": "^9.2.0" }
 }

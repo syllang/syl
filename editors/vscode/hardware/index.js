@@ -2,6 +2,7 @@
 
 const vscode = require('vscode')
 const { inspect } = require('./request')
+const { registerEmbeddedSources, openReport, sampleTrace, followMapping } = require('./reportView')
 const { hardwareTree, navigationTargets } = require('./model')
 const { HardwareView, revealSource, sourceLocations } = require('./view')
 
@@ -15,13 +16,16 @@ const views = {
 
 function fromEditor(mode) {
   const editor = vscode.window.activeTextEditor
-  if (!editor || editor.document.languageId !== 'syl') throw new Error('Open a Syl source file first.')
+  if (editor?.document.languageId !== 'syl' || !['file', 'untitled'].includes(editor.document.uri.scheme)) {
+    throw new Error('Open a Syl source file or an untitled Syl buffer first.')
+  }
   const cursor = ['drivers', 'consumers', 'signal', 'paths'].includes(mode)
   return { mode, document: editor.document, position: cursor ? editor.selection.active : undefined }
 }
 
 function registerHardware(context, client) {
   const view = new HardwareView(context)
+  context.subscriptions.push(registerEmbeddedSources(view))
   let pending
 
   function register(id, action) {
@@ -41,7 +45,7 @@ function registerHardware(context, client) {
 
   function invalidate() {
     pending?.cancel()
-    if (view.origin) view.clear('Syl sources changed. Refresh to inspect the current design.')
+    if (view.origin?.document) view.clear('Syl sources changed. Refresh to inspect the current design.')
   }
 
   const watcher = vscode.workspace.createFileSystemWatcher('**/{*.syl,syl.toml}')
@@ -51,7 +55,7 @@ function registerHardware(context, client) {
       if (event.document.languageId === 'syl' && event.contentChanges.length) invalidate()
     }),
     vscode.workspace.onDidCloseTextDocument(doc => {
-      if (view.origin?.overlays.has(doc)) invalidate()
+      if (view.origin?.overlays?.has(doc)) invalidate()
     }),
     vscode.workspace.onDidChangeConfiguration(event => {
       if (view.origin?.document && event.affectsConfiguration('syl.hardware.top')) view.origin.top = undefined
@@ -134,6 +138,10 @@ function registerHardware(context, client) {
     })
   }
 
+  const open = uri => task(active => openReport(view, uri, active.token))
+  register('syl.openHardwareReport', open)
+  register('syl.goToMappedSource', () => followMapping(view))
+  register('syl.sampleTrace', node => sampleTrace(view, node))
   register('syl.goToDriver', () => run(fromEditor('drivers')))
   register('syl.findConsumers', () => run(fromEditor('consumers')))
   register('syl.showHierarchy', () => run(fromEditor('hierarchy')))
@@ -151,6 +159,7 @@ function registerHardware(context, client) {
     if (view.items.has(node)) return revealSource(node.location, () => view.items.has(node))
   })
   register('syl.hardware.refresh', () => {
+    if (view.origin?.report) return open(view.origin.uri)
     if (view.origin) return run(view.origin)
   })
   register('syl.hardware.close', async () => {
