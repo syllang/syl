@@ -534,3 +534,44 @@ fn symbolic_guards_can_have_a_decisive_right_operand() {
         "E_MIDDLE_COMPILE_ERROR",
     );
 }
+
+#[test]
+fn static_loop_guards_check_only_the_iterations_that_exist() {
+    for body in [
+        r#"for i in 0..N { if i == 2 { compile_error("lane two") } }"#,
+        "for i in 0..N { place Guard<i>() }",
+        "for i in 0..N { const K:nat=i let bit=inplace Guard<K>() }",
+        "for i in 0..N { if i == 2 { place Guard() } }",
+        "for i in 0..N { for j in i..N { if j == 2 { place Guard<j>() } } }",
+        "let a=for i in 0..N { place Guard<i>() }",
+        r#"var total:nat=0 for i in 0..N { total=total+1 }
+           if total == 3 { compile_error("lane two") }"#,
+    ] {
+        let decl = format!(
+            r#"cell Guard<I:nat=2>() -> value:Bit {{
+                if I == 2 {{ compile_error("lane two") }}
+                value:=1
+            }}
+            cell Outer<N:nat>() {{ {body} }}"#,
+        );
+        accepts(&decl);
+        for n in [0, 2] {
+            accepts(&format!("{decl} cell Top() {{ place Outer<{n}>() }}"));
+        }
+        let source = format!("{decl} cell Top() {{ place Outer<3>() }}");
+        let errors = diagnostics(&source);
+        assert_eq!(errors.len(), 1, "{source} {errors:?}");
+        assert_eq!(errors[0].code.as_deref(), Some("E_MIDDLE_COMPILE_ERROR"));
+        assert!(errors[0].message.contains("lane two"));
+    }
+    accepts("cell Plain(){} cell Big(){for k in 0..20000 {place Plain()}}");
+    accepts(
+        r#"cell Wide(x:in [20000]Bit)->y:[20000]Bit{
+        for i in 0..20000 { y[i]:=x[i] }
+    }"#,
+    );
+    rejects(
+        r#"cell Bounded(){for i in 0..10001 {if i == 20000 {compile_error("never")}}}"#,
+        "E_MIDDLE_CONST_STEP_LIMIT",
+    );
+}

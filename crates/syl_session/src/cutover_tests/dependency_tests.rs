@@ -301,6 +301,9 @@ fn static_guard_tracks_imported_predicates_without_a_local_const() {
         r#"use lib.too_small
 cell Top() { if too_small(3) { compile_error("too small") } }
 "#,
+        r#"use lib.minimum
+cell Top() { for lane in 3..minimum() { compile_error("too small") } }
+"#,
         r#"use lib.too_small
 cell Guard<N:nat>() { if too_small(N) { compile_error("too small") } }
 cell Wrap<N:nat>() { inplace Guard<N>() }

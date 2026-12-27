@@ -98,14 +98,21 @@ impl TypePhaseChecker {
             pending.push(call);
             return Ok(());
         }
-        self.check_instantiations(call)
+        self.check_instantiations(vec![call])
     }
 
     // A decreasing parameter can revisit the same definition many times.
     // Deduplicate by actual arguments, and use a worklist to keep recursive
     // designs off the compiler call stack.
-    fn check_instantiations(&self, first: Specialization) -> Result<(), CompileError> {
-        let mut pending = vec![(first, Vec::new())];
+    pub(super) fn check_instantiations(
+        &self,
+        calls: Vec<Specialization>,
+    ) -> Result<(), CompileError> {
+        let mut pending = calls
+            .into_iter()
+            .rev()
+            .map(|call| (call, Vec::new()))
+            .collect::<Vec<_>>();
         let mut seen = BTreeSet::new();
         let mut types = TirTypeTable::new();
         let mut first_error = None;
@@ -127,6 +134,7 @@ impl TypePhaseChecker {
 
             let mut child = Self::new(self.hir.clone());
             child.current_owner = Some(def);
+            child.remaining_iterations = remaining;
             child.pending_specializations = Some(Vec::new());
             child.local_nats = call.nats;
             child.local_bools = call.bools;
@@ -139,6 +147,7 @@ impl TypePhaseChecker {
             } else {
                 continue;
             };
+            remaining = child.remaining_iterations;
             if let Err(error) = result {
                 errors.push(error);
             }
