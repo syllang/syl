@@ -460,6 +460,52 @@ fn nested_inplace_arguments_are_substituted_once() {
 }
 
 #[test]
+fn array_results_and_type_arguments_resolve_constants_before_crossing_packages() {
+    let child = "
+        const M:nat=2
+        const EXTRA:nat=2
+        cell Pass<N:nat=8>(x:in [clog2(N+EXTRA)+1]Bit)->q:[clog2(N+EXTRA)+1]Bit{q:=x}
+        cell Relay<T>(x:in T)->q:T{signal intermediate:T:=x q:=intermediate}
+    ";
+    for mode in ["place", "inplace"] {
+        let top = format!(
+            "use child.Pass
+             use child.Relay
+             const EXTRA:nat=7
+             cell Top<M:nat=8>(
+                 x:in [clog2(M+2)+1]Bit, y:out [clog2(M+2)+1]Bit,
+                 a:in [M+7]Bit, b:out [M+7]Bit
+             ){{
+                 let result={mode} Pass<M>(x:x)
+                 let copy={mode} Relay<[M+EXTRA]Bit>(x:a)
+                 y:=result
+                 b:=copy
+             }}"
+        );
+        let design = MiddleCompiler::new()
+            .compile_sources_with_paths(&[
+                (vec!["child".into()], child),
+                (vec!["user".into()], &top),
+            ])
+            .unwrap_or_else(|e| panic!("{e}\n{top}"));
+        let rtl = SystemVerilogBackend::new().emit(&design).unwrap();
+        assert!(!rtl.contains("EXTRA"), "{rtl}");
+        for m in [1u64, 6, 7, 14, 15] {
+            let params = [("M".into(), ParamValue::Nat(m))].into();
+            let d = SimDesign::from_hwir(&design, "Top", &params).unwrap();
+            let mut sim = Simulator::new(&d);
+            let x = Value::from_u64(65 - (m + 1).leading_zeros(), u64::MAX);
+            let a = Value::from_u64(m as u32 + 7, u64::MAX);
+            sim.drive_named("x", x.clone()).unwrap();
+            sim.drive_named("a", a.clone()).unwrap();
+            sim.eval_comb().unwrap();
+            assert_eq!(sim.read_named("y").unwrap(), &x);
+            assert_eq!(sim.read_named("b").unwrap(), &a);
+        }
+    }
+}
+
+#[test]
 fn a_child_package_constant_does_not_rebind_an_outer_parameter() {
     for ty in ["UInt<W>", "[W]Bit"] {
         let inner = ty.replace('W', "X");

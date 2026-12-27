@@ -7,6 +7,39 @@ use crate::{
 use syl_hir::DefId;
 
 impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
+    // Resolve constants before moving a result, field or type argument
+    // across a package boundary. Only an actual argument has already
+    // bound its remaining names. A declaration still needs substitution.
+    pub(super) fn canonical_length(
+        &self,
+        owner: DefId,
+        expr: &MirConstExpr,
+        bind: bool,
+    ) -> MirConstExpr {
+        let lower = |e| self.canonical_length(owner, e, bind);
+        if let Some((op, a, b)) = expr.binary() {
+            return MirConstExpr::binary_expr(op, lower(a), lower(b), expr.span());
+        }
+        if let Some((op, inner)) = expr.unary() {
+            return MirConstExpr::unary_expr(op, lower(inner), expr.span());
+        }
+        if let Some((name, args)) = expr.builtin()
+            && let Some(call) =
+                MirConstExpr::nat_builtin(name, args.iter().map(lower).collect(), expr.span())
+        {
+            return call;
+        }
+        if expr.ident().is_some() && expr.bound_ident().is_none() {
+            if let EirExpr::Int(n) = self.dimension_atom(Some(owner), expr) {
+                return MirConstExpr::nat(n, expr.span());
+            }
+            if bind && let Some(value) = MirTypeRef::nat_expression(expr.clone()).nat_expr() {
+                return value.clone();
+            }
+        }
+        expr.clone()
+    }
+
     pub(in crate::eir::build) fn length_bound(
         &self,
         owner: Option<DefId>,
