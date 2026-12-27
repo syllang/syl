@@ -20,7 +20,7 @@ pub struct HwSelection<'a> {
 }
 
 impl<'a> HwSelection<'a> {
-    /// The selected non-external module.
+    /// The selected module. Ordinary top selection excludes extern cells.
     pub fn top(&self) -> &'a ParametricHwModule {
         self.top
     }
@@ -57,6 +57,24 @@ impl ParametricHwDesign {
     /// Finiteness of recursive instantiation depends on concrete parameters
     /// and must be checked during specialization.
     pub fn select_top(&self, name: &str) -> Result<HwSelection<'_>, HwSelectionError> {
+        self.resolve_top(name, false)
+    }
+
+    /// Resolve a top for a consumer that can provide an external implementation.
+    /// This uses the same identity and dependency checks as [`Self::select_top`].
+    /// The caller is responsible for binding an extern cell before executing it.
+    pub fn select_top_including_extern(
+        &self,
+        name: &str,
+    ) -> Result<HwSelection<'_>, HwSelectionError> {
+        self.resolve_top(name, true)
+    }
+
+    fn resolve_top(
+        &self,
+        name: &str,
+        allow_extern: bool,
+    ) -> Result<HwSelection<'_>, HwSelectionError> {
         let index = self.module_index()?;
         let candidates = self
             .modules()
@@ -77,7 +95,7 @@ impl ParametricHwDesign {
             .collect::<Vec<_>>();
         let top = match candidates.as_slice() {
             [] => return Err(HwSelectionError::UnknownTop { name: name.into() }),
-            [module] if module.is_extern() => {
+            [module] if module.is_extern() && !allow_extern => {
                 return Err(HwSelectionError::ExternTop { name: name.into() });
             }
             [module] => *module,
