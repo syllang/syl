@@ -9,8 +9,6 @@ use super::super::{
 };
 use crate::{
     CompileError, EirError,
-    hir::resolve::HirResolution,
-    hir::view::HirDesignViewExt,
     hir::{HirBlock, HirBodyExpr, HirExprNode, HirLocalKind, HirStmt},
 };
 use elab::{ElabAssignmentStmt, ElabForLoop, ElabVarStmt, HardwareCheckContext};
@@ -538,43 +536,19 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.check_place_expr(target, errors)?;
-        if self.root_has_kind(target, |k| matches!(k, HirLocalKind::Mem)) {
-            errors.push(CompileError::lowering_at(
-                EirError::DirectDriveTargetIsMem {
-                    name: self.expr_name(target).unwrap_or_default(),
-                },
-                target.span(),
-            ));
-        }
-        if let Some(name) = self.reg_drive_root_name(target) {
-            errors.push(CompileError::lowering_at(
-                EirError::ContinuousDriveTargetIsReg { name },
-                target.span(),
-            ));
-        }
+        let Some(local) = self.place_root_local(target) else {
+            return Ok(());
+        };
+        let error = match local.kind {
+            HirLocalKind::Mem => EirError::DirectDriveTargetIsMem {
+                name: local.name.clone(),
+            },
+            HirLocalKind::Reg => EirError::ContinuousDriveTargetIsReg {
+                name: local.name.clone(),
+            },
+            _ => return Ok(()),
+        };
+        errors.push(CompileError::lowering_at(error, target.span()));
         Ok(())
-    }
-
-    fn reg_drive_root_name(&self, expr: &HirBodyExpr) -> Option<String> {
-        let owner = self.current_owner?;
-        let mut current = expr;
-        loop {
-            match &current.node {
-                HirExprNode::Ident(name) => {
-                    let Ok(Some(HirResolution::Local(id))) =
-                        self.hir.expr_resolution(owner, current)
-                    else {
-                        return None;
-                    };
-                    let local = self.hir.locals().get(id.get())?;
-                    return matches!(local.kind, HirLocalKind::Reg).then(|| name.clone());
-                }
-                HirExprNode::Field { base, .. } | HirExprNode::Index { base, .. } => {
-                    current = base;
-                }
-                HirExprNode::Group(base) => current = base,
-                _ => return None,
-            }
-        }
     }
 }

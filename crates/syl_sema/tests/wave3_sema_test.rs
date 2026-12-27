@@ -281,3 +281,49 @@ fn array_valued_memory_words_are_values_and_cannot_be_reused_as_memories() {
         "E_MIDDLE_MEMORY_TARGET_NOT_MEM",
     );
 }
+
+#[test]
+fn projected_drive_errors_name_the_storage_and_point_at_the_whole_target() {
+    for (target, value, code, message) in [
+        (
+            "words[i]",
+            "d",
+            "E_MIDDLE_DIRECT_DRIVE_TO_MEM",
+            "mem words must be written with mem_write",
+        ),
+        (
+            "(words)[i]",
+            "d",
+            "E_MIDDLE_DIRECT_DRIVE_TO_MEM",
+            "mem words must be written with mem_write",
+        ),
+        (
+            "words[i][1]",
+            "d[1]",
+            "E_MIDDLE_DIRECT_DRIVE_TO_MEM",
+            "mem words must be written with mem_write",
+        ),
+        (
+            "(flags)[i]",
+            "d[0]",
+            "E_MIDDLE_CONTINUOUS_DRIVE_TO_REG",
+            "reg flags cannot be driven directly",
+        ),
+    ] {
+        let source = format!(
+            "cell Store(i: in UInt<4>, d: in UInt<8>) {{
+                mem words: [16] UInt<8>
+                reg flags: UInt<16>
+                {target} := {value}
+            }}"
+        );
+        let output = check(&source);
+        let error = output
+            .diagnostics()
+            .iter()
+            .find(|d| d.code.as_deref() == Some(code))
+            .unwrap_or_else(|| panic!("{source}\n{:?}", output.diagnostics()));
+        assert!(error.message.starts_with(message), "{target}: {error:?}");
+        assert_eq!(&source[error.span.start..error.span.end], target);
+    }
+}
