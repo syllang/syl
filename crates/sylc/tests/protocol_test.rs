@@ -1,8 +1,14 @@
 //! Replay each directed trace on the native simulator and on the actual SV
 //! output, including failures. No checker logic is translated to Rust or C++.
-use std::{collections::BTreeMap, fmt::Write, fs, path::Path, process::Command};
+use std::{
+    collections::BTreeMap,
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 use syl_session::{AnalysisHost, ProjectConfig};
-use syl_sim::{HwDirection, RuntimeError, SimDesign, Simulator, Value};
+use syl_sim::{HwDirection, ParamValue, RuntimeError, SimDesign, Simulator, Value};
 
 #[path = "support/simulation_dir_test.rs"]
 mod simulation_dir;
@@ -31,7 +37,11 @@ type Edge<'a> = &'a [(&'a str, u64)];
 impl Probe {
     fn new(file: &str, top: &str) -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let source = root.join("tests/protocol_test").join(file);
+        Self::from_source(root.join("tests/protocol_test").join(file), top, &[])
+    }
+
+    fn from_source(source: PathBuf, top: &str, params: &[(&str, u64)]) -> Self {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let std = root.join("../../examples/std").canonicalize().unwrap();
         let mut host = AnalysisHost::with_config(ProjectConfig::new().with_std_root(std.clone()));
         let snapshot = host.load(std::slice::from_ref(&source)).unwrap();
@@ -40,8 +50,17 @@ impl Probe {
             "{:?}",
             snapshot.diagnostics()
         );
-        let design =
-            SimDesign::from_hwir(snapshot.hwir().unwrap(), top, &Default::default()).unwrap();
+        let bindings = params
+            .iter()
+            .map(|(key, value)| (key.to_string(), ParamValue::Nat(*value)))
+            .collect();
+        let design = SimDesign::from_hwir(snapshot.hwir().unwrap(), top, &bindings).unwrap();
+        assert!(
+            design
+                .top_ports()
+                .iter()
+                .all(|p| design.signal(p.signal).width <= 64)
+        );
         let rtl = tool_available("verilator").then(|| {
             let work = SimulationDir::new(top);
             run(
@@ -50,25 +69,28 @@ impl Probe {
                     .args(["emit", "--std-root"])
                     .arg(std)
                     .arg(source)
-                    .args(["--out", "design.sv"]),
+                    .args(["--out", "design_test.sv"]),
                 "sylc emit",
             );
             fs::write(work.0.join("bench_test.cpp"), bench(&design, top)).unwrap();
             run(
-                Command::new("verilator").current_dir(&work.0).args([
-                    "--cc",
-                    "--exe",
-                    "--build",
-                    "-j",
-                    "2",
-                    "--sv",
-                    "--top-module",
-                    top,
-                    "design.sv",
-                    "bench_test.cpp",
-                    "-o",
-                    "probe",
-                ]),
+                Command::new("verilator")
+                    .current_dir(&work.0)
+                    .args([
+                        "--cc",
+                        "--exe",
+                        "--build",
+                        "-j",
+                        "2",
+                        "--sv",
+                        "--top-module",
+                        top,
+                        "design_test.sv",
+                        "bench_test.cpp",
+                        "-o",
+                        "probe",
+                    ])
+                    .args(params.iter().map(|(key, value)| format!("-G{key}={value}"))),
                 "Verilator build",
             );
             work

@@ -129,3 +129,59 @@ fn stage_options_conserve_transfers_across_cancel_stall_and_reset() {
         Some("Stage offered a word during flush"),
     );
 }
+
+#[test]
+fn pipelined_alu_flush_preserves_the_command_waiting_behind_it() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/pipeline_user.syl");
+    let p = Probe::from_source(source, "PipelinedAlu", &[("W", 8)]);
+    // AluCmd packs op, a, b and last, most significant field first.
+    let add = (9 << 9) | (3 << 1) | 1;
+    let xor = (1 << 17) | (0x5a << 9) | (0xa5 << 1);
+    p.check(
+        &[
+            &[
+                ("cmd_in_valid", 1),
+                ("cmd_in_payload", add),
+                ("cmd_in_ready", 1),
+            ],
+            // Drop the first response while another command waits at the input.
+            &[
+                ("cmd_in_valid", 1),
+                ("cmd_in_payload", xor),
+                ("flush_response", 1),
+                ("rsp_out_ready", 1),
+                ("cmd_in_ready", 0),
+                ("rsp_out_valid", 0),
+            ],
+            &[
+                ("cmd_in_valid", 1),
+                ("cmd_in_payload", xor),
+                ("cmd_in_ready", 1),
+                ("rsp_out_valid", 0),
+            ],
+            &[("rsp_out_valid", 1), ("rsp_out_payload", 0xff << 1)],
+            &[
+                ("cmd_in_valid", 1),
+                ("cmd_in_payload", add),
+                ("stall_decode", 1),
+                ("cmd_in_ready", 0),
+                ("rsp_out_ready", 1),
+                ("rsp_out_valid", 1),
+                ("rsp_out_payload", 0xff << 1),
+            ],
+            &[
+                ("cmd_in_valid", 1),
+                ("cmd_in_payload", add),
+                ("cmd_in_ready", 1),
+                ("rsp_out_valid", 0),
+            ],
+            &[
+                ("rsp_out_ready", 1),
+                ("rsp_out_valid", 1),
+                ("rsp_out_payload", (12 << 1) | 1),
+            ],
+            &[("rsp_out_valid", 0)],
+        ],
+        None,
+    );
+}
