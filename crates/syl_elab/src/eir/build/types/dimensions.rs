@@ -38,21 +38,27 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         }) {
             return EirBound::new(n.to_string(), EirExpr::Int(n));
         }
-        if value_arg
-            && let Some((op, a, b)) = len.binary()
+        if let Some((op, a, b)) = len.binary()
             && let Some(binary) = self.symbolic_binary_op(op)
         {
             let left = self.dimension_bound(owner, a, true);
             let right = self.dimension_bound(owner, b, true);
-            return EirBound::new(
-                format!(
-                    "({} {} {})",
-                    left.source(),
-                    <&'static str>::from(op),
-                    right.source()
-                ),
-                EirExpr::binary(binary, left.expr().clone(), right.expr().clone()),
+            // Lower child intrinsics even inside an opaque array bound.
+            // Its source is also used directly by SV and native simulation.
+            let source = format!(
+                "({} {} {})",
+                left.source(),
+                <&'static str>::from(op),
+                right.source()
             );
+            return if value_arg {
+                EirBound::new(
+                    source,
+                    EirExpr::binary(binary, left.expr().clone(), right.expr().clone()),
+                )
+            } else {
+                EirBound::from_source(source)
+            };
         }
         if let Some((name, args)) = len.builtin()
             && let Some(op) = syl_hir::math::NatBuiltin::resolve(name)
@@ -71,22 +77,10 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                 self.math_expr(op, operands.into_iter().map(|e| e.expr().clone()).collect()),
             );
         }
-        EirBound::from_expr(self.array_len_expr(owner, len))
+        EirBound::from_expr(self.dimension_atom(owner, len))
     }
 
-    pub(in crate::eir::build) fn array_len_key(
-        &self,
-        owner: Option<DefId>,
-        len: &MirConstExpr,
-    ) -> String {
-        self.array_len_expr(owner, len).fact_key()
-    }
-
-    pub(in crate::eir::build) fn array_len_expr(
-        &self,
-        owner: Option<DefId>,
-        expr: &MirConstExpr,
-    ) -> EirExpr {
+    fn dimension_atom(&self, owner: Option<DefId>, expr: &MirConstExpr) -> EirExpr {
         if let Some(value) = expr.nat_value() {
             return EirExpr::Int(value);
         }
