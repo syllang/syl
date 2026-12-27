@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -92,19 +93,45 @@ def pins(work):
 
     # Replay the optimized, technology-independent netlist. The ECP5 RAM
     # primitives in Yosys are black boxes, so check mapping separately.
-    setup = ("read_verilog -sv soc.sv; hierarchy -check -top Rv32Pins; proc; "
+    # Use the same 12 MHz, 115200 baud approximation for both netlists.
+    setup = ("read_verilog -sv soc.sv; chparam -set CLKS_PER_BIT 104 Rv32Pins; "
+             "hierarchy -check -top Rv32Pins; proc; "
              "select -assert-none t:$dlatch t:$adlatch t:$dlatchsr; ")
     run("yosys", "-Q", "-q", "-p", setup + "flatten; opt; memory -nomap; opt; "
         "check -assert; write_verilog -noattr lowered.v", cwd=demo)
     run("iverilog", "-g2012", "-DYOSYS_NETLIST", "-s", "Rv32PinsTest", "-o", "lowered_sim",
         "lowered.v", HERE / "pins_test.sv", cwd=demo)
     simulate_pins(demo / "lowered_sim", demo, 1, "54")
-    run("yosys", "-Q", "-q", "-p", setup + "synth_ecp5 -top Rv32Pins; check -assert; "
+    run("yosys", "-Q", "-q", "-p", setup + "synth_ecp5 -top Rv32Pins -json mapped.json; check -assert; "
         "select -assert-min 2 t:DP16KD; tee -o stats.json stat -json", cwd=demo)
     stats = json.loads((demo / "stats.json").read_text(encoding="utf-8"))
     cells = stats["design"]["num_cells_by_type"]
     print(f"PASS Rv32Pins ECP5 synthesis LUT4={cells['LUT4']} DP16KD={cells['DP16KD']} "
           f"TRELLIS_FF={cells['TRELLIS_FF']}", flush=True)
+
+
+def route(demo):
+    # These are package sites for a timing experiment. There is no board
+    # pinout, external delay constraint, or programming step.
+    run("nextpnr-ecp5", "--quiet", "--Werror", "--25k", "--package", "CABGA381", "--speed", "6",
+        "--freq", "12", "--seed", "1", "--threads", "1", "--json", "mapped.json",
+        "--lpf", HERE / "ecp5_test.lpf", "--report", "route.json", "--textcfg", "route.config",
+        cwd=demo)
+    report = json.loads((demo / "route.json").read_text(encoding="utf-8"))
+    if not (demo / "route.config").stat().st_size or not report["critical_paths"]:
+        raise RuntimeError("missing routed configuration or timing paths")
+    usage = report["utilization"]
+    if usage["TRELLIS_IO"]["used"] != 13 or usage["DP16KD"]["used"] < 2:
+        raise RuntimeError("expected 13 package pins and block RAM")
+    clocks = report["fmax"]
+    if len(clocks) != 1:
+        raise RuntimeError(f"expected one routed clock, got {clocks}")
+    timing = next(iter(clocks.values()))
+    estimate = timing["achieved"]
+    if timing["constraint"] != 12 or not math.isfinite(estimate) or estimate < 12:
+        raise RuntimeError(f"12 MHz internal clock timing check failed: {timing}")
+    print(f"PASS LFE5U-25F-6CABGA381 routed clock estimate {estimate:.2f} MHz, target 12 MHz",
+          flush=True)
 
 
 def native_boot(compiler, demo):
@@ -121,7 +148,11 @@ def native_boot(compiler, demo):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", action="store_true", help="also boot in Syl's four-state simulator")
+    parser.add_argument("--route", action="store_true",
+                        help="check package-only timing with nextpnr-ecp5 at 12 MHz")
     args = parser.parse_args()
+    if args.route and not shutil.which("nextpnr-ecp5"):
+        parser.error("--route requires nextpnr-ecp5 on PATH")
     for tool in ("clang", "ld.lld", "llvm-objcopy", "verilator", "iverilog", "vvp", "yosys"):
         if not shutil.which(tool):
             parser.error(f"{tool} is required on PATH")
@@ -145,6 +176,8 @@ def main():
                "--top", "Rv32Bus", "--param", "CLKS_PER_BIT=0", "--cycles", "0", cwd=demo)
         verilator(work)
         pins(work)
+        if args.route:
+            route(demo)
         if args.native:
             native_boot(compiler, demo)
 
