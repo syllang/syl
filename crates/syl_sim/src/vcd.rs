@@ -1,4 +1,9 @@
-//! Hierarchical four-state Value Change Dump output.
+//! Hierarchical four-state Value Change Dump input and output.
+mod header;
+mod reader;
+mod tokens;
+pub use reader::{VcdId, VcdIndex, VcdReader, VcdSignal, VcdStream, VcdTick};
+
 use crate::{SignalId, SimDesign, Simulator, Value};
 use std::{
     collections::BTreeMap,
