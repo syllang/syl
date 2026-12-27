@@ -1,6 +1,6 @@
 use super::{Example, Explanation, Fixture};
 
-const fn source(before: &'static str, after: &'static str) -> Example {
+pub(super) const fn source(before: &'static str, after: &'static str) -> Example {
     Example {
         file: "top.syl",
         severity: "error",
@@ -161,8 +161,8 @@ pub(super) static ENTRIES: &[Explanation] = &[
         summary: "A compile-time bool is being used as a hardware value.",
         suggestion: "Use Bit values for hardware signals. To choose hardware at elaboration time, use a bool condition in an if statement.",
         example: source(
-            "cell Flag(y: out Bit) { y := true }\n",
-            "cell Flag(y: out Bit) { y := 1 }\n",
+            "cell Flag() { signal enabled: bool := true }\n",
+            "cell Flag() { signal enabled: Bit := 1 }\n",
         ),
     },
     Explanation {
@@ -244,10 +244,23 @@ cell Top(d: in Bit, y: out Bit) {
     Explanation {
         code: "E_MIDDLE_UNDRIVEN_READ",
         summary: "A read depends on bits or fields without a proven driver.",
-        suggestion: "Trace the value back to its producer. Connect the missing driver and check all slices read on that path.",
+        suggestion: "Trace each field back to its producer. A placed interface can require a return path from the consumer. This receiver is always ready, so it drives ready high.",
         example: source(
-            "cell Copy(x: in Bit, y: out Bit) { signal tmp: Bit y := tmp }\n",
-            "cell Copy(x: in Bit, y: out Bit) { signal tmp: Bit := x y := tmp }\n",
+            r#"interface Link { data: Bit ready: Bit view src { out data in ready } }
+cell Sender() -> tx: Link.src { tx.data := tx.ready }
+cell Top() -> y: Bit {
+    let tx = place Sender()
+    y := tx.data
+}
+"#,
+            r#"interface Link { data: Bit ready: Bit view src { out data in ready } }
+cell Sender() -> tx: Link.src { tx.data := tx.ready }
+cell Top() -> y: Bit {
+    let tx = place Sender()
+    tx.ready := 1
+    y := tx.data
+}
+"#,
         ),
     },
     Explanation {
@@ -366,7 +379,7 @@ cell Top(d: in Bit, y: out Bit) {
         example: source(
             r#"cell Store(clk: in Clock, en: in Bit, i: in UInt<4>, d: in UInt<8>) {
     mem words: [16] UInt<8>
-    words := d
+    words[i] := d
 }
 "#,
             r#"cell Store(clk: in Clock, en: in Bit, i: in UInt<4>, d: in UInt<8>) {

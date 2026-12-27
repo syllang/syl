@@ -22,6 +22,9 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         "E_MIDDLE_NEXT_TARGET_NOT_REG",
         "E_MIDDLE_DUPLICATE_HARDWARE_DRIVER",
         "E_MIDDLE_CDC_VIOLATION",
+        "E_MIDDLE_FSM_MISSING_TRANSITION",
+        "E_MIDDLE_PIPELINE_FLOW_MISMATCH",
+        "E_MIDDLE_COMPILE_ERROR",
         "E_SIM",
         "E_TEST",
         "W_SIM_UNIQUE",
@@ -59,7 +62,12 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         );
         let run = |source: &str| {
             project.write(example["file"].as_str().unwrap(), source);
-            project.run("", &args)
+            Command::new(env!("CARGO_BIN_EXE_sylc"))
+                .current_dir(&project.0)
+                .env_remove("SYL_STD_ROOT")
+                .args(&args)
+                .output()
+                .unwrap()
         };
         let before = run(example["before"].as_str().unwrap());
         let status = match example["severity"].as_str().unwrap() {
@@ -69,14 +77,10 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         };
         assert_eq!(before.status.code(), Some(status), "{code} {example}");
         let diagnostics = report(&before);
-        assert!(
-            diagnostics["diagnostics"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|d| d["severity"] == example["severity"] && d["code"] == code),
-            "expected {code}, got {diagnostics}"
-        );
+        let issues = diagnostics["diagnostics"].as_array().unwrap();
+        assert_eq!(issues.len(), 1, "{code} {diagnostics}");
+        assert_eq!(issues[0]["code"], code, "{diagnostics}");
+        assert_eq!(issues[0]["severity"], example["severity"], "{diagnostics}");
         let after = run(example["after"].as_str().unwrap());
         success(&after);
         assert_eq!(report(&after)["diagnostics"], json!([]), "{code}");

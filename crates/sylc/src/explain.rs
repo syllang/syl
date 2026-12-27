@@ -1,5 +1,6 @@
 //! Offline diagnostic explanations with executable, illustrative corrections.
 mod catalog;
+mod hardware;
 
 use crate::cli_error;
 use serde::Serialize;
@@ -41,17 +42,18 @@ struct Fixture {
     contents: &'static str,
 }
 
+fn entries() -> impl Iterator<Item = &'static Explanation> {
+    catalog::ENTRIES.iter().chain(hardware::ENTRIES)
+}
+
 pub(crate) fn codes() -> Vec<&'static str> {
-    let mut codes: Vec<_> = catalog::ENTRIES.iter().map(|entry| entry.code).collect();
+    let mut codes: Vec<_> = entries().map(|entry| entry.code).collect();
     codes.sort_unstable();
     codes
 }
 
 pub(crate) fn render(options: &Options) -> Result<String, Box<Diagnostic>> {
-    let Some(entry) = catalog::ENTRIES
-        .iter()
-        .find(|entry| entry.code == options.code)
-    else {
+    let Some(entry) = entries().find(|entry| entry.code == options.code) else {
         return Err(cli_error(
             "E_EXPLAIN",
             format!(
