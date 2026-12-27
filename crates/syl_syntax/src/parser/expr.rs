@@ -37,34 +37,18 @@ impl Parser {
         Ok(fields)
     }
 
-    pub(super) fn looks_like_generic_app(&self) -> bool {
-        let mut depth = 0usize;
-        let mut idx = self.pos;
-        while let Some(tok) = self.tokens.get(idx) {
-            match tok.kind {
-                TokenKind::Lt => depth += 1,
-                TokenKind::Gt => {
-                    if depth == 0 {
-                        return false;
-                    }
-                    depth -= 1;
-                    if depth == 0 {
-                        return matches!(
-                            self.tokens.get(idx + 1).map(|t| &t.kind),
-                            Some(TokenKind::LParen | TokenKind::LBrace)
-                        );
-                    }
-                }
-                TokenKind::Semi | TokenKind::Eq | TokenKind::RBrace | TokenKind::LBrace
-                    if depth == 1 =>
-                {
-                    return false;
-                }
-                _ => {}
-            }
-            idx += 1;
-        }
-        false
+    pub(super) fn looks_like_generic_app(&mut self) -> bool {
+        // Only files with an ambiguous expression pay for this index. Each
+        // comparison then has constant-time lookahead, even in long chains.
+        let roles = self.angle_roles.get_or_insert_with(|| {
+            let syntax = self
+                .tokens
+                .iter()
+                .enumerate()
+                .map(|(i, token)| (i, &token.kind));
+            angles::classify(self.tokens.len(), syntax)
+        });
+        roles.get(self.pos) == Some(&angles::Angle::Application)
     }
 
     pub(super) fn parse_match(&mut self, start: Span) -> Result<Expr, Vec<Diagnostic>> {

@@ -1,6 +1,7 @@
 use super::*;
 use syl_span::{SourceFile, SourceId, SourcePosition, SourceRange};
 
+mod generic_comparison_test;
 mod node_index_test;
 
 fn t(kind: TokenKind, start: usize, end: usize) -> Token {
