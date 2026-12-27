@@ -1450,6 +1450,7 @@ dependencies = [
  "salsa-macro-rules",
  "serde",
  "serde_json",
+ "sha2",
  "syl_elab",
  "syl_hw",
  "syl_sema",

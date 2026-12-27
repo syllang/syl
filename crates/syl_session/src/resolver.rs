@@ -213,9 +213,13 @@ where
     }
 
     fn add_document(&mut self, document: SourceDocument, staging: &mut PublishStaging<'_>) {
-        let source_id = self
-            .source_map
-            .add_file(document.uri().as_str(), document.text());
+        let uri = document.uri().as_str();
+        let source_id = match self.resolver.import_resolver.embedded_source(&document) {
+            Some(asset) => self
+                .source_map
+                .add_embedded_file(uri, &asset.uri, asset.text),
+            None => self.source_map.add_file(uri, document.text()),
+        };
         let (module_path, mut module_diagnostics) =
             ModulePath::for_document(self.resolver, &document, source_id);
         let module_path = module_path.into_parts();
