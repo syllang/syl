@@ -12,7 +12,7 @@ if ! command -v verilator >/dev/null; then
     exit 1
 fi
 
-for package in pulse skid arbiter cdc mem fifo bus uart; do
+for package in pulse skid arbiter cdc mem fifo bus uart spi; do
     "${compiler[@]}" --std-root examples/std --out "$tmp/$package.sv" "examples/std/$package.syl"
 done
 "${compiler[@]}" --std-root examples/std --out "$tmp/soc.sv" examples/soc
@@ -52,6 +52,12 @@ reject_fifo StreamAsyncFifo 'DEPTH == 2^ADDR_W' --param ADDR_W=4
 for divider in 0 65537; do
     reject examples/soc SerialLogger 'UartTx requires 1 <= CLOCKS_PER_BIT <= 65536' \
         --param CLOCKS_PER_BIT="$divider"
+done
+
+reject examples/std/spi.syl SpiController 'MODE in 0..3' --param MODE=4
+for divider in 0 65537; do
+    reject examples/std/spi.syl SpiController '1 <= HALF_PERIOD <= 65536' \
+        --param HALF_PERIOD="$divider"
 done
 
 # Ordinary place preserves generic module boundaries. Inline the same
@@ -172,9 +178,24 @@ system_tests() {
     simulate soc SerialLogger soc ""
 }
 
+peripheral_tests() {
+    local mode half
+    for mode in 0 1 2 3; do
+        half=$((mode + 1))
+        simulate spi SpiController spi "-DTEST_MODE=$mode -DTEST_HALF_PERIOD=$half" \
+            -GMODE="$mode" -GHALF_PERIOD="$half"
+    done
+}
+
 # Run synthesis in the scratch directory so ABC history stays out of the tree.
 synthesis() (
     cd "$tmp"
+    for mode in 0 1 2 3; do
+        yosys -Q -q -p "read_verilog -sv spi.sv; chparam -set MODE $mode SpiController;
+            hierarchy -check -top SpiController; proc; select -assert-none t:\$dlatch;
+            synth_ice40 -top SpiController; check -assert"
+        echo "PASS synthesis SpiController MODE=$mode"
+    done
     for top in SinglePortRam SimpleDualPortRam DistributedRam; do
         yosys -Q -q -p "read_verilog -sv mem.sv; hierarchy -check -top $top; proc; memory; check -assert"
         echo "PASS synthesis $top"
@@ -218,7 +239,7 @@ synthesis() (
     echo 'PASS synthesis SerialLogger'
 )
 
-suites=(fifo_widths control_tests cdc_tests memory_tests fifo_tests system_tests)
+suites=(fifo_widths control_tests cdc_tests memory_tests fifo_tests system_tests peripheral_tests)
 if command -v yosys >/dev/null; then
     suites+=(synthesis)
 else
