@@ -12,7 +12,7 @@ if ! command -v verilator >/dev/null; then
     exit 1
 fi
 
-for package in pulse skid arbiter cdc mem fifo bus; do
+for package in pulse skid arbiter cdc mem fifo bus uart; do
     "${compiler[@]}" --std-root examples/std --out "$tmp/$package.sv" "examples/std/$package.syl"
 done
 "${compiler[@]}" --std-root examples/std --out "$tmp/soc.sv" examples/soc
@@ -27,10 +27,10 @@ fi
 
 # Native elaboration must reject bad parameters before the first clock edge.
 reject() {
-    local top=$1 diagnostic=$2
-    shift 2
-    if "${compiler[@]}" sim --std-root examples/std examples/std/fifo.syl --top "$top" \
-        --param T_WIDTH=8 --cycles 0 "$@" >"$tmp/diagnostic" 2>&1 ||
+    local source=$1 top=$2 diagnostic=$3
+    shift 3
+    if "${compiler[@]}" sim --std-root examples/std "$source" --top "$top" \
+        --cycles 0 "$@" >"$tmp/diagnostic" 2>&1 ||
         ! grep -Fq "$diagnostic" "$tmp/diagnostic"; then
         cat "$tmp/diagnostic" >&2
         echo "expected rejection of $top $*" >&2
@@ -39,12 +39,20 @@ reject() {
     echo "PASS rejected $top $*"
 }
 
-reject SyncFifo 'DEPTH = 0' --param DEPTH=0
-reject SyncFifo 'ADDR_W too small' --param DEPTH=9
-reject SyncFifo 'ADDR_W too small' --param DEPTH=6 --param ADDR_W=2
-reject StreamSyncFifo 'CNT_W too small' --param CNT_W=3
-reject AsyncFifo 'DEPTH == 2^ADDR_W' --param DEPTH=6
-reject StreamAsyncFifo 'DEPTH == 2^ADDR_W' --param ADDR_W=4
+reject_fifo() {
+    reject examples/std/fifo.syl "$@" --param T_WIDTH=8
+}
+reject_fifo SyncFifo 'DEPTH = 0' --param DEPTH=0
+reject_fifo SyncFifo 'ADDR_W too small' --param DEPTH=9
+reject_fifo SyncFifo 'ADDR_W too small' --param DEPTH=6 --param ADDR_W=2
+reject_fifo StreamSyncFifo 'CNT_W too small' --param CNT_W=3
+reject_fifo AsyncFifo 'DEPTH == 2^ADDR_W' --param DEPTH=6
+reject_fifo StreamAsyncFifo 'DEPTH == 2^ADDR_W' --param ADDR_W=4
+
+for divider in 0 65537; do
+    reject examples/soc SerialLogger 'UartTx requires 1 <= CLOCKS_PER_BIT <= 65536' \
+        --param CLOCKS_PER_BIT="$divider"
+done
 
 # Ordinary place preserves generic module boundaries. Inline the same
 # guard at the call site to evaluate concrete parameters during check/emit.
@@ -160,6 +168,7 @@ system_tests() {
     simulate fifo StreamAsyncFifo async_fifo -DTEST_STREAM -GT_WIDTH=32
     simulate bus SimpleBusDecoder bus ""
     simulate echo BusEchoTest bus -DTEST_ECHO
+    simulate uart UartTx uart -DTEST_CLOCKS_PER_BIT=7 -GCLOCKS_PER_BIT=7
     simulate soc SerialLogger soc ""
 }
 
