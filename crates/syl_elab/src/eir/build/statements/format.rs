@@ -64,7 +64,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                     if i == 0 { "" } else { ", " },
                     field.name
                 )));
-                let field_ty = self.subst_bundle_field_type(env.owner, ty, &field.ty);
+                let field_ty = self.subst_field_type(env.owner, ty, &field.ty);
                 let field_value = self
                     .bundle_field_ref(env.owner, &value, ty, &field.name)
                     .expect("field from this bundle");
