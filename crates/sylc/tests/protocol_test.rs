@@ -12,6 +12,8 @@ use simulation_dir::{SimulationDir, run, tool_available};
 mod arbiter_test;
 #[path = "protocol_test/axi_test.rs"]
 mod axi_test;
+#[path = "protocol_test/elastic_test.rs"]
+mod elastic_test;
 #[path = "protocol_test/fifo_test.rs"]
 mod fifo_test;
 #[path = "protocol_test/pipeline_test.rs"]

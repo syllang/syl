@@ -1,0 +1,26 @@
+use std.contract.pipeline.ElasticDelayContract
+
+// Replay independent reference traces at three depths, sharing stimulus.
+cell ElasticProbe<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, stall: in Bit, flush: in Bit,
+    valid: in Bit, payload: in UInt<8>, ready: in Bit, cancel: in Bit,
+    ready1: in Bit, valid1: in Bit, data1: in UInt<8>,
+    ready3: in Bit, valid3: in Bit, data3: in UInt<8>, cancel3: in Bit,
+    ready4: in Bit, valid4: in Bit, data4: in UInt<8>,
+) {
+    place ElasticDelayContract<UInt<8>, 1, D>(
+        clk: clk, rst: rst, stall: stall, flush: flush,
+        up_valid: valid, up_ready: ready1, up_cancel: 0, up_payload: payload,
+        down_valid: valid1, down_ready: ready, down_cancel: cancel, down_payload: data1,
+    )
+    place ElasticDelayContract<UInt<8>, 3, D>(
+        clk: clk, rst: rst, stall: stall, flush: flush,
+        up_valid: valid, up_ready: ready3, up_cancel: cancel3, up_payload: payload,
+        down_valid: valid3, down_ready: ready, down_cancel: cancel, down_payload: data3,
+    )
+    place ElasticDelayContract<UInt<8>, 4, D>(
+        clk: clk, rst: rst, stall: stall, flush: flush,
+        up_valid: valid, up_ready: ready4, up_cancel: 0, up_payload: payload,
+        down_valid: valid4, down_ready: ready, down_cancel: cancel, down_payload: data4,
+    )
+}
