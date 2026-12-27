@@ -16,6 +16,11 @@ fn parameters(top: &str) -> BTreeMap<String, ParamValue> {
         | "StreamAsyncFifo"
         | "StreamRoundRobinArbiter"
         | "StreamPriorityArbiter" => BTreeMap::from([("T_WIDTH".into(), ParamValue::Nat(8))]),
+        // Exercise I2C watchdogs even on short pseudo-random wire traces.
+        "I2cController" | "I2cRegisterController" => BTreeMap::from([
+            ("HALF_PERIOD".into(), ParamValue::Nat(2)),
+            ("WAIT_LIMIT".into(), ParamValue::Nat(12)),
+        ]),
         _ => BTreeMap::new(),
     }
 }
@@ -79,6 +84,13 @@ fn fifo_traces_match_verilator() {
 fn bus_and_serial_logger_match_verilator() {
     compare_cells("bus", &["SimpleBusDecoder"]);
     compare_cells("../soc/serial_logger", &["SerialLogger"]);
+}
+
+#[test]
+fn peripheral_traces_match_verilator() {
+    compare_cells("uart", &["UartTx"]);
+    compare_cells("spi", &["SpiController"]);
+    compare_cells("i2c", &["I2cController", "I2cRegisterController"]);
 }
 
 #[test]
