@@ -261,6 +261,20 @@ fn dependent_defaults_and_shift_operators_keep_their_distinct_angle_roles() {
 }
 
 #[test]
+fn crlf_comments_doc_attachment_and_final_newline_survive_layout() {
+    let input =
+        "//! café\r\n\r\n/// 运算\r\ncell   M(a:in Bit) { // ready?\r\nassert(a)\r\n}\r\n// eof";
+    let expected = "//! café\r\n\r\n/// 运算\r\ncell M(a: in Bit) { // ready?\r\n    assert(a)\r\n}\r\n// eof\r\n";
+    check_layout(input, expected);
+    let file = crate::SourceParser::new(expected).parse_file().unwrap();
+    assert_eq!(file.doc.as_deref(), Some("café"));
+    let crate::Item::Cell(cell) = &file.items[0] else {
+        panic!("expected a cell");
+    };
+    assert_eq!(cell.doc.as_deref(), Some("运算"));
+}
+
+#[test]
 fn generic_and_comparison_delimiters_are_distinct() {
     let input =
         "cell Test<N:nat>(a:in UInt<N>){assert(a<3 and a>0)\nlet b=place Other<UInt<8>>(a:a)}";

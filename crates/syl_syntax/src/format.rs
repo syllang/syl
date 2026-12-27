@@ -140,6 +140,13 @@ fn operator(text: &str) -> bool {
 
 fn layout(tokens: &[Lexeme]) -> String {
     let mut out = String::with_capacity(tokens.last().map_or(0, |t| t.span.end));
+    // Pick the first layout newline, skipping line breaks inside strings.
+    let crlf = tokens
+        .iter()
+        .filter(|token| token.kind == LexemeKind::Whitespace)
+        .find_map(|token| token.text.split_once('\n'))
+        .is_some_and(|(prefix, _)| prefix.ends_with('\r'));
+    let newline = if crlf { "\r\n" } else { "\n" };
     let mut groups = Vec::<Frame>::new();
     let mut indent = 0;
     let mut header_indent = None;
@@ -179,9 +186,9 @@ fn layout(tokens: &[Lexeme]) -> String {
         let split = !comment && prev.split(text, enclosing, closed_group);
         if !out.is_empty() {
             if breaks > 0 || split {
-                out.push('\n');
+                out.push_str(newline);
                 if breaks > 1 {
-                    out.push('\n');
+                    out.push_str(newline);
                 }
                 let base = groups.last().map_or(0, |frame| frame.indent + 1);
                 indent = if let Some(closed) = closed {
@@ -246,7 +253,7 @@ fn layout(tokens: &[Lexeme]) -> String {
         };
     }
     if !out.is_empty() {
-        out.push('\n');
+        out.push_str(newline);
     }
     out
 }
