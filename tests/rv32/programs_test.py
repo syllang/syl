@@ -13,6 +13,23 @@ from memory_test import Memory
 
 
 @dataclass(frozen=True)
+class Firmware:
+    gpio: int
+    exit_code: int | None
+    cause: int = 3
+    uart: bytes = b""
+    source: str | None = None
+
+
+FIRMWARE = {
+    "firmware": Firmware(0x54, 0, uart=b"Syl RV32IM 00587354\n"),
+    "rom-fault": Firmware(0xa1, None, cause=7, source="fault_test.c"),
+    "host-error": Firmware(0xb2, 42, source="exit_test.c"),
+    "duplicate-exit": Firmware(0xc3, 0, cause=7, source="duplicate_exit_test.c"),
+}
+
+
+@dataclass(frozen=True)
 class Program:
     name: str
     source: str

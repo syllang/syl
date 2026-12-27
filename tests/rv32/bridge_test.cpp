@@ -4,7 +4,7 @@
 #include "VRv32Soc.h"
 using Design = VRv32Soc;
 #define PORT_IN(P)
-#define PORT_OUT(P) P(d_ready) P(d_rdata) P(d_fault) P(exit_valid) P(exit_code) P(gpio)
+#define PORT_OUT(P) P(d_ready) P(d_rdata) P(d_fault) P(exit_valid) P(exit_code) P(gpio) P(tx)
 #else
 #include "VRv32Core.h"
 using Design = VRv32Core;
@@ -31,10 +31,9 @@ struct Simulation {
     }
 };
 
-extern "C" const char* pin_names() {
 #define NAME(port) #port " "
-    return INPUTS(NAME) OUTPUTS(NAME);
-}
+extern "C" const char* input_names() { return INPUTS(NAME); }
+extern "C" const char* output_names() { return OUTPUTS(NAME); }
 
 extern "C" Simulation* sim_create(const char* path) {
     auto* sim = new Simulation;

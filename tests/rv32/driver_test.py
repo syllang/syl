@@ -10,18 +10,22 @@ from typing import Any
 
 from isa_test import Access, Machine, Retire
 from memory_test import MMIO, RAM, SIZE, Memory
-from programs_test import Coverage, Program
+from programs_test import FIRMWARE, Coverage, Program
 
 # The SoC's default std.uart.UartTx holds each 8N1 bit for 16 clocks.
 # Its registered stop bit is followed by an idle cycle before the next start.
-UART_INTERVAL = 10 * 16 + 1
+UART_BIT_CLOCKS = 16
+UART_INTERVAL = 10 * UART_BIT_CLOCKS + 1
 
 
 class Simulation:
-    def __init__(self, library: Path, vcd: Path | None):
+    def __init__(self, library: Path, vcd: Path | None = None, *, native: bool = False):
         self.lib = c.CDLL(str(library))
-        self.lib.pin_names.restype = c.c_char_p
-        names = self.lib.pin_names().decode("ascii").split()
+        self.lib.input_names.restype = self.lib.output_names.restype = c.c_char_p
+        self.inputs = self.lib.input_names().decode("ascii").split()
+        self.outputs = self.lib.output_names().decode("ascii").split()
+        self.stimulus: list[dict[str, object]] | None = [] if native else None
+        names = self.inputs + self.outputs
 
         class Pins(c.Structure):
             __slots__ = ()
@@ -39,6 +43,18 @@ class Simulation:
     def evaluate(self, clk: int, *, record: bool = True) -> None:
         self.p.clk = clk
         self.lib.sim_eval(self.handle, c.byref(self.p), record)
+        if self.stimulus is not None and record and not clk:
+            # A Syl stimulus step with clocks samples after the edge. Split
+            # each settled sample and its pulse to compare the same instant.
+            drive = {k: getattr(self.p, k) for k in self.inputs if k != "clk"}
+            if self.p.rst:
+                reset = {k: 0 for k in self.outputs
+                         if k.endswith("_valid") or k in ("halted", "retire_trap")}
+                self.stimulus.append({"drive": drive, "clocks": ["clk"], "expect": reset})
+            else:
+                expect = {k: getattr(self.p, k) for k in self.outputs}
+                self.stimulus.append({"drive": drive, "expect": expect})
+                self.stimulus.append({"clocks": ["clk"]})
 
     def close(self) -> None:
         self.lib.sim_destroy(self.handle)
@@ -66,7 +82,7 @@ class Driver:
         self.dut, self.p = dut, dut.p
         self.case = case
         self.coverage = coverage
-        self.mem = Memory(image, case.fetch_fault, soc=case.name == "firmware")
+        self.mem = Memory(image, case.fetch_fault, soc=case.name in FIRMWARE)
         # The bus responder updates words on handshakes. The oracle updates
         # a separate byte array solely from reference execution.
         self.words = [0] * (SIZE // 4)
@@ -79,6 +95,7 @@ class Driver:
         self.history: deque[str] = deque(maxlen=5)
 
     def reset(self) -> None:
+        self.stats["resets"] += 1
         self.cpu = Machine(self.mem.fetch, self.mem.transfer)
         self.held_i: int | None = None
         self.held_d: tuple[int, int, int] | None = None
@@ -195,6 +212,20 @@ class Driver:
         if self.cpu.halted:
             self.case.check(self.cpu, expected)
 
+    def check_peripherals(self) -> None:
+        p = self.p
+        require(p.gpio == self.mem.gpio, "GPIO differs from committed writes")
+        require(p.exit_valid == (self.mem.exit_code is not None), "host exit timing")
+        if p.exit_valid:
+            require(p.exit_code == self.mem.exit_code, "host exit data")
+        tx = 1
+        if self.age < self.uart_ready_at:
+            # The first start bit is visible one cycle after the write handshake.
+            elapsed = self.age + UART_INTERVAL - self.uart_ready_at - 1
+            frame = (1 << 9) | (self.mem.uart[-1] << 1)
+            tx = frame >> (elapsed // UART_BIT_CLOCKS) & 1
+        require(p.tx == tx, f"UART expected {tx}, observed {p.tx}")
+
     def reset_due(self) -> bool:
         if not self.reboot:
             return False
@@ -218,10 +249,7 @@ class Driver:
             self.dut.evaluate(0)
             self.check_retire()
             if self.mem.soc:
-                require(p.gpio == self.mem.gpio, "GPIO differs from committed writes")
-                require(p.exit_valid == (self.mem.exit_code is not None), "host exit timing")
-                if p.exit_valid:
-                    require(p.exit_code == self.mem.exit_code, "host exit data")
+                self.check_peripherals()
             else:
                 self.check_fetch()
             self.check_data()
@@ -237,9 +265,10 @@ class Driver:
                 require(self.case.hold_fetch is None or self.forced == 24,
                         "outstanding fetch scenario was not exercised")
                 if self.mem.soc:
-                    require(self.mem.exit_code == 0, f"firmware exit {self.mem.exit_code}")
-                    require(self.mem.gpio == 0x54, "firmware GPIO signature")
-                    require(self.mem.uart == b"Syl RV32IM 00587354\n", f"UART {self.mem.uart!r}")
+                    expected = FIRMWARE[self.case.name]
+                    require(self.mem.exit_code == expected.exit_code, f"firmware exit {self.mem.exit_code}")
+                    require(self.mem.gpio == expected.gpio, "firmware GPIO signature")
+                    require(self.mem.uart == expected.uart, f"UART {self.mem.uart!r}")
                 else:
                     image = b"".join(word.to_bytes(4, "little") for word in self.words)
                     require(self.mem.ram == image, "final RAM mismatch")
