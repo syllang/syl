@@ -164,11 +164,14 @@ where
         interface_ty: &MirTypeRef,
         field_ty: &MirTypeRef,
     ) -> MirTypeRef {
+        // Resolve names in the declaration before substituting caller arguments.
+        let declared =
+            self.canonicalize_callsite_type(self.type_def_id(owner, interface_ty), field_ty);
         let Some(args) = self.type_args(interface_ty) else {
-            return field_ty.clone();
+            return declared;
         };
         let Some(interface) = self.interface_for_type(owner, interface_ty) else {
-            return field_ty.clone();
+            return declared;
         };
         let mut replacements: HashMap<String, MirTypeRef> = HashMap::new();
         for (idx, generic) in interface.generics.iter().enumerate() {
@@ -176,7 +179,7 @@ where
                 replacements.insert(generic.name.clone(), arg.clone());
             }
         }
-        self.subst_type_vars(field_ty, &replacements)
+        self.subst_type_vars(&declared, &replacements)
     }
 
     pub(super) fn emit_result_signals(
