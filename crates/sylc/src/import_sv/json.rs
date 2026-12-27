@@ -31,13 +31,16 @@ struct Module {
 struct Statement {
     #[serde(rename = "type")]
     kind: String,
+    // Since 5.053, anonymous statements (e.g. ALWAYS and ASSIGN) omit
+    // the empty name. VAR nodes still require a name at the boundary.
+    #[serde(default)]
     name: String,
     direction: Option<String>,
     #[serde(rename = "varType")]
     var_type: Option<String>,
     dtypep: Option<String>,
     #[serde(default)]
-    valuep: Vec<Constant>,
+    valuep: Vec<Expression>,
     #[serde(default)]
     sentreep: Vec<Value>,
     // Verilator switched from BEGIN.stmtsp to GENBLOCK.itemsp.
@@ -46,9 +49,12 @@ struct Statement {
 }
 
 #[derive(Deserialize)]
-struct Constant {
+struct Expression {
     #[serde(rename = "type")]
     kind: String,
+    // Other initializers can be anonymous. A parameter's CONST name
+    // is its literal and must pass the integral constant parser.
+    #[serde(default)]
     name: String,
 }
 
@@ -113,6 +119,9 @@ pub(super) fn decode(
         check_edges(request, var, &mut controls)?;
         if var.kind != "VAR" {
             continue;
+        }
+        if var.name.is_empty() {
+            return Err(invalid("missing Verilator JSON name for VAR"));
         }
         let name = &var.name;
         let resolve = || {
@@ -218,3 +227,7 @@ fn check_edges(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "json_test.rs"]
+mod tests;
