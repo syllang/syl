@@ -29,6 +29,11 @@ bundle Rv32Writeback {
     cause: UInt<4>,
 }
 
+// Instruction and decoded access type must move together even when a
+// pipeline register holds indefinitely under backpressure.
+map rv32_access_matches(insn: UInt<32>, load: Bit, store: Bit) -> Bit =
+    (load eq (insn[6:0] eq 0x03)) and (store eq (insn[6:0] eq 0x23))
+
 // In-order RV32IM. Reset starts at byte address 0 with all registers zero.
 // Both ports complete on valid && ready, sampling read data and fault at
 // that edge. Hold stalled requests until accepted. Reset cancels both ports.
@@ -122,7 +127,9 @@ cell Rv32Core<D: Domain>(
     signal hold: Bit := mem_wait or (md_valid and not md_ready)
     signal execute: Bit := x_valid and not hold and not mem_fault
     redirect := execute and taken and not trap
-    stop := mem_fault or (execute and trap)
+    // Keep the front end flushed as the exception travels to WB. The
+    // terminal halt bit then owns the stop until the next reset.
+    stop := (execute and trap) or mem_fault or (m_valid and m.trap) or (w_valid and w.trap) or halt
     advance := not hold and not load_use
     next x_valid := select priority {
         redirect or stop => 0,
@@ -185,4 +192,21 @@ cell Rv32Core<D: Domain>(
     retire_cause := select priority { commit and w.trap => w.cause, default => 0, }
     next halt := halt or (commit and w.trap)
     halted := halt and not rst
+
+    assert(not x_valid or (x_pc[1:0] eq 0), "misaligned EX instruction")
+    assert(not x_valid or not (x.jal or x.branch) or not x.imm[0], "odd control-flow offset")
+    assert(not m_valid or (m.pc[1:0] eq 0), "misaligned MEM instruction")
+    assert(not x_valid or x.trap or rv32_access_matches(insn: x_insn, load: x.load, store: x.store),
+        "EX access type disagrees with instruction")
+    assert(not x_valid or not x.store or (x.funct3 <= 2), "invalid EX store size")
+    assert(not x_valid or not (x.load or x.store) or
+        not (x.muldiv or x.lui or x.auipc or x.jal or x.jalr or x.branch or x.op_imm),
+        "conflicting EX memory operation")
+    assert(not m_valid or m.trap or rv32_access_matches(insn: m.insn, load: m.load, store: m.store),
+        "MEM access type disagrees with instruction")
+    assert(not (m_valid and m.trap) or not (id_valid or x_valid),
+        "younger instruction behind MEM exception")
+    assert(not (w_valid and w.trap) or not (id_valid or x_valid or m_valid),
+        "younger instruction behind WB exception")
+    assert(not halt or not (id_valid or x_valid or m_valid or w_valid), "nonempty halted pipeline")
 }

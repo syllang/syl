@@ -1,5 +1,6 @@
 // IF and the IF/ID register. An empty ID slot can accept a response even
-// while EX or MEM waits. The instruction bus has one outstanding request.
+// while EX or MEM waits. Redirects require a word-aligned target.
+// The instruction bus has at most one outstanding request.
 cell Rv32Fetch<D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>,
     advance: in Bit, redirect: in Bit, target: in UInt<32>, stop: in Bit,
@@ -11,7 +12,6 @@ cell Rv32Fetch<D: Domain>(
     reg waiting: Bit reset(rst, 0)
     reg discard: Bit reset(rst, 0)
     reg resume_pc: UInt<32> reset(rst, 0)
-    reg stopped: Bit reset(rst, 0)
 
     reg full: Bit reset(rst, 0)
     reg saved_pc: UInt<32> reset(rst, 0)
@@ -19,7 +19,7 @@ cell Rv32Fetch<D: Domain>(
     reg saved_fault: Bit reset(rst, 0)
 
     signal flush: Bit := redirect or stop
-    signal issue: Bit := (advance or not full) and not stopped and not flush
+    signal issue: Bit := (advance or not full) and not flush
     signal request: Bit := not rst and (waiting or issue)
     signal accepted: Bit := request and i_ready
     i_valid := request
@@ -28,7 +28,6 @@ cell Rv32Fetch<D: Domain>(
     // A flush cannot retract a stalled request. Hold its address, remember
     // the restart PC and discard the eventual response, including any fault.
     next waiting := request and not i_ready
-    next stopped := stopped or stop
     next discard := waiting and not i_ready and (discard or flush)
     next resume_pc := select priority { redirect => target, default => resume_pc, }
     next pc := select priority {
@@ -52,6 +51,11 @@ cell Rv32Fetch<D: Domain>(
     id_pc := saved_pc
     id_insn := saved_insn
     id_fault := saved_fault
+
+    assert(not waiting or not full, "stalled fetch has no free ID slot")
+    assert(not discard or waiting, "discard without an outstanding fetch")
+    assert((pc[1:0] eq 0) and (resume_pc[1:0] eq 0), "misaligned fetch address")
+    assert(not full or (saved_pc[1:0] eq 0), "misaligned ID instruction")
 }
 
 // Track initialized words instead of resetting every RAM bit. Bit zero is
