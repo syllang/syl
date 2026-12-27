@@ -1,4 +1,5 @@
 //! Inspect four-state VCD data without loading the whole waveform into memory.
+mod budget;
 mod compare;
 mod input;
 mod links;
@@ -9,6 +10,7 @@ mod rtl;
 pub(crate) use provenance::with_provenance;
 
 use crate::{cli::CommonArgs, cli_error};
+use budget::{Budget, DEFAULT_VALUE_BYTES};
 use clap::{Args, ValueEnum};
 use input::Input;
 use links::Links;
@@ -78,6 +80,10 @@ pub(crate) struct TraceArgs {
     /// Samples before and after the first mismatch (default 2).
     #[arg(long, value_name = "N", requires = "compare", value_parser = clap::value_parser!(u16).range(0..=64))]
     context: Option<u16>,
+    /// Byte budget for binary values, change rows and packed comparison history
+    /// (default 64 MiB). Long recordings can be streamed with narrow selections.
+    #[arg(long, value_name = "N", default_value_t = DEFAULT_VALUE_BYTES, value_parser = clap::value_parser!(u64).range(1..))]
+    max_value_bytes: u64,
     /// Write a versioned JSON report with decimal string timestamps.
     #[arg(long)]
     json: bool,
@@ -107,12 +113,25 @@ pub(crate) fn linked(
 }
 
 fn run(options: &TraceArgs, links: Option<&Links<'_>>) -> Result<()> {
-    let input = Input::open(&options.vcd, options.scope.as_deref(), options, links)?;
+    let mut budget = Budget::new(options.max_value_bytes);
+    let input = Input::open(
+        &options.vcd,
+        options.scope.as_deref(),
+        options,
+        links,
+        &mut budget,
+    )?;
     let mut report = if let Some(path) = &options.compare {
-        let other = Input::open(path, options.compare_scope.as_deref(), options, links)?;
-        compare::run(input, other, options)?
+        let other = Input::open(
+            path,
+            options.compare_scope.as_deref(),
+            options,
+            links,
+            &mut budget,
+        )?;
+        compare::run(input, other, options, &mut budget)?
     } else {
-        query(input, options)?
+        query(input, options, &mut budget)?
     };
     if let Some(links) = links {
         links.annotate(&mut report);
@@ -128,9 +147,23 @@ fn run(options: &TraceArgs, links: Option<&Links<'_>>) -> Result<()> {
     Ok(())
 }
 
-fn query(mut input: Input, options: &TraceArgs) -> Result<Report> {
+#[derive(Default)]
+struct History {
+    aliases: u64,
+    changes: Vec<Change>,
+}
+
+fn query(mut input: Input, options: &TraceArgs, budget: &mut Budget) -> Result<Report> {
     let mut values = BTreeMap::new();
-    let mut changes = BTreeMap::new();
+    let mut histories = BTreeMap::new();
+    if options.changes {
+        for binding in input.bindings.values() {
+            histories
+                .entry(binding.signal.id)
+                .or_insert_with(History::default)
+                .aliases += 1;
+        }
+    }
     while let Some(tick) = input.next()? {
         if options.at.is_some_and(|at| tick.time > at) {
             // Keep validating the rest of the dump, even for an early query.
@@ -140,8 +173,9 @@ fn query(mut input: Input, options: &TraceArgs) -> Result<Report> {
             if values.get(&id) == Some(&value) {
                 continue;
             }
-            if options.changes {
-                changes.entry(id).or_insert_with(Vec::new).push(Change {
+            if let Some(history) = histories.get_mut(&id) {
+                budget.change(value.width(), tick.time, history.aliases)?;
+                history.changes.push(Change {
                     time: tick.time.to_string(),
                     value: value.to_binary(),
                 });
@@ -162,8 +196,13 @@ fn query(mut input: Input, options: &TraceArgs) -> Result<Report> {
         .map(|(path, binding)| {
             let id = binding.signal.id;
             let mut signal = Signal::new(path, binding, values.get(&id));
-            if options.changes {
-                signal.changes = Some(changes.get(&id).cloned().unwrap_or_default());
+            if let Some(history) = histories.get_mut(&id) {
+                history.aliases -= 1;
+                signal.changes = Some(if history.aliases == 0 {
+                    std::mem::take(&mut history.changes)
+                } else {
+                    history.changes.clone()
+                });
             }
             signal
         })

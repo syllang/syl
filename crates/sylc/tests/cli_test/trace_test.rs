@@ -360,3 +360,87 @@ fn tick_override_and_explicit_scopes_keep_different_testbenches_comparable() {
     assert_eq!(data["signals"][0]["path"], "data");
     assert_eq!(data["signals"][0]["compared"]["vcd_path"], "Harness.data");
 }
+
+fn exceeded(output: &Output, hint: &str) {
+    failure(output);
+    let diagnostic = &report(output)["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "E_TRACE_LIMIT", "{diagnostic}");
+    let message = diagnostic["message"].as_str().unwrap();
+    assert!(
+        message.contains("--max-value-bytes") && message.contains(hint),
+        "{message}"
+    );
+}
+
+#[test]
+fn compact_wide_vectors_are_limited_before_expanding_selected_values() {
+    let p = TestProject::new();
+    let mut data = "$var wire 1 ! clk $end\n".to_string();
+    for i in 0..4096 {
+        data.push_str(&format!("$var wire 1048576 n{i} data{i} $end\n"));
+    }
+    data.push_str("$enddefinitions $end\n#0 0!\n");
+    for i in 0..4096 {
+        data.push_str(&format!("bx n{i}\n"));
+    }
+    p.write("wave.vcd", &data);
+    exceeded(&inspect(&p, &[]), "--signal");
+    let selected = inspect(&p, &["--signal", "clk", "--max-value-bytes", "1"]);
+    success(&selected);
+    assert_eq!(trace(&selected)["signals"][0]["value"], "0");
+}
+
+#[test]
+fn change_limits_include_short_rows_and_aliases_but_skip_unrequested_history() {
+    let p = TestProject::new();
+    p.write("wave.vcd", WAVE);
+    let args = [
+        "--signal",
+        "TOP.Pipe.data",
+        "--changes",
+        "--max-value-bytes",
+        "48",
+    ];
+    let mut early = args.to_vec();
+    early.extend(["--at", "0"]);
+    success(&inspect(&p, &early));
+    exceeded(&inspect(&p, &args), "--at");
+    let mut aliases = args.to_vec();
+    aliases.extend(["--signal", "TOP.Pipe.stage.q", "--at", "0"]);
+    exceeded(&inspect(&p, &aliases), "--at");
+    aliases[4] = "128";
+    let output = inspect(&p, &aliases);
+    success(&output);
+    let data = trace(&output);
+    assert_eq!(data["signals"][0]["changes"], data["signals"][1]["changes"]);
+    let mut changes = String::from("$var wire 1 ! q $end\n$enddefinitions $end\n");
+    for i in 0..512 {
+        changes.push_str(&format!("#{i} {}!\n", i % 2));
+    }
+    p.write("wave.vcd", &changes);
+    let small = ["--signal", "q", "--changes", "--max-value-bytes", "1024"];
+    exceeded(&inspect(&p, &small), "--at");
+    success(&inspect(&p, &["--signal", "q", "--max-value-bytes", "1"]));
+}
+
+#[test]
+fn comparison_budget_charges_the_bounded_window_once_and_checks_mismatch_context() {
+    let p = TestProject::new();
+    let mut wave = String::from("$var wire 4 ! q $end\n$enddefinitions $end\n");
+    for i in 0..5000 {
+        wave.push_str(&format!("#{i} b{:b} !\n", i % 16));
+    }
+    p.write("wave.vcd", &wave);
+    p.write("other.vcd", &wave);
+    // Two 4-bit values and one retained 16-byte packed value per file.
+    let args = ["--context", "0", "--max-value-bytes", "40"];
+    let output = compare(&p, &args);
+    success(&output);
+    assert_eq!(trace(&output)["comparison"]["samples"], "5000");
+    exceeded(&compare(&p, &["--max-value-bytes", "40"]), "--context");
+    p.write("other.vcd", &wave.replacen("b0 !", "bz !", 1));
+    exceeded(&compare(&p, &args), "--context");
+    let output = compare(&p, &["--context", "0", "--max-value-bytes", "56"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(trace(&output)["mismatch"]["right"], "zzzz");
+}

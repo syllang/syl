@@ -1,4 +1,4 @@
-use super::{Links, Result, TraceArgs, error, provenance::Provenance, report::Recording};
+use super::{Budget, Links, Result, TraceArgs, error, provenance::Provenance, report::Recording};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
@@ -34,6 +34,7 @@ impl Input {
         scope: Option<&str>,
         options: &TraceArgs,
         links: Option<&Links<'_>>,
+        budget: &mut Budget,
     ) -> Result<Self> {
         let fail = |err| error(format!("{}: {err}", file.display()));
         let reader =
@@ -121,6 +122,9 @@ impl Input {
                 "{}: no signals under {prefix:?}",
                 file.display()
             )));
+        }
+        for binding in bindings.values() {
+            budget.signal(binding.signal.width)?;
         }
         let mut stream = reader.select(|_, signal| ids.contains(&signal.id));
         let first = stream

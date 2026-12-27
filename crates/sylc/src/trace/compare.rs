@@ -1,13 +1,18 @@
 //! Merge physical timelines or settled clock edges, retaining a bounded window
 //! of selected changes. A difference never short-circuits validation of a dump.
 use super::{
-    Edge, Input, Result, TraceArgs, error,
+    Budget, Edge, Input, Result, TraceArgs, error,
     report::{ComparedSignal, Comparison, Mismatch, Report, Sample, Signal},
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use syl_sim::{Value, vcd::VcdId};
 
-pub(super) fn run(left: Input, right: Input, options: &TraceArgs) -> Result<Report> {
+pub(super) fn run(
+    left: Input,
+    right: Input,
+    options: &TraceArgs,
+    budget: &mut Budget,
+) -> Result<Report> {
     validate_paths(&left, &right)?;
     let alignment = Alignment::new(&left, &right, options)?;
     let mut left = Side::new(left);
@@ -26,8 +31,11 @@ pub(super) fn run(left: Input, right: Input, options: &TraceArgs) -> Result<Repo
         };
         if let Some(diff) = &mut mismatch {
             if count - stamps.back().unwrap().count <= radius as u128 {
-                diff.context
-                    .push(stamp.sample(left.current(&diff.path), right.current(&diff.path)));
+                diff.context.push(stamp.sample(
+                    left.current(&diff.path),
+                    right.current(&diff.path),
+                    budget,
+                )?);
             }
             continue;
         }
@@ -43,8 +51,8 @@ pub(super) fn run(left: Input, right: Input, options: &TraceArgs) -> Result<Repo
             .filter(|path| left.current(path) != right.current(path))
             .min()
             .map(str::to_owned);
-        left.remember(count, radius + 1);
-        right.remember(count, radius + 1);
+        left.remember(count, radius + 1, budget)?;
+        right.remember(count, radius + 1, budget)?;
         stamps.push_back(stamp);
         if stamps.len() > radius + 1 {
             stamps.pop_front();
@@ -53,12 +61,16 @@ pub(super) fn run(left: Input, right: Input, options: &TraceArgs) -> Result<Repo
             let context = stamps
                 .iter()
                 .map(|stamp| {
-                    stamp.sample(left.at(&path, stamp.count), right.at(&path, stamp.count))
+                    stamp.sample(
+                        left.at(&path, stamp.count),
+                        right.at(&path, stamp.count),
+                        budget,
+                    )
                 })
-                .collect();
+                .collect::<Result<_>>()?;
             mismatch = Some(Mismatch {
                 alignment: alignment.label(),
-                sample: stamp.sample(left.current(&path), right.current(&path)),
+                sample: stamp.sample(left.current(&path), right.current(&path), budget)?,
                 path,
                 context,
             });
@@ -138,14 +150,15 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn sample(&self, left: &Value, right: &Value) -> Sample {
-        Sample {
+    fn sample(&self, left: &Value, right: &Value, budget: &mut Budget) -> Result<Sample> {
+        budget.comparison(u64::from(left.width()) + u64::from(right.width()))?;
+        Ok(Sample {
             time: self.time.to_string(),
             left_tick: self.left.to_string(),
             right_tick: self.right.to_string(),
             left: left.to_binary(),
             right: right.to_binary(),
-        }
+        })
     }
 }
 
@@ -304,14 +317,17 @@ impl Side {
 
     // At most one entry per code and sample, including all intermediate
     // activity between edges. N entries cover the last N sample positions.
-    fn remember(&mut self, sample: u128, limit: usize) {
+    fn remember(&mut self, sample: u128, limit: usize, budget: &mut Budget) -> Result<()> {
         for id in std::mem::take(&mut self.changed) {
             let changes = self.recent.entry(id).or_default();
-            changes.push_back((sample, self.values[&id].clone()));
-            if changes.len() > limit {
+            if changes.len() == limit {
                 changes.pop_front();
+            } else {
+                budget.history(self.values[&id].width())?;
             }
+            changes.push_back((sample, self.values[&id].clone()));
         }
+        Ok(())
     }
 
     fn at(&self, path: &str, sample: u128) -> &Value {
