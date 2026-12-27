@@ -1,3 +1,6 @@
+#[path = "architecture_contracts_test/metadata_test.rs"]
+mod metadata;
+
 use std::{
     fs,
     path::{Component, Path, PathBuf},
@@ -18,13 +21,29 @@ fn architecture_debt_markers_match_quality_gate_script() {
 
 #[test]
 fn architecture_manifests_stay_on_facade_edges() {
-    let workspace = workspace_root();
+    let packages = metadata::workspace();
+    let require = |name: &str, required: &[&str]| {
+        for dependency in required {
+            assert!(
+                packages[name].required.contains(*dependency),
+                "{name} must depend directly on {dependency}"
+            );
+        }
+    };
+    let forbid = |name: &str, forbidden: &[&str]| {
+        let deps = &packages[name];
+        for dependency in forbidden {
+            assert!(
+                ![&deps.normal, &deps.dev, &deps.build]
+                    .iter()
+                    .any(|set| set.contains(*dependency)),
+                "{name} must not depend on {dependency}"
+            );
+        }
+    };
 
-    let syl_manifest = read_text(workspace.join("crates/syl/Cargo.toml"));
-    let syl_dependencies = manifest_section(&syl_manifest, "dependencies");
-    assert_dependency_section_contains_all(
+    require(
         "syl",
-        &syl_dependencies,
         &[
             "syl_emit",
             "syl_query",
@@ -33,69 +52,43 @@ fn architecture_manifests_stay_on_facade_edges() {
             "syl_syntax",
         ],
     );
-    assert_dependency_section_lacks(
+    forbid(
         "syl",
-        &syl_dependencies,
         &["syl_elab", "syl_sema", "syl_hw", "syl_lsp", "tower-lsp"],
     );
-
-    let lsp_manifest = read_text(workspace.join("crates/syl_lsp/Cargo.toml"));
-    assert_manifest_contains_all(
+    require(
         "syl_lsp",
-        &lsp_manifest,
         &["syl_query", "syl_session", "syl_span", "tokio", "tower-lsp"],
     );
-    assert_manifest_lacks(
+    forbid(
         "syl_lsp",
-        &lsp_manifest,
         &["syl_hir", "syl_sema", "syl_elab", "syl_hw", "syl_emit"],
     );
-
-    let session_manifest = read_text(workspace.join("crates/syl_session/Cargo.toml"));
-    assert_manifest_contains_all(
+    require(
         "syl_session",
-        &session_manifest,
         &["syl_elab", "syl_hw", "syl_sema", "syl_span", "syl_syntax"],
     );
-    assert_manifest_lacks("syl_session", &session_manifest, &["syl_query"]);
-
-    let query_manifest = read_text(workspace.join("crates/syl_query/Cargo.toml"));
-    assert_manifest_contains_all("syl_query", &query_manifest, &["syl_session"]);
-    assert_manifest_lacks(
+    forbid("syl_session", &["syl_query"]);
+    require("syl_query", &["syl_session"]);
+    forbid(
         "syl_query",
-        &query_manifest,
-        &["syl_elab", "syl_hw", "tower-lsp", "lsp_types", "url"],
+        &[
+            "syl_elab",
+            "syl_hw",
+            "tower-lsp",
+            "lsp-types",
+            "lsp_types",
+            "url",
+        ],
     );
+    require("syl_emit", &["syl_hw", "thiserror"]);
+    forbid("syl_emit", &["syl_hir", "syl_sema", "syl_elab"]);
+    require("syl_hw", &["syl_span"]);
+    forbid("syl_hw", &["syl_hir", "syl_sema", "syl_elab", "syl_emit"]);
 
-    let emit_manifest = read_text(workspace.join("crates/syl_emit/Cargo.toml"));
-    assert_manifest_contains_all("syl_emit", &emit_manifest, &["syl_hw", "thiserror"]);
-    assert_manifest_lacks(
-        "syl_emit",
-        &emit_manifest,
-        &["syl_hir", "syl_sema", "syl_elab"],
-    );
-
-    let hw_manifest = read_text(workspace.join("crates/syl_hw/Cargo.toml"));
-    assert_manifest_contains_all("syl_hw", &hw_manifest, &["syl_span"]);
-    assert_manifest_lacks(
-        "syl_hw",
-        &hw_manifest,
-        &["syl_hir", "syl_sema", "syl_elab", "syl_emit"],
-    );
-
-    let sylc_manifest = read_text(workspace.join("crates/sylc/Cargo.toml"));
-    let dependencies = manifest_section(&sylc_manifest, "dependencies");
-    let dev_dependencies = manifest_section(&sylc_manifest, "dev-dependencies");
-    assert!(
-        !dependencies.contains("syl_elab"),
-        "sylc normal dependencies must not depend on syl_elab\n{}",
-        dependencies
-    );
-    assert!(
-        dev_dependencies.contains("syl_elab"),
-        "sylc white-box tests must keep syl_elab only as a dev-dependency\n{}",
-        dev_dependencies
-    );
+    let cli = &packages["sylc"];
+    assert!(!cli.normal.contains("syl_elab") && !cli.build.contains("syl_elab"));
+    assert!(cli.dev.contains("syl_elab"));
 }
 
 #[test]
@@ -457,86 +450,6 @@ fn source_pattern_violations(workspace: &Path, root: &Path, patterns: &[&str]) -
     }
 
     violations
-}
-
-fn assert_manifest_contains_all(name: &str, manifest: &str, required: &[&str]) {
-    let missing: Vec<_> = required
-        .iter()
-        .copied()
-        .filter(|pattern| !manifest.contains(pattern))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "{} manifest is missing required dependency markers: {:?}\n{}",
-        name,
-        missing,
-        manifest
-    );
-}
-
-fn assert_manifest_lacks(name: &str, manifest: &str, forbidden: &[&str]) {
-    let present: Vec<_> = forbidden
-        .iter()
-        .copied()
-        .filter(|pattern| manifest.contains(pattern))
-        .collect();
-    assert!(
-        present.is_empty(),
-        "{} manifest still contains forbidden dependency markers: {:?}\n{}",
-        name,
-        present,
-        manifest
-    );
-}
-
-fn assert_dependency_section_contains_all(name: &str, section: &str, required: &[&str]) {
-    let missing: Vec<_> = required
-        .iter()
-        .copied()
-        .filter(|dependency| !dependency_section_declares(section, dependency))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "{} dependency section is missing required dependencies: {:?}\n{}",
-        name,
-        missing,
-        section
-    );
-}
-
-fn assert_dependency_section_lacks(name: &str, section: &str, forbidden: &[&str]) {
-    let present: Vec<_> = forbidden
-        .iter()
-        .copied()
-        .filter(|dependency| dependency_section_declares(section, dependency))
-        .collect();
-    assert!(
-        present.is_empty(),
-        "{} dependency section declares forbidden dependencies: {:?}\n{}",
-        name,
-        present,
-        section
-    );
-}
-
-fn dependency_section_declares(section: &str, dependency: &str) -> bool {
-    section.lines().any(|line| {
-        let line = line.split_once('#').map(|(head, _)| head).unwrap_or(line);
-        let Some((key, _)) = line.split_once('=') else {
-            return false;
-        };
-        key.trim().split('.').next() == Some(dependency)
-    })
-}
-
-fn manifest_section(manifest: &str, section: &str) -> String {
-    let header = format!("[{section}]");
-    let start = manifest
-        .find(&header)
-        .unwrap_or_else(|| panic!("missing [{section}] section in manifest"));
-    let tail = &manifest[start + header.len()..];
-    let end = tail.find("\n[").unwrap_or(tail.len());
-    tail[..end].to_string()
 }
 
 fn read_text(path: PathBuf) -> String {
