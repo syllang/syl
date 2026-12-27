@@ -3,6 +3,7 @@ use crate::{
     SourceDocument,
     collector::SylFileCollector,
     import_resolver::ImportResolver,
+    manifest::ImportScope,
     query::{FileSpec, PublishStaging, QueryStore, catch_query},
     snapshot::AnalysisFile,
     snapshot::AnalysisFileInput,
@@ -74,7 +75,7 @@ where
     ) -> Result<Project, ProjectError> {
         let mut input_paths = Vec::new();
         {
-            let mut collector = SylFileCollector::new(&mut input_paths);
+            let mut collector = SylFileCollector::new(&mut input_paths, &self.config().packages);
             for input in inputs {
                 collector.collect(input)?;
             }
@@ -223,16 +224,23 @@ where
         let (module_path, mut module_diagnostics) =
             ModulePath::for_document(self.resolver, &document, source_id);
         let module_path = module_path.into_parts();
+        let scope = self
+            .resolver
+            .config()
+            .packages
+            .scope(document.path())
+            .clone();
         let (_, parsed) = staging.stage_and_parse(&FileSpec {
             uri: document.uri().as_str().to_string(),
             text: document.text().to_string(),
             source_id: source_id.get() as u32,
             module_path: module_path.clone(),
+            scope: scope.clone(),
             version: document.version().get(),
         });
         self.diagnostics.extend(parsed.diagnostics.iter().cloned());
         self.diagnostics.append(&mut module_diagnostics);
-        self.queue_imports(document.uri(), &parsed.file);
+        self.queue_imports(document.uri(), &scope, &parsed.file);
         self.files.push(AnalysisFile::new(AnalysisFileInput {
             source_id,
             path: document.path().map(Path::to_path_buf),
@@ -240,6 +248,7 @@ where
             version: document.version(),
             origin: document.origin().clone(),
             module_path,
+            scope,
             parsed,
         }));
     }
@@ -253,19 +262,32 @@ where
             return Ok(document.clone());
         }
         let source = self.resolver.import_resolver.vfs().read_to_string(&path)?;
+        self.resolver
+            .config()
+            .packages
+            .verify_source(&path, &source)?;
         Ok(SourceDocument::from_disk(path, source))
     }
 
-    fn queue_imports(&mut self, importer: &DocumentUri, file: &AstFile) {
+    fn queue_imports(&mut self, importer: &DocumentUri, scope: &ImportScope, file: &AstFile) {
         for item in &file.items {
             let Item::Use(item) = item else { continue };
             match self
                 .resolver
                 .import_resolver
-                .resolve_use(&item.path, |path| self.overlay_imports.contains(path))
-            {
-                Some(path) => self.queued_paths.push_back(path),
-                None => self.diagnostics.push(
+                .resolve_in(scope, &item.path, |path| {
+                    self.overlay_imports.contains(path)
+                }) {
+                Ok(Some(path)) => self.queued_paths.push_back(path),
+                Err(reason) => self.diagnostics.push(
+                    Diagnostic::new(
+                        item.span,
+                        format!("import `{}` is not visible: {reason}", item.path.join(".")),
+                    )
+                    .with_code("E_IMPORT_VISIBILITY")
+                    .with_source("syl_session"),
+                ),
+                Ok(None) => self.diagnostics.push(
                     Diagnostic::new(
                         item.span,
                         format!(
@@ -282,8 +304,18 @@ where
     }
 
     fn normalize_path(&self, path: PathBuf) -> Result<PathBuf, ProjectError> {
-        if self.resolver.import_resolver.vfs().exists(&path) {
-            self.resolver.import_resolver.vfs().canonicalize(&path)
+        let vfs = self.resolver.import_resolver.vfs();
+        if vfs.exists(&path) {
+            let real = vfs.canonicalize(&path)?;
+            if self.resolver.config().packages.module(&path).is_some()
+                && (real != path || vfs.children(&path)?.is_some())
+            {
+                return Err(ProjectError::DependencyLock {
+                    path,
+                    message: "source path changed after dependency resolution".into(),
+                });
+            }
+            Ok(real)
         } else {
             Ok(path)
         }
@@ -317,7 +349,7 @@ impl ModulePath {
             .path()
             .and_then(|path| Self::for_path(resolver, path))
             .unwrap_or_else(|| Self::fallback(document));
-        let diagnostics = path
+        let mut diagnostics: Vec<_> = path
             .parts
             .iter()
             .filter(|part| !Self::is_valid_segment(part))
@@ -330,6 +362,20 @@ impl ModulePath {
                 .with_source("syl_session")
             })
             .collect();
+        let scope = resolver.config().packages.scope(document.path());
+        if !scope.local_only() && scope.workspace_collision(&path.parts) {
+            diagnostics.push(
+                Diagnostic::new(
+                    Span::new_in(source_id, 0, 0),
+                    format!(
+                        "workspace module `{}` conflicts with a dependency namespace",
+                        path.parts.join(".")
+                    ),
+                )
+                .with_code("E_IMPORT_NAMESPACE")
+                .with_source("syl_session"),
+            );
+        }
         (path, diagnostics)
     }
 
@@ -338,6 +384,11 @@ impl ModulePath {
     }
 
     fn for_path<V: crate::vfs::Vfs>(resolver: &ProjectResolver<V>, path: &Path) -> Option<Self> {
+        if let Some(module) = resolver.config().packages.module(path) {
+            return Some(Self {
+                parts: module.to_vec(),
+            });
+        }
         for root in resolver.import_resolver.std_roots() {
             if let Some(mut parts) = Self::relative_to_root(resolver, path, root) {
                 parts.insert(0, "std".to_string());

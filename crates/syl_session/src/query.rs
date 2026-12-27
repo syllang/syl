@@ -5,6 +5,7 @@
 
 use crate::CancellationToken;
 use crate::ProjectError;
+use crate::manifest::ImportScope;
 use std::cell::RefCell;
 use std::fmt;
 use std::panic::AssertUnwindSafe;
@@ -177,6 +178,8 @@ pub(crate) struct SourceFileInput {
     pub source_id: u32,
     #[returns(ref)]
     pub module_path: Vec<String>,
+    #[returns(ref)]
+    pub scope: ImportScope,
     pub version: u64,
 }
 
@@ -214,6 +217,7 @@ pub(crate) struct FileSpec {
     pub text: String,
     pub source_id: u32,
     pub module_path: Vec<String>,
+    pub scope: ImportScope,
     pub version: u64,
 }
 
@@ -278,7 +282,7 @@ impl SignatureItem {
 
 #[derive(Debug)]
 pub(crate) struct ParsedFileOutput {
-    pub(crate) file: AstFile,
+    pub(crate) file: Arc<AstFile>,
     pub(crate) node_index: AstNodeIndex,
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
@@ -290,10 +294,31 @@ fn parsed_file(db: &dyn SylDb, file: SourceFileInput) -> Arc<ParsedFileOutput> {
     let output = SourceParser::new_in(file.text(db), source_id).parse_file_partial();
     let node_index = output.node_index().clone();
     Arc::new(ParsedFileOutput {
-        file: output.file,
+        file: Arc::new(output.file),
         node_index,
         diagnostics: output.diagnostics,
     })
+}
+
+/// Preserve the parser's original syntax for editor clients. Bind aliases only
+/// at the semantic boundary, so a manifest edit invalidates name resolution
+/// without reparsing or changing a source span.
+#[salsa::tracked(returns(ref), no_eq)]
+fn bound_file(db: &dyn SylDb, file: SourceFileInput) -> Arc<AstFile> {
+    let mut ast = Arc::clone(&parsed_file(db, file).file);
+    let scope = file.scope(db);
+    if scope.active() && ast.items.iter().any(|i| matches!(i, Item::Use(_))) {
+        Arc::make_mut(&mut ast).items.retain_mut(|item| {
+            let Item::Use(import) = item else { return true };
+            let Ok(path) = scope.canonical(&import.path) else {
+                // The resolver reports the rejected import at its original span.
+                return false;
+            };
+            import.path = path;
+            true
+        });
+    }
+    ast
 }
 
 #[salsa::tracked(returns(ref))]
@@ -305,7 +330,7 @@ fn file_item_index(db: &dyn SylDb, file: SourceFileInput) -> ItemIndex {
     if path.iter().any(|part| part.contains('.')) {
         return ItemIndex { keys: Vec::new() };
     }
-    let ast = &parsed_file(db, file).file;
+    let ast = bound_file(db, file);
     ItemIndex {
         keys: file_symbol_keys(path, ast),
     }
@@ -314,7 +339,7 @@ fn file_item_index(db: &dyn SylDb, file: SourceFileInput) -> ItemIndex {
 #[salsa::tracked(returns(ref))]
 fn file_contracts(db: &dyn SylDb, file: SourceFileInput) -> ContractList {
     observe_cancel(db);
-    let ast = &parsed_file(db, file).file;
+    let ast = bound_file(db, file);
     ContractList {
         contracts: declaration_contracts(file.module_path(db), file.text(db), ast),
     }
@@ -386,7 +411,7 @@ fn declaration_contract<'db>(
 #[salsa::tracked(returns(ref))]
 fn owner_item<'db>(db: &'db dyn SylDb, file: SourceFileInput, symbol: SymbolId<'db>) -> EqItem {
     observe_cancel(db);
-    let ast = &parsed_file(db, file).file;
+    let ast = bound_file(db, file);
     let keys = &file_item_index(db, file).keys;
     ast.items
         .iter()

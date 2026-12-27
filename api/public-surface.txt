@@ -2690,6 +2690,7 @@ syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveLow|
 syl_session|assoc_const|syl_session::manifest::ProjectManifest::FILE_NAME|public
 syl_session|constant|syl_session::hardware::model::SCHEMA_VERSION|u32
 syl_session|constant|syl_session::manifest::MANIFEST_FILE_NAME|&str
+syl_session|constant|syl_session::manifest::dependencies::lock::LOCK_FILE_NAME|&str
 syl_session|enum|syl_session::config::ProjectConfigBuilderError|public
 syl_session|enum|syl_session::document::DocumentOrigin|public
 syl_session|enum|syl_session::error::ProjectError|public
@@ -2771,6 +2772,24 @@ syl_session|field|syl_session::hardware::model::Signal::reset|Option<Reset>
 syl_session|field|syl_session::hardware::model::Signal::source|Option<super::SourceLocation>
 syl_session|field|syl_session::hardware::model::Signal::unknown_clock|bool
 syl_session|field|syl_session::hardware::model::Signal::width|u32
+syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::dependencies|std::collections::BTreeMap<String, String>
+syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::ip_files|std::collections::BTreeMap<String, String>
+syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::packages|Vec<LockedPackage>
+syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::schema_version|u32
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::dependencies|std::collections::BTreeMap<String, String>
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::exports|Vec<String>
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::files|std::collections::BTreeMap<String, String>
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::git|Option<String>
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::ip_files|std::collections::BTreeMap<String, String>
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::name|String
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::path|String
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::rev|Option<String>
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::version|String
+syl_session|field|syl_session::manifest::dependencies::source::GitDependency::destination|std::path::PathBuf
+syl_session|field|syl_session::manifest::dependencies::source::GitDependency::git|String
+syl_session|field|syl_session::manifest::dependencies::source::GitDependency::local_repository|Option<std::path::PathBuf>
+syl_session|field|syl_session::manifest::dependencies::source::GitDependency::package|String
+syl_session|field|syl_session::manifest::dependencies::source::GitDependency::rev|String
 syl_session|method|syl_session::cancel::CancellationToken::cancel|fn(self: &Self)
 syl_session|method|syl_session::cancel::CancellationToken::is_cancelled|fn(self: &Self) -> bool
 syl_session|method|syl_session::cancel::CancellationToken::new|fn() -> Self
@@ -2780,6 +2799,7 @@ syl_session|method|syl_session::config::ProjectConfig::package_roots|fn(self: &S
 syl_session|method|syl_session::config::ProjectConfig::std_roots|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::config::ProjectConfig::with_no_std|fn(self: Self, no_std: bool) -> Self
 syl_session|method|syl_session::config::ProjectConfig::with_package_root|fn(self: Self, root: PathBuf) -> Self
+syl_session|method|syl_session::config::ProjectConfig::with_search_roots|fn(self: Self, std_roots: Vec<PathBuf>, package_roots: Vec<PathBuf>) -> Self
 syl_session|method|syl_session::config::ProjectConfig::with_std_root|fn(self: Self, root: PathBuf) -> Self
 syl_session|method|syl_session::config::ProjectConfig::with_workspace_root|fn(self: Self, root: PathBuf) -> Self
 syl_session|method|syl_session::config::ProjectConfig::workspace_roots|fn(self: &Self) -> &[PathBuf]
@@ -2828,6 +2848,7 @@ syl_session|method|syl_session::document::SourceDocument::path|fn(self: &Self) -
 syl_session|method|syl_session::document::SourceDocument::text|fn(self: &Self) -> &str
 syl_session|method|syl_session::document::SourceDocument::uri|fn(self: &Self) -> &DocumentUri
 syl_session|method|syl_session::document::SourceDocument::version|fn(self: &Self) -> DocumentVersion
+syl_session|method|syl_session::error::ProjectError::dependency_code|fn(self: &Self) -> Option<&str>
 syl_session|method|syl_session::hardware::HardwareIndex::build|fn(snapshot: &AnalysisSnapshot, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
 syl_session|method|syl_session::hardware::HardwareIndex::for_uri|fn(snapshot: &AnalysisSnapshot, uri: &DocumentUri, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
 syl_session|method|syl_session::hardware::HardwareIndex::inspect|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<Inspection, HardwareError>
@@ -2865,13 +2886,19 @@ syl_session|method|syl_session::import_resolver::ImportResolver::new|fn(config: 
 syl_session|method|syl_session::import_resolver::ImportResolver::resolve_use|fn(self: &Self, parts: &[String], overlay_exists: F) -> Option<PathBuf>
 syl_session|method|syl_session::import_resolver::ImportResolver::vfs|fn(self: &Self) -> &V
 syl_session|method|syl_session::import_resolver::ImportResolver::with_vfs|fn(config: ProjectConfig, vfs: V) -> Self
+syl_session|method|syl_session::manifest::ProjectManifest::dependency_inputs|fn(self: &Self) -> &[PathBuf]
+syl_session|method|syl_session::manifest::ProjectManifest::dependency_lock|fn(self: &Self) -> &DependencyLock
+syl_session|method|syl_session::manifest::ProjectManifest::dependency_roots|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::manifest::ProjectManifest::discover_and_load_with_vfs|fn(start: &Path, vfs: &V) -> Result<Option<Self>, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::discover_and_load|fn(start: &Path) -> Result<Option<Self>, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::discover_with_vfs|fn(start: &Path, vfs: &V) -> Result<Option<PathBuf>, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::discover|fn(start: &Path) -> Result<Option<PathBuf>, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::edition|fn(self: &Self) -> Option<&str>
+syl_session|method|syl_session::manifest::ProjectManifest::fetch_dependencies|fn(path: &Path, fetch: impl Fn(&GitDependency) -> Result<(), ProjectError>) -> Result<Self, ProjectError>
+syl_session|method|syl_session::manifest::ProjectManifest::ip_files|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::manifest::ProjectManifest::load_opaque_summaries_with_vfs|fn(self: &Self, vfs: &V) -> Result<OpaqueSummaryTable, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::load_opaque_summaries|fn(self: &Self) -> Result<OpaqueSummaryTable, ProjectError>
+syl_session|method|syl_session::manifest::ProjectManifest::load_tracking_inputs|fn(path: &Path, track: impl FnOnce(&[PathBuf], &[PathBuf])) -> Result<Self, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::load_with_vfs|fn(path: &Path, vfs: &V) -> Result<Self, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::load|fn(path: &Path) -> Result<Self, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::manifest_path|fn(self: &Self) -> &Path
@@ -2881,6 +2908,8 @@ syl_session|method|syl_session::manifest::ProjectManifest::package_roots|fn(self
 syl_session|method|syl_session::manifest::ProjectManifest::root_dir|fn(self: &Self) -> &Path
 syl_session|method|syl_session::manifest::ProjectManifest::std_roots|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::manifest::ProjectManifest::to_project_config|fn(self: &Self) -> ProjectConfig
+syl_session|method|syl_session::manifest::ProjectManifest::update_lockfile_with|fn(path: &Path, fetch: impl Fn(&GitDependency) -> Result<(), ProjectError>) -> Result<Self, ProjectError>
+syl_session|method|syl_session::manifest::ProjectManifest::update_lockfile|fn(path: &Path) -> Result<Self, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::version|fn(self: &Self) -> Option<&str>
 syl_session|method|syl_session::manifest::ProjectManifest::workspace_roots|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::resolver::ProjectResolver::config|fn(self: &Self) -> &ProjectConfig
@@ -2893,6 +2922,9 @@ syl_session|method|syl_session::resolver::ProjectResolver::with_config|fn(config
 syl_session|method|syl_session::resolver::ProjectResolver::with_vfs|fn(config: ProjectConfig, vfs: V) -> Self
 syl_session|method|syl_session::snapshot::model::AnalysisFile::ast_node_index|fn(self: &Self) -> &AstNodeIndex
 syl_session|method|syl_session::snapshot::model::AnalysisFile::ast|fn(self: &Self) -> &AstFile
+syl_session|method|syl_session::snapshot::model::AnalysisFile::dependency_modules|fn(self: &Self) -> &[Vec<String>]
+syl_session|method|syl_session::snapshot::model::AnalysisFile::dependency_source|fn(self: &Self, module: &[String]) -> Option<(&Path, &str)>
+syl_session|method|syl_session::snapshot::model::AnalysisFile::import_path_for|fn(self: &Self, target: &Self) -> Option<Vec<String>>
 syl_session|method|syl_session::snapshot::model::AnalysisFile::module_path|fn(self: &Self) -> &[String]
 syl_session|method|syl_session::snapshot::model::AnalysisFile::origin|fn(self: &Self) -> &DocumentOrigin
 syl_session|method|syl_session::snapshot::model::AnalysisFile::path|fn(self: &Self) -> Option<&Path>
@@ -2988,6 +3020,9 @@ syl_session|struct|syl_session::hardware::model::Signal|public
 syl_session|struct|syl_session::host::AnalysisHost|public
 syl_session|struct|syl_session::import_resolver::ImportResolver|public
 syl_session|struct|syl_session::manifest::ProjectManifest|public
+syl_session|struct|syl_session::manifest::dependencies::lock::DependencyLock|public
+syl_session|struct|syl_session::manifest::dependencies::lock::LockedPackage|public
+syl_session|struct|syl_session::manifest::dependencies::source::GitDependency|public
 syl_session|struct|syl_session::resolver::ProjectResolver|public
 syl_session|struct|syl_session::snapshot::model::AnalysisFile|public
 syl_session|struct|syl_session::snapshot::model::AnalysisSnapshot|public
@@ -3004,7 +3039,9 @@ syl_session|struct|syl_session::text_edit::TextDocumentEdit|public
 syl_session|struct|syl_session::uri::DocumentUri|public
 syl_session|struct|syl_session::vfs::FsVfs|public
 syl_session|trait_method|syl_session::vfs::Vfs::canonicalize|fn(self: &Self, path: &Path) -> Result<PathBuf, ProjectError>
+syl_session|trait_method|syl_session::vfs::Vfs::children|fn(self: &Self, path: &Path) -> Result<Option<Vec<PathBuf>>, ProjectError>
 syl_session|trait_method|syl_session::vfs::Vfs::exists|fn(self: &Self, path: &Path) -> bool
+syl_session|trait_method|syl_session::vfs::Vfs::read_bytes|fn(self: &Self, path: &Path) -> Result<Vec<u8>, ProjectError>
 syl_session|trait_method|syl_session::vfs::Vfs::read_to_string|fn(self: &Self, path: &Path) -> Result<String, ProjectError>
 syl_session|trait|syl_session::vfs::Vfs|public
 syl_session|use|AnalysisDatabase|named|source=database::AnalysisDatabase
@@ -3022,6 +3059,9 @@ syl_session|use|CrossingKind|named|source=model::CrossingKind
 syl_session|use|Crossing|named|source=model::Crossing
 syl_session|use|DatabaseRevision|named|source=database::DatabaseRevision
 syl_session|use|DatabaseRevision|named|source=revision::DatabaseRevision
+syl_session|use|DependencyLock|named|source=dependencies::DependencyLock
+syl_session|use|DependencyLock|named|source=lock::DependencyLock
+syl_session|use|DependencyLock|named|source=manifest::DependencyLock
 syl_session|use|Dependency|named|source=model::Dependency
 syl_session|use|Direction|named|source=model::Direction
 syl_session|use|DocumentOrigin|named|source=document::DocumentOrigin
@@ -3029,12 +3069,21 @@ syl_session|use|DocumentUri|named|source=uri::DocumentUri
 syl_session|use|DocumentVersion|named|source=document::DocumentVersion
 syl_session|use|EdgeKind|named|source=model::EdgeKind
 syl_session|use|FsVfs|named|source=vfs::FsVfs
+syl_session|use|GitDependency|named|source=dependencies::GitDependency
+syl_session|use|GitDependency|named|source=manifest::GitDependency
+syl_session|use|GitDependency|named|source=source::GitDependency
 syl_session|use|ImportResolver|named|source=import_resolver::ImportResolver
 syl_session|use|Inspection|named|source=model::Inspection
 syl_session|use|InstanceKind|named|source=model::InstanceKind
 syl_session|use|Instance|named|source=model::Instance
+syl_session|use|LOCK_FILE_NAME|named|source=dependencies::LOCK_FILE_NAME
+syl_session|use|LOCK_FILE_NAME|named|source=lock::LOCK_FILE_NAME
+syl_session|use|LOCK_FILE_NAME|named|source=manifest::LOCK_FILE_NAME
 syl_session|use|LatencyReason|named|source=model::LatencyReason
 syl_session|use|Latency|named|source=model::Latency
+syl_session|use|LockedPackage|named|source=dependencies::LockedPackage
+syl_session|use|LockedPackage|named|source=lock::LockedPackage
+syl_session|use|LockedPackage|named|source=manifest::LockedPackage
 syl_session|use|MANIFEST_FILE_NAME|named|source=manifest::MANIFEST_FILE_NAME
 syl_session|use|PackageGraph|named|source=snapshot::PackageGraph
 syl_session|use|PackageGraph|named|source=workspace::PackageGraph
@@ -3078,6 +3127,11 @@ syl_session|variant|syl_session::document::DocumentOrigin::Disk|unit
 syl_session|variant|syl_session::document::DocumentOrigin::Overlay|unit
 syl_session|variant|syl_session::error::ProjectError::Cancelled|unit
 syl_session|variant|syl_session::error::ProjectError::Canonicalize|{ path: std::path::PathBuf, source: std::io::Error }
+syl_session|variant|syl_session::error::ProjectError::DependencyConflict|{ name: String, first: String, second: String }
+syl_session|variant|syl_session::error::ProjectError::DependencyCycle|{ chain: String }
+syl_session|variant|syl_session::error::ProjectError::DependencyFetch|{ package: String, message: String }
+syl_session|variant|syl_session::error::ProjectError::DependencyLock|{ path: std::path::PathBuf, message: String }
+syl_session|variant|syl_session::error::ProjectError::Dependency|{ path: std::path::PathBuf, message: String }
 syl_session|variant|syl_session::error::ProjectError::DocumentNotOpen|{ uri: String }
 syl_session|variant|syl_session::error::ProjectError::InvalidTextEdit|{ uri: String, message: String }
 syl_session|variant|syl_session::error::ProjectError::ManifestInvalid|{ path: std::path::PathBuf, message: String }
