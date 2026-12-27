@@ -1,12 +1,64 @@
 use super::super::{
+    HwDirection, RuntimeError,
     dma_driver::{self, Descriptor, RegisterIo, State, Status},
-    simulation_dir::{run, tool_available},
+    rtl,
+    simulation_dir::{SimulationDir, run, tool_available},
 };
 use super::{
     Bench, Workload,
     memory::{Inject, Job, Memory},
 };
-use std::process::Command;
+use std::{fmt::Write, fs, path::Path, process::Command};
+
+#[test]
+fn dma_register_artifacts_match_generator() {
+    let dma = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/dma");
+    let dir = SimulationDir::new("DmaCsr");
+    run(
+        Command::new(env!("CARGO_BIN_EXE_sylc"))
+            .current_dir(&dir.0)
+            .arg("csr")
+            .arg(dma.join("registers.toml"))
+            .args(["--out-dir", "generated"]),
+        "generate DMA peripheral and software definitions",
+    );
+    for file in ["DmaCsr.syl", "DmaCsr.rs"] {
+        let artifact = Path::new("generated").join(file);
+        assert_eq!(
+            fs::read_to_string(dma.join(&artifact)).unwrap(),
+            fs::read_to_string(dir.0.join(&artifact)).unwrap(),
+            "regenerate {file} from examples/dma/registers.toml with sylc csr"
+        );
+    }
+}
+
+// Fill the AW slot while W is absent. A second, stalled AW must remain
+// stable. Check that the contract sees a real violation through AxiDma.
+fn check_stalled_address(workload: &Workload) {
+    let mut dut = Bench::new(workload);
+    dut.step(&[("ctrl_awvalid", 1), ("ctrl_awaddr", 0x08)]);
+    dut.expect(&[("ctrl_awready", 0)]);
+    dut.step(&[("ctrl_awaddr", 0x0c)]);
+    dut.set(&[("ctrl_awaddr", 0x10)]);
+    let cycle = dut.sim.cycle() + 1;
+    let inputs = rtl::pins(&dut.sim, HwDirection::In);
+    let before = rtl::pins(&dut.sim, HwDirection::Out);
+    let Err(RuntimeError::Assertion(failure)) = dut.sim.tick("clk") else {
+        panic!("expected a violation of stalled AW stability")
+    };
+    let message = "AXI4-Lite AWADDR changed during stall";
+    assert_eq!(failure.cycle, cycle);
+    assert_eq!(failure.message, message);
+    writeln!(dut.rows, "{cycle} {inputs} {before} 0").unwrap();
+    rtl::expect_assertion(
+        &workload.dir,
+        &workload.backends,
+        &dut.rows,
+        cycle,
+        message,
+        "Axi4LiteMasterRules",
+    );
+}
 
 // Execute the example software with real AXI-Lite accesses. Alternate both
 // write-channel orders and hold RREADY/BREADY low after the response arrives.
@@ -160,6 +212,7 @@ fn check_start_race(host: &mut Host, read_fault: bool, terminal_edge: usize) {
 #[test]
 fn software_submits_descriptors_and_acknowledges_interrupts() {
     let workload = Workload::example("dma/axi_dma.syl", "AxiDma");
+    check_stalled_address(&workload);
     let mut host = Host {
         dut: Bench::new(&workload),
         writes: 0,

@@ -1,6 +1,7 @@
 use std.axi.Axi4
 use std.axi.AxiLiteTarget
 use std.bus.Axi4Lite
+use std.contract.axi.CheckedAxi4Lite
 use plan.DmaDescriptor
 use plan.DmaFault
 use engine.DmaEngine
@@ -13,7 +14,9 @@ cell AxiDma<D: Domain>(
     ctrl: in Axi4Lite<8, 32>.slave, bus: out Axi4<32, 32>.master,
     irq: out Bit,
 ) {
-    let regs = place AxiLiteTarget<8, 32, D>(clk: clk, rst: rst, ctrl: ctrl)
+    // One outstanding request per channel. Check both roles in simulation.
+    let checked = place CheckedAxi4Lite<8, 32, 1, D>(clk: clk, rst: rst, up: ctrl)
+    let regs = place AxiLiteTarget<8, 32, D>(clk: clk, rst: rst, ctrl: checked)
     // The command takes effect at the SimpleBus write handshake. The CSR
     // pulse arrives one cycle later. Remember occupancy across that edge so
     // a simultaneous final R or B cannot silently restart the descriptor.
