@@ -27,6 +27,7 @@ impl TypePhaseChecker {
         let outer_names = env.visible.clone();
         let mut env = env.clone();
         self.checked_blocks += 1;
+        env.sync_mutable_scalars(self);
         for stmt in &body.stmts {
             // A block receives a copy of its parent's lexical bindings.
             match stmt {
@@ -355,6 +356,15 @@ impl TypePhaseChecker {
                     self.check_hardware_stmt_expr(expr, mode, errors, true)?;
                 }
                 _ => {}
+            }
+            if matches!(
+                stmt,
+                HirStmt::Var { .. }
+                    | HirStmt::Assign { .. }
+                    | HirStmt::ElabIf { .. }
+                    | HirStmt::ElabFor { .. }
+            ) {
+                env.sync_mutable_scalars(self);
             }
         }
         if let Some(tail) = &body.tail {

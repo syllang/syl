@@ -575,3 +575,34 @@ fn static_loop_guards_check_only_the_iterations_that_exist() {
         "E_MIDDLE_CONST_STEP_LIMIT",
     );
 }
+
+#[test]
+fn concrete_call_arguments_follow_mutable_scalar_assignments_and_joins() {
+    for op in ["place", "inplace"] {
+        let decl = format!(
+            r#"cell Guard<I:nat, ACTIVE:bool>() {{
+                if ACTIVE && I == 0 {{compile_error("zero")}}
+            }}
+            cell Wrapper<N:nat, E:bool>() {{
+                var active:bool=false
+                var width:nat=0
+                {op} Guard<width,active>()
+                width=N
+                if E {{ width=width-1 active=true }}
+                {op} Guard<width,active>()
+            }}"#,
+        );
+        accepts(&decl);
+        for args in ["1,false", "2,true"] {
+            accepts(&format!("{decl} cell Top(){{place Wrapper<{args}>()}}"));
+        }
+        let source = format!("{decl} cell Top(){{place Wrapper<1,true>()}}");
+        let ds = diagnostics(&source);
+        assert_eq!(ds.len(), 1, "{source} {ds:?}");
+        assert_eq!(ds[0].code.as_deref(), Some("E_MIDDLE_COMPILE_ERROR"));
+        assert_eq!(
+            ds[0].related.last().unwrap().span.start,
+            source.rfind("Guard<").unwrap()
+        );
+    }
+}
