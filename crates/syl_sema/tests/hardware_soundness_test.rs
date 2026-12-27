@@ -509,3 +509,28 @@ fn unbounded_specializations_report_the_existing_const_evaluation_limit() {
         rejects(source, "E_MIDDLE_CONST_STEP_LIMIT");
     }
 }
+
+#[test]
+fn symbolic_guards_can_have_a_decisive_right_operand() {
+    for (expr, selected) in [
+        ("B || true", true),
+        ("B && false", false),
+        ("B && true", false),
+        ("B || false", false),
+    ] {
+        let src = format!(
+            r#"cell Conditional<B:bool>() {{
+                if {expr} {{ compile_error("always") }}
+            }}"#,
+        );
+        if selected {
+            rejects(&src, "E_MIDDLE_COMPILE_ERROR");
+        } else {
+            accepts(&src);
+        }
+    }
+    rejects(
+        r#"cell S<B:bool>(){if B && false {} else {compile_error("always")}}"#,
+        "E_MIDDLE_COMPILE_ERROR",
+    );
+}

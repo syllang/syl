@@ -113,12 +113,18 @@ impl TirConstEnv {
             BinaryOp::GtEq => {
                 Some(self.const_nat_value(left, checker)? >= self.const_nat_value(right, checker)?)
             }
-            BinaryOp::AndAnd => Some(
-                self.const_bool_value(left, checker)? && self.const_bool_value(right, checker)?,
-            ),
-            BinaryOp::OrOr => Some(
-                self.const_bool_value(left, checker)? || self.const_bool_value(right, checker)?,
-            ),
+            BinaryOp::AndAnd | BinaryOp::OrOr => {
+                // A decisive left operand short-circuits. When it remains
+                // symbolic, a decisive right operand still fixes the result.
+                let decisive = op == BinaryOp::OrOr;
+                match self.const_bool_value(left, checker) {
+                    Some(b) if b == decisive => Some(b),
+                    Some(_) => self.const_bool_value(right, checker),
+                    None => self
+                        .const_bool_value(right, checker)
+                        .filter(|b| *b == decisive),
+                }
+            }
             _ => None,
         }
     }
