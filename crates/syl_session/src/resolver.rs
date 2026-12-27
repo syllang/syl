@@ -362,6 +362,16 @@ impl ModulePath {
     }
 
     fn fallback(document: &SourceDocument) -> Self {
+        // A numbered scratch buffer has no user-supplied module name. Keep
+        // its original source URI while assigning a valid, distinct identity.
+        if let Some(number) = document.uri().as_str().strip_prefix("untitled:Untitled-")
+            && !number.is_empty()
+            && number.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Self {
+                parts: vec![format!("__syl_untitled_{number}")],
+            };
+        }
         let parts = document
             .uri()
             .as_str()

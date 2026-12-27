@@ -68,3 +68,50 @@ fn dotted_filename_does_not_shadow_a_segmented_module_path() {
     names.sort_unstable();
     assert_eq!(names, ["B", "Top"]);
 }
+
+#[test]
+fn numbered_editor_buffers_keep_their_uris_and_distinct_valid_identities() {
+    let mut host = crate::AnalysisHost::new();
+    let first = DocumentUri::new("untitled:Untitled-1");
+    let second = DocumentUri::new("untitled:Untitled-2");
+    for (uri, cell) in [(&first, "First"), (&second, "Second")] {
+        host.open_document(
+            uri.clone(),
+            format!("cell {cell}(x: in Bit) -> y: Bit {{ y := x }}"),
+            crate::DocumentVersion::new(1),
+        );
+    }
+    let snapshot = host.snapshot().unwrap();
+    assert!(
+        snapshot.diagnostics().is_empty(),
+        "{:?}",
+        snapshot.diagnostics()
+    );
+    let first = snapshot.file_by_uri(&first).unwrap();
+    let second = snapshot.file_by_uri(&second).unwrap();
+    assert_ne!(first.module_path(), second.module_path());
+    assert!(snapshot.hwir().is_some());
+}
+
+#[test]
+fn scratch_identity_is_limited_to_the_numbered_editor_uri_form() {
+    for uri in [
+        "untitled:Untitled-",
+        "untitled:Untitled-1a",
+        "untitled:syl/Untitled-2",
+    ] {
+        let document = SourceDocument::from_overlay(
+            DocumentUri::new(uri),
+            String::new(),
+            crate::DocumentVersion::new(1),
+            None,
+        );
+        let (_, diagnostics) =
+            ModulePath::for_document(&ProjectResolver::new(), &document, SourceId::new(0));
+        assert_eq!(
+            diagnostics[0].code.as_deref(),
+            Some("E_INVALID_MODULE_PATH"),
+            "{uri}"
+        );
+    }
+}
