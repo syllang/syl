@@ -481,7 +481,7 @@ where
             for field in &view_decl.fields {
                 if let Some(field_ty) = self.view_field_type(cell_env.owner, ty, &field.name) {
                     let wire = format!("{}_{}", actual, field.name);
-                    cell_env.reserve_return_wire(&wire);
+                    cell_env.reserve_physical_name(&wire);
                     cell_env.insert(
                         format!("{formal}.{}", field.name),
                         EirExpr::ident(wire),

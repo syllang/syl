@@ -180,6 +180,10 @@ impl Env {
 
     fn insert_var(&mut self, name: impl Into<String>, var: VarInfo) {
         let name = name.into();
+        if var.software_local {
+            // The previous value may have been captured by an earlier call.
+            self.type_replacements.remove(&name);
+        }
         let static_type = var.ty.type_name().map(ToOwned::to_owned);
         if let Some(previous) = self.vars.insert(name.clone(), var)
             && let Some(static_type) = previous.ty.type_name().map(ToOwned::to_owned)
@@ -209,10 +213,9 @@ impl Env {
         self.vars.get(name)
     }
 
-    // A caller-visible return field is already a physical wire in the same
-    // module as the expansion. Treat it like an enclosing declaration so that
-    // a child local with the same flattened spelling gets a fresh name.
-    pub(super) fn reserve_return_wire(&mut self, physical: &str) {
+    // Return wires and captured scalar arguments share the caller's RTL
+    // namespace. A child declaration with the same spelling needs a fresh name.
+    pub(super) fn reserve_physical_name(&mut self, physical: &str) {
         Rc::make_mut(&mut self.reserved).insert(physical.to_owned());
         self.scoped_names.entry(physical.to_owned()).or_default();
     }
