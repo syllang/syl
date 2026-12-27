@@ -1,0 +1,70 @@
+//! Dispatch chooses the outputs. Conditions in one record are conjunctive.
+//! A command may fail before it produces a report, e.g. during analysis.
+mod artifacts;
+mod verification;
+
+use serde_json::{Value, json};
+
+pub(super) fn describe(path: &[&str]) -> Value {
+    match path {
+        ["check"] => json!([]),
+        ["init" | "new"] => json!([
+            {"stream": "directory", "format": "project", "path_arg": "PATH",
+             "files": ["syl.toml", ".gitignore", "src/top.syl"]},
+        ]),
+        ["fmt"] => json!([
+            {"stream": "file", "format": "syl", "in_place": true,
+             "path_arg": "FILE_OR_DIR", "when_absent": ["--check"]},
+        ]),
+        ["capabilities"] => json!([
+            text(),
+            {"stream": "stdout", "format": "json", "when_present": ["--json"],
+             "schema_version": super::SCHEMA_VERSION,
+             "fields": ["schema_version", "name", "version", "default_command", "argument_rules",
+                        "arguments", "global_arguments", "commands", "diagnostics", "exit_codes"]},
+        ]),
+        ["csr"] => json!([
+            {"stream": "directory", "format": "csr", "path_arg": "--out-dir",
+             "when_present": ["--out-dir"], "files": ["<name>.syl", "<name>.h", "<name>.rs", "<name>.md"]},
+        ]),
+        ["deps"] => json!([
+            text(),
+            {"stream": "stdout", "format": "json", "when_present": ["--json"],
+             "schema_version": 1, "fields": ["schema_version", "dependencies", "ip_files", "packages"],
+             "package_fields": ["name", "version", "path", "exports", "dependencies", "files", "ip_files"],
+             "optional_package_fields": ["git", "rev"], "digest": "sha256"},
+            {"stream": "file", "format": "toml", "schema_version": 1,
+             "path": "<manifest-dir>/syl.lock", "when_values": {"ACTION": ["update"]},
+             "on": "managed_dependencies"},
+            {"stream": "directory", "format": "git_snapshot", "path": "<manifest-dir>/.syl/deps",
+             "when_values": {"ACTION": ["fetch", "update"]}, "when_absent": ["--offline"],
+             "on": "missing_git_snapshot"},
+        ]),
+        ["inspect"] => json!([
+            text(),
+            {"stream": "stdout", "format": "json", "when_present": ["--json"],
+             "schema_version": 1, "schema_path": "api/inspect-v1.schema.json",
+             "fields": ["schema_version", "top", "selected", "hierarchy", "signals", "cdc_edges", "paths", "truncated"]},
+        ]),
+        ["trace"] => json!([
+            text(),
+            {"stream": "stdout", "format": "json", "when_present": ["--json"],
+             "schema_version": 1, "schema_path": "api/trace-v1.schema.json", "kind": "syl.trace",
+             "fields": ["kind", "schema_version", "top", "sources", "vcd", "at", "signals", "comparison", "mismatch"],
+             "timestamp_type": "decimal_string", "failure_diagnostics": ["E_TRACE_MISMATCH"]},
+        ]),
+        ["test"] => verification::test(),
+        ["sim"] => verification::sim(),
+        ["prove"] => verification::formal(false),
+        ["cover"] => verification::formal(true),
+        ["replay"] => verification::replay(),
+        ["emit"] => artifacts::emit(),
+        ["import-sv"] => artifacts::import(),
+        [name @ ("build" | "synth" | "report")] => artifacts::build(name),
+        _ => Value::Null,
+    }
+}
+
+fn text() -> Value {
+    json!({"stream": "stdout", "format": "text", "when_absent": ["--json"]})
+}

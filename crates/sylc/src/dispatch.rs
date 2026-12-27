@@ -26,6 +26,9 @@ pub(crate) fn run(
         RunMode::Csr(args) => csr::run(&args, report, resolve()?.protected()),
         // Explicit acquisition must also work when the lock is absent or stale.
         RunMode::Deps(options) => deps::run(&options, common.manifest.as_deref(), cwd),
+        RunMode::Capabilities(options) => {
+            crate::output::write_stdout(&crate::capabilities::render(&options))
+        }
         RunMode::Init(path) => workflow::init(&path),
         RunMode::ImportSv(options) => {
             let project = resolve()?;

@@ -16,8 +16,8 @@ use syl_session::AnalysisSnapshot;
 use syl_span::{Diagnostic, SourceFile as Text, SourceId, SourceMap, SourcePosition, Span};
 use url::Url;
 
-const KIND: &str = "syl.sourceMap";
-const VERSION: u32 = 1;
+pub(crate) const KIND: &str = "syl.sourceMap";
+pub(crate) const VERSION: u32 = 1;
 
 pub(crate) struct SourceLookup<'a>(pub(crate) &'a SourceMap);
 
