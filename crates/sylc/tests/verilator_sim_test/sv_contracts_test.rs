@@ -449,3 +449,48 @@ fn min_max_and_clog2_defaults_keep_natural_widths_under_sv_overrides() {
         );
     }
 }
+
+#[test]
+fn symbolic_localparams_keep_high_bits_inside_clog2() {
+    let work = SimulationDir::new("wide_localparams");
+    let design = design(
+        &work,
+        "cell Top<N:nat=1>()->z:UInt<64>{
+            const W:nat=clog2((N<<34)+1)
+            signal x:UInt<W> := not zero<UInt<W>>()
+            z:=resize<64>(x)
+        }",
+    );
+    let mut sim = Simulator::new(&design);
+    sim.eval_comb().unwrap();
+    assert_eq!(
+        sim.read_named("z").unwrap().as_u64(),
+        Some((1u64 << 35) - 1)
+    );
+    let bench = r#"module tb;
+        wire [63:0] a,b;
+        Top #(.N(1)) first(.z(a));
+        Top #(.N(17)) second(.z(b));
+        initial begin #1; $display("sample %b",a); $display("sample %b",b); $finish;end
+    endmodule"#;
+    compare_icarus(
+        &work,
+        bench,
+        &[
+            format!("{:064b}", (1u64 << 35) - 1),
+            format!("{:064b}", (1u64 << 39) - 1),
+        ],
+    );
+    if tool_available("verilator") {
+        run(
+            Command::new("verilator").current_dir(&work.0).args([
+                "--lint-only",
+                "--top-module",
+                "Top",
+                "-GN=17",
+                "top.sv",
+            ]),
+            "wide localparam lint",
+        );
+    }
+}

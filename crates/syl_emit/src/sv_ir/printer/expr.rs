@@ -263,6 +263,14 @@ impl SvPrinter<'_> {
     }
 }
 
+pub(super) fn needs_wide_local(expr: &SvExpr) -> bool {
+    // A bare $clog2 already has a 32-bit result in [0, 64]. The argument
+    // needs a wider context only when it contains its own computation.
+    is_wide_nat(expr)
+        && !matches!(expr, SvExpr::Call { name, args }
+        if name == "$clog2" && matches!(args.as_slice(), [SvExpr::Int(_) | SvExpr::Ident(_)]))
+}
+
 fn is_wide_nat(expr: &SvExpr) -> bool {
     use SvBinaryOp::{AShr, Add, Div, Gt, Lt, Mul, Rem, Shl, Shr, Sub};
     match expr {
