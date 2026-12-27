@@ -3428,7 +3428,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_span|method|syl_span::Diagnostic::with_severity|fn(self: Self, severity: DiagnosticSeverity) -> Self` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::Diagnostic::with_source|fn(self: Self, source: impl Into<String>) -> Self` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::DiagnosticRelatedInfo::new|fn(span: Span, message: impl Into<String>) -> Self` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
+- `syl_span|method|syl_span::SourceFile::artifact_uri|fn(self: &Self) -> &str` - Emitters and trace exporters need a stable source location across compiler sessions.
 - `syl_span|method|syl_span::SourceFile::byte_offset_for_utf16_position|fn(self: &Self, position: SourcePosition) -> usize` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
+- `syl_span|method|syl_span::SourceFile::embedded_text|fn(self: &Self) -> Option<&str>` - Source map writers include bundled library text without exposing user files or unsaved edits.
 - `syl_span|method|syl_span::SourceFile::id|fn(self: &Self) -> SourceId` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::SourceFile::new|fn(id: SourceId, uri: impl Into<String>, text: impl Into<String>) -> Self` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::SourceFile::text|fn(self: &Self) -> &str` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
@@ -3437,6 +3439,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_span|method|syl_span::SourceId::get|fn(self: Self) -> usize` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::SourceId::is_unknown|fn(self: Self) -> bool` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::SourceId::new|fn(value: usize) -> Self` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
+- `syl_span|method|syl_span::SourceMap::add_embedded_file|fn(self: &mut Self, uri: impl Into<String>, artifact_uri: impl Into<String>, text: &str) -> SourceId` - Session loaders register a bundled public source with both an editor URI and a persistent content identity.
 - `syl_span|method|syl_span::SourceMap::add_file|fn(self: &mut Self, uri: impl Into<String>, text: impl Into<String>) -> SourceId` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::SourceMap::files|fn(self: &Self) -> &[SourceFile]` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::SourceMap::file|fn(self: &Self, id: SourceId) -> Option<&SourceFile>` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.

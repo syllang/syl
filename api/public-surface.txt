@@ -3349,7 +3349,9 @@ syl_span|method|syl_span::Diagnostic::with_related|fn(self: Self, related: Diagn
 syl_span|method|syl_span::Diagnostic::with_severity|fn(self: Self, severity: DiagnosticSeverity) -> Self
 syl_span|method|syl_span::Diagnostic::with_source|fn(self: Self, source: impl Into<String>) -> Self
 syl_span|method|syl_span::DiagnosticRelatedInfo::new|fn(span: Span, message: impl Into<String>) -> Self
+syl_span|method|syl_span::SourceFile::artifact_uri|fn(self: &Self) -> &str
 syl_span|method|syl_span::SourceFile::byte_offset_for_utf16_position|fn(self: &Self, position: SourcePosition) -> usize
+syl_span|method|syl_span::SourceFile::embedded_text|fn(self: &Self) -> Option<&str>
 syl_span|method|syl_span::SourceFile::id|fn(self: &Self) -> SourceId
 syl_span|method|syl_span::SourceFile::new|fn(id: SourceId, uri: impl Into<String>, text: impl Into<String>) -> Self
 syl_span|method|syl_span::SourceFile::text|fn(self: &Self) -> &str
@@ -3358,6 +3360,7 @@ syl_span|method|syl_span::SourceFile::utf16_range|fn(self: &Self, span: Span) ->
 syl_span|method|syl_span::SourceId::get|fn(self: Self) -> usize
 syl_span|method|syl_span::SourceId::is_unknown|fn(self: Self) -> bool
 syl_span|method|syl_span::SourceId::new|fn(value: usize) -> Self
+syl_span|method|syl_span::SourceMap::add_embedded_file|fn(self: &mut Self, uri: impl Into<String>, artifact_uri: impl Into<String>, text: &str) -> SourceId
 syl_span|method|syl_span::SourceMap::add_file|fn(self: &mut Self, uri: impl Into<String>, text: impl Into<String>) -> SourceId
 syl_span|method|syl_span::SourceMap::files|fn(self: &Self) -> &[SourceFile]
 syl_span|method|syl_span::SourceMap::file|fn(self: &Self, id: SourceId) -> Option<&SourceFile>
