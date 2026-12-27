@@ -1,4 +1,4 @@
-//! Local repositories only. No test needs a network or a user Git config.
+//! Local repositories only. No test needs an external network or user Git config.
 use super::*;
 
 const SOURCE: &str = "source IP";
@@ -107,6 +107,52 @@ fn update(p: &TestProject, rev: &str) -> (PathBuf, Vec<u8>) {
     let relative = package["path"].as_str().unwrap();
     assert!(relative.starts_with(".syl/deps/"));
     (p.0.join("app").join(relative), output.stdout)
+}
+
+#[cfg(unix)]
+#[test]
+fn git_search_resolves_relative_tool_directories_before_changing_directory() {
+    let (p, _) = fixture();
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|file| file.is_file())
+        .unwrap()
+        .canonicalize()
+        .unwrap();
+    let tools = p.0.join("tools 路径");
+    fs::create_dir(&tools).unwrap();
+    std::os::unix::fs::symlink(&git, tools.join("git")).unwrap();
+    // An empty PATH must not pick up a command from the project itself.
+    std::os::unix::fs::symlink(&git, p.0.join("app/git")).unwrap();
+    failure(&offline(&p, &["deps", "update"]));
+    let output = Command::new(env!("CARGO_BIN_EXE_sylc"))
+        .current_dir(p.0.join("app"))
+        .env("PATH", "../tools 路径")
+        .args(["deps", "update"])
+        .output()
+        .unwrap();
+    success(&output);
+    success(&offline(&p, &["check"]));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn git_https_verifies_caller_ca_and_refetches_locked_commits_on_loopback() {
+    for (tool, argument) in [("python3", "--version"), ("openssl", "version")] {
+        if let Err(error) = Command::new(tool).arg(argument).output() {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+            eprintln!("skipping loopback HTTPS because {tool} is missing");
+            return;
+        }
+    }
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli_test/deps_https_test.py");
+    let output = Command::new("python3")
+        .arg("-I")
+        .arg(script)
+        .arg(env!("CARGO_BIN_EXE_sylc"))
+        .output()
+        .unwrap();
+    success(&output);
 }
 
 #[test]
