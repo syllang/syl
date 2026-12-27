@@ -2,7 +2,9 @@
 // advancing edges. Sample the output only when valid and not stalled or flushed.
 use std.pipeline.Delay
 @layout(packed)
-bundle Word { tag: UInt<4>, data: UInt<16> }
+bundle Word {
+    tag: UInt<4>, data: UInt<16>
+}
 cell FixedDelay<LATENCY: nat = 3, D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>,
     data: in UInt<16>, tag: in UInt<4>, present: in Bit,
