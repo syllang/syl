@@ -38,16 +38,19 @@ cell stream_connect<T>(
     up.ready := down.ready
 }
 
-cell stream_skid_buffer<T, D: Domain>(
+// Fall-through buffer. The registered two-slot buffer lives in std.skid.
+cell FallThroughBuffer<T, D: Domain>(
     clk: in Clock<D>,
     rst: in Reset<D>,
     up: in Stream<T>.sink,
 ) -> down: Stream<T>.source {
-    reg data: T reset(rst, zero<T>())
+    signal push: Bit
+    signal pop: Bit
     reg full: Bit reset(rst, 0)
+    reg data: T reset(rst, zero<T>())
 
-    signal push: Bit := up.valid and (not full or down.ready)
-    signal pop: Bit := (full or up.valid) and down.ready
+    push := up.valid and (not full or down.ready)
+    pop := (full or up.valid) and down.ready
 
     up.ready := not full or down.ready
     down.valid := full or up.valid

@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import time
 
-CASES = ["RoundRobinArbiter4", "SimpleDualPortRam", "SyncFifo-D8", "SyncFifo-D64",
+CASES = ["RoundRobinArbiter", "SimpleDualPortRam", "SyncFifo-D8", "SyncFifo-D64",
          "LaneArray-N1", "LaneArray-N4", "LaneArray-N16", "LaneArray-N64",
          "WideAluArray", "DeepFsmChain", "SharedRamArbiter", "FaultHuntPipeline"]
 FAMILIES = {"LaneArray-N4", "LaneArray-N16", "LaneArray-N64", "WideAluArray"}

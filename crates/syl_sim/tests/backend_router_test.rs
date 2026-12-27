@@ -60,7 +60,7 @@ fn family_and_batch_crossovers_are_host_independent() {
 
 #[test]
 fn exact_work_thresholds_and_semantic_exclusions() {
-    let d = support::lower(&support::sources(), "RoundRobinArbiter4", 1);
+    let d = support::lower(&support::sources(), "RoundRobinArbiter", 1);
     let r = BackendRequest {
         gpu_available: true,
         ..Default::default()

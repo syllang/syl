@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
-use syl_elab::{ElaborationOutput, HardwareCompiler};
-use syl_sema::{SemanticSession, SemanticSourceFile};
+#[path = "../fixtures/compile_test.rs"]
+mod source;
+pub use source::compile;
+use syl_elab::ElaborationOutput;
 use syl_sim::{HwDirection, ParamValue, SignalId, SimDesign, Value};
-use syl_span::SourceId;
-use syl_syntax::SourceParser;
 
 pub const FAULT: &str = "cell Fault<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, inject: in Bit, i: in Bit) -> y: Bit { reg q: Bit reset(rst,0) next q := i assert(not inject) y := q }";
 pub fn fixture(
@@ -26,8 +26,8 @@ pub fn fixture(
             "SimpleDualPortRam",
             include_str!("../../../../examples/std/mem.syl"),
         ),
-        "RoundRobinArbiter4" => (
-            "RoundRobinArbiter4",
+        "RoundRobinArbiter" => (
+            "RoundRobinArbiter",
             include_str!("../../../../examples/std/arbiter.syl"),
         ),
         "WideAluArray" => (
@@ -58,30 +58,29 @@ pub fn fixture(
             params.insert(k.into(), ParamValue::Nat(v));
         }
     }
-    let sources = [
+    if matches!(top, "SyncFifo" | "SimpleDualPortRam") {
+        params.insert("T_WIDTH".into(), ParamValue::Nat(8));
+    }
+    let mut sources = vec![
         (
             "std.stream",
             include_str!("../../../../examples/std/stream.syl"),
         ),
         ("fixture", src),
     ];
-    let ast: Vec<_> = sources
-        .iter()
-        .enumerate()
-        .map(|(i, (_, s))| {
-            SourceParser::new_in(s, SourceId::new(i))
-                .parse_file()
-                .unwrap()
-        })
-        .collect();
-    let files = sources
-        .iter()
-        .zip(&ast)
-        .map(|((p, _), a)| SemanticSourceFile::new(p.split('.').map(str::to_owned).collect(), a))
-        .collect();
-    let hir = SemanticSession::new_sources(files).resolve_hir().unwrap();
-    let tir = hir.check_tir().unwrap();
-    (HardwareCompiler::new().output_for_tir(&tir), top, params)
+    if top == "SyncFifo" {
+        sources.push(("std.cdc", include_str!("../../../../examples/std/cdc.syl")));
+    }
+    if top == "SharedRamArbiter" {
+        sources.push((
+            "std.arbiter",
+            include_str!("../../../../examples/std/arbiter.syl"),
+        ));
+    }
+    if matches!(top, "SharedRamArbiter" | "SyncFifo") {
+        sources.push(("std.mem", include_str!("../../../../examples/std/mem.syl")));
+    }
+    (compile(&sources), top, params)
 }
 
 #[derive(Clone, Copy)]

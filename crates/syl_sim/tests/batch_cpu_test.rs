@@ -53,7 +53,7 @@ fn drive_tile(
 #[test]
 fn every_output_word_matches_reference_before_and_after_each_edge() {
     for case in [
-        "RoundRobinArbiter4",
+        "RoundRobinArbiter",
         "SyncFifo-D8",
         "SyncFifo-D64",
         "SimpleDualPortRam",
@@ -114,12 +114,7 @@ fn every_output_word_matches_reference_before_and_after_each_edge() {
 }
 
 fn lower_cell(top: &str, source: &str) -> SimDesign {
-    let ast = syl_syntax::SourceParser::new(source).parse_file().unwrap();
-    let file = syl_sema::SemanticSourceFile::new(vec!["fixture".into()], &ast);
-    let hir = syl_sema::SemanticSession::new_sources(vec![file])
-        .resolve_hir()
-        .unwrap();
-    let ir = syl_elab::HardwareCompiler::new().output_for_tir(&hir.check_tir().unwrap());
+    let ir = workload::compile(&[("fixture", source)]);
     SimDesign::lower(&ir, top, &Default::default()).unwrap()
 }
 

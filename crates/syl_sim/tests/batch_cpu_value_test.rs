@@ -1,60 +1,46 @@
 use std::collections::BTreeMap;
 
-use syl_elab::{ElaborationOutput, HardwareCompiler};
-use syl_sema::{SemanticSession, SemanticSourceFile};
+#[path = "../examples/fixtures/compile_test.rs"]
+mod fixture;
+use fixture::compile;
 use syl_sim::{BatchCpuSimulator, SimDesign, Simulator, Value};
-use syl_span::SourceId;
-use syl_syntax::SourceParser;
-
-fn compile(files: &[(&str, &str)]) -> ElaborationOutput {
-    let ast: Vec<_> = files
-        .iter()
-        .enumerate()
-        .map(|(i, (_, source))| {
-            SourceParser::new_in(source, SourceId::new(i))
-                .parse_file()
-                .expect("fixture parses")
-        })
-        .collect();
-    let sources = files
-        .iter()
-        .zip(&ast)
-        .map(|((path, _), ast)| {
-            SemanticSourceFile::new(path.split('.').map(str::to_owned).collect(), ast)
-        })
-        .collect();
-    let hir = SemanticSession::new_sources(sources)
-        .resolve_hir()
-        .expect("fixture resolves");
-    let tir = hir.check_tir().expect("fixture type checks");
-    let output = HardwareCompiler::new().output_for_tir(&tir);
-    assert!(output.hwir().is_some(), "{:?}", output.diagnostics());
-    output
-}
 
 fn arbiter() -> SimDesign {
-    SimDesign::lower(
-        &compile(&[(
-            "std.arbiter",
-            include_str!("../../../examples/std/arbiter.syl"),
-        )]),
-        "RoundRobinArbiter4",
-        &BTreeMap::new(),
-    )
-    .expect("arbiter lowers")
-}
-
-fn standard(top: &str, source: &str) -> SimDesign {
     SimDesign::lower(
         &compile(&[
             (
                 "std.stream",
                 include_str!("../../../examples/std/stream.syl"),
             ),
-            ("fixture", source),
+            (
+                "std.arbiter",
+                include_str!("../../../examples/std/arbiter.syl"),
+            ),
         ]),
-        top,
+        "RoundRobinArbiter",
         &BTreeMap::new(),
+    )
+    .expect("arbiter lowers")
+}
+
+fn standard(top: &str, source: &str) -> SimDesign {
+    let mut sources = vec![
+        (
+            "std.stream",
+            include_str!("../../../examples/std/stream.syl"),
+        ),
+        ("fixture", source),
+    ];
+    if top == "SyncFifo" {
+        sources.extend([
+            ("std.cdc", include_str!("../../../examples/std/cdc.syl")),
+            ("std.mem", include_str!("../../../examples/std/mem.syl")),
+        ]);
+    }
+    SimDesign::lower(
+        &compile(&sources),
+        top,
+        &BTreeMap::from([("T_WIDTH".into(), syl_sim::ParamValue::Nat(8))]),
     )
     .expect("standard cell lowers")
 }
@@ -104,13 +90,16 @@ fn batch_round_robin_matches_independent_reference_lanes() {
             let value = Value::from_u64(4, request);
             batch.drive_named(lane, "req", value.clone()).unwrap();
             sim.drive_named("req", value).unwrap();
+            let ready = Value::from_u64(1, u64::from(!(cycle + lane as u64).is_multiple_of(3)));
+            batch.drive_named(lane, "ready", ready.clone()).unwrap();
+            sim.drive_named("ready", ready).unwrap();
         }
         batch.eval_comb().unwrap();
         for sim in &mut reference {
             sim.eval_comb().unwrap();
         }
         for (lane, sim) in reference.iter().enumerate() {
-            for name in ["grant", "grant_valid", "grant_idx"] {
+            for name in ["grant", "grant_valid"] {
                 assert_eq!(
                     batch.read_named(lane, name).unwrap(),
                     sim.read_named(name).unwrap(),

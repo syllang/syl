@@ -2,7 +2,7 @@
 mod rtl;
 #[path = "support/simulation_dir_test.rs"]
 mod simulation_dir;
-mod support;
+use syl_session::{AnalysisHost, ProjectConfig};
 
 use simulation_dir::{SimulationDir, run};
 use std::{
@@ -30,14 +30,17 @@ impl Workload {
         run(
             Command::new(env!("CARGO_BIN_EXE_sylc"))
                 .arg("check")
+                .arg("--std-root")
+                .arg(path.parent().unwrap().join("../std"))
                 .arg(&path),
             "sylc check",
         );
-        let source = fs::read_to_string(&path).unwrap();
-        let elaborated = support::MiddleCompiler::new()
-            .output_sources(&[&source])
-            .unwrap();
-        let design = SimDesign::lower(&elaborated, top, &Default::default()).unwrap();
+        let mut host = AnalysisHost::with_config(
+            ProjectConfig::new().with_std_root(path.parent().unwrap().join("../std")),
+        );
+        let snapshot = host.load(std::slice::from_ref(&path)).unwrap();
+        let design =
+            SimDesign::from_hwir(snapshot.hwir().unwrap(), top, &Default::default()).unwrap();
         eprintln!(
             "{top}: {} comb assignments, {} registers, {} instances, families {:?}",
             design.comb.len(),

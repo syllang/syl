@@ -26,12 +26,3 @@ cell SkidBuffer<T, D: Domain>(
     next full := (full or (valid and push)) and not pop
     next valid := push or full or (valid and not pop)
 }
-
-cell WordSkidBuffer<W: nat = 8, D: Domain>(
-    clk: in Clock<D>, rst: in Reset<D>, up: in Stream<UInt<W>>.sink,
-) -> down: Stream<UInt<W>>.source {
-    let buffered = place SkidBuffer<UInt<W>, D>(clk: clk, rst: rst, up: up)
-    down.valid := buffered.valid
-    down.payload := buffered.payload
-    buffered.ready := down.ready
-}

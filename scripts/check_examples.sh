@@ -10,6 +10,7 @@ trap 'rm -rf "$sv_tmp"' EXIT
 cargo run --quiet -p sylc -- --std-root examples/std --out "$sv_tmp/minimal_features.sv" \
     examples/minimal_features.syl
 cargo run --quiet -p sylc -- --std-root examples/std --out "$sv_tmp/mvp.sv" examples/mvp
+cargo run --quiet -p sylc -- --std-root examples/std --out "$sv_tmp/soc.sv" examples/soc
 cargo run --quiet -p sylc -- --std-root examples/std --out "$sv_tmp/pipeline_user.sv" \
     examples/pipeline_user.syl
 cargo run --quiet -p sylc -- --std-root examples/std --out "$sv_tmp/std_user.sv" \
@@ -23,6 +24,7 @@ if ! command -v verilator >/dev/null; then
 fi
 
 verilator --lint-only --sv "$sv_tmp/minimal_features.sv"
+verilator --lint-only --sv --top-module SerialLogger "$sv_tmp/soc.sv"
 for top in CombAlu32 CounterPair BufferedWordPipe LaneArray; do
     verilator --lint-only --sv --top-module "$top" "$sv_tmp/mvp.sv"
 done

@@ -1,6 +1,6 @@
 #[allow(dead_code)]
-#[path = "../examples/bench_gpu_2d/support.rs"]
-mod support;
+#[path = "../examples/bench_cpu_2d/workload.rs"]
+mod workload;
 use syl_sim::{
     gpu_cuda::{self, CudaCache, KernelMode::*},
     *,
@@ -11,8 +11,12 @@ mod shapes;
 use shapes::SHAPES;
 const FAULT_SEED: u64 = 2691343690239311708;
 fn design(top: &str, source: &str) -> SimDesign {
+    if top == "SharedRamArbiter" {
+        let (ir, top, params) = workload::fixture(top);
+        return SimDesign::lower(&ir, top, &params).unwrap();
+    }
     SimDesign::lower(
-        &support::compile(&[("test", source)]),
+        &workload::compile(&[("test", source)]),
         top,
         &Default::default(),
     )

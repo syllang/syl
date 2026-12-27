@@ -8,12 +8,11 @@ mod ram_test;
 mod semantics_test;
 
 fn design(top: &str, src: &str) -> SimDesign {
-    SimDesign::lower(
-        &compile(&[("std.stream", STREAM), ("fixture", src)]),
-        top,
-        &BTreeMap::new(),
-    )
-    .unwrap()
+    let mut sources = vec![("std.stream", STREAM), ("fixture", src)];
+    if top.ends_with("Fifo") {
+        sources.extend([("std.cdc", CDC), ("std.mem", RAM)]);
+    }
+    SimDesign::lower(&compile(&sources), top, &std_params(top)).unwrap()
 }
 fn drive(sim: &mut Simulator, name: &str, n: u64) {
     sim.drive_named(name, Value::from_u64(64, n)).unwrap();
@@ -103,16 +102,17 @@ fn pulse_and_edge_trains() {
 #[test]
 fn arbiter_grants_and_rotation() {
     let src = include_str!("../../../../examples/std/arbiter.syl");
-    let d = design("FixedPriorityArbiter4", src);
+    let d = design("PriorityArbiter", src);
     let mut s = Simulator::new(&d);
     for req in 0..16 {
         drive(&mut s, "req", req);
         s.eval_comb().unwrap();
         expect(&s, "grant", req & req.wrapping_neg());
     }
-    let d = design("RoundRobinArbiter4", src);
+    let d = design("RoundRobinArbiter", src);
     let mut s = Simulator::new(&d);
     reset(&mut s);
+    drive(&mut s, "ready", 1);
     let mut ptr = 0;
     for req in [15; 16]
         .into_iter()
@@ -124,7 +124,6 @@ fn arbiter_grants_and_rotation() {
         expect(&s, "grant_valid", index.is_some().into());
         expect(&s, "grant", index.map_or(0, |i| 1 << i));
         if let Some(i) = index {
-            expect(&s, "grant_idx", i);
             ptr = (i + 1) % 4;
         }
         tick(&mut s);
@@ -133,7 +132,7 @@ fn arbiter_grants_and_rotation() {
 #[test]
 fn skid_stalls_and_drains() {
     let d = design(
-        "WordSkidBuffer",
+        "SkidBuffer",
         include_str!("../../../../examples/std/skid.syl"),
     );
     let mut s = Simulator::new(&d);
@@ -190,7 +189,7 @@ fn skid_stalls_and_drains() {
 #[test]
 fn synchronizers_reset_between_edges() {
     for (top, r, active) in [
-        ("Sync2FF", "dst_rst", 1),
+        ("TwoStageBitSync", "dst_rst", 1),
         ("Sync2FFAsyncLow", "dst_rst_n", 0),
     ] {
         let d = design(top, CDC);

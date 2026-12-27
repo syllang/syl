@@ -5,35 +5,13 @@ use std::{
     process::Command,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use syl_elab::{ElaborationOutput, HardwareCompiler};
-use syl_sema::{SemanticSession, SemanticSourceFile};
+#[path = "../fixtures/compile_test.rs"]
+mod source;
+pub use source::compile;
+use syl_elab::ElaborationOutput;
 use syl_sim::gpu_cuda::{CodegenOptions, KernelMode, compile_cuda_executable, try_generate_cuda};
 use syl_sim::{HwDirection, HwResetPolarity, RuntimeError, Simulator, StateMode, Value, VcdWriter};
 use syl_sim::{ParamValue, SimDesign};
-use syl_span::SourceId;
-use syl_syntax::SourceParser;
-
-pub fn compile(files: &[(&str, &str)]) -> ElaborationOutput {
-    let ast = files
-        .iter()
-        .enumerate()
-        .map(|(index, (_, source))| {
-            SourceParser::new_in(source, SourceId::new(index))
-                .parse_file()
-                .unwrap()
-        })
-        .collect::<Vec<_>>();
-    let sources = files
-        .iter()
-        .zip(&ast)
-        .map(|((path, _), ast)| {
-            SemanticSourceFile::new(path.split('.').map(str::to_owned).collect(), ast)
-        })
-        .collect();
-    let hir = SemanticSession::new_sources(sources).resolve_hir().unwrap();
-    let tir = hir.check_tir().unwrap();
-    HardwareCompiler::new().output_for_tir(&tir)
-}
 
 pub fn sources() -> ElaborationOutput {
     compile(&[
@@ -49,6 +27,7 @@ pub fn sources() -> ElaborationOutput {
             "std.fifo",
             include_str!("../../../../examples/std/fifo.syl"),
         ),
+        ("std.cdc", include_str!("../../../../examples/std/cdc.syl")),
         ("std.mem", include_str!("../../../../examples/std/mem.syl")),
         (
             "std.arbiter",
@@ -64,6 +43,7 @@ pub fn lower(ir: &ElaborationOutput, top: &str, size: u64) -> SimDesign {
             p.insert("N".into(), ParamValue::Nat(size));
         }
         "SyncFifo" | "SimpleDualPortRam" => {
+            p.insert("T_WIDTH".into(), ParamValue::Nat(8));
             p.insert("DEPTH".into(), ParamValue::Nat(size));
             p.insert("ADDR_W".into(), ParamValue::Nat(size.ilog2().into()));
             if top == "SyncFifo" {

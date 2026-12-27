@@ -37,7 +37,7 @@ fn device_outputs_and_first_clocked_failure_match_cpu() {
         ("SimpleDualPortRam", 16),
         ("SimpleDualPortRam", 256),
         ("SimpleDualPortRam", 4096),
-        ("RoundRobinArbiter4", 1),
+        ("RoundRobinArbiter", 1),
     ] {
         let d = lower(&ir, top, size);
         let batch = 7;
@@ -154,7 +154,7 @@ fn runner_validates_cli_and_runs_a_bare_filename() {
     use syl_sim::gpu_cuda::{RunnerOptions, run_cuda};
     // Run the Rust API in a child with a private cwd; tests share their process cwd.
     if std::env::var_os("SYL_CUDA_BASENAME_CHILD").is_some() {
-        let d = lower(&sources(), "RoundRobinArbiter4", 1);
+        let d = lower(&sources(), "RoundRobinArbiter", 1);
         let r = run_cuda(
             &d,
             Default::default(),
@@ -172,7 +172,7 @@ fn runner_validates_cli_and_runs_a_bare_filename() {
         return;
     }
     let tmp = Temp::new();
-    let d = lower(&sources(), "RoundRobinArbiter4", 1);
+    let d = lower(&sources(), "RoundRobinArbiter", 1);
     let bin = build(&tmp.0, &d, KernelMode::BatchPerThread);
     let probe = Command::new(&bin.path).arg("probe").status().unwrap();
     if probe.code() == Some(77) {

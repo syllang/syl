@@ -45,6 +45,8 @@ pub fn build(work: &SimulationDir, path: &Path, d: &SimDesign, top: &str) -> Vec
         Command::new(env!("CARGO_BIN_EXE_sylc"))
             .current_dir(&work.0)
             .arg("emit")
+            .arg("--std-root")
+            .arg(path.parent().unwrap().join("../std"))
             .arg(path)
             .args(["--out", "design.sv"]),
         "sylc emit",

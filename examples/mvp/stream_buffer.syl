@@ -15,7 +15,7 @@
 use std.stream.Stream
 use std.stage.Stage
 use std.stage.stage_from_stream
-use std.stage.stage_link
+use std.pipeline.stage_link
 use std.stage.stage_to_stream
 
 bundle Word<W: nat> {

@@ -1,0 +1,87 @@
+// Two DMA streams share an 8N1 UART and a circular transmit log. Clock the
+// example at the baud rate. Each transmitted data byte has an 8-bit tag in
+// the high byte of its log word. SimpleBus uses word addresses 0..15.
+// Reads return the old word on a collision. Only read initialized entries.
+// A host write takes priority over starting a new frame. Reset clears the
+// queue and index, leaving RAM contents unchanged.
+use std.stream.Stream
+use std.arbiter.StreamRoundRobinArbiter
+use std.fifo.StreamSyncFifo
+use std.mem.ByteMaskedRam
+use std.bus.SimpleBus
+
+@layout(packed)
+bundle Packet {
+    tag: UInt<8>,
+    data: UInt<8>,
+}
+
+cell SerialLogger<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    dma: in [2] Stream<Packet>.sink, bus: in SimpleBus<4, 16>.slave,
+    tx: out Bit, log_index: out UInt<4>,
+) {
+    let selected = place StreamRoundRobinArbiter<Packet, 2, D>(clk: clk, rst: rst, up: dma)
+    let queue = place StreamSyncFifo<Packet, 6, 3, 3, D>(clk: clk, rst: rst, up: selected)
+
+    signal request: Bit
+    signal host_read: Bit
+    reg pending: Bit reset(rst, 0)
+    reg reading: Bit reset(rst, 0)
+    signal accept: Bit := not pending and not rst
+    request := bus.req_valid and accept
+    signal host_write: Bit := request and bus.write
+    host_read := request and not bus.write
+    bus.req_ready := accept
+    bus.rsp_valid := pending
+    bus.err := 0
+    next pending := request or (pending and not bus.rsp_ready)
+    next reading := host_read or (reading and pending and not bus.rsp_ready)
+
+    // Start bit, eight LSB-first data bits, one idle stop bit.
+    signal idle: Bit
+    signal launch: Bit
+    reg remaining: UInt<4> reset(rst, 0)
+    reg shift: UInt<8> reset(rst, 0)
+    idle := remaining eq 0
+    launch := queue.valid and idle and not host_write
+    queue.ready := idle and not host_write
+    next remaining := select priority {
+        launch => 10,
+        idle => 0,
+        default => remaining - 1,
+    }
+    next shift := select priority {
+        launch => queue.payload.data,
+        remaining eq 10 => shift,
+        default => shift / 2,
+    }
+    tx := select priority {
+        remaining eq 10 => 0,
+        idle or (remaining eq 1) => 1,
+        default => shift[0],
+    }
+
+    reg index: UInt<4> reset(rst, 0)
+    next index := select priority { launch => index + 1, default => index, }
+    log_index := index
+    signal addr: UInt<4> := select priority { host_write => bus.addr, default => index, }
+    signal strobes: UInt<2> := bus.wstrb[1:0]
+    signal mask: UInt<2> := select priority { host_write => strobes, default => 3, }
+    signal data: [2] UInt<8>
+    data[0] := select priority { host_write => bus.wdata[7:0], default => queue.payload.data, }
+    data[1] := select priority { host_write => bus.wdata[15:8], default => queue.payload.tag, }
+    let logged = place ByteMaskedRam<2, 16, 4, D>(
+        clk: clk, we: host_write or launch, waddr: addr, wdata: data, wmask: mask,
+        re: host_read, raddr: bus.addr,
+    )
+    signal word: UInt<16>
+    signal lo: UInt<8> := logged[0]
+    signal hi: UInt<8> := logged[1]
+    for i in 0..8 {
+        word[i] := lo[i]
+        const j: nat = i + 8
+        word[j] := hi[i]
+    }
+    bus.rdata := select priority { reading => word, default => 0, }
+}

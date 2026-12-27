@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-THROUGHPUT_CASES = ["RoundRobinArbiter4", "SimpleDualPortRam", "SyncFifo-D8", "SyncFifo-D64",
+THROUGHPUT_CASES = ["RoundRobinArbiter", "SimpleDualPortRam", "SyncFifo-D8", "SyncFifo-D64",
          "LaneArray-N1", "LaneArray-N4", "LaneArray-N16", "LaneArray-N64"]
 CASES = THROUGHPUT_CASES + ["Fault"]
 BATCHES = [1, 16, 64, 256, 1024, 4096]
@@ -18,9 +18,9 @@ BATCHES = [1, 16, 64, 256, 1024, 4096]
 EXPECTED_THROUGHPUT_DIGESTS = {
     (case, batch): digest
     for case, digests in {
-        "RoundRobinArbiter4": (
-            5209017503618734443, 9218209677226779467, 11380903595388585226,
-            17106762948914812018, 17071836774958863390, 12020996003381699917),
+        "RoundRobinArbiter": (
+            17160058716367266166, 5528448577478302536, 3440458932805235011,
+            5357357075388585257, 7431051919849342650, 1789257861200658825),
         "SimpleDualPortRam": (
             8650540608028339347, 9546040134826356013, 9653211605945073904,
             14597110560512966979, 9670094316022790332, 6607019259109491407),
@@ -209,11 +209,17 @@ def completed_cases(data):
         raise ValueError("invalid cached throughput rows or builds")
     batches = {}
     for case, builds in data["builds"].items():
-        if (case not in THROUGHPUT_CASES or set(builds) != {"1", "2"}
+        # Historical reports may include retired workloads. Keep those
+        # measurements intact, but never reuse their results for new cases.
+        if case not in THROUGHPUT_CASES:
+            continue
+        if (set(builds) != {"1", "2"}
                 or not all(map(valid_seconds, builds.values()))):
             raise ValueError(f"{case}: invalid Verilator builds")
     for row in data["rows"]:
         case, batch = row["case"], row["batch"]
+        if case not in THROUGHPUT_CASES:
+            continue
         if case not in data["builds"]:
             raise ValueError(f"{case}: missing build times")
         validate_row(row, data["builds"][case])

@@ -1,6 +1,65 @@
 #include "common/sim_harness.hpp"
 
-#ifdef TEST_PULSE_SYNC
+#if defined(TEST_RESET_CHAIN)
+#include "VResetChain.h"
+int main() {
+    VResetChain dut;
+    dut.async_in = 1;
+    dut.dst_clk = dut.async_rst = 0;
+    dut.eval();
+    for (unsigned i = 0; i < 4; ++i) {
+        dut.async_rst = 1;
+        dut.eval();
+        SIM_CHECK_EQ(dut.sync_rst, 1, "preset without clock");
+        if (i) SIM_CHECK_EQ(dut.sync_out, 1, "consumer waits for a synchronous edge");
+        dut.async_rst = 0;
+        for (unsigned edge = 1; edge <= 4; ++edge) {
+            sim::tick(dut, dut.dst_clk);
+            SIM_CHECK_EQ(dut.sync_rst, edge < 2, "two edges clear the reset");
+            SIM_CHECK_EQ(dut.sync_out, edge == 4, "two more edges synchronize data");
+        }
+    }
+    dut.final();
+}
+#elif defined(TEST_RESET)
+#include "VResetSynchronizer.h"
+int main() {
+    VResetSynchronizer dut;
+    dut.dst_clk = dut.async_rst = 0;
+    dut.eval();
+    for (unsigned i = 0; i < 4; ++i) {
+        dut.async_rst = 1;
+        dut.eval();
+        SIM_CHECK_EQ(dut.sync_rst, 1, "asynchronous assertion");
+        dut.async_rst = 0;
+        dut.eval();
+        SIM_CHECK_EQ(dut.sync_rst, 1, "release waits for destination edges");
+        sim::tick(dut, dut.dst_clk);
+        SIM_CHECK_EQ(dut.sync_rst, 1, "first stage");
+        sim::tick(dut, dut.dst_clk);
+        SIM_CHECK_EQ(dut.sync_rst, 0, "second stage");
+    }
+    dut.final();
+}
+#elif defined(TEST_GRAY)
+#include "VGraySync.h"
+int main() {
+    VGraySync dut;
+    dut.dst_rst = 1;
+    dut.async_in = 0;
+    sim::tick(dut, dut.dst_clk);
+    dut.dst_rst = 0;
+    unsigned prev = 0;
+    for (unsigned n = 0; n < 256; ++n) {
+        const unsigned binary = n % 16;
+        dut.async_in = binary ^ (binary >> 1);
+        sim::tick(dut, dut.dst_clk);
+        SIM_CHECK_EQ(dut.sync_out, prev, "registered Gray bus latency");
+        prev = dut.async_in;
+    }
+    dut.final();
+}
+#elif defined(TEST_PULSE_SYNC)
 #include "VPulseSynchronizer.h"
 #include <algorithm>
 
@@ -66,8 +125,8 @@ int main() {
 #include "VSync2FFAsyncLow.h"
 using Dut = VSync2FFAsyncLow;
 #else
-#include "VSync2FF.h"
-using Dut = VSync2FF;
+#include "VTwoStageBitSync.h"
+using Dut = VTwoStageBitSync;
 #endif
 
 int main() {

@@ -1,11 +1,11 @@
 // RAM contents and synchronous read outputs are uninitialized. Read only
 // addresses previously written; DEPTH must fit the ADDR_W address space.
 // Single port: en=0 holds rdata and storage; writes also hold rdata.
-cell SinglePortRam<W: nat = 8, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
+cell SinglePortRam<T, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
     clk: in Clock<D>, en: in Bit, we: in Bit,
-    addr: in UInt<ADDR_W>, wdata: in UInt<W>,
-) -> rdata: UInt<W> {
-    mem storage: [DEPTH] UInt<W>
+    addr: in UInt<ADDR_W>, wdata: in T,
+) -> rdata: T {
+    mem storage: [DEPTH] T
     mem_write(storage, clk, en and we, addr, wdata)
     mem_read_sync(storage, clk, en and not we, addr, rdata)
 }
@@ -13,21 +13,57 @@ cell SinglePortRam<W: nat = 8, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
 // Independent synchronous read and write ports on one clock. A same-address
 // read/write returns the old word in simulation (read before write); physical
 // RAM collision guarantees depend on the synthesis target.
-cell SimpleDualPortRam<W: nat = 8, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
-    clk: in Clock<D>, we: in Bit, waddr: in UInt<ADDR_W>, wdata: in UInt<W>,
+cell SimpleDualPortRam<T, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
+    clk: in Clock<D>, we: in Bit, waddr: in UInt<ADDR_W>, wdata: in T,
     re: in Bit, raddr: in UInt<ADDR_W>,
-) -> rdata: UInt<W> {
-    mem storage: [DEPTH] UInt<W>
+) -> rdata: T {
+    mem storage: [DEPTH] T
     mem_write(storage, clk, we, waddr, wdata)
     mem_read_sync(storage, clk, re, raddr, rdata)
 }
 
 // Synchronous write, combinational read for distributed RAM and FWFT users.
-cell DistributedRam<W: nat = 8, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
-    clk: in Clock<D>, we: in Bit, waddr: in UInt<ADDR_W>, wdata: in UInt<W>,
+cell DistributedRam<T, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
+    clk: in Clock<D>, we: in Bit, waddr: in UInt<ADDR_W>, wdata: in T,
     raddr: in UInt<ADDR_W>,
-) -> rdata: UInt<W> {
-    mem storage: [DEPTH] UInt<W>
+) -> rdata: T {
+    mem storage: [DEPTH] T
     mem_write(storage, clk, we, waddr, wdata)
     rdata := storage[raddr]
+}
+
+// The caller must prevent concurrent access to the same word across clocks.
+// Only the synchronous read port transfers data into the read domain.
+@cdc_sync(wdata, rdata, rclk)
+cell DualClockSdpRam<T, DEPTH: nat = 8, ADDR_W: nat = 3, W_DOM: Domain, R_DOM: Domain>(
+    wclk: in Clock<W_DOM>, we: in Bit, waddr: in UInt<ADDR_W>, wdata: in T,
+    rclk: in Clock<R_DOM>, re: in Bit, raddr: in UInt<ADDR_W>,
+) -> rdata: T {
+    mem storage: [DEPTH] T
+    mem_write(storage, wclk, we, waddr, wdata)
+    mem_read_sync(storage, rclk, re, raddr, rdata)
+}
+
+// Disabled bytes feed back their previous value at the write address. After
+// flattening, Yosys folds these muxes into the memory's byte write enables.
+// Lane zero occupies the low byte. Reads have the same timing as SDP RAM.
+cell ByteMaskedRam<LANES: nat = 4, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
+    clk: in Clock<D>, we: in Bit, waddr: in UInt<ADDR_W>, wdata: in [LANES] UInt<8>,
+    wmask: in UInt<LANES>, re: in Bit, raddr: in UInt<ADDR_W>,
+) -> rdata: [LANES] UInt<8> {
+    mem storage: [DEPTH] [LANES] UInt<8>
+    signal prev: [LANES] UInt<8> := storage[waddr]
+    let merged = place MergeBytes<LANES>(wmask: wmask, wdata: wdata, prev: prev)
+    mem_write(storage, clk, we, waddr, merged)
+    mem_read_sync(storage, clk, re, raddr, rdata)
+}
+
+cell MergeBytes<LANES: nat>(wmask: in UInt<LANES>, wdata: in [LANES] UInt<8>, prev: in [LANES] UInt<8>) -> merged: [LANES] UInt<8> {
+    let lanes = for i in 0..LANES {
+        place ByteLane(en: wmask[i], data: wdata[i], old: prev[i], y: merged[i])
+    }
+}
+
+cell ByteLane(en: in Bit, data: in UInt<8>, old: in UInt<8>, y: out UInt<8>) {
+    y := select priority { en => data, default => old, }
 }
