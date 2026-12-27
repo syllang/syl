@@ -448,3 +448,63 @@ fn unsupported_parameter_types_and_implicit_file_dependencies_are_rejected() {
 
 #[path = "import_sv_test/array_test.rs"]
 mod array_test;
+
+#[test]
+fn relative_bindings_survive_relocation_and_missing_outputs_can_be_restored() {
+    if !available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let original = temp.path().join("first checkout");
+    let moved = temp.path().join("second checkout");
+    fs::create_dir(&original).unwrap();
+    fs::write(
+        original.join("vendor.sv"),
+        "module Vendor(input a); endmodule",
+    )
+    .unwrap();
+    success(import(&original, &[]));
+    fs::rename(original, &moved).unwrap();
+    success(import(&moved, &["--check"]));
+    for extension in ["syl", "sv", "json"] {
+        let path = moved.join(format!("generated/Bias.{extension}"));
+        let expected = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        failure(import(&moved, &["--check"]), "binding");
+        assert!(!path.exists());
+        success(import(&moved, &[]));
+        assert_eq!(fs::read(path).unwrap(), expected);
+    }
+}
+
+#[test]
+fn prior_generated_files_protected_by_the_project_cannot_be_replaced() {
+    if !available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(dir.join("vendor.sv"), "module Vendor(input a); endmodule").unwrap();
+    success(import(dir, &[]));
+    let manifest = dir.join("generated/Bias.json");
+    let syl = dir.join("generated/Bias.syl");
+    let sv = dir.join("generated/Bias.sv");
+    fs::hard_link(&manifest, dir.join("summary.toml")).unwrap();
+    fs::write(
+        dir.join("syl.toml"),
+        "[paths]\nopaque_summaries=['summary.toml']\n",
+    )
+    .unwrap();
+    let before = [&syl, &sv, &manifest].map(|p| fs::read(p).unwrap());
+    let result = import(dir, &["--port", "a=x"]);
+    assert!(!result.status.success());
+    let report: Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert!(
+        report["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("overwrite input"),
+        "{report}"
+    );
+    assert_eq!([&syl, &sv, &manifest].map(|p| fs::read(p).unwrap()), before);
+}

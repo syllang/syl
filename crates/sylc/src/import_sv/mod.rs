@@ -53,6 +53,8 @@ pub(crate) fn run<'a>(
             path.as_path(),
         ]);
         if binding.cell != request.cell
+            || binding.declaration_text() != declaration
+            || binding.source_text(frontend.sources().len())? != adapter
             || binding.protected().ne(expected)
             || fs::read_to_string(&path).map_err(project_error_io)? != json
         {

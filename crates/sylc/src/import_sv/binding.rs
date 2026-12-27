@@ -33,9 +33,25 @@ pub(crate) struct Binding {
     pub sources: Vec<PathBuf>,
     pub declaration: PathBuf,
     manifest: PathBuf,
+    contents: Vec<Vec<u8>>,
+    declaration_text: String,
 }
 
 impl Binding {
+    /// The exact source bytes whose fingerprints were checked on load.
+    pub fn source_text(&self, index: usize) -> Result<&str> {
+        let bytes = self
+            .contents
+            .get(index)
+            .ok_or_else(|| invalid(format!("binding source index {index} is out of range")))?;
+        std::str::from_utf8(bytes)
+            .map_err(|err| invalid(format!("SV binding source {index} is not UTF-8: {err}")))
+    }
+
+    pub fn declaration_text(&self) -> &str {
+        &self.declaration_text
+    }
+
     pub fn protected(&self) -> impl Iterator<Item = &Path> {
         self.sources
             .iter()
@@ -103,30 +119,37 @@ impl Artifact {
         }
     }
 
-    fn check_output(&self, dir: &Path, abi: &Abi) -> Result<PathBuf> {
-        let path = self.check(dir)?;
-        let contents = fs::read(&path).map_err(project_error_io)?;
+    fn check_output(&self, dir: &Path, abi: &Abi) -> Result<(PathBuf, Vec<u8>)> {
+        let (path, contents) = self.check(dir)?;
         if !contents.starts_with(super::render::header(abi).as_bytes()) {
             return Err(invalid(format!(
                 "binding ABI does not match {}",
                 path.display()
             )));
         }
-        Ok(path)
+        Ok((path, contents))
     }
 
-    fn check(&self, dir: &Path) -> Result<PathBuf> {
+    fn check(&self, dir: &Path) -> Result<(PathBuf, Vec<u8>)> {
         if self.path.is_absolute() || self.path.has_root() {
             return Err(invalid("binding paths must be relative to the manifest"));
         }
         let path = dir.join(&self.path);
-        if !path.is_file() || fingerprint(&path)? != self.sha256 {
-            return Err(invalid(format!(
+        let stale = || {
+            invalid(format!(
                 "stale binding, missing or modified file {}",
                 path.display()
-            )));
+            ))
+        };
+        if !path.is_file() {
+            return Err(stale());
         }
-        path.canonicalize().map_err(project_error_io)
+        let canonical = path.canonicalize().map_err(project_error_io)?;
+        let bytes = fs::read(&canonical).map_err(project_error_io)?;
+        if format!("{:x}", Sha256::digest(&bytes)) != self.sha256 {
+            return Err(stale());
+        }
+        Ok((canonical, bytes))
     }
 }
 
@@ -197,7 +220,6 @@ impl Manifest {
     /// A previous import may be refreshed after its RTL or options change.
     /// Hand-written files and local edits are never silently replaced.
     pub fn check_existing(&self, dir: &Path, path: &Path) -> Result<()> {
-        let mut exists = false;
         for output in [
             path.to_owned(),
             dir.join(&self.declaration.path),
@@ -209,18 +231,29 @@ impl Manifest {
                     output.display()
                 )));
             }
-            exists |= output.try_exists().map_err(project_error_io)?;
         }
-        if exists {
-            let previous = Self::load(path)?;
-            if previous.abi.cell != self.abi.cell {
-                return Err(invalid(format!(
-                    "refusing to overwrite a different binding at {}",
-                    path.display()
-                )));
+        // Missing artifacts can be rebuilt. If the manifest itself was
+        // removed, surviving files must exactly match the new generation.
+        let previous = path
+            .try_exists()
+            .map_err(project_error_io)?
+            .then(|| Self::load(path))
+            .transpose()?;
+        let known = previous.as_ref().unwrap_or(self);
+        if known.abi.cell != self.abi.cell {
+            return Err(invalid(format!(
+                "refusing to overwrite a different binding at {}",
+                path.display()
+            )));
+        }
+        for artifact in [&known.declaration, &known.adapter] {
+            if dir
+                .join(&artifact.path)
+                .try_exists()
+                .map_err(project_error_io)?
+            {
+                artifact.check_output(dir, &known.abi)?;
             }
-            previous.declaration.check_output(dir, &previous.abi)?;
-            previous.adapter.check_output(dir, &previous.abi)?;
         }
         Ok(())
     }
@@ -228,25 +261,38 @@ impl Manifest {
 
 /// Resolve an existing binding without running a compiler or executing code.
 pub(crate) fn read_binding(path: &Path) -> Result<Binding> {
-    let path = path.canonicalize().map_err(project_error_io)?;
+    let path = path.canonicalize().map_err(|err| {
+        invalid(format!(
+            "cannot resolve SV binding {}: {err}",
+            path.display()
+        ))
+    })?;
+    let manifest = Manifest::load(&path)?;
+    if manifest.sources.is_empty() {
+        return Err(invalid("binding has no SV implementation sources"));
+    }
     let dir = path
         .parent()
         .ok_or_else(|| invalid("expected a binding file"))?;
-    let manifest = Manifest::load(&path)?;
-    let mut sources = manifest
+    let mut records = manifest
         .sources
         .iter()
         .map(|source| source.check(dir))
         .collect::<Result<Vec<_>>>()?;
-    sources.push(manifest.adapter.check_output(dir, &manifest.abi)?);
-    let binding = Binding {
-        sources: source_files(&sources)?,
-        declaration: manifest.declaration.check_output(dir, &manifest.abi)?,
+    records.push(manifest.adapter.check_output(dir, &manifest.abi)?);
+    let (paths, contents): (Vec<_>, Vec<_>) = records.into_iter().unzip();
+    let (declaration, text) = manifest.declaration.check_output(dir, &manifest.abi)?;
+    Ok(Binding {
+        sources: source_files(&paths)?,
+        contents,
+        declaration,
+        declaration_text: String::from_utf8(text)
+            .map_err(|err| invalid(format!("binding declaration is not UTF-8: {err}")))?,
         cell: manifest.abi.cell,
         manifest: path,
-    };
-    if binding.sources.len() < 2 {
-        return Err(invalid("binding has no SV implementation sources"));
-    }
-    Ok(binding)
+    })
 }
+
+#[cfg(test)]
+#[path = "binding_test.rs"]
+mod tests;
