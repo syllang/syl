@@ -70,12 +70,43 @@ fn checked_rtl(dir: &Path, files: &[&str]) {
     let mut lint = vec!["--lint-only", "--sv", "--top-module", "Top"];
     lint.extend(files);
     success(run(dir, "verilator", &lint));
-    if Command::new("iverilog").arg("-V").output().is_ok() {
+    if Command::new("iverilog").arg("-V").output().is_ok()
+        && Command::new("vvp").arg("-V").output().is_ok()
+    {
         let mut build = vec!["-g2012", "-s", "tb", "-o", "sim"];
         build.extend(files);
         build.push("tb.sv");
         success(run(dir, "iverilog", &build));
         assert!(success(run(dir, "vvp", &["sim"])).contains("PASS"));
+        return;
+    }
+    // The baseline CI image installs Verilator but may not have Icarus.
+    if ["make", "g++"]
+        .iter()
+        .all(|tool| Command::new(tool).arg("--version").output().is_ok())
+    {
+        let mut build = vec![
+            "--binary",
+            "--build",
+            "-j",
+            "2",
+            "--timing",
+            "--sv",
+            "--top-module",
+            "tb",
+            "--Mdir",
+            "obj_dir",
+        ];
+        build.extend(files);
+        build.push("tb.sv");
+        success(run(dir, "verilator", &build));
+        let output = Command::new(dir.join("obj_dir/Vtb"))
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(success(output).contains("PASS"));
+    } else {
+        eprintln!("SKIP runtime checks: install Icarus or make and g++ for Verilator");
     }
 }
 
