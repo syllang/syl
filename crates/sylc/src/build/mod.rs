@@ -63,13 +63,10 @@ fn error(message: impl Into<String>) -> Box<Diagnostic> {
     cli_error("E_BUILD", message)
 }
 
-// Only these backend names can be used as standalone file stems or tool identifiers.
+// File stems, report fields and tool arguments use raw hardware names.
+// A keyword needs an escape in the SV source but stays bare here.
 fn identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$'))
+    syl_sv_names::is_simple_identifier(name) || syl_sv_names::is_reserved(name)
 }
 
 struct Bundle {

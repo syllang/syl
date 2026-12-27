@@ -24,6 +24,43 @@ fn summary(out: &Output) -> Value {
 }
 
 #[test]
+fn keyword_parameters_and_ports_keep_their_raw_names_across_yosys_and_reports() {
+    if !available("yosys", "-V") {
+        return;
+    }
+    let project = TestProject::new();
+    project.write(
+        "top.syl",
+        r#"
+        cell module<parameter: nat = 4,>(input: in UInt<parameter>, output: out UInt<parameter>) {
+            signal wire: UInt<parameter> := input
+            output := wire
+        }
+        "#,
+    );
+    let report = summary(&project.run(
+        "",
+        &[
+            "synth",
+            "top.syl",
+            "--top",
+            "module",
+            "--param",
+            "parameter=7",
+            "--json",
+        ],
+    ));
+    assert_eq!(report["top"], "syl_module");
+    assert!(project.0.join("build/syl_module.sv").is_file());
+    assert_eq!(
+        report["synthesis"]["port_widths"],
+        serde_json::json!({ "input": 7, "output": 7 })
+    );
+    let saved = summary(&project.run("", &["report", "build", "--json"]));
+    assert_eq!(saved, report);
+}
+
+#[test]
 fn serial_logger_synthesizes_from_a_portable_filelist_with_measured_rtl_evidence() {
     if !available("yosys", "-V") {
         return;
