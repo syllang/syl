@@ -31,3 +31,4 @@ done
 
 "$workspace/scripts/check_std_sim.sh"
 python3 "$workspace/scripts/model_examples_test.py"
+"$workspace/scripts/check_icebreaker.sh"

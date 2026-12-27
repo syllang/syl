@@ -1,0 +1,48 @@
+// 8N1, least significant bit first. Accept start and data together on an
+// edge with ready high. Ignore start while busy. The full stop bit expires
+// before ready rises, leaving at least one idle clock between frames.
+// All state, including tx, is registered on clk. No derived baud clock.
+cell UartTx<CLOCKS_PER_BIT: nat = 1, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    start: in Bit, data: in UInt<8>, ready: out Bit, tx: out Bit,
+) {
+    if CLOCKS_PER_BIT < 1 || CLOCKS_PER_BIT > 65536 {
+        compile_error("UartTx requires 1 <= CLOCKS_PER_BIT <= 65536")
+    }
+    // Narrow after the bound check so port and host integer sizes agree.
+    signal reload: UInt<32> := CLOCKS_PER_BIT - 1
+    signal idle: Bit
+    signal launch: Bit
+    signal advance: Bit
+    reg remaining: UInt<4> reset(rst, 0)
+    reg phase: UInt<16> reset(rst, 0)
+    reg shift: UInt<8> reset(rst, 0)
+    reg line: Bit reset(rst, 1)
+    idle := remaining eq 0
+    launch := idle and start
+    advance := not idle and (phase eq 0)
+
+    next phase := select priority {
+        launch or advance => reload[15:0],
+        idle => 0,
+        default => phase - 1,
+    }
+    next remaining := select priority {
+        launch => 10,
+        advance => remaining - 1,
+        default => remaining,
+    }
+    next shift := select priority {
+        launch => data,
+        advance => shift / 2,
+        default => shift,
+    }
+    next line := select priority {
+        launch => 0,
+        advance and ((remaining eq 2) or (remaining eq 1)) => 1,
+        advance => shift[0],
+        default => line,
+    }
+    ready := idle and not rst
+    tx := line
+}

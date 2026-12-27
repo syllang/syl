@@ -49,6 +49,10 @@ fn emitted_std_components_pass_cycle_simulation_including_cdc_ram_and_fifo() {
         "SimpleBusDecoder",
         "BusEchoTest",
         "SerialLogger",
+        "UartTx",
+        "SpiController",
+        "I2cController",
+        "I2cRegisterController",
         "PacketFifo",
     ] {
         assert!(

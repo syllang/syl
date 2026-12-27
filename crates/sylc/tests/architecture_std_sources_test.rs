@@ -53,13 +53,16 @@ fn architecture_std_sources_enter_ordinary_session_pipeline() {
         "std.contract.fifo",
         "std.contract.pipeline",
         "std.fifo",
+        "std.i2c",
         "std.logic",
         "std.mem",
         "std.pipeline",
         "std.pulse",
         "std.skid",
+        "std.spi",
         "std.stage",
         "std.stream",
+        "std.uart",
         "std.vendor",
     ] {
         assert!(

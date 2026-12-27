@@ -1,5 +1,5 @@
-// Two DMA streams share an 8N1 UART and a circular transmit log. Clock the
-// example at the baud rate. Each transmitted data byte has an 8-bit tag in
+// Two DMA streams share an 8N1 UART and a circular transmit log. Set
+// CLOCKS_PER_BIT to the rounded clock/baud ratio (default 1). The tag is in
 // the high byte of its log word. SimpleBus uses word addresses 0..15.
 // Reads return the old word on a collision. Only read initialized entries.
 // A host write takes priority over starting a new frame. Reset clears the
@@ -9,6 +9,7 @@ use std.arbiter.StreamRoundRobinArbiter
 use std.fifo.StreamSyncFifo
 use std.mem.ByteMaskedRam
 use std.bus.SimpleBus
+use std.uart.UartTx
 
 @layout(packed)
 bundle Packet {
@@ -16,7 +17,7 @@ bundle Packet {
     data: UInt<8>,
 }
 
-cell SerialLogger<D: Domain>(
+cell SerialLogger<D: Domain, CLOCKS_PER_BIT: nat = 1,>(
     clk: in Clock<D>, rst: in Reset<D>,
     dma: in [2] Stream<Packet>.sink, bus: in SimpleBus<4, 16>.slave,
     tx: out Bit, log_index: out UInt<4>,
@@ -38,29 +39,13 @@ cell SerialLogger<D: Domain>(
     next pending := request or (pending and not bus.rsp_ready)
     next reading := host_read or (reading and pending and not bus.rsp_ready)
 
-    // Start bit, eight LSB-first data bits, one idle stop bit.
+    // Retire from the FIFO and write the log on the UART acceptance edge.
     signal idle: Bit
-    signal launch: Bit
-    reg remaining: UInt<4> reset(rst, 0)
-    reg shift: UInt<8> reset(rst, 0)
-    idle := remaining eq 0
-    launch := queue.valid and idle and not host_write
+    signal launch: Bit := queue.valid and idle and not host_write
     queue.ready := idle and not host_write
-    next remaining := select priority {
-        launch => 10,
-        idle => 0,
-        default => remaining - 1,
-    }
-    next shift := select priority {
-        launch => queue.payload.data,
-        remaining eq 10 => shift,
-        default => shift / 2,
-    }
-    tx := select priority {
-        remaining eq 10 => 0,
-        idle or (remaining eq 1) => 1,
-        default => shift[0],
-    }
+    place UartTx<CLOCKS_PER_BIT, D>(
+        clk: clk, rst: rst, start: launch, data: queue.payload.data, ready: idle, tx: tx,
+    )
 
     reg index: UInt<4> reset(rst, 0)
     next index := select priority { launch => index + 1, default => index, }

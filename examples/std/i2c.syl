@@ -1,0 +1,316 @@
+use std.cdc.TwoStageBitSync
+
+// Single-controller, byte-oriented I2C. Start also generates a repeated
+// START while the controller owns the bus. Write includes the target's
+// ninth-bit ACK. ReadAck requests another byte, ReadNack ends a read.
+// After a Nack, issue Stop or another Start. Timeout and Conflict release
+// both wires immediately, with no claim of a completed STOP.
+enum I2cOperation {
+    Start,
+    Write,
+    ReadAck,
+    ReadNack,
+    Stop,
+}
+
+enum I2cStatus {
+    Success,
+    Nack,
+    Timeout,
+    Conflict,
+    Invalid,
+}
+
+enum I2cPhase {
+    Idle,
+    Free,
+    Low,
+    High,
+    StartHold,
+    Fall,
+    StopRelease,
+}
+
+// Connect each *_low output to an open-drain enable, driving only zero.
+// Feed the resolved bus levels (including external pull-ups) back to *_in.
+// Choose HALF_PERIOD for the bus timing, e.g. 60 at 12 MHz for at most
+// 100 kHz. Timing starts at the synchronized level, including after a
+// stretch. WAIT_LIMIT is the absolute limit per phase in system clocks.
+//
+// Commands and responses transfer on valid && ready. Keep request fields
+// stable through acceptance. While owned, SCL stays low across stalls.
+// Reset aborts the command, releases both lines and forgets ownership.
+cell I2cController<HALF_PERIOD: nat = 60, WAIT_LIMIT: nat = 120000, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    req_valid: in Bit, req_ready: out Bit, op: in I2cOperation, tx_data: in UInt<8>,
+    rsp_valid: out Bit, rsp_ready: in Bit, status: out I2cStatus, rx_data: out UInt<8>,
+    scl_in: in Bit, sda_in: in Bit, scl_low: out Bit, sda_low: out Bit,
+) {
+    if HALF_PERIOD < 2 || HALF_PERIOD > 65536 {
+        compile_error("I2cController requires 2 <= HALF_PERIOD <= 65536")
+    }
+    if WAIT_LIMIT < HALF_PERIOD + 4 || WAIT_LIMIT > 16777216 {
+        compile_error("I2cController requires HALF_PERIOD + 4 <= WAIT_LIMIT <= 16777216")
+    }
+    let scl = place TwoStageBitSync<D>(dst_clk: clk, dst_rst: rst, async_in: scl_in)
+    let sda = place TwoStageBitSync<D>(dst_clk: clk, dst_rst: rst, async_in: sda_in)
+
+    signal reload: UInt<32> := HALF_PERIOD - 1
+    signal limit: UInt<32> := WAIT_LIMIT - 1
+    signal idle: Bit
+    signal launch: Bit
+    signal invalid: Bit
+    signal timed: Bit
+    signal tick: Bit
+    signal rise: Bit
+    signal fall: Bit
+    signal fell: Bit
+    signal start: Bit
+    signal stop: Bit
+    signal stopped: Bit
+    signal done_low: Bit
+    signal sample: Bit
+    signal nack: Bit
+    signal conflict: Bit
+    signal timeout: Bit
+    signal abort: Bit
+    signal advance: Bit
+    signal shifted: UInt<8>
+    reg command: I2cOperation reset(rst, I2cOperation.Start)
+    reg owned: Bit reset(rst, 0)
+    reg phase: I2cPhase reset(rst, I2cPhase.Idle)
+    reg timer: UInt<16> reset(rst, 0)
+    reg watchdog: UInt<24> reset(rst, 0)
+    reg pending: Bit reset(rst, 0)
+    reg result: I2cStatus reset(rst, I2cStatus.Success)
+    reg position: UInt<4> reset(rst, 0)
+    reg shift: UInt<8> reset(rst, 0)
+    reg drive_scl: Bit reset(rst, 0)
+    reg drive_sda: Bit reset(rst, 0)
+
+    idle := phase eq I2cPhase.Idle
+    signal available: Bit := idle and not pending and not rst
+    signal starting: Bit := command eq I2cOperation.Start
+    signal stopping: Bit := command eq I2cOperation.Stop
+    signal writing: Bit := command eq I2cOperation.Write
+    signal reading: Bit := (command eq I2cOperation.ReadAck) or (command eq I2cOperation.ReadNack)
+    signal ack: Bit := position eq 8
+    signal free_bus: Bit := scl and sda
+    req_ready := available
+    launch := available and req_valid
+    signal continuation: Bit := (op eq I2cOperation.Write) or (op eq I2cOperation.ReadAck)
+        or (op eq I2cOperation.ReadNack) or (op eq I2cOperation.Stop)
+    invalid := launch and not ((op eq I2cOperation.Start) or (owned and continuation))
+    next command := select priority { launch => op, default => command, }
+
+    // Count consecutive qualified clocks. A stuck line or repeated short
+    // pulses cannot keep a phase alive indefinitely.
+    timed := ((phase eq I2cPhase.Free) and free_bus)
+        or ((phase eq I2cPhase.Low) and not scl)
+        or ((phase eq I2cPhase.High) and scl)
+        or ((phase eq I2cPhase.StartHold) and scl and not sda)
+    tick := timed and (timer eq 0)
+    next timer := select priority {
+        not timed or tick => reload[15:0],
+        default => timer - 1,
+    }
+    rise := tick and (phase eq I2cPhase.Low)
+    signal high_end: Bit := tick and (phase eq I2cPhase.High)
+    start := (tick and (phase eq I2cPhase.Free)) or (high_end and starting)
+    stop := high_end and stopping
+    sample := high_end and (writing or reading)
+    fall := sample or (tick and (phase eq I2cPhase.StartHold))
+    fell := (phase eq I2cPhase.Fall) and not scl
+    stopped := (phase eq I2cPhase.StopRelease) and free_bus
+    done_low := fell and (starting or ack)
+    advance := tick or fell or stopped
+    timeout := not idle and not advance and (watchdog eq limit[23:0])
+    next watchdog := select priority {
+        idle or advance => 0,
+        default => watchdog + 1,
+    }
+
+    // Check the resolved line on bits we own. The target owns SDA on
+    // read data and write acknowledgments. This is not multi-controller
+    // arbitration or a bus-clear procedure.
+    signal listening: Bit := (reading and not ack) or (writing and ack)
+    conflict := high_end and not listening and (sda eq drive_sda)
+    nack := sample and writing and ack and sda
+    abort := timeout or conflict
+    next phase := select priority {
+        invalid or abort or done_low or stopped => I2cPhase.Idle,
+        launch and not owned => I2cPhase.Free,
+        launch or fell => I2cPhase.Low,
+        start => I2cPhase.StartHold,
+        rise => I2cPhase.High,
+        fall => I2cPhase.Fall,
+        stop => I2cPhase.StopRelease,
+        default => phase,
+    }
+    next owned := (owned or done_low) and not (abort or stopped)
+    next pending := invalid or abort or done_low or stopped or (pending and not rsp_ready)
+    next result := select priority {
+        invalid => I2cStatus.Invalid,
+        timeout => I2cStatus.Timeout,
+        conflict => I2cStatus.Conflict,
+        nack => I2cStatus.Nack,
+        launch => I2cStatus.Success,
+        default => result,
+    }
+    rsp_valid := pending and not rst
+    status := result
+
+    // Change data only after observing SCL low. Hold it through every
+    // stretch and high phase. START and STOP are the only exceptions.
+    next drive_scl := (drive_scl or fall) and not (abort or rise)
+    next drive_sda := select priority {
+        abort or stop or done_low or invalid => 0,
+        start => 1,
+        launch and (op eq I2cOperation.Stop) => 1,
+        launch => (op eq I2cOperation.Write) and not tx_data[7],
+        fell and (position eq 7) => command eq I2cOperation.ReadAck,
+        fell => (command eq I2cOperation.Write) and not shift[7],
+        default => drive_sda,
+    }
+    scl_low := drive_scl
+    sda_low := drive_sda
+
+    next position := select priority {
+        launch => 0,
+        fell and not done_low => position + 1,
+        default => position,
+    }
+    shifted[0] := sda
+    for i in 0..7 {
+        const j: nat = i + 1
+        shifted[j] := shift[i]
+    }
+    next shift := select priority {
+        launch => tx_data,
+        sample and not (position eq 8) => shifted,
+        default => shift,
+    }
+    rx_data := select priority { reading => shift, default => 0, }
+}
+
+// One 8-bit register per request on a 7-bit addressed target. Both paths
+// begin with the write address and register index. Reads then use a repeated
+// START, the read address and one NACKed byte. Always STOP on a target
+// NACK. A failed STOP supersedes the NACK. Only successful reads return data.
+enum I2cRegisterPhase {
+    Idle,
+    Begin,
+    AddressWrite,
+    Index,
+    Write,
+    Restart,
+    AddressRead,
+    Read,
+    End,
+}
+
+cell I2cRegisterController<HALF_PERIOD: nat = 60, WAIT_LIMIT: nat = 120000, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    req_valid: in Bit, req_ready: out Bit, address: in UInt<7>, index: in UInt<8>,
+    read: in Bit, wdata: in UInt<8>,
+    rsp_valid: out Bit, rsp_ready: in Bit, status: out I2cStatus, rdata: out UInt<8>,
+    scl_in: in Bit, sda_in: in Bit, scl_low: out Bit, sda_low: out Bit,
+) {
+    signal launch: Bit
+    signal issued: Bit
+    signal answered: Bit
+    signal failed: Bit
+    signal aborted: Bit
+    signal done: Bit
+    signal outcome: I2cStatus
+    signal received: UInt<8>
+    reg target: UInt<7> reset(rst, 0)
+    reg offset: UInt<8> reset(rst, 0)
+    reg reading: Bit reset(rst, 0)
+    reg data: UInt<8> reset(rst, 0)
+    reg phase: I2cRegisterPhase reset(rst, I2cRegisterPhase.Idle)
+    reg waiting: Bit reset(rst, 0)
+    reg pending: Bit reset(rst, 0)
+    reg result: I2cStatus reset(rst, I2cStatus.Success)
+    reg value: UInt<8> reset(rst, 0)
+
+    signal idle: Bit := phase eq I2cRegisterPhase.Idle
+    signal available: Bit := idle and not pending and not rst
+    req_ready := available
+    launch := available and req_valid
+    next target := select priority { launch => address, default => target, }
+    next offset := select priority { launch => index, default => offset, }
+    next reading := select priority { launch => read, default => reading, }
+    next data := select priority { launch => wdata, default => data, }
+
+    signal addr_byte: UInt<8>
+    addr_byte[0] := phase eq I2cRegisterPhase.AddressRead
+    for i in 0..7 {
+        const j: nat = i + 1
+        addr_byte[j] := target[i]
+    }
+    signal op: I2cOperation := select priority {
+        (phase eq I2cRegisterPhase.Begin) or (phase eq I2cRegisterPhase.Restart) => I2cOperation.Start,
+        phase eq I2cRegisterPhase.Read => I2cOperation.ReadNack,
+        phase eq I2cRegisterPhase.End => I2cOperation.Stop,
+        default => I2cOperation.Write,
+    }
+    signal payload: UInt<8> := select priority {
+        phase eq I2cRegisterPhase.Index => offset,
+        phase eq I2cRegisterPhase.Write => data,
+        default => addr_byte,
+    }
+    signal offer: Bit := not idle and not waiting
+    signal ready: Bit
+    signal valid: Bit
+    place I2cController<HALF_PERIOD, WAIT_LIMIT, D>(
+        clk: clk, rst: rst, req_valid: offer, req_ready: ready, op: op, tx_data: payload,
+        rsp_valid: valid, rsp_ready: waiting, status: outcome, rx_data: received,
+        scl_in: scl_in, sda_in: sda_in, scl_low: scl_low, sda_low: sda_low,
+    )
+    issued := offer and ready
+    answered := waiting and valid
+    failed := answered and not (outcome eq I2cStatus.Success)
+    aborted := failed and not (outcome eq I2cStatus.Nack)
+    done := aborted or (answered and (phase eq I2cRegisterPhase.End))
+    next waiting := issued or (waiting and not answered)
+    next phase := select priority {
+        launch => I2cRegisterPhase.Begin,
+        not answered => phase,
+        done => I2cRegisterPhase.Idle,
+        failed => I2cRegisterPhase.End,
+        phase eq I2cRegisterPhase.Begin => I2cRegisterPhase.AddressWrite,
+        phase eq I2cRegisterPhase.AddressWrite => I2cRegisterPhase.Index,
+        (phase eq I2cRegisterPhase.Index) and reading => I2cRegisterPhase.Restart,
+        phase eq I2cRegisterPhase.Index => I2cRegisterPhase.Write,
+        phase eq I2cRegisterPhase.Restart => I2cRegisterPhase.AddressRead,
+        phase eq I2cRegisterPhase.AddressRead => I2cRegisterPhase.Read,
+        default => I2cRegisterPhase.End,
+    }
+    next pending := done or (pending and not rsp_ready)
+    next result := select priority {
+        launch => I2cStatus.Success,
+        failed => outcome,
+        default => result,
+    }
+    next value := select priority {
+        launch or failed => 0,
+        answered and (phase eq I2cRegisterPhase.Read) => received,
+        default => value,
+    }
+    rsp_valid := pending and not rst
+    status := result
+    rdata := value
+}
+
+// Optional top-level pin adapter. The controller and external targets only
+// pull low. The board must supply pull-ups on both wires.
+cell I2cPads(
+    scl: inout Bit, sda: inout Bit,
+    scl_low: in Bit, sda_low: in Bit, scl_in: out Bit, sda_in: out Bit,
+) {
+    scl := select priority { scl_low => zero<Bit>(), default => z<Bit>(), }
+    sda := select priority { sda_low => zero<Bit>(), default => z<Bit>(), }
+    scl_in := scl
+    sda_in := sda
+}
