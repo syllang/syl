@@ -222,14 +222,9 @@ impl Plan {
         let top = &design.families[design.instances[0].template.0];
         let mut module = None;
         let mut sv = String::new();
+        // The scoped emitter includes both branches of an open generate.
+        // Only the concrete simulator can count the active properties.
         for file in bundle.files() {
-            if !design
-                .families
-                .iter()
-                .any(|f| f.module == file.canonical_path())
-            {
-                continue;
-            }
             if file.module_name() == "SylFormalHarness" {
                 return Err(invalid("reserved formal module name SylFormalHarness"));
             }

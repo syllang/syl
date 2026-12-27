@@ -446,5 +446,100 @@ fn rejects_reachable_high_impedance_before_running_the_solver() {
     }
 }
 
+#[test]
+fn open_generate_emits_both_branches_but_counts_only_selected_assertions() {
+    let p = Project::new(
+        r#"
+cell Guard(clk: in Clock, a: in Bit) -> y: Bit {
+    y := a
+    assert(not (a and not a), "guard")
+}
+cell Bypass(a: in Bit) -> y: Bit { y := a }
+cell Unused(clk: in Clock, a: in Bit) { assert(a, "unrelated") }
+cell Top<ENABLE: bool>(clk: in Clock, a: in Bit) -> y: Bit {
+    if ENABLE {
+        let checked = place Guard(clk: clk, a: a)
+        y := checked
+    } else {
+        let raw = place Bypass(a: a)
+        y := raw
+    }
+}
+"#,
+    );
+    let prove = |param| {
+        p.command(&["prove", "--top", "Top", "--param", param])
+            .env("PATH", p.0.path())
+            .output()
+            .unwrap()
+    };
+    let disabled = prove("ENABLE=false");
+    assert_eq!(disabled.status.code(), Some(1));
+    assert!(
+        report(&disabled)["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no instantiated Syl assertions"),
+        "{disabled:?}"
+    );
+    let active = result(&prove("ENABLE=true"), "missing_tool", false);
+    assert_eq!(active["assertions"].as_array().unwrap().len(), 1);
+    let dir = active["out_dir"].as_str().unwrap();
+    let sv = p.read(&format!("{dir}/design.sv"));
+    for name in ["Guard", "Bypass", "Top"] {
+        assert!(sv.contains(&format!("module {name}")), "{sv}");
+    }
+    assert!(!sv.contains("Unused"));
+    if tools_available() {
+        result(
+            &p.run(&[
+                "prove",
+                "--top",
+                "Top",
+                "--param",
+                "ENABLE=true",
+                "--bmc",
+                "--depth",
+                "2",
+            ]),
+            "bounded",
+            true,
+        );
+    }
+}
+
+#[test]
+fn rejects_ambiguous_formal_top_and_resolves_a_dotted_selection() {
+    let p = Project::new(SIMPLE);
+    p.write(
+        "src/other_test.syl",
+        r#"cell Top(clk: in Clock, a: in Bit) {
+        assert(a, "other source")
+    }"#,
+    );
+    let prove = |top| {
+        p.command(&["prove", "--top", top, "--manifest", "syl.toml"])
+            .env("PATH", p.0.path())
+            .output()
+            .unwrap()
+    };
+    let ambiguous = prove("Top");
+    assert_eq!(ambiguous.status.code(), Some(1));
+    let message = report(&ambiguous)["diagnostics"][0]["message"].to_string();
+    for name in ["design_test.Top", "other_test.Top"] {
+        assert!(message.contains(name), "{ambiguous:?}");
+    }
+    let selected = result(&prove("design_test.Top"), "missing_tool", false);
+    assert_eq!(selected["assertions"], json!(["design_test.Top.assert[0]"]));
+    let dir = selected["out_dir"].as_str().unwrap();
+    let sv = p.read(&format!("{dir}/design.sv"));
+    assert_eq!(
+        sv.lines()
+            .filter(|line| line.starts_with("module "))
+            .count(),
+        1
+    );
+}
+
 #[path = "formal_test/hardware_test.rs"]
 mod hardware_test;

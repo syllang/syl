@@ -55,7 +55,17 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
     let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
     let target = command.target();
     let params = sim::parameters(&target.params)?;
-    let design = &SimDesign::from_hwir(hwir, &target.top, &params).map_err(sim::design_error)?;
+    let selected = hwir
+        .select_top(&target.top)
+        .map_err(|err| invalid(err.to_string()))?;
+    // Preserve dotted assertion paths, resolving a short Syl name to
+    // the exact module name understood by the native simulator.
+    let sim_top = if target.top.contains('.') {
+        &target.top
+    } else {
+        selected.top().name()
+    };
+    let design = &SimDesign::from_hwir(hwir, sim_top, &params).map_err(sim::design_error)?;
     let protected = analysis.protected();
     let (options, mode, goal) = match command {
         args::Command::Prove(p) => (
@@ -67,7 +77,12 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
         args::Command::Replay(args) => return replay::run(args, design, protected),
     };
     let bundle = SystemVerilogBackend::new()
-        .emit_files_with_options(hwir, &EmitOptions::new().with_source_comments(true), None)
+        .emit_top_files_with_options(
+            hwir,
+            &target.top,
+            &EmitOptions::new().with_source_comments(true),
+            None,
+        )
         .map_err(|err| cli_error("E_EMIT", err.to_string()))?;
     let (plan, sv) = Plan::resolve(options, mode, goal, design, &bundle)?;
     let dir = new_directory(options.out_dir.as_deref(), &plan)?;
