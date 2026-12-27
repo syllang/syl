@@ -13,13 +13,45 @@ const { fileURLToPath, pathToFileURL } = require('node:url')
 const [extension, manifestFile, server] = process.argv.slice(2)
 const manifest = JSON.parse(fs.readFileSync(manifestFile))
 
-test('installed VSIX transports and server resolve the embedded standard library', { timeout: 20000 }, async t => {
-  // Load the protocol implementation from the shipped extension, with no npm install.
-  const client = createRequire(path.join(extension, 'package.json'))
-  for (const dependency of ['vscode-languageclient/node', 'vscode-languageserver-protocol/node']) {
-    assert.ok(client.resolve(dependency).startsWith(path.join(extension, 'node_modules') + path.sep))
+function position(text, fragment) {
+  const offset = text.indexOf(fragment)
+  assert.notEqual(offset, -1, fragment)
+  const lines = text.slice(0, offset).split('\n')
+  return { line: lines.length - 1, character: lines.at(-1).length }
+}
+
+async function navigation(load, client, token, uri, text) {
+  const { inspect } = load('./hardware/request')
+  const { navigationTargets } = load('./hardware/model')
+  const { readReportFile } = load('./hardware/reportFile')
+  const { mappedTargets, verifyContent } = load('./hardware/report')
+
+  for (const [port, relation] of [['y', 'drivers'], ['x', 'consumers']]) {
+    const params = { textDocument: { uri, version: 1 }, position: position(text, port + ':') }
+    const data = await inspect(client, params, assert.fail, token)
+    assert.equal(data.selected, 'Increment.' + port)
+    const targets = navigationTargets(data, relation)
+    assert.equal(targets.length, 1, relation)
+    assert.equal(targets[0].uri, uri)
+    assert.equal(targets[0].range.start.line, position(text, 'y :=').line)
   }
-  const protocol = client('vscode-languageserver-protocol/node')
+
+  const report = await readReportFile('increment.json', token)
+  const [forward] = mappedTargets(report.mappings, uri, position(text, 'Increment('))
+  assert.equal(fileURLToPath(forward.to.uri), path.resolve('increment.sv'))
+  verifyContent(fs.readFileSync('increment.sv'), forward.to)
+  const [reverse] = mappedTargets(report.mappings, forward.to.uri, forward.to.range.start)
+  assert.deepEqual(reverse.to, forward.from)
+  verifyContent(text, reverse.to)
+}
+
+test('installed VSIX follows std, signal and RTL links', { timeout: 20000 }, async t => {
+  // Load the protocol implementation from the shipped extension, with no npm install.
+  const load = createRequire(path.join(extension, 'package.json'))
+  for (const dependency of ['vscode-languageclient/node', 'vscode-languageserver-protocol/node']) {
+    assert.ok(load.resolve(dependency).startsWith(path.join(extension, 'node_modules') + path.sep))
+  }
+  const protocol = load('vscode-languageserver-protocol/node')
   const child = spawn(server, ['--stdio'], { stdio: ['pipe', 'pipe', 'inherit'] })
   const connection = protocol.createProtocolConnection(child.stdout, child.stdin)
   t.after(() => {
@@ -45,9 +77,8 @@ test('installed VSIX transports and server resolve the embedded standard library
     textDocument: { uri, languageId: 'syl', version: 1, text }
   })
   assert.deepEqual(await opened, [])
-  const lines = text.slice(0, text.lastIndexOf('word_increment')).split('\n')
   const definition = await connection.sendRequest('textDocument/definition', {
-    textDocument: { uri }, position: { line: lines.length - 1, character: lines.at(-1).length }
+    textDocument: { uri }, position: position(text, 'word_increment<')
   })
   const library = fileURLToPath(definition.uri)
   assert.equal(path.basename(library), 'logic.syl')
@@ -61,6 +92,9 @@ test('installed VSIX transports and server resolve the embedded standard library
     embedded[name.split(path.sep).join('/')] = createHash('sha256').update(source).digest('hex')
   }
   assert.deepEqual(embedded, manifest.embedded_std_sha256)
+  await navigation(load, {
+    initializeResult: init, sendRequest: connection.sendRequest.bind(connection)
+  }, protocol.CancellationToken.None, uri, text)
 
   await connection.sendRequest('shutdown')
   const exited = once(child, 'exit')

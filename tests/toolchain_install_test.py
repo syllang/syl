@@ -93,14 +93,24 @@ def check_vsix(vsix, sandbox, version):
         check("devDependencies" not in package, package)
         settings = package["contributes"]["configuration"]["properties"]
         check(settings["syl.lsp.path"]["default"] == "syl_lsp", settings)
+        commands = {entry["command"] for entry in package["contributes"]["commands"]}
+        required = {
+            "syl.goToDriver",
+            "syl.findConsumers",
+            "syl.openHardwareReport",
+            "syl.goToMappedSource",
+        }
+        check(required <= commands, f"missing VSIX commands {sorted(required - commands)}")
+        members = set(extension.namelist())
         runtime = [
             EDITOR / "extension.js",
             EDITOR / "language-configuration.json",
             EDITOR / "syntaxes/syl.tmLanguage.json",
-            *EDITOR.glob("hardware/*.js"),
+            *(EDITOR / "hardware").rglob("*.js"),
         ]
         for source in runtime:
             name = source.relative_to(EDITOR).as_posix()
+            check("extension/" + name in members, f"missing VSIX module {name}")
             check(extension.read("extension/" + name) == source.read_bytes(), name)
         # Every production dependency must be usable without an npm install.
         lock = json.loads((EDITOR / "package-lock.json").read_bytes())
@@ -109,7 +119,7 @@ def check_vsix(vsix, sandbox, version):
                 continue
             prefix = f"extension/{name}/"
             if spec.get("dev"):
-                check(not any(file.startswith(prefix) for file in extension.namelist()), name)
+                check(not any(file.startswith(prefix) for file in members), name)
             else:
                 dep = json.loads(extension.read(prefix + "package.json"))
                 check(dep["version"] == spec["version"], name)
@@ -124,6 +134,7 @@ def smoke(root, sandbox, project, env, version):
             [executable, *args],
             cwd=cwd,
             env=env,
+            check=False,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -141,7 +152,7 @@ def smoke(root, sandbox, project, env, version):
     )
     diagnostics = json.loads(disabled.stderr)["diagnostics"]
     check(any(d["code"] == "E_IMPORT_RESOLVE" for d in diagnostics), diagnostics)
-    invoke("sylc", "emit", "increment.syl", "--out", "increment.sv")
+    invoke("sylc", "emit", "increment.syl", "--out", "increment.sv", "--source-map", "increment.json")
     check("module Increment" in (project / "increment.sv").read_text(), "missing RTL")
     (project / "steps.json").write_text(
         '[{"drive":{"x":2},"expect":{"y":3}},{"drive":{"x":255},"expect":{"y":0}}]'
@@ -240,12 +251,13 @@ def activate(code, root, sandbox, project, env, version):
             env=env,
             stdout=log,
             stderr=subprocess.STDOUT,
+            check=False,
             timeout=90,
         )
         log.seek(0)
         output = log.read()
         check(result.returncode == 0 and "Installed Syl VSIX activated" in output, output)
-        print("VS Code activated the installed VSIX and resolved std.logic")
+        print("VS Code activated the installed VSIX and followed std.logic, signal and RTL links")
 
 
 def main():
