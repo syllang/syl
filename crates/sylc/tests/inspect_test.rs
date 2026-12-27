@@ -571,3 +571,46 @@ fn generated_result_source_paths_survive_legal_rtl_names_and_collisions() {
         }
     }
 }
+
+#[test]
+fn memory_word_arguments_check_depth_and_packed_bits_separately() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("ram.syl");
+    let args = ["ram.syl", "--top", "Top"];
+    let sample = r#"
+cell Sample(clk:in Clock, i:in Bit) -> y:Bit { reg q:Bit next q:=i y:=q }
+cell Top(clk:in Clock, data:in UInt<4>, addr:in UInt<3>, sel:in UInt<2>) -> y:Bit {
+    mem ram:[8]UInt<4>
+    mem_write(ram,clk,1,addr,data)
+    let v = place Sample(clk, ram[addr][sel])
+    y := v
+}"#;
+    for (mode, id) in [("place", "Top.v.i"), ("inplace", "Top.v.q")] {
+        let source = sample.replace("= place", &format!("= {mode}"));
+        fs::write(&path, &source).unwrap();
+        let data = report(&request(root, &args));
+        let drivers = signal(&data, id)["drivers"].as_array().unwrap();
+        for (role, name) in [
+            ("data", "Top.ram"),
+            ("address", "Top.addr"),
+            ("address", "Top.sel"),
+        ] {
+            assert!(
+                drivers
+                    .iter()
+                    .any(|d| d["role"] == role && d["signal"] == name),
+                "{mode} {drivers:?}"
+            );
+        }
+        for (operand, code) in [
+            ("ram[8][sel]", "E_MIDDLE_TYPE_MISMATCH"),
+            ("ram[addr][4]", "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS"),
+            ("data[4]", "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS"),
+        ] {
+            fs::write(&path, source.replace("ram[addr][sel]", operand)).unwrap();
+            let error = failure(root, &args);
+            assert_eq!(error["code"], code, "{mode} {operand} {error}");
+        }
+    }
+}

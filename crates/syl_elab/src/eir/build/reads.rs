@@ -174,7 +174,7 @@ where
         env: &Env,
         reads: &mut BTreeMap<String, EirExpr>,
     ) {
-        if EirPlace::try_from(expr).is_ok() {
+        if let Ok(mut place) = EirPlace::try_from(expr) {
             let mut root = expr;
             while let EirExpr::Index { value, .. }
             | EirExpr::Slice { value, .. }
@@ -195,12 +195,15 @@ where
             {
                 return;
             }
-            // Let bindings inline their value. Recognize the expanded memory
-            // root so unpacked reads never use packed-vector bounds checks.
+            // Keep packed projections after selecting an unpacked word, just
+            // as for a direct instance connection.
+            let projected;
             let read = if matches!(captured, Some(CapturedRoot::Memory))
                 || env.vars.values().any(|v| v.is_memory && &v.code == root)
             {
-                root
+                place.remove_memory_address();
+                projected = place.to_expr();
+                &projected
             } else {
                 expr
             };

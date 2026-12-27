@@ -273,3 +273,34 @@ cell Top<N:nat=2,>(clk:in Clock, data:in [N] Bit,
     assert!(!reads.contains(&"j_0"));
     assert!(!reads.contains(&"idx(ram,addr)"));
 }
+
+#[test]
+fn placed_and_inlined_memory_arguments_keep_word_bits_and_runtime_indices() {
+    let design = r#"
+cell Sample(clk:in Clock, i:in Bit) -> y:Bit { reg q:Bit next q:=i y:=q }
+cell Top(clk:in Clock, i:in UInt<4>, addr:in UInt<3>, sel:in UInt<2>) -> y:Bit {
+    mem ram:[8]UInt<4>
+    mem_write(ram,clk,1,addr,i)
+    let nested = place Sample(clk, ram[addr][sel])
+    y := nested
+}"#;
+    for mode in ["place", "inplace"] {
+        let source = design.replace("= place", &format!("= {mode}"));
+        let output = DriverMetadataHarness::new()
+            .compile_output(&[&source])
+            .unwrap();
+        let metadata = output
+            .metadata()
+            .unwrap_or_else(|| panic!("{:?}", output.diagnostics()));
+        let reads = metadata
+            .read_facts()
+            .iter()
+            .filter(|r| r.module() == "Top")
+            .map(|r| r.source())
+            .collect::<Vec<_>>();
+        for expected in ["idx(ram,sel)", "sel", "addr"] {
+            assert!(reads.contains(&expected), "{mode} {expected} in {reads:?}");
+        }
+        assert!(!reads.iter().any(|read| read.contains("idx(ram,addr)")));
+    }
+}
