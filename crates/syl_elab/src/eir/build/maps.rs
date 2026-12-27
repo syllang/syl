@@ -240,27 +240,14 @@ where
     }
 
     fn map_signed(&self, expr: &MapExpr, env: &Env) -> bool {
-        match expr {
-            MapExpr::Ident(l) => env
-                .var(l.name())
-                .is_some_and(|v| v.ty.type_name() == Some("SInt")),
-            MapExpr::Unary { expr, .. } => self.map_signed(expr, env),
-            MapExpr::Binary { left, .. } => self.map_signed(left, env),
-            MapExpr::BitCall { name, args, .. } => {
-                matches!(name.as_str(), "as_sint" | "SInt")
-                    || matches!(name.as_str(), "sext" | "zext" | "truncate" | "resize")
-                        && args
-                            .first()
-                            .is_some_and(|a| self.map_signed(a.value(), env))
-            }
-            // A nested map has its own result type, including any type
-            // argument inferred from a method receiver.
-            MapExpr::Call { .. } => self
+        // A cast fixes the sign even if a map operand (e.g. zero) has
+        // lost its width by the time it reaches the map IR.
+        matches!(expr, MapExpr::BitCall { name, .. } if name == "as_sint" || name == "SInt")
+            || self
                 .map_value_type(expr, env)
-                .is_some_and(|ty| ty.array().is_none() && ty.type_name() == Some("SInt")),
-            _ => false,
-        }
+                .is_some_and(|ty| ty.array().is_none() && ty.type_name() == Some("SInt"))
     }
+
     fn map_expr(&self, expr: &MapExpr, env: &Env) -> EirExpr {
         match expr {
             MapExpr::Ident(local) => env
@@ -282,16 +269,13 @@ where
                 let Ok(op) = EirBinaryOp::try_from(*op) else {
                     return EirExpr::unsupported("unsupported map binary operator");
                 };
-                let operand_type = |expr: &MapExpr| match expr {
-                    MapExpr::Ident(local) => env.var(local.name()).map(|var| var.ty.clone()),
-                    _ => None,
-                };
+                let operand_type = |expr| self.map_value_type(expr, env);
                 self.hardware_binary(
                     op,
                     self.integer_operand(op, self.map_expr(left, env), env, || operand_type(right)),
                     self.integer_operand(op, self.map_expr(right, env), env, || operand_type(left)),
                     self.map_signed(left, env)
-                        || (!matches!(op, EirBinaryOp::Shl | EirBinaryOp::Shr)
+                        || (!matches!(op, EirBinaryOp::Shl | EirBinaryOp::Shr | EirBinaryOp::AShr)
                             && self.map_signed(right, env)),
                 )
             }
@@ -370,6 +354,25 @@ where
     fn map_value_type(&self, value: &MapExpr, env: &Env) -> Option<MirTypeRef> {
         match value {
             MapExpr::Ident(local) => Some(env.var(local.name())?.ty.clone()),
+            MapExpr::Unary {
+                op: MapUnaryOp::Neg | MapUnaryOp::NotWord,
+                expr,
+            } => self.map_value_type(expr, env),
+            MapExpr::Binary { op, left, right } => {
+                use MapBinaryOp::*;
+                match op {
+                    Shl | Shr | AShr => self.map_value_type(left, env),
+                    Add | Sub | Mul | Div | Rem | BitAnd | BitOr | BitXor => self
+                        .map_value_type(left, env)
+                        .or_else(|| self.map_value_type(right, env)),
+                    _ => None,
+                }
+            }
+            MapExpr::BitCall {
+                name,
+                generic_args,
+                args,
+            } => self.map_conversion_type(name, generic_args, args, env),
             MapExpr::Aggregate { ty, .. } => Some(
                 MapTypeLowerer::new()
                     .lower_type_ref(ty)
@@ -403,6 +406,57 @@ where
                 .find_map(|arm| self.map_value_type(arm.value(), env)),
             _ => None,
         }
+    }
+
+    // A cast replaces the vector kind. An extension, resize or truncation
+    // keeps the operand kind and replaces its width.
+    fn map_conversion_type(
+        &self,
+        name: &str,
+        generic_args: &[MapGenericArg],
+        args: &[MapArg],
+        env: &Env,
+    ) -> Option<MirTypeRef> {
+        let explicit = generic_args.first().map(|arg| {
+            MapTypeLowerer::new()
+                .lower_type_ref(arg.ty())
+                .subst(&env.type_replacements)
+        });
+        let input = || self.map_value_type(args.first()?.value(), env);
+        let (kind, width) = match name {
+            "unpack" => return explicit,
+            "UInt" | "Bits" | "SInt" => (name, explicit?),
+            "as_uint" | "as_bits" | "as_sint" | "pack" => {
+                let ty = input()?;
+                let span = ty.span();
+                let width = MirTypeRef::generic_type(
+                    MirTypeRef::path_type(vec!["bits_of".into()], span),
+                    vec![ty],
+                    span,
+                );
+                let kind = match name {
+                    "as_uint" => "UInt",
+                    "as_sint" => "SInt",
+                    _ => "Bits",
+                };
+                (kind, width)
+            }
+            "sext" | "zext" | "truncate" | "resize" => {
+                let kind = match input()?.type_name() {
+                    Some("SInt") => "SInt",
+                    Some("UInt") => "UInt",
+                    _ => "Bits",
+                };
+                (kind, explicit?)
+            }
+            _ => return None,
+        };
+        let span = width.span();
+        Some(MirTypeRef::generic_type(
+            MirTypeRef::path_type(vec![kind.into()], span),
+            vec![width],
+            span,
+        ))
     }
 
     fn map_field_expr(&self, base: &MapExpr, field: &str, env: &Env) -> EirExpr {
