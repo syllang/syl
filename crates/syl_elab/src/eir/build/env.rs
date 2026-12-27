@@ -54,6 +54,7 @@ pub(crate) struct Env {
     // bindings. Keep their read semantics without exposing names to the callee.
     pub(super) captured_roots: Rc<HashMap<String, CapturedRoot>>,
     pub(crate) vars: HashMap<String, VarInfo>,
+    pub(super) software_declarations: HashMap<String, Span>,
     pub(crate) type_replacements: HashMap<String, MirTypeRef>,
     // Clones for generated branches share the enclosing module's numbering.
     labels: Rc<RefCell<HashMap<String, LabelSeries>>>,
@@ -211,6 +212,15 @@ impl Env {
 
     pub(crate) fn var(&self, name: &str) -> Option<&VarInfo> {
         self.vars.get(name)
+    }
+
+    // An inner declaration may shadow a mutable local or one of its fields.
+    pub(super) fn outer_software_var(&self, name: &str, outer: &Env) -> Option<&VarInfo> {
+        let root = name.split_once('.').map_or(name, |(root, _)| root);
+        if self.software_declarations.get(root) != outer.software_declarations.get(root) {
+            return None;
+        }
+        self.var(name).filter(|var| var.software_local)
     }
 
     // Return wires and captured scalar arguments share the caller's RTL

@@ -102,3 +102,53 @@ cell Top<D:Domain>(clk:in Clock<D>, rst:in Reset<D>, up:in Stream<UInt<8>>.sink)
     );
     check_and_emit(&source.replace(",6,2,3,", ",6,3,3,"), None);
 }
+
+#[test]
+fn symbolic_loop_mutation_reports_its_range_before_backend_lowering() {
+    let source = r#"cell Top<N:nat>() {
+        var total:nat=0
+        for i in 0..N { total=total+1 }
+        if total == 3 { compile_error("three") }
+    }"#;
+    let project = TestProject::new();
+    project.write("top.syl", source);
+    for mode in ["check", "emit"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sylc"));
+        command.current_dir(&project.0).args([
+            mode,
+            "top.syl",
+            "--no-std",
+            "--diagnostics-format",
+            "json",
+        ]);
+        if mode == "emit" {
+            command.args(["--top", "Top", "--out", "top.sv"]);
+        }
+        let output = command.output().unwrap();
+        failure(&output);
+        assert!(!project.0.join("top.sv").exists());
+        let document = report(&output);
+        let errors = document["diagnostics"].as_array().unwrap();
+        assert_eq!(errors.len(), 1, "{document}");
+        assert_eq!(errors[0]["code"], "E_MIDDLE_SYMBOLIC_LOOP_MUTATION");
+        assert!(errors[0]["message"].as_str().unwrap().contains("total"));
+        assert_eq!(
+            errors[0]["location"]["byte_start"],
+            source.find("0..N").unwrap()
+        );
+    }
+    check_and_emit(&source.replace("0..N", "0..2"), None);
+    check_and_emit(
+        &source.replace("total=total+1", "var total:nat=i total=total+1"),
+        None,
+    );
+    check_and_emit(
+        &source.replace("total=total+1", "if true {var total:nat=i total=total+1}"),
+        None,
+    );
+    check_and_emit(&source.replace("total=total+1", "total=total"), None);
+    check_and_emit(
+        &source.replace("total=total+1", "var local:nat=i local=local+1"),
+        None,
+    );
+}

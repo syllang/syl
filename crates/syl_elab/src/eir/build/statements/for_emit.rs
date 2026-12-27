@@ -86,7 +86,7 @@ where
         ));
         loop_env.deferred_guards = true;
         let body_items = self.emit_for_body(&request, &mut loop_env, &index, true)?;
-        self.merge_visible_software_locals_after_loop(&loop_env, env);
+        self.check_symbolic_loop_mutations(&loop_env, env, request.range_expr.span())?;
         Ok(vec![EirItem::SymbolicStaticFor {
             index,
             start: self.elab_expr(start, env),

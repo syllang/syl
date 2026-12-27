@@ -2320,6 +2320,7 @@ syl_sema|variant|syl_sema::diagnostic::error::EirError::ResetConfigConflict|{ na
 syl_sema|variant|syl_sema::diagnostic::error::EirError::RuntimeErrorRequiresSingleMessage|unit
 syl_sema|variant|syl_sema::diagnostic::error::EirError::RuntimeErrorStatementOnly|unit
 syl_sema|variant|syl_sema::diagnostic::error::EirError::SignalRequiresType|unit
+syl_sema|variant|syl_sema::diagnostic::error::EirError::SymbolicLoopMutation|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::EirError::TooManyPositionalArguments|{ callable: String }
 syl_sema|variant|syl_sema::diagnostic::error::EirError::UnknownAggregateField|{ ty: String, field: String }
 syl_sema|variant|syl_sema::diagnostic::error::EirError::UnknownElaborationIdentifier|{ name: String }
