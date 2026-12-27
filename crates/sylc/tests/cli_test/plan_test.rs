@@ -510,3 +510,62 @@ fn neither_success_nor_failure_can_overwrite_declared_memory_images() {
         }
     }
 }
+
+#[test]
+fn reduced_failure_waveform_verifies_the_source_and_specialization() {
+    let p = TestProject::new();
+    p.write("top.syl", FAULT);
+    p.write("plan.json", FAULT_PLAN);
+    let out = test(
+        &p,
+        &[
+            "--replay",
+            "steps.json",
+            "--minimize",
+            "--failure-vcd",
+            "failed.vcd",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(report(&out)["diagnostics"][0]["code"], "E_TEST_ASSERT");
+    assert_eq!(results(&out)["replay"]["cycle"], 4);
+    let trace = |param| {
+        p.run(
+            "",
+            &[
+                "trace",
+                "top.syl",
+                "--top",
+                "BackpressureProbe",
+                "--param",
+                param,
+                "--vcd",
+                "failed.vcd",
+                "--signal",
+                "BackpressureProbe.payload",
+                "--json",
+                "--diagnostics-format=json",
+            ],
+        )
+    };
+    let out = trace("INJECT=true");
+    success(&out);
+    let data = results(&out);
+    assert_eq!(data["vcd"]["provenance"]["status"], "verified");
+    assert_eq!(data["vcd"]["provenance"]["schema_version"], 1);
+    let signal = &data["signals"][0];
+    assert_eq!(signal["path"], "BackpressureProbe.payload");
+    assert!(
+        signal["source"]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("/top.syl")
+    );
+    let check_stale = |out: Output| {
+        failure(&out);
+        assert_eq!(report(&out)["diagnostics"][0]["code"], "E_TRACE_STALE");
+    };
+    check_stale(trace("INJECT=false"));
+    p.write("top.syl", &format!("// moved source location\n{FAULT}"));
+    check_stale(trace("INJECT=true"));
+}

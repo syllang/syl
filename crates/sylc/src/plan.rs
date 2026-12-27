@@ -56,7 +56,9 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
     };
     let mut vcd = WaveBuffer::default();
     let report = if args.failure_vcd.is_some() {
-        bench.run_with_failure_vcd(run_options, &mut vcd)
+        let writer = crate::trace::with_provenance(&mut vcd, &analysis.snapshot, &design)
+            .map_err(crate::project_error_io)?;
+        bench.run_with_failure_vcd(run_options, writer)
     } else {
         bench.run(run_options)
     }
