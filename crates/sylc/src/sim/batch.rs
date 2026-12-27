@@ -2,6 +2,7 @@ use super::*;
 use syl_sim::gpu_cuda::{CudaCache, KernelMode};
 
 pub(super) fn run(
+    snapshot: &syl_session::AnalysisSnapshot,
     design: &SimDesign,
     args: &SimArgs,
     protected: &[&Path],
@@ -85,9 +86,14 @@ pub(super) fn run(
     let result = plan
         .run_with_replay(seed, threads, || {
             replay
-                .map(|destination| destination.open().map(BufWriter::new))
+                .map(|destination| {
+                    let file = destination
+                        .open()
+                        .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+                    crate::trace::with_provenance(BufWriter::new(file), snapshot, design)
+                        .map_err(|e| RuntimeError::Invalid(e.to_string()))
+                })
                 .transpose()
-                .map_err(|e| RuntimeError::Invalid(e.to_string()))
         })
         .map_err(runtime)?;
     let logs = result.replay_logs.iter().try_for_each(write_stdout_line);

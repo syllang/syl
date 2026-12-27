@@ -1,4 +1,4 @@
-use super::input::Binding;
+use super::{input::Binding, links::Source, provenance::Provenance};
 use serde::Serialize;
 use std::fmt::Write;
 use syl_sim::Value;
@@ -7,9 +7,10 @@ use syl_sim::Value;
 pub(super) struct Report {
     kind: &'static str,
     schema_version: u32,
+    pub top: Option<String>,
     vcd: Recording,
     at: String,
-    signals: Vec<Signal>,
+    pub signals: Vec<Signal>,
     pub comparison: Option<Comparison>,
     pub mismatch: Option<Mismatch>,
 }
@@ -17,6 +18,8 @@ pub(super) struct Report {
 #[derive(Serialize)]
 pub(super) struct Recording {
     pub file: String,
+    pub provenance: Provenance,
+    pub unmapped: usize,
     pub scope: Option<String>,
     pub timescale_fs: Option<String>,
     pub start: String,
@@ -25,7 +28,8 @@ pub(super) struct Recording {
 
 #[derive(Serialize)]
 pub(super) struct Signal {
-    path: String,
+    pub path: String,
+    pub source: Option<Source>,
     width: u32,
     vcd_path: String,
     code: String,
@@ -97,6 +101,7 @@ impl Signal {
     pub fn new(path: &str, binding: &Binding, value: Option<&Value>) -> Self {
         Self {
             path: path.to_owned(),
+            source: None,
             width: binding.signal.width,
             vcd_path: binding.raw.clone(),
             code: binding.signal.code.clone(),
@@ -113,6 +118,7 @@ impl Report {
         Self {
             kind: "syl.trace",
             schema_version: 1,
+            top: None,
             vcd,
             at: at.to_string(),
             signals,
@@ -131,6 +137,14 @@ impl Report {
             "{}  ticks {}..={}  sample #{}\n",
             self.vcd.file, self.vcd.start, self.vcd.end, self.at
         );
+        if let Some(top) = &self.top {
+            writeln!(
+                output,
+                "Syl top {top}  source digest {}  {} unmapped",
+                self.vcd.provenance.status, self.vcd.unmapped
+            )
+            .unwrap();
+        }
         if let Some(other) = &self.comparison {
             writeln!(
                 output,
@@ -141,6 +155,14 @@ impl Report {
                 if other.equal { "equal" } else { "different" }
             )
             .unwrap();
+            if self.top.is_some() {
+                writeln!(
+                    output,
+                    "  source digest {}  {} unmapped",
+                    other.vcd.provenance.status, other.vcd.unmapped
+                )
+                .unwrap();
+            }
         }
         if let Some(diff) = &self.mismatch {
             writeln!(output, "{}", diff.description()).unwrap();
@@ -167,6 +189,17 @@ impl Report {
                 write!(output, "  compared {} = {}", other.vcd_path, other.value).unwrap();
             }
             output.push('\n');
+            if let Some(source) = &signal.source {
+                let start = source.location.range.start;
+                writeln!(
+                    output,
+                    "  Syl {}:{}:{}",
+                    source.location.uri,
+                    start.line + 1,
+                    start.character + 1
+                )
+                .unwrap();
+            }
             for change in signal.changes.iter().flatten() {
                 writeln!(output, "  #{} {}", change.time, change.value).unwrap();
             }

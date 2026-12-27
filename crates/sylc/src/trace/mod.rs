@@ -1,11 +1,16 @@
 //! Inspect four-state VCD data without loading the whole waveform into memory.
 mod compare;
 mod input;
+mod links;
+mod provenance;
 mod report;
+
+pub(crate) use provenance::with_provenance;
 
 use crate::{cli::CommonArgs, cli_error};
 use clap::{Args, ValueEnum};
 use input::Input;
+use links::Links;
 use report::{Change, Report, Signal};
 use std::{collections::BTreeMap, path::PathBuf};
 use syl_span::Diagnostic;
@@ -28,6 +33,12 @@ pub(crate) struct TraceArgs {
     /// Four-state VCD from sylc sim or an external simulator.
     #[arg(long, value_name = "PATH")]
     vcd: PathBuf,
+    /// Link to the selected Syl cell. Select paths by their full Syl hierarchy.
+    #[arg(long, value_name = "CELL")]
+    pub(crate) top: Option<String>,
+    /// Specialize the selected Syl cell, as for sim. Repeat for more parameters.
+    #[arg(long = "param", value_name = "K=V", requires = "top")]
+    params: Vec<String>,
     /// Strip this enclosing VCD scope before selecting paths (for example TOP).
     #[arg(long, value_name = "PREFIX")]
     scope: Option<String>,
@@ -75,16 +86,36 @@ pub(crate) fn raw(options: &TraceArgs, common: &CommonArgs) -> Result<()> {
             "raw VCD queries do not load a Syl project",
         ));
     }
-    let input = Input::open(&options.vcd, options.scope.as_deref(), options)?;
-    let report = if let Some(path) = &options.compare {
-        let other = Input::open(path, options.compare_scope.as_deref(), options)?;
+    run(options, None)
+}
+
+pub(crate) fn linked(
+    options: &TraceArgs,
+    top: &str,
+    snapshot: &syl_session::AnalysisSnapshot,
+) -> Result<()> {
+    let links = Links::new(snapshot, top, options)?;
+    run(options, Some(&links))
+}
+
+fn run(options: &TraceArgs, links: Option<&Links<'_>>) -> Result<()> {
+    let input = Input::open(&options.vcd, options.scope.as_deref(), options, links)?;
+    let mut report = if let Some(path) = &options.compare {
+        let other = Input::open(path, options.compare_scope.as_deref(), options, links)?;
         compare::run(input, other, options)?
     } else {
         query(input, options)?
     };
+    if let Some(links) = links {
+        links.annotate(&mut report);
+    }
     crate::output::write_stdout(&report.render(options.json))?;
     if let Some(diff) = &report.mismatch {
-        return Err(cli_error("E_TRACE_MISMATCH", diff.description()));
+        let mut diagnostic = cli_error("E_TRACE_MISMATCH", diff.description());
+        if let Some(links) = links {
+            diagnostic.span = links.span(&diff.path);
+        }
+        return Err(diagnostic);
     }
     Ok(())
 }
