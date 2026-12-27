@@ -338,3 +338,27 @@ fn synthesis_protects_an_unreferenced_locked_ip_alias_before_publishing() {
     assert_eq!(fs::read_to_string(prior).unwrap(), "previous report");
     assert!(!p.0.join("build/Top.sv").exists());
 }
+
+#[test]
+fn nested_legacy_package_roots_support_short_and_qualified_paths() {
+    let p = TestProject::new();
+    let source = "use pkg.Item\ncell Top(a: in Item, y: out Bit) { y := a.data }\n";
+    p.write("src/top.syl", source);
+    p.write("packages/pkg.syl", "bundle Item { data: Bit }\n");
+    success(&p.run("", &["check", "--package-root", "packages", "src/top.syl"]));
+    p.write(
+        "syl.toml",
+        "[paths]\nworkspace_roots=['.']\npackage_roots=['packages']\n",
+    );
+    success(&p.run("", &["check"]));
+    p.write(
+        "src/other.syl",
+        "use packages.pkg.Item\ncell Other(a: in Item, y: out Bit) { y := a.data }\n",
+    );
+    success(&p.run("", &["emit", "--top", "Top"]));
+    success(&p.run("", &["emit", "--top", "Other"]));
+    // A local workspace file still takes precedence over a search root.
+    p.write("pkg.syl", "bundle Item { local_field: Bit }\n");
+    p.write("src/top.syl", &source.replace("a.data", "a.local_field"));
+    success(&p.run("", &["check"]));
+}

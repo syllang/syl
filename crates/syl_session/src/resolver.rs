@@ -230,7 +230,7 @@ where
             .packages
             .scope(document.path())
             .clone();
-        let (_, parsed) = staging.stage_and_parse(&FileSpec {
+        let (input, parsed) = staging.stage_and_parse(&FileSpec {
             uri: document.uri().as_str().to_string(),
             text: document.text().to_string(),
             source_id: source_id.get() as u32,
@@ -240,7 +240,8 @@ where
         });
         self.diagnostics.extend(parsed.diagnostics.iter().cloned());
         self.diagnostics.append(&mut module_diagnostics);
-        self.queue_imports(document.uri(), &scope, &parsed.file);
+        let scope = self.queue_imports(document.uri(), &scope, &parsed.file);
+        staging.bind_imports(input, &scope);
         self.files.push(AnalysisFile::new(AnalysisFileInput {
             source_id,
             path: document.path().map(Path::to_path_buf),
@@ -269,7 +270,13 @@ where
         Ok(SourceDocument::from_disk(path, source))
     }
 
-    fn queue_imports(&mut self, importer: &DocumentUri, scope: &ImportScope, file: &AstFile) {
+    fn queue_imports(
+        &mut self,
+        importer: &DocumentUri,
+        scope: &ImportScope,
+        file: &AstFile,
+    ) -> ImportScope {
+        let mut bound = scope.clone();
         for item in &file.items {
             let Item::Use(item) = item else { continue };
             match self
@@ -278,7 +285,24 @@ where
                 .resolve_in(scope, &item.path, |path| {
                     self.overlay_imports.contains(path)
                 }) {
-                Ok(Some(path)) => self.queued_paths.push_back(path),
+                Ok(Some(path)) => {
+                    let config = self.resolver.config();
+                    if !scope.local_only()
+                        && config
+                            .package_roots()
+                            .iter()
+                            .any(|root| path.starts_with(root))
+                        && config.packages.module(&path).is_none()
+                    {
+                        let real = self.resolver.import_resolver.vfs().canonicalize(&path);
+                        if let Some(module) =
+                            ModulePath::for_path(self.resolver, real.as_deref().unwrap_or(&path))
+                        {
+                            bound.bind_legacy(&item.path, module.into_parts());
+                        }
+                    }
+                    self.queued_paths.push_back(path)
+                }
                 Err(reason) => self.diagnostics.push(
                     Diagnostic::new(
                         item.span,
@@ -301,6 +325,7 @@ where
                 ),
             }
         }
+        bound
     }
 
     fn normalize_path(&self, path: PathBuf) -> Result<PathBuf, ProjectError> {
@@ -395,15 +420,24 @@ impl ModulePath {
                 return Some(Self { parts });
             }
         }
-        for root in resolver.import_resolver.config().workspace_roots() {
+        // Keep workspace names stable when roots overlap. A nested search
+        // directory can also give a valid spelling to a path containing spaces.
+        let config = resolver.import_resolver.config();
+        let mut invalid = None;
+        for root in config
+            .workspace_roots()
+            .iter()
+            .chain(config.package_roots())
+        {
             if let Some(parts) = Self::relative_to_root(resolver, path, root) {
-                return Some(Self { parts });
+                if parts.iter().all(|part| Self::is_valid_segment(part)) {
+                    return Some(Self { parts });
+                }
+                invalid.get_or_insert(Self { parts });
             }
         }
-        for root in resolver.import_resolver.config().package_roots() {
-            if let Some(parts) = Self::relative_to_root(resolver, path, root) {
-                return Some(Self { parts });
-            }
+        if invalid.is_some() {
+            return invalid;
         }
         path.file_stem()
             .and_then(|stem| stem.to_str())
