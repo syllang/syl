@@ -144,6 +144,15 @@ function traceTree(data, mappings, embedded, history, time) {
   }, ...signals]
 }
 
+function coverageWarning(comparison) {
+  if (comparison?.coverage?.complete !== false) return
+  // A real mismatch in the shared prefix remains actionable. A matching
+  // prefix cannot establish equality if either recording stopped early.
+  if (comparison.equal) throw new Error('Incomplete coverage cannot establish that recordings match.')
+  const reason = text(comparison.coverage.warning ?? '').trim()
+  return reason ? 'Incomplete coverage (' + reason + ').' : 'Incomplete coverage. Only aligned samples were compared.'
+}
+
 function recordingWarning(data) {
   if (!data.signals.some(s => s.source?.uri || s.rtl?.uri)) return
   const verified = vcd => vcd?.provenance?.status === 'verified'
@@ -177,7 +186,8 @@ function readReport(data) {
     return { description: title('RTL map'), roots: rtlTree(data, mappings, embedded), mappings, embedded }
   }
   const history = historyRange(data)
-  const warning = recordingWarning(data)
+  const warnings = [coverageWarning(data.comparison), recordingWarning(data)]
+  const warning = warnings.filter(Boolean).join('\n') || undefined
   const render = time => {
     const mappings = []
     const roots = traceTree(data, mappings, embedded, history, time)

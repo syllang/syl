@@ -111,7 +111,7 @@ test('a snapshot without changes offers no history, and inconsistent histories f
   assert.throws(() => parseReport(stale), /history/)
 })
 
-test('comparison context distinguishes an alignment edge from both recording ticks', () => {
+function mismatchTrace() {
   const comparison = trace()
   delete comparison.signals[0].changes
   comparison.at = '7'
@@ -119,14 +119,44 @@ test('comparison context distinguishes an alignment edge from both recording tic
   comparison.signals[0].compared = { value: '01' }
   const sample = { time: '3', left_tick: '7', right_tick: '170', left: 'z0', right: '01' }
   comparison.mismatch = { path: 'Top.q', alignment: 'rising_edge', ...sample, context: [sample] }
-  const report = parseReport(comparison)
-  const [mismatch, signal] = report.roots
+  return comparison
+}
+
+test('comparison context distinguishes an alignment edge from both recording ticks', () => {
+  const [mismatch, signal] = parseReport(mismatchTrace()).roots
   assert.equal(mismatch.label, 'First mismatch at rising edge 3')
   assert.equal(mismatch.location.uri, source.uri)
   assert.equal(mismatch.children[0].label, 'Left tick 7')
   assert.equal(mismatch.children[1].label, 'Right tick 170')
   assert.match(mismatch.children[2].children[0].description, /#7 z0 · Right #170 01/)
   assert.match(signal.description, /left z0 · right 01/)
+})
+
+test('a truncated comparison keeps the first mismatch and warns independently of source links', () => {
+  const data = mismatchTrace()
+  data.comparison.coverage = {
+    complete: false, left_edges: '8', right_edges: '4',
+    warning: 'unequal clock edge counts, left 8, right 4, compared 4 paired edges'
+  }
+  const linked = parseReport(data)
+  assert.match(linked.warning, /Incomplete coverage.*compared 4 paired edges/)
+  assert.match(linked.warning, /unverified for both VCDs/)
+  delete data.signals[0].source
+  delete data.signals[0].rtl
+  const raw = parseReport(data)
+  assert.equal(raw.mappings.length, 0)
+  assert.equal(raw.roots[0].label, 'First mismatch at rising edge 3')
+  assert.match(raw.warning, /Incomplete coverage.*left 8, right 4/)
+  assert.doesNotMatch(raw.warning, /provenance/)
+  data.comparison.coverage.warning = null
+  assert.match(parseReport(data).warning, /Incomplete coverage/)
+  data.comparison.equal = true
+  delete data.mismatch
+  data.comparison.samples = '4'
+  assert.throws(() => parseReport(data), /Incomplete coverage/)
+  data.comparison.coverage.complete = true
+  assert.equal(parseReport(data).warning, undefined)
+  assert.equal(parseReport(data).roots[0].label, 'Matched 4 samples')
 })
 
 test('an enclosing cell mapping does not hide ambiguous specialized signal mappings', () => {
