@@ -1,0 +1,37 @@
+// 8N1, least significant bit first. Input data must remain stable while
+// valid and not ready. The final stop cycle may launch the next frame.
+cell Rv32UartTx<CLKS_PER_BIT: nat = 16, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    valid: in Bit, data: in UInt<8>, ready: out Bit, tx: out Bit,
+) {
+    if CLKS_PER_BIT < 1 { compile_error("Rv32UartTx requires CLKS_PER_BIT >= 1") }
+
+    let reload = UInt<max(1, clog2(CLKS_PER_BIT))>(CLKS_PER_BIT - 1)
+    reg divider: UInt<max(1, clog2(CLKS_PER_BIT))> reset(rst, 0)
+    reg remaining: UInt<4> reset(rst, 0)
+    reg shift: UInt<8> reset(rst, 0)
+    signal idle: Bit := remaining eq 0
+    signal stop: Bit := remaining eq 1
+    signal start: Bit := remaining eq 10
+    signal advance: Bit := (divider eq 0) and not idle
+    signal accept: Bit := (idle or (advance and stop)) and not rst
+    signal launch: Bit := valid and accept
+
+    ready := accept
+    tx := select priority { idle or stop => 1, start => 0, default => shift[0], }
+    next remaining := select priority {
+        launch => 10,
+        advance => remaining - 1,
+        default => remaining,
+    }
+    next divider := select priority {
+        launch or (advance and not stop) => reload,
+        idle or advance => 0,
+        default => divider - 1,
+    }
+    next shift := select priority {
+        launch => data,
+        advance and not start => shift >> 1,
+        default => shift,
+    }
+}
