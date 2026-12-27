@@ -441,11 +441,13 @@ impl TirConstTerm {
                     pending.push((right, unbound));
                 }
                 Self::Builtin { args, .. } => pending.extend(args.iter().map(|a| (a, unbound))),
-                _ if unbound
-                    && let Some(TirGenericArg::Const(arg)) =
-                        term.local().and_then(|id| bindings.get(&id)) =>
-                {
-                    pending.push((arg, false))
+                _ if unbound => {
+                    let Some(TirGenericArg::Const(arg)) =
+                        term.local().and_then(|id| bindings.get(&id))
+                    else {
+                        continue;
+                    };
+                    pending.push((arg, false));
                 }
                 _ => {}
             }
