@@ -18,7 +18,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             } = stmt
             {
                 let ty = self.subst_type_vars(ty, &env.type_replacements);
-                if matches!(ty.type_name(), Some("Clock" | "Reset")) {
+                if matches!(ty.type_name(), Some("Clock" | "Reset")) && env.var(name).is_none() {
                     env.insert(name, EirExpr::ident(env.local_name(name)), ty);
                 }
             }

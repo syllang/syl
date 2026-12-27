@@ -272,6 +272,18 @@ impl Env {
         }
     }
 
+    /// A statically selected branch emits its items in the enclosing RTL
+    /// scope. Reserve their names for siblings without exposing the bindings.
+    pub(super) fn reserve_flattened(&mut self, child: &Self) {
+        let reserved = Rc::make_mut(&mut self.reserved);
+        for name in child.scoped_names.keys() {
+            if !self.scoped_names.contains_key(name) {
+                reserved.insert(name.clone());
+                self.scoped_names.insert(name.clone(), None);
+            }
+        }
+    }
+
     pub(super) fn wire_label(&self, prefix: &str, span: Span) -> String {
         self.allocate_label(prefix, span, &self.nested_names)
     }

@@ -75,8 +75,9 @@ where
         let mut items = Vec::new();
         for stmt in &body.stmts {
             match stmt {
-                ElabStmt::Next { name, value, span } => updates.insert(
+                ElabStmt::Next { name, value, span } => updates.record(
                     name,
+                    env,
                     Update {
                         value: self.elab_expr(value, env),
                         reads: self.elab_read_places(value, env),
@@ -292,11 +293,9 @@ where
             activity: EirSignalActivity::Required,
             origin: env.origin(request.span).with_field(request.name),
         });
-        env.insert(request.name, EirExpr::ident(&physical_name), ty);
+        // Initializers read the previous binding, including when it has the
+        // same spelling as the new declaration.
         if let Some(value) = request.value {
-            if let Some(source) = value.wire_name() {
-                env.record_control_alias(request.name, source, self);
-            }
             if let ElabExprNode::Place {
                 callee,
                 args,
@@ -315,11 +314,15 @@ where
             } else {
                 items.push(EirItem::Drive {
                     lhs: EirPlace::Ident(physical_name.clone()),
-                    rhs: self.drive_value(value, Some(request.name), env)?,
+                    rhs: self.drive_value(value, Some(&ty), env)?,
                     reads: self.elab_read_places(value, env),
                     origin: env.origin(value.span()),
                 });
             }
+        }
+        env.insert(request.name, EirExpr::ident(physical_name), ty);
+        if let Some(source) = request.value.and_then(ElabExpr::wire_name) {
+            env.record_control_alias(request.name, source, self);
         }
         Ok(items)
     }
@@ -384,6 +387,7 @@ where
             Some(true) => {
                 let mut then_env = env.clone();
                 let items = self.emit_block(request.then_block, &mut then_env, false, updates)?;
+                env.reserve_flattened(&then_env);
                 self.sync_visible_software_locals(&then_env, env);
                 return Ok(items);
             }
@@ -391,6 +395,7 @@ where
                 if let Some(block) = request.else_block {
                     let mut else_env = env.clone();
                     let items = self.emit_block(block, &mut else_env, false, updates)?;
+                    env.reserve_flattened(&else_env);
                     self.sync_visible_software_locals(&else_env, env);
                     return Ok(items);
                 }
@@ -425,7 +430,7 @@ where
             );
         }
         let mut items = self.export_nexts([&mut yes, &mut no], env, request.span)?;
-        updates.merge_if(&symbolic_cond, request.span, (yes.updates, no.updates), env)?;
+        updates.merge_if(&symbolic_cond, request.span, (yes.updates, no.updates))?;
         if !yes.items.is_empty() || !no.items.is_empty() {
             items.push(EirItem::SymbolicStaticIf {
                 cond: symbolic_cond,
@@ -622,7 +627,14 @@ where
                 ),
             _ => Ok(vec![EirItem::Drive {
                 lhs: self.place_expr(target, env)?,
-                rhs: self.drive_value(value, target.wire_name(), env)?,
+                rhs: self.drive_value(
+                    value,
+                    target
+                        .wire_name()
+                        .and_then(|name| env.var(name))
+                        .map(|var| &var.ty),
+                    env,
+                )?,
                 reads: self.elab_read_places(value, env),
                 origin: env.origin(span),
             }]),

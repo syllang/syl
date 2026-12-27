@@ -21,24 +21,58 @@ pub(super) struct Update {
     pub(super) span: Span,
 }
 
+// Resolve the target at the statement. A later declaration with the same
+// Syl spelling can shadow it without changing the earlier assignment.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Target {
+    name: String,
+    physical: String,
+}
+
 /// Evaluate each update in its lexical environment, then attach it to the
 /// clocked item in its declaring block. Only updates of enclosing registers
 /// escape a conditional branch.
 #[derive(Default)]
-pub(super) struct Updates(BTreeMap<String, Update>);
+pub(super) struct Updates(BTreeMap<Target, Update>);
 
 impl Updates {
-    pub(super) fn insert(&mut self, name: &str, update: Update) -> Result<(), CompileError> {
-        let span = update.span;
-        if self.0.insert(name.to_owned(), update).is_some() {
+    pub(super) fn record(
+        &mut self,
+        name: &str,
+        env: &Env,
+        update: Update,
+    ) -> Result<(), CompileError> {
+        let Some(EirExpr::Ident(physical)) = env.var(name).map(|var| &var.code) else {
             return Err(CompileError::lowering_at(
-                DriverError::DuplicateNextDriver {
+                DriverError::NextTargetIsNotReg {
                     name: name.to_owned(),
                 },
-                span,
+                update.span,
             ));
+        };
+        self.insert(
+            Target {
+                name: name.to_owned(),
+                physical: physical.clone(),
+            },
+            update,
+        )
+    }
+
+    fn insert(&mut self, target: Target, update: Update) -> Result<(), CompileError> {
+        let span = update.span;
+        match self.0.entry(target) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(update);
+                Ok(())
+            }
+            std::collections::btree_map::Entry::Occupied(entry) => Err(CompileError::lowering_at(
+                DriverError::DuplicateNextDriver {
+                    name: entry.key().name.clone(),
+                },
+                span,
+            )),
         }
-        Ok(())
     }
 
     pub(super) fn merge_if(
@@ -46,25 +80,21 @@ impl Updates {
         cond: &EirExpr,
         span: Span,
         (mut yes, mut no): (Self, Self),
-        env: &Env,
     ) -> Result<(), CompileError> {
         let names: BTreeSet<_> = yes.0.keys().chain(no.0.keys()).cloned().collect();
-        for name in names {
+        for target in names {
             let hold = || Update {
-                value: env
-                    .var(&name)
-                    .map(|v| v.code.clone())
-                    .unwrap_or_else(|| EirExpr::ident(&name)),
+                value: EirExpr::ident(&target.physical),
                 reads: Vec::new(),
                 span,
             };
-            let mut lhs = yes.0.remove(&name).unwrap_or_else(hold);
-            let rhs = no.0.remove(&name).unwrap_or_else(hold);
+            let mut lhs = yes.0.remove(&target).unwrap_or_else(hold);
+            let rhs = no.0.remove(&target).unwrap_or_else(hold);
             if lhs.reads != rhs.reads {
                 lhs.reads.extend(rhs.reads);
             }
             self.insert(
-                &name,
+                target,
                 Update {
                     value: if lhs.value == rhs.value {
                         lhs.value
@@ -94,7 +124,14 @@ impl Updates {
             .iter()
             .filter_map(|stmt| {
                 if let ElabStmt::Reg { name, .. } = stmt {
-                    Some((env.local_name(name), name))
+                    let physical = env.local_name(name);
+                    Some((
+                        physical.clone(),
+                        Target {
+                            name: name.clone(),
+                            physical,
+                        },
+                    ))
                 } else {
                     None
                 }
@@ -108,16 +145,16 @@ impl Updates {
                 origin,
                 ..
             } = item
-                && let Some(name) = locals.get(physical)
-                && let Some(update) = self.0.remove(*name)
+                && let Some(target) = locals.get(physical)
+                && let Some(update) = self.0.remove(target)
             {
                 *next = update.value;
                 reads.extend(update.reads);
                 *origin = env.origin(update.span);
             }
         }
-        for (name, update) in self.0 {
-            outer.insert(&name, update)?;
+        for (target, update) in self.0 {
+            outer.insert(target, update)?;
         }
         Ok(())
     }
@@ -155,8 +192,9 @@ where
             .flat_map(|b| b.updates.0.keys().cloned())
             .collect();
         let mut declarations = Vec::new();
-        for name in names {
-            let reg = env.var(&name).ok_or_else(|| {
+        for target in names {
+            let name = &target.name;
+            let reg = env.var(name).ok_or_else(|| {
                 CompileError::lowering_at(
                     DriverError::NextTargetIsNotReg { name: name.clone() },
                     span,
@@ -171,7 +209,7 @@ where
                 origin: env.origin(span),
             });
             for branch in &mut branches {
-                let rhs = if let Some(update) = branch.updates.0.get_mut(&name) {
+                let rhs = if let Some(update) = branch.updates.0.get_mut(&target) {
                     std::mem::replace(
                         update,
                         Update {
@@ -209,10 +247,10 @@ where
         let ty = self.subst_type_vars(&ty, &env.type_replacements);
         let physical_name = env.local_name(request.name);
         let width = self.width_bound(env.owner, &ty);
-        env.insert(request.name, EirExpr::ident(&physical_name), ty);
         let mut reads = Vec::new();
         let (clock, reset) =
             self.register_clock_reset(request.reset, request.span, env, &mut reads)?;
+        env.insert(request.name, EirExpr::ident(&physical_name), ty);
         Ok(vec![
             EirItem::Storage {
                 width,
