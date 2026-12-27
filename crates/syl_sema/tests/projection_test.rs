@@ -61,3 +61,40 @@ fn nested_missing_field_reports_its_concrete_type_and_source_expression() {
         "{error:?}"
     );
 }
+
+#[test]
+fn selecting_a_field_from_a_packed_bundle_array_requires_an_index() {
+    let prelude = "bundle Packet { flag:Bit, data:UInt<3> }";
+    for body in [
+        "cell Top(a:in [2] Packet, y:out [2] UInt<3>) { y := a.data }",
+        "cell Top(a:out [2] Packet, x:in [2] UInt<3>) { a.data := x }",
+        "cell Top<N:nat>(a:in [N] Packet, y:out [N] UInt<3>) { y := a.data }",
+        "map get(a:[2] Packet) -> [2] UInt<3> = a.data",
+        "cell Drive(y:out [2] UInt<3>) { y := zero() }
+         cell Top(a:out [2] Packet) { place Drive(y:a.data) }",
+    ] {
+        let source = format!("{prelude} {body}");
+        let errors = diagnostics(&source);
+        let error = errors
+            .iter()
+            .find(|e| {
+                e.code.as_deref() == Some("E_MIDDLE_TYPE_MISMATCH")
+                    && e.message.contains("a[i].data")
+            })
+            .unwrap_or_else(|| panic!("{source}\n{errors:?}"));
+        assert_eq!(&source[error.span.start..error.span.end], "a.data");
+    }
+    let valid = format!(
+        "{prelude} {}",
+        r#"
+        interface Link<T> { data:T view tap { in data } }
+        cell Top(a:in [2] Packet, b:in [2] Link<UInt<3>>.tap,
+                 index:in Bit, y:out UInt<3>, z:out [2] UInt<3>) {
+            y := a[index].data
+            z := b.data
+        }
+    "#
+    );
+    let errors = diagnostics(&valid);
+    assert!(errors.is_empty(), "{errors:?}");
+}

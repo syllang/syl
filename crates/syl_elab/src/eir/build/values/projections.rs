@@ -182,6 +182,9 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         ty: &crate::mir::MirTypeRef,
         field: &str,
     ) -> Option<EirExpr> {
+        if ty.array().is_some() {
+            return None;
+        }
         let bundle = self.bundle_for_type(owner, ty)?;
         // Compose offsets so nested fields are a single legal part-select
         // on both sides of an assignment.

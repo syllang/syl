@@ -118,16 +118,31 @@ impl TypePhaseChecker {
         let ty = self.infer_expr_type(self.current_owner()?, base);
         // View membership and direction are checked by the capability pass.
         // A packed value has no implied flattened name for a missing field.
-        if !matches!(
+        if matches!(
             ty.endpoint_element(),
             TirType::Unknown | TirType::View { .. }
-        ) && self.hir.enum_variant_expr(expr).is_none()
-            && self.field_type_for(&ty, field).is_none()
+        ) || self.hir.enum_variant_expr(expr).is_some()
         {
+            return Ok(());
+        }
+        if self.field_type_for(&ty, field).is_none() {
             errors.push(CompileError::lowering_at(
                 TirError::UnknownAggregateField {
                     ty: ty.label(),
                     field: field.clone(),
+                },
+                expr.span(),
+            ));
+        } else if matches!(ty, TirType::Array { .. })
+            && ty.definition().and_then(|id| self.hir.def_kind(id)) == Some(HirDefKind::Bundle)
+        {
+            // Bundle arrays interleave the fields of successive elements.
+            // A single part-select would silently access only the first one.
+            let name = self.expr_name(base).unwrap_or_else(|| "items".into());
+            errors.push(CompileError::lowering_at(
+                TirError::TypeMismatch {
+                    expected: format!("an indexed bundle, for example {name}[i].{field}"),
+                    actual: ty.label(),
                 },
                 expr.span(),
             ));
