@@ -912,6 +912,7 @@ syl_hw|method|syl_hw::format::FormatPiece::try_map|fn(self: &Self, expression: i
 syl_hw|method|syl_hw::ids::ObjectId::get|fn(self: Self) -> usize
 syl_hw|method|syl_hw::ids::ObjectId::new|fn(value: usize) -> Self
 syl_hw|method|syl_hw::parametric::ParametricHwDesign::debug_dump|fn(self: &Self) -> String
+syl_hw|method|syl_hw::parametric::ParametricHwDesign::memory_init_files|fn(self: &Self) -> impl Iterator
 syl_hw|method|syl_hw::parametric::ParametricHwDesign::modules|fn(self: &Self) -> &[ParametricHwModule]
 syl_hw|method|syl_hw::parametric::ParametricHwDesign::new|fn(modules: Vec<ParametricHwModule>) -> Self
 syl_hw|method|syl_hw::parametric::ParametricHwItem::core|fn(item: HwItem, origin: HwOrigin) -> Self

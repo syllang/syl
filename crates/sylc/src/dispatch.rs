@@ -52,14 +52,14 @@ pub(crate) fn run(
             let params = sim::parameters(&args.params)?;
             let mut design =
                 SimDesign::from_hwir(hwir, &args.top, &params).map_err(sim::design_error)?;
-            let images = sim::memory_images(&mut design, &args.mem_init)?;
+            let overlays = sim::apply_memory_overlays(&mut design, &args.mem_init)?;
             sim::run(
                 &design,
                 &args,
                 analysis
                     .protected()
                     .chain(args.stimulus.as_deref())
-                    .chain(images.iter().map(std::path::PathBuf::as_path)),
+                    .chain(overlays),
                 diagnostics,
             )
         }),

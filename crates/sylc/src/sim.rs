@@ -40,16 +40,11 @@ fn runtime(e: RuntimeError) -> Box<Diagnostic> {
     }
 }
 /// Apply the overlays in command-line order, retaining every image as a protected input.
-pub(super) fn memory_images(
+pub(super) fn apply_memory_overlays<'a>(
     design: &mut SimDesign,
-    overlays: &[String],
-) -> Result<Vec<std::path::PathBuf>> {
-    use std::path::PathBuf;
-    let mut images: Vec<_> = design
-        .memories
-        .iter()
-        .filter_map(|memory| memory.init_file.as_ref().map(PathBuf::from))
-        .collect();
+    overlays: &'a [String],
+) -> Result<Vec<&'a Path>> {
+    let mut images = Vec::with_capacity(overlays.len());
     for spec in overlays {
         let (path, file) = spec
             .split_once('=')
@@ -57,7 +52,7 @@ pub(super) fn memory_images(
         let hex =
             fs::read_to_string(file).map_err(|e| error(format!("cannot read {file}: {e}")))?;
         design.load_memory_hex(path, &hex).map_err(design_error)?;
-        images.push(PathBuf::from(file));
+        images.push(Path::new(file));
     }
     Ok(images)
 }
