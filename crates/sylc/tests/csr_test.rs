@@ -163,15 +163,10 @@ fn requires_one_output_mode_and_rejects_misplaced_legacy_flags() {
     }
 }
 
-#[test]
-fn first_and_last_byte_lanes_work_at_every_supported_word_width() {
-    let lint = tool_available("verilator");
-    for bits in [8, 16, 32, 64] {
-        let work = SimulationDir::new("csr");
-        let mask = u64::MAX >> (64 - bits);
-        let offset = (1_u64 << 32) - bits / 8;
-        let text = format!(
-            r#"
+fn generate_word(work: &SimulationDir, bits: u64, mask: u64) -> u64 {
+    let offset = (1_u64 << 32) - bits / 8;
+    let text = format!(
+        r#"
 schema_version = 1
 name = "Wide"
 address_width = 32
@@ -181,12 +176,22 @@ name = "data"
 offset = {offset}
 fields = [{{ name = "value", access = "rw", lsb = 0, width = {bits}, reset = "0x{mask:x}" }}]
 "#
-        );
-        fs::write(work.0.join("map.toml"), text).unwrap();
-        run(
-            sylc(&work).args(["csr", "map.toml", "--out-dir", "."]),
-            "generate single word",
-        );
+    );
+    fs::write(work.0.join("map.toml"), text).unwrap();
+    run(
+        sylc(work).args(["csr", "map.toml", "--out-dir", "."]),
+        "generate single word",
+    );
+    offset
+}
+
+#[test]
+fn first_and_last_byte_lanes_work_at_every_supported_word_width() {
+    let lint = tool_available("verilator");
+    for bits in [8, 16, 32, 64] {
+        let work = SimulationDir::new("csr");
+        let mask = u64::MAX >> (64 - bits);
+        let offset = generate_word(&work, bits, mask);
         let after = (mask & !0xff) & !(0xff << (bits - 8));
         let steps = json!([
             {"drive":{"rst":1, "bus_req_valid":0, "bus_rsp_ready":1, "bus_addr":offset,
@@ -238,3 +243,6 @@ fn emit(work: &SimulationDir, top: &str) {
         "emit register SystemVerilog",
     );
 }
+
+#[path = "csr_test/timer_test.rs"]
+mod timer_test;
