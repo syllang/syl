@@ -3,10 +3,9 @@ use super::{
     tokens::{Tokens, invalid},
 };
 use crate::Value;
-use std::{
-    collections::{BTreeMap, HashMap},
-    io::{self, BufRead},
-};
+// Nested imports make rustdoc 1.101 report VcdTick::updates as std::BTreeMap.
+use std::collections::{BTreeMap, HashMap};
+use std::io::{self, BufRead};
 
 /// An identifier in one VCD file. Aliased declarations have the same ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
