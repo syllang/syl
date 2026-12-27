@@ -28,6 +28,12 @@ fn architecture_manifests_stay_on_facade_edges() {
                 packages[name].required.contains(*dependency),
                 "{name} must depend directly on {dependency}"
             );
+            assert!(
+                !packages
+                    .get(*dependency)
+                    .is_some_and(|member| member.private),
+                "{name} must not require private workspace package {dependency}"
+            );
         }
     };
     let forbid = |name: &str, forbidden: &[&str]| {

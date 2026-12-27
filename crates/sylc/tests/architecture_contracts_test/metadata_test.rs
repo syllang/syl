@@ -8,10 +8,12 @@ use std::{
     sync::OnceLock,
 };
 
-pub(super) type Workspace = BTreeMap<String, Dependencies>;
+pub(super) type Workspace = BTreeMap<String, Member>;
 
 #[derive(Default)]
-pub(super) struct Dependencies {
+pub(super) struct Member {
+    /// Cargo reports an empty registry list for `publish = false`.
+    pub private: bool,
     pub normal: BTreeSet<String>,
     /// Directly available on every target without enabling a feature.
     pub required: BTreeSet<String>,
@@ -32,6 +34,7 @@ pub(super) fn read(root: &Path) -> Workspace {
     #[derive(Deserialize)]
     struct Package {
         name: String,
+        publish: Option<Vec<String>>,
         dependencies: Vec<Dependency>,
     }
     #[derive(Deserialize)]
@@ -62,7 +65,12 @@ pub(super) fn read(root: &Path) -> Workspace {
     let metadata: Metadata = serde_json::from_slice(&output.stdout).expect("Cargo metadata v1");
     let mut packages = Workspace::new();
     for package in metadata.packages {
-        let mut deps = Dependencies::default();
+        let mut deps = Member {
+            private: package
+                .publish
+                .is_some_and(|registries| registries.is_empty()),
+            ..Member::default()
+        };
         for dependency in package.dependencies {
             let names = match dependency.kind.as_deref() {
                 None => {
