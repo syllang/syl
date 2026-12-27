@@ -173,6 +173,17 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                     Ok(ConstValue::Bool(b)) => EirExpr::Bool(b),
                     _ => self.elab_expr(default, env),
                 };
+                // A selection can become constant only after the earlier
+                // parameters are supplied. Never capture a caller name in
+                // the callee environment while folding its selected arm.
+                let value = if kind.path_name() == Some("nat")
+                    && generic.nat_default.is_none()
+                    && let Some(n) = Self::eval_local_nat_expr(&value, &Env::default())
+                {
+                    EirExpr::Int(n)
+                } else {
+                    value
+                };
                 let name = match &value {
                     EirExpr::Int(n) => Some(n.to_string()),
                     EirExpr::Bool(b) => Some(b.to_string()),
@@ -189,6 +200,19 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                     // returned wire. A child's parameter is out of scope there.
                     let actual = self.specialize_nat_default(expr, env);
                     env.type_replacements.insert(generic.name.clone(), actual);
+                } else if kind.path_name() == Some("nat") {
+                    self.constant_error.borrow_mut().get_or_insert_with(|| {
+                        crate::CompileError::lowering_at(
+                            crate::TirError::TypeMismatch {
+                                expected: format!(
+                                    "a concrete or arithmetic default for {}",
+                                    generic.name
+                                ),
+                                actual: "unresolved parameter expression".into(),
+                            },
+                            default.span(),
+                        )
+                    });
                 }
                 value
             } else {

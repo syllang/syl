@@ -309,3 +309,30 @@ fn open_array_lengths_follow_renamed_defaults_through_another_cell() {
         reject(&src.replace("WIDTH/8", "WIDTH/4"), "type mismatch");
     }
 }
+
+#[test]
+fn natural_choices_fold_after_prior_arguments_or_require_an_explicit_override() {
+    let decl = "cell Word<N:nat,W:nat=select priority{N eq 0=>1,default=>N,}>(
+        x:in UInt<W>)->q:UInt<W>{q:=x}";
+    for mode in ["place", "inplace"] {
+        for (args, width) in [("0,_", 1), ("6,_", 6), ("M,4", 4)] {
+            let top = format!(
+                "{decl} cell Top<M:nat=8>(x:in UInt<{width}>)->y:UInt<{width}>{{
+                let v={mode} Word<{args}>(x:x)
+                y:=v
+            }}"
+            );
+            let rtl = simulate(&top, 1, 1);
+            assert!(!rtl.contains("wire [(W)-1:0] v;"), "{rtl}");
+        }
+        for expr in ["select priority{N eq 0=>1,default=>N,}", "N xor 3"] {
+            reject(
+                &format!(
+                    "cell Source<N:nat,W:nat={expr}>()->q:UInt<W>{{q:=0}}
+                    cell Top<M:nat=8>()->z:Bit{{let v={mode} Source<M,_>() z:=v eq 0}}"
+                ),
+                "concrete or arithmetic default",
+            );
+        }
+    }
+}
