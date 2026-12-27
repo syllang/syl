@@ -4,7 +4,7 @@ use crate::{
         MapArg, MapBinaryOp, MapExpr, MapFunction, MapGenericArg, MapMatchArm, MapNamedExpr,
         MapPattern, MapSelectArm, MapTypeRef, MapUnaryOp,
     },
-    mir::MirTypeRefExt,
+    mir::{MirTypeRef, MirTypeRefExt},
     program::{ElabCallArg, ElabDefKind, ElabExpr, ElabExprNode, ElabResolution},
 };
 use std::collections::HashMap;
@@ -22,7 +22,6 @@ struct MapArgBinding<'a> {
     map: &'a MapFunction,
     caller_env: &'a Env,
     map_env: &'a mut Env,
-    replacements: &'a HashMap<String, MapTypeRef>,
 }
 
 impl<'a, C> EirBuilder<'a, C>
@@ -58,13 +57,12 @@ where
             );
         };
         let mut map_env = Env::with_owner(callee);
-        let replacements = self.map_generic_replacements(map, generic_args);
+        map_env.type_replacements = self.map_generic_replacements(map, generic_args, env);
         if let Err(error) = self.bind_map_args(
             MapArgBinding {
                 map,
                 caller_env: env,
                 map_env: &mut map_env,
-                replacements: &replacements,
             },
             args.iter()
                 .map(|arg| (arg.name(), MapActual::Map(arg.value()))),
@@ -91,13 +89,12 @@ where
             );
         };
         let mut map_env = Env::with_owner(callee);
-        let replacements = self.map_generic_replacements(map, generic_args);
+        map_env.type_replacements = self.map_generic_replacements(map, generic_args, env);
         if let Err(error) = self.bind_map_args(
             MapArgBinding {
                 map,
                 caller_env: env,
                 map_env: &mut map_env,
-                replacements: &replacements,
             },
             args.iter()
                 .map(|arg| (arg.name.as_deref(), MapActual::Hardware(&arg.value))),
@@ -150,27 +147,16 @@ where
             map,
             caller_env,
             map_env,
-            replacements,
         } = request;
         let mut type_lowerer = MapTypeLowerer::new();
-        for (name, ty) in replacements {
-            map_env.type_replacements.insert(
-                name.clone(),
-                type_lowerer
-                    .lower_type_ref(ty)
-                    .subst(&caller_env.type_replacements),
-            );
-        }
         let formals: Vec<_> = map
             .params()
             .iter()
             .map(|param| {
-                let ty = param.ty().subst(replacements);
+                let ty = type_lowerer.lower_type_ref(param.ty());
                 (
                     param.name().to_owned(),
-                    type_lowerer
-                        .lower_type_ref(&ty)
-                        .subst(&caller_env.type_replacements),
+                    ty.subst(&map_env.type_replacements),
                 )
             })
             .collect();
@@ -210,14 +196,22 @@ where
         &self,
         map: &MapFunction,
         args: &[MapGenericArg],
-    ) -> HashMap<String, MapTypeRef> {
-        let mut replacements = HashMap::new();
-        for (idx, generic) in map.generics().iter().enumerate() {
-            if let Some(arg) = args.get(idx) {
-                replacements.insert(generic.to_string(), arg.ty().clone());
-            }
-        }
-        replacements
+        caller: &Env,
+    ) -> HashMap<String, MirTypeRef> {
+        let mut lowerer = MapTypeLowerer::new();
+        map.generics()
+            .iter()
+            .zip(args)
+            .map(|(name, arg)| {
+                let actual = lowerer
+                    .lower_type_ref(arg.ty())
+                    .subst(&caller.type_replacements);
+                (
+                    name.clone(),
+                    self.canonicalize_callsite_type(caller.owner, &actual),
+                )
+            })
+            .collect()
     }
 
     pub(super) fn elab_generic_type_args(&self, expr: &ElabExpr) -> Vec<MapGenericArg> {
@@ -333,15 +327,11 @@ where
             MapExpr::Aggregate { ty, fields } => self.map_aggregate_expr(ty, fields, env),
             MapExpr::Field { base, field } => self.map_field_expr(base, field, env),
             MapExpr::Index { base, index } => {
-                let code = self.map_expr(base, env);
-                let index = self.map_expr(index, env);
-                if let MapExpr::Ident(local) = base.as_ref()
-                    && let Some((_, elem)) = env.var(local.name()).and_then(|v| v.ty.array())
-                {
-                    EirExpr::indexed_part_select(code, index, self.width_bound(env.owner, elem))
-                } else {
-                    EirExpr::index(code, index)
-                }
+                let width = self.map_value_type(base, env).and_then(|ty| {
+                    ty.array()
+                        .map(|(_, elem)| self.width_bound(env.owner, elem))
+                });
+                self.array_index_expr(self.map_expr(base, env), self.map_expr(index, env), width)
             }
             MapExpr::Match { value, arms } => self.map_match_expr(value, arms, env),
             MapExpr::Select { mode, arms } => self.map_select_expr(*mode, arms, env),
@@ -373,6 +363,46 @@ where
         EirExpr::Concat(parts)
     }
 
+    // Map expressions do not carry HIR expression IDs. Recover the concrete
+    // layout from their typed bindings, declarations and call signatures.
+    fn map_value_type(&self, value: &MapExpr, env: &Env) -> Option<MirTypeRef> {
+        match value {
+            MapExpr::Ident(local) => Some(env.var(local.name())?.ty.clone()),
+            MapExpr::Aggregate { ty, .. } => Some(
+                MapTypeLowerer::new()
+                    .lower_type_ref(ty)
+                    .subst(&env.type_replacements),
+            ),
+            MapExpr::Field { base, field } => {
+                let ty = self.map_value_type(base, env)?;
+                if let Some(field_ty) = self.view_field_type(env.owner, &ty, field) {
+                    return Some(field_ty);
+                }
+                let bundle = self.bundle_for_type(env.owner, &ty)?;
+                let decl = bundle.fields.iter().find(|decl| decl.name == *field)?;
+                Some(self.subst_field_type(env.owner, &ty, &decl.ty))
+            }
+            MapExpr::Index { base, .. } => Some(self.map_value_type(base, env)?.array()?.1.clone()),
+            MapExpr::Call {
+                callee,
+                generic_args,
+                ..
+            } => {
+                let map = self.map_ir.get(*callee)?;
+                let ty = self.program.map_return_types.get(callee)?;
+                let ty = self.tir_to_mir_type(ty, syl_span::Span::default())?;
+                Some(ty.subst(&self.map_generic_replacements(map, generic_args, env)))
+            }
+            MapExpr::Match { arms, .. } => arms
+                .iter()
+                .find_map(|arm| self.map_value_type(arm.value(), env)),
+            MapExpr::Select { arms, .. } => arms
+                .iter()
+                .find_map(|arm| self.map_value_type(arm.value(), env)),
+            _ => None,
+        }
+    }
+
     fn map_field_expr(&self, base: &MapExpr, field: &str, env: &Env) -> EirExpr {
         if let MapExpr::Ident(local) = base
             && let Some(expr) = self.view_field_projection(local.name(), None, field, env)
@@ -392,19 +422,8 @@ where
         }
         let base_code = self.map_expr(base, env);
         let base_key = base_code.fact_key();
-        if let MapExpr::Ident(local) = base
-            && let Some(var) = env.vars.get(local.name())
-            && let Some(expr) = self.bundle_field_ref(env.owner, &var.code, &var.ty, field)
-        {
-            return expr;
-        }
-        if let Some(var) = env.vars.get(&base_key)
-            && let Some(expr) = self.view_field_ref(&var.code, &var.ty, field)
-        {
-            return expr;
-        }
-        if let Some(var) = env.vars.get(&base_key)
-            && let Some(expr) = self.bundle_field_ref(env.owner, &var.code, &var.ty, field)
+        if let Some(ty) = self.map_value_type(base, env)
+            && let Some(expr) = self.bundle_field_ref(env.owner, &base_code, &ty, field)
         {
             return expr;
         }

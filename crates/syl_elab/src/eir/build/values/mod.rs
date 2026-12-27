@@ -2,12 +2,13 @@ mod bounds;
 mod builtins;
 mod calls;
 mod literals;
+mod projections;
 pub(super) use calls::SymbolicConstValue;
 
 use crate::{
     CompileError,
     const_eval::{ConstEvalEnv, ConstKind, ConstValue},
-    eir::{EirBinaryOp, EirBound, EirExpr, EirSelectArm, EirSelectMode, EirUnaryOp},
+    eir::{EirBinaryOp, EirExpr, EirSelectArm, EirSelectMode, EirUnaryOp},
     program::{ElabDefKind, ElabExpr, ElabExprNode, ElabMatchArm, ElabNamedExpr, ElabSelectArm},
 };
 use std::collections::{BTreeSet, HashMap};
@@ -355,52 +356,6 @@ where
         }
     }
 
-    fn elab_field_expr(&self, base: &ElabExpr, field: &str, env: &Env) -> EirExpr {
-        if let Some(owner) = env.owner
-            && let Some(value) = self.program.enum_variant_field_value(owner, base, field)
-        {
-            return EirExpr::Int(value);
-        }
-        if let Some(expr) = self.resolved_view_field(base, field, env) {
-            return expr;
-        }
-        let base_code = self.elab_expr(base, env);
-        let base_key = base_code.fact_key();
-        if let Some(var) = env.vars.get(&base_key) {
-            if let Some(expr) = self.view_field_ref(&var.code, &var.ty, field) {
-                return expr;
-            }
-            if let Some(expr) = self.bundle_field_ref(env.owner, &var.code, &var.ty, field) {
-                return expr;
-            }
-        }
-        if let ElabExprNode::Ident(name) = &base.node {
-            if let Some(var) = env.vars.get(name) {
-                if let Some(expr) = self.view_field_ref(&var.code, &var.ty, field) {
-                    return expr;
-                }
-                if let Some(expr) = self.bundle_field_ref(env.owner, &var.code, &var.ty, field) {
-                    return expr;
-                }
-            }
-            if let Some(var) = env.vars.get(&format!("{name}.{field}")) {
-                return var.code.clone();
-            }
-        }
-        if let Some(var) = env.vars.get(&format!("{base_key}.{field}")) {
-            return var.code.clone();
-        }
-        if let Some(ty) = env
-            .owner
-            .and_then(|o| self.program.expr_type(o, base))
-            .and_then(|ty| self.tir_to_mir_type(ty, base.span()))
-            && let Some(v) = self.bundle_field_ref(env.owner, &base_code, &ty, field)
-        {
-            return v;
-        }
-        EirExpr::ident(format!("{base_key}_{field}"))
-    }
-
     pub(super) fn elab_aggregate_expr(
         &self,
         ty: &crate::mir::MirTypeRef,
@@ -550,176 +505,5 @@ where
             || EirExpr::unsupported("select expression has no default arm"),
             |default| EirExpr::select(mode, select_arms, default),
         )
-    }
-
-    pub(super) fn view_field_ref(
-        &self,
-        base: &EirExpr,
-        ty: &crate::mir::MirTypeRef,
-        field: &str,
-    ) -> Option<EirExpr> {
-        if ty.view_select().is_some() {
-            return Some(EirExpr::ident(format!("{}_{}", base.fact_key(), field)));
-        }
-        None
-    }
-
-    pub(super) fn elab_actual_view_field(
-        &self,
-        actual: &ElabExpr,
-        field: &str,
-        env: &Env,
-    ) -> EirExpr {
-        self.resolved_view_field(actual, field, env)
-            .unwrap_or_else(|| {
-                EirExpr::ident(format!(
-                    "{}_{}",
-                    self.elab_expr(actual, env).fact_key(),
-                    field
-                ))
-            })
-    }
-
-    fn resolved_view_field(&self, actual: &ElabExpr, field: &str, env: &Env) -> Option<EirExpr> {
-        let (name, index) = match &actual.node {
-            ElabExprNode::Group(inner) => return self.resolved_view_field(inner, field, env),
-            ElabExprNode::Index { base, index } => (base.wire_name()?, Some(index)),
-            _ => (actual.wire_name()?, None),
-        };
-        self.view_field_projection(name, index.map(|i| self.elab_expr(i, env)), field, env)
-    }
-
-    pub(super) fn view_field_projection(
-        &self,
-        name: &str,
-        index: Option<EirExpr>,
-        field: &str,
-        env: &Env,
-    ) -> Option<EirExpr> {
-        let var = env.var(name)?;
-        let elem = var.ty.array().map(|(_, elem)| elem);
-        elem.unwrap_or(&var.ty).view_select()?;
-        // An inline binding may name a slice of a flattened field. Reuse
-        // that expression instead of appending a suffix to the slice text.
-        let port = env
-            .var(&format!("{name}.{field}"))
-            .map(|field| field.code.clone())
-            .unwrap_or_else(|| EirExpr::ident(format!("{}_{}", var.code.fact_key(), field)));
-        let Some(index) = index else {
-            return Some(port);
-        };
-        let ty = self.view_field_type(env.owner, elem?, field)?;
-        let width = self.width_bound(env.owner, &ty);
-        Some(if width.is_one() {
-            EirExpr::index(port, index)
-        } else {
-            EirExpr::indexed_part_select(port, index, width)
-        })
-    }
-
-    pub(super) fn view_field_type(
-        &self,
-        owner: Option<DefId>,
-        ty: &crate::mir::MirTypeRef,
-        field: &str,
-    ) -> Option<crate::mir::MirTypeRef> {
-        if let Some((len, elem)) = ty.array() {
-            let field_ty = self.view_field_type(owner, elem, field)?;
-            return Some(field_ty.with_array_len(len.clone(), ty.span()));
-        }
-        let (base, _) = ty.view_select()?;
-        let interface = self.interface_for_type(owner, base)?;
-        let field_decl = interface.fields.iter().find(|decl| decl.name == field)?;
-        Some(self.subst_field_type(owner, base, &field_decl.ty))
-    }
-
-    pub(super) fn elab_index_expr(
-        &self,
-        mut base: &ElabExpr,
-        index: &ElabExpr,
-        env: &Env,
-    ) -> EirExpr {
-        // Parentheses preserve whether the base is an unpacked memory.
-        while let ElabExprNode::Group(inner) = &base.node {
-            base = inner;
-        }
-        let base_code = self.elab_expr(base, env);
-        if let ElabExprNode::Range { start, end } = &index.node {
-            let bound = |e| {
-                let v = if let Ok(ConstValue::Nat(n)) = self.elab_const_value(e, env) {
-                    EirExpr::Int(n)
-                } else {
-                    self.elab_expr(e, env)
-                };
-                EirBound::new(v.fact_key(), v)
-            };
-            return EirExpr::slice(base_code, bound(start), bound(end));
-        }
-        if let ElabExprNode::Ident(name) = &base.node
-            && env.var(name).is_some_and(|v| v.is_memory)
-        {
-            let address = self.elab_expr(index, env);
-            self.check_expanded_bound(
-                self.memory_depth(&base_code, env).map(|n| (n, 1)),
-                &address,
-                index.span(),
-                env,
-            );
-            return EirExpr::index(base_code, address);
-        }
-        if let ElabExprNode::Ident(name) = &base.node
-            && let Some(var) = env.vars.get(name)
-            && let Some((_, elem)) = var.ty.array()
-        {
-            let width = self.width_bound(env.owner, elem);
-            if width.is_one() {
-                return EirExpr::index(base_code, self.elab_expr(index, env));
-            }
-            return EirExpr::indexed_part_select(base_code, self.elab_expr(index, env), width);
-        }
-        if let Some(crate::tir::TirType::Array { elem, .. }) =
-            env.owner.and_then(|o| self.program.expr_type(o, base))
-            && let Some(ty) = self.tir_to_mir_type(elem, base.span())
-        {
-            let width = self.width_bound(env.owner, &ty);
-            return EirExpr::indexed_part_select(base_code, self.elab_expr(index, env), width);
-        }
-        let index = self.elab_expr(index, env);
-        if let EirExpr::Int(bit) = index
-            && let Some(projected) = self.project_bit(&base_code, bit, env)
-        {
-            return projected;
-        }
-        EirExpr::index(base_code, index)
-    }
-
-    pub(super) fn bundle_field_ref(
-        &self,
-        owner: Option<DefId>,
-        base: &EirExpr,
-        ty: &crate::mir::MirTypeRef,
-        field: &str,
-    ) -> Option<EirExpr> {
-        let bundle = self.bundle_for_type(owner, ty)?;
-        let mut low = EirBound::new("0", EirExpr::Int(0));
-        for decl in bundle.fields.iter().rev() {
-            let width = self.width_bound(owner, &self.subst_field_type(owner, ty, &decl.ty));
-            let high = EirBound::new(
-                format!("({}) + ({}) - 1", low.source(), width.source()),
-                EirExpr::binary(
-                    EirBinaryOp::Sub,
-                    EirExpr::binary(EirBinaryOp::Add, low.expr().clone(), width.expr().clone()),
-                    EirExpr::Int(1),
-                ),
-            );
-            if decl.name == field {
-                return Some(EirExpr::slice(base.clone(), high, low));
-            }
-            low = EirBound::new(
-                format!("({}) + ({})", low.source(), width.source()),
-                EirExpr::binary(EirBinaryOp::Add, low.expr().clone(), width.expr().clone()),
-            );
-        }
-        None
     }
 }
