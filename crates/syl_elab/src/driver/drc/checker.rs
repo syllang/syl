@@ -92,6 +92,7 @@ impl<'a> DriverDrcChecker<'a> {
 
     fn check_drive_facts(&mut self) {
         let mut accepted_nexts: Vec<&DriveFact> = Vec::new();
+        let mut pins = super::inout::Decoders::new(self.eir, self.facts);
         for (index, drive) in self.facts.drives().iter().enumerate() {
             if let Some(error) = self.check_next_target(drive, &accepted_nexts) {
                 self.errors.push(error);
@@ -105,7 +106,7 @@ impl<'a> DriverDrcChecker<'a> {
                 self.errors.push(error);
                 continue;
             }
-            if let Some(error) = super::inout::check_decode(self.eir, self.facts.objects(), drive) {
+            if let Some(error) = pins.check(drive) {
                 self.errors.push(error);
                 continue;
             }

@@ -1,4 +1,5 @@
-use super::{EirBound, EirExpr, EirGuard, EirOrigin, EirPlace};
+use super::{EirBound, EirExpr, EirGuard, EirOrigin, EirOutput, EirPlace};
+use std::sync::Arc;
 
 #[non_exhaustive]
 pub(crate) struct EirObject {
@@ -82,6 +83,7 @@ pub(crate) enum EirSignalActivity {
 #[non_exhaustive]
 pub(crate) struct EirDrive {
     module: String,
+    output_port: Option<Arc<EirOutput>>,
     target: EirPlace,
     value: Option<EirExpr>,
     kind: EirDriveKind,
@@ -92,6 +94,7 @@ pub(crate) struct EirDrive {
 #[non_exhaustive]
 pub(crate) struct EirDriveInput {
     pub(crate) module: String,
+    pub(crate) output_port: Option<Arc<EirOutput>>,
     pub(crate) target: EirPlace,
     pub(crate) kind: EirDriveKind,
     pub(crate) value: Option<EirExpr>,
@@ -103,6 +106,7 @@ impl EirDrive {
     pub(crate) fn new(input: EirDriveInput) -> Self {
         Self {
             module: input.module,
+            output_port: input.output_port,
             target: input.target,
             value: input.value,
             kind: input.kind,
@@ -113,6 +117,10 @@ impl EirDrive {
 
     pub(crate) fn module(&self) -> &str {
         &self.module
+    }
+
+    pub(crate) fn output_port(&self) -> Option<Arc<EirOutput>> {
+        self.output_port.clone()
     }
 
     pub(crate) fn target_place(&self) -> &EirPlace {

@@ -22,8 +22,8 @@ pub(crate) use core::{
 };
 pub(crate) use design::{EirDesign, EirDesignFacts, EirRawDesign};
 pub(crate) use module::{
-    EirCellExpansion, EirConnection, EirDirection, EirInstance, EirItem, EirModule, EirParam,
-    EirParamBind, EirPort, EirPortDomain,
+    EirCellExpansion, EirConnection, EirDirection, EirInstance, EirItem, EirModule, EirOutput,
+    EirParam, EirParamBind, EirPort, EirPortDomain,
 };
 pub(crate) use signal::{
     EirDrive, EirDriveInput, EirDriveKind, EirObject, EirObjectInput, EirObjectKind, EirRead,

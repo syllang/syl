@@ -482,6 +482,10 @@ pub enum DriverError {
     )]
     DynamicInoutConnection { port: String },
     #[error(
+        "dynamic drive of {name} hides a tri-state enable. Select z() directly on the pin and pass the data and enable separately"
+    )]
+    HiddenInoutEnable { name: String },
+    #[error(
         "dynamic drive of {name} needs {lanes} selectable lanes (limit {limit}). Select a smaller subarray"
     )]
     InoutDecodeLimit {
@@ -527,6 +531,7 @@ impl DriverError {
             Self::UndrivenOut { .. } => "E_MIDDLE_UNDRIVEN_OUT",
             Self::DriverPlaceOutOfBounds { .. } => "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS",
             Self::DynamicInoutConnection { .. } => "E_MIDDLE_DYNAMIC_INOUT_CONNECTION",
+            Self::HiddenInoutEnable { .. } => "E_MIDDLE_HIDDEN_INOUT_ENABLE",
             Self::InoutDecodeLimit { .. } => "E_MIDDLE_INOUT_DECODE_LIMIT",
             Self::UndrivenRead { .. } => "E_MIDDLE_UNDRIVEN_READ",
             Self::UndrivenSignal { .. } => "E_MIDDLE_UNDRIVEN_SIGNAL",
