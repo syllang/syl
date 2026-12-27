@@ -49,7 +49,11 @@ impl Project {
     }
 
     fn stream() -> Self {
-        let p = Self::new(include_str!("formal_test/stream_test.syl"));
+        Self::with_skid(include_str!("formal_test/stream_test.syl"))
+    }
+
+    fn with_skid(source: &str) -> Self {
+        let p = Self::new(source);
         let skid = include_str!("../../../examples/std/skid.syl");
         let broken = skid.replace(
             "push and (not valid or pop) => up.payload",
@@ -416,6 +420,8 @@ fn rejects_unsupported_clock_and_reset_semantics_before_invoking_sby() {
 
 #[path = "formal_test/replay_test.rs"]
 mod replay_test;
+#[path = "formal_test/workflow_test.rs"]
+mod workflow_test;
 
 #[test]
 fn rejects_reachable_high_impedance_before_running_the_solver() {
