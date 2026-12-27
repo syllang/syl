@@ -96,7 +96,8 @@ impl TypePhaseChecker {
         same_shape
             && matches!((expected.endpoint_element(), actual.endpoint_element()),
                 (View { base: a, .. }, View { base: b, .. })
-                if self.types_compatible_for_return(a, b, false))
+                if a.definition().is_some() && a.definition() == b.definition()
+                    && self.types_compatible_for_return(a, b, false))
     }
 
     pub(in crate::tir) fn types_compatible_for_return(

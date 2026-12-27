@@ -671,3 +671,59 @@ fn generic_default_tracks_an_imported_divisor_function_body() {
     fixture.write_lib("fn divisor() -> nat { return 4 }\n");
     assert!(host.snapshot().unwrap().semantic_diagnostics().is_empty());
 }
+
+#[test]
+fn an_observer_cannot_hide_an_extern_behind_an_edited_transitive_body() {
+    let library = |leaf: &str| {
+        format!(
+            r#"
+        interface Bus<T> {{ value: T ready: Bit
+            view sink {{ in value out ready }}
+            view read {{ in value in ready }}
+        }}
+        extern cell Opaque(x:in Bit)
+        cell Leaf(x:in Bit) {{ {leaf} }}
+        cell Forward(x:in Bit) {{ place Leaf(x:x) }}
+        map fire<T>(this s:Bus<T>.read) -> Bit = s.ready
+        cell Watch(s:in Bus<Bit>.read) {{ inplace Forward(x:s.fire()) }}
+    "#
+        )
+    };
+    let fixture = PairFixture::new(
+        &library(""),
+        r#"
+            use lib.Bus
+            use lib.Watch
+            cell Top(bus:in Bus<Bit>.sink) {
+                bus.ready := 1
+                place Watch(s:bus)
+            }
+        "#,
+    );
+    let mut host = fixture.host();
+    let original = host.snapshot().unwrap();
+    assert!(
+        original.semantic_diagnostics().is_empty(),
+        "{:?}",
+        original.semantic_diagnostics()
+    );
+    fixture.write_lib(&library("place Opaque(x:x)"));
+    let changed = host.snapshot().unwrap();
+    let reports = changed.semantic_diagnostics();
+    assert!(
+        reports
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E_MIDDLE_NOT_READABLE")
+                && d.message.contains("bus.ready")),
+        "{reports:?}"
+    );
+    fixture.write_lib(&library("signal unused:Bit := x"));
+    let repaired = host.snapshot().unwrap();
+    assert!(
+        repaired.semantic_diagnostics().is_empty(),
+        "{:?}",
+        repaired.semantic_diagnostics()
+    );
+    assert!(original.semantic_diagnostics().is_empty());
+    assert_eq!(changed.semantic_diagnostics().len(), reports.len());
+}

@@ -1,5 +1,9 @@
+#[path = "calls.rs"]
+mod calls;
 #[path = "memory.rs"]
 mod memory;
+#[path = "observer.rs"]
+mod observer;
 
 use super::{
     callable::CallableResolver,
@@ -16,9 +20,10 @@ use crate::{
     binding::ActualFormalBinder,
     hir::{
         HirBlock, HirBodyExpr, HirCallArg, HirCallableItem, HirDesign, HirDriveCapability,
-        HirExprNode, HirPortDirection, HirSignatureParam, HirSignatureResultBinding, HirStmt,
+        HirExprNode, HirPortDirection, HirSignatureGenericParam, HirSignatureParam,
+        HirSignatureResultBinding, HirStmt,
     },
-    ir::mir::MirTypeRef,
+    ir::mir::{MirTypeRef, MirTypeRefExt},
 };
 use syl_hir::{DefId, LocalId};
 use syl_span::Span;
@@ -28,12 +33,6 @@ struct CapabilityLocalDecl<'a> {
     name: &'a str,
     id: Option<LocalId>,
     span: Span,
-}
-
-struct FormalArgCheck<'a> {
-    formal_owner: DefId,
-    param: &'a HirSignatureParam,
-    actual: &'a HirBodyExpr,
 }
 
 #[derive(Clone, Copy)]
@@ -51,11 +50,20 @@ struct TypeCapabilityRecord<'a> {
 #[non_exhaustive]
 pub(crate) struct CapabilityChecker<'a> {
     ctx: &'a dyn CapabilityContext,
+    opaque: std::collections::BTreeSet<DefId>,
+    resolve_method: &'a dyn Fn(DefId, &HirBodyExpr) -> Option<DefId>,
 }
 
 impl<'a> CapabilityChecker<'a> {
-    pub(crate) fn new(hir: &'a HirDesign) -> Self {
-        Self { ctx: hir }
+    pub(crate) fn new(
+        hir: &'a HirDesign,
+        resolve_method: &'a dyn Fn(DefId, &HirBodyExpr) -> Option<DefId>,
+    ) -> Self {
+        Self {
+            ctx: hir,
+            resolve_method,
+            opaque: observer::opaque_hierarchies(hir),
+        }
     }
 
     pub(crate) fn check(&self) -> Result<(), CompileError> {
@@ -64,19 +72,37 @@ impl<'a> CapabilityChecker<'a> {
                 self.check_callable(*owner, item)?;
             }
         }
+        for (owner, map) in self.ctx.maps() {
+            if map.params.iter().any(|p| p.ty.view_shape().is_some()) {
+                let (scope, facts) = self.parameter_scope(*owner, &map.generics, &map.params)?;
+                self.check_read_expr(
+                    *owner,
+                    &map.body,
+                    ReadCheckContext {
+                        scope: &scope,
+                        facts: &facts,
+                    },
+                )?;
+            }
+        }
         Ok(())
     }
 
-    fn check_callable(&self, owner: DefId, item: &HirCallableItem) -> Result<(), CompileError> {
+    fn parameter_scope(
+        &self,
+        owner: DefId,
+        generics: &[HirSignatureGenericParam],
+        params: &[HirSignatureParam],
+    ) -> Result<(CapabilityScope, LocalTypeFacts), CompileError> {
         let mut scope = CapabilityScope::new();
         let mut facts = LocalTypeFacts::default();
-        for generic in &item.generics {
+        for generic in generics {
             scope.insert(
                 self.local_id(&generic.name, generic.id, generic.span)?,
                 FieldCaps::read_only(),
             );
         }
-        for param in &item.params {
+        for param in params {
             let caps = self.param_caps(owner, param)?;
             let local = self.local_id(&param.name, param.id, param.span)?;
             scope.insert(local, caps);
@@ -91,6 +117,11 @@ impl<'a> CapabilityChecker<'a> {
                 },
             )?;
         }
+        Ok((scope, facts))
+    }
+
+    fn check_callable(&self, owner: DefId, item: &HirCallableItem) -> Result<(), CompileError> {
+        let (mut scope, mut facts) = self.parameter_scope(owner, &item.generics, &item.params)?;
         if let Some(result) = &item.result {
             let caps = self.result_caps(owner, result)?;
             let local = self.local_id(&result.name, result.id, result.span)?;
@@ -118,7 +149,7 @@ impl<'a> CapabilityChecker<'a> {
     ) -> Result<(), CompileError> {
         let mut scope = scope.clone();
         let mut facts = facts.clone();
-        self.collect_local_signal_drives(owner, body, &mut scope);
+        scope.drives.extend(self.block_drives(owner, body)?);
         for stmt in &body.stmts {
             match stmt {
                 HirStmt::Signal {
@@ -169,6 +200,19 @@ impl<'a> CapabilityChecker<'a> {
                 }
                 HirStmt::Mem { id, name, span, .. } | HirStmt::Reg { id, name, span, .. } => {
                     scope.insert(self.local_id(name, *id, *span)?, FieldCaps::read_only());
+                    if let HirStmt::Reg {
+                        reset: Some(reset), ..
+                    } = stmt
+                    {
+                        let context = ReadCheckContext {
+                            scope: &scope,
+                            facts: &facts,
+                        };
+                        if let Some(domain) = &reset.domain {
+                            self.check_read_expr(owner, domain, context)?;
+                        }
+                        self.check_read_expr(owner, &reset.value, context)?;
+                    }
                 }
                 HirStmt::Let {
                     id,
@@ -285,39 +329,6 @@ impl<'a> CapabilityChecker<'a> {
         Ok(())
     }
 
-    fn collect_local_signal_drives(
-        &self,
-        owner: DefId,
-        body: &HirBlock,
-        scope: &mut CapabilityScope,
-    ) {
-        for stmt in &body.stmts {
-            match stmt {
-                HirStmt::Drive { target, .. } => self.collect_drive(owner, target, scope),
-                HirStmt::ElabIf {
-                    then_block,
-                    else_block,
-                    ..
-                } => {
-                    self.collect_local_signal_drives(owner, then_block, scope);
-                    if let Some(block) = else_block {
-                        self.collect_local_signal_drives(owner, block, scope);
-                    }
-                }
-                HirStmt::ElabFor { body, .. } => {
-                    self.collect_local_signal_drives(owner, body, scope);
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn collect_drive(&self, owner: DefId, target: &HirBodyExpr, scope: &mut CapabilityScope) {
-        if let PlaceResolution::Place(place) = self.ctx.resolve_place(owner, target) {
-            scope.mark_local_drive(&place);
-        }
-    }
-
     fn check_read_expr(
         &self,
         owner: DefId,
@@ -377,8 +388,19 @@ impl<'a> CapabilityChecker<'a> {
                 self.check_read_expr(owner, left, context)?;
                 self.check_read_expr(owner, right, context)
             }
-            HirExprNode::Call { callee, args } | HirExprNode::Place { callee, args, .. } => {
-                self.check_call_args(owner, callee, args, context)
+            HirExprNode::Call { .. } | HirExprNode::Place { .. } => {
+                self.check_call_args(owner, expr, context)
+            }
+            HirExprNode::For { id, name, body, .. } => {
+                let mut loop_scope = context.scope.clone();
+                loop_scope.insert(
+                    self.local_id(name, *id, expr.span())?,
+                    FieldCaps::read_only(),
+                );
+                self.check_block(owner, body, &loop_scope, context.facts)
+            }
+            HirExprNode::Block(block) => {
+                self.check_block(owner, block, context.scope, context.facts)
             }
             HirExprNode::Aggregate { fields, .. } => {
                 for field in fields {
@@ -403,7 +425,6 @@ impl<'a> CapabilityChecker<'a> {
             | HirExprNode::Int(_)
             | HirExprNode::Str(_)
             | HirExprNode::Bool(_)
-            | HirExprNode::Block(_)
             | HirExprNode::Range { .. } => Ok(()),
             HirExprNode::Select { .. } => Ok(()),
             HirExprNode::Unsupported => Err(CompileError::lowering_at(
@@ -439,96 +460,6 @@ impl<'a> CapabilityChecker<'a> {
         }
     }
 
-    fn check_call_args(
-        &self,
-        owner: DefId,
-        callee: &HirBodyExpr,
-        args: &[HirCallArg],
-        context: ReadCheckContext<'_>,
-    ) -> Result<(), CompileError> {
-        if self.check_memory_args(owner, callee, args, context)? {
-            return Ok(());
-        }
-        let resolver = CallableResolver::new(self.ctx);
-        let Some(resolved) = resolver.resolve_callee(owner, callee) else {
-            for arg in args {
-                self.check_read_expr(owner, &arg.value, context)?;
-                if let Some(Ok(parts)) = &arg.format
-                    && self.ctx.expr_resolution(owner, callee)?.is_none()
-                {
-                    for part in parts {
-                        if let syl_hir::FormatPart::Capture { expr, .. } = part {
-                            self.check_read_expr(owner, expr, context)?;
-                        }
-                    }
-                }
-            }
-            return Ok(());
-        };
-        let params = resolved.callable.params();
-        let mut binder = ActualFormalBinder::new(params);
-        for arg in args {
-            let param = binder.resolve(&resolved.name, arg.name.as_deref(), arg.span())?;
-            self.check_arg_against_formal(
-                owner,
-                FormalArgCheck {
-                    formal_owner: resolved.def,
-                    param,
-                    actual: &arg.value,
-                },
-                context,
-            )?;
-        }
-        Ok(())
-    }
-
-    fn check_arg_against_formal(
-        &self,
-        owner: DefId,
-        check: FormalArgCheck<'_>,
-        context: ReadCheckContext<'_>,
-    ) -> Result<(), CompileError> {
-        if let Some(caps) =
-            self.view_caps(check.formal_owner, &check.param.ty, EndpointSide::Local)?
-        {
-            return self.check_view_arg_caps(owner, check.actual, &caps, context);
-        }
-        match check.param.direction {
-            HirPortDirection::In => self.check_read_expr(owner, check.actual, context),
-            HirPortDirection::InOut => {
-                self.check_read_expr(owner, check.actual, context)?;
-                self.require_write(owner, check.actual, context.scope, context.facts)
-            }
-            HirPortDirection::Out => {
-                self.require_write(owner, check.actual, context.scope, context.facts)
-            }
-            _ => self.check_read_expr(owner, check.actual, context),
-        }
-    }
-
-    fn check_view_arg_caps(
-        &self,
-        owner: DefId,
-        actual: &HirBodyExpr,
-        caps: &FieldCaps,
-        context: ReadCheckContext<'_>,
-    ) -> Result<(), CompileError> {
-        let endpoint = self.resolve_required_place(owner, actual)?;
-        if endpoint.has_field() {
-            return Err(CompileError::lowering_at(
-                CapabilityError::UnsupportedHardwareValueExpression,
-                actual.span(),
-            ));
-        }
-        for field in caps.readable_fields() {
-            self.require_read_place(&endpoint.field_place(field), context.scope, context.facts)?;
-        }
-        for field in caps.drivable_fields() {
-            self.require_write_place(&endpoint.field_place(field), context.scope, context.facts)?;
-        }
-        Ok(())
-    }
-
     fn require_write(
         &self,
         owner: DefId,
@@ -537,6 +468,7 @@ impl<'a> CapabilityChecker<'a> {
         facts: &LocalTypeFacts,
     ) -> Result<(), CompileError> {
         let place = self.resolve_required_place(owner, expr)?;
+        self.check_projection_base(owner, expr, ReadCheckContext { scope, facts })?;
         self.require_write_place(&place, scope, facts)
     }
 
@@ -649,12 +581,15 @@ impl<'a> CapabilityChecker<'a> {
     }
 
     fn let_caps(&self, owner: DefId, value: &HirBodyExpr) -> Result<FieldCaps, CompileError> {
+        if matches!(value.node, HirExprNode::For { .. }) {
+            return Ok(FieldCaps::empty());
+        }
         let resolver = CallableResolver::new(self.ctx);
         let Some(resolved) = resolver.resolve_value(owner, value) else {
             return Ok(FieldCaps::read_only());
         };
         let Some(result_ty) = resolved.callable.result().map(|result| &result.ty) else {
-            return Ok(FieldCaps::read_only());
+            return Ok(FieldCaps::empty());
         };
         Ok(self
             .view_caps(resolved.def, result_ty, EndpointSide::Returned)?

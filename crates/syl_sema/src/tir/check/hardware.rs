@@ -219,7 +219,18 @@ impl TypePhaseChecker {
             let formal = binder.resolve(name, label, value.span())?;
             let ty = self.instantiated_type(def, &formal.ty, &bindings)?;
             let actual = self.infer_expr_type(owner, value);
-            if self.compatible_view_arguments(&ty, &actual) {
+            // Directions are checked against the actual endpoint's capabilities.
+            // Type identity, payload, and array shape must still be known here.
+            if matches!(ty.endpoint_element(), TirType::View { .. }) {
+                if !self.compatible_view_arguments(&ty, &actual) {
+                    return Err(CompileError::lowering_at(
+                        TirError::TypeMismatch {
+                            expected: ty.label(),
+                            actual: actual.label(),
+                        },
+                        value.span(),
+                    ));
+                }
                 continue;
             }
             self.check_hardware_type(&ty, value)?;
