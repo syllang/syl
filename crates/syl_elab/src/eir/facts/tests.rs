@@ -33,6 +33,17 @@ fn indexed_instance(index: &str) -> EirItem {
     ))
 }
 
+fn index_names(facts: &EirDesignFacts) -> Vec<&str> {
+    facts
+        .reads()
+        .iter()
+        .filter_map(|read| match read.source_place() {
+            EirPlace::Ident(name) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn projection_indices_read_only_hardware_visible_at_the_instance() {
     let modules = [
@@ -74,14 +85,7 @@ fn projection_indices_read_only_hardware_visible_at_the_instance() {
     // Both signature inference and a supplied summary use the same scope.
     for table in [OpaqueSummaryTable::new(), [summary].into_iter().collect()] {
         let facts = EirFactCollector::collect(&modules, &table).unwrap();
-        let indices: Vec<_> = facts
-            .reads()
-            .iter()
-            .filter_map(|read| match read.source_place() {
-                EirPlace::Ident(name) => Some(name.as_str()),
-                _ => None,
-            })
-            .collect();
+        let indices = index_names(&facts);
         assert_eq!(indices, ["idx", "later", "state", "inner_idx"]);
         assert_eq!(facts.reads().len(), 7 + indices.len());
     }
@@ -117,4 +121,61 @@ fn signature_inout_records_a_read_and_an_unknown_drive_enable() {
         facts.drives()[0].value(),
         Some(EirExpr::Unsupported { .. })
     ));
+}
+
+fn conditional(label: &str, then_items: Vec<EirItem>, else_items: Vec<EirItem>) -> EirItem {
+    EirItem::SymbolicStaticIf {
+        cond: EirExpr::ident("ENABLE"),
+        label: label.into(),
+        then_items,
+        else_items,
+        origin: origin(),
+    }
+}
+
+#[test]
+fn guarded_hardware_indices_leave_scope_and_parent_names_are_restored() {
+    let modules = [
+        EirModule::new_extern("Consumer", Vec::new(), vec![input("x", "1")]),
+        EirModule::new(
+            "Top",
+            Vec::new(),
+            vec![input("bus", "8")],
+            vec![
+                signal("outer"),
+                conditional(
+                    "branch",
+                    vec![
+                        signal("local"),
+                        conditional(
+                            "nested",
+                            vec![signal("nested_idx"), indexed_instance("local")],
+                            vec![indexed_instance("nested_idx")],
+                        ),
+                        indexed_instance("outer"),
+                    ],
+                    vec![indexed_instance("local"), indexed_instance("outer")],
+                ),
+                EirItem::SymbolicStaticFor {
+                    label: "loop".into(),
+                    index: "outer".into(),
+                    start: EirExpr::Int(0),
+                    end: EirExpr::ident("N"),
+                    origin: origin(),
+                    items: vec![
+                        indexed_instance("outer"),
+                        signal("temp"),
+                        indexed_instance("temp"),
+                    ],
+                },
+                indexed_instance("temp"),
+                indexed_instance("outer"),
+            ],
+        ),
+    ];
+    let facts = EirFactCollector::collect(&modules, &OpaqueSummaryTable::new()).unwrap();
+    assert_eq!(
+        index_names(&facts),
+        ["local", "outer", "outer", "temp", "outer"]
+    );
 }

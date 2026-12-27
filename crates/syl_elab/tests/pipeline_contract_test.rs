@@ -256,3 +256,31 @@ fn cached_modules_pick_up_new_overlays_without_changing_older_metadata() {
     assert!(after.hwir().is_some());
     assert!(direct.hwir().is_some());
 }
+
+#[test]
+fn generated_loop_index_never_reads_a_signal_from_the_other_branch() {
+    let signal = "signal idx_0: Bit := i";
+    let instances = "let cs = for idx in 0..N { place Consumer(x: bus[idx]) }";
+    for (then_body, else_body) in [(signal, instances), (instances, signal)] {
+        let tir = analyze(&format!(
+            "extern cell Consumer(x: in Bit)\ncell T<A: bool, N: nat>(bus: in UInt<N>, i: in Bit) {{
+                if A {{ {then_body} }} else {{ {else_body} }}
+            }}\n"
+        ));
+        let compiler = HardwareCompiler::new();
+        let modules = build_modules(&tir, &["Consumer", "T"]);
+        let stages = modules.iter().collect::<Vec<_>>();
+        for output in [
+            compiler.output_for_tir(&tir),
+            compiler.output_from_modules(&stages, &|| false),
+        ] {
+            let facts = output.eir_facts().unwrap();
+            assert!(facts.contains_created_object("T", "idx_0"));
+            assert!(facts.contains_read("T", "i"));
+            assert!(!facts.contains_read("T", "idx_0"), "{}", facts.debug_dump());
+            assert!(facts.contains_read("T", "idx(bus,idx_0)"));
+            assert_eq!(facts.read_count(), 2);
+            assert_eq!(output.driver_facts().unwrap().read_count(), 2);
+        }
+    }
+}

@@ -31,6 +31,7 @@ pub(crate) struct EirFactCollector<'design, 'scope> {
     index: &'scope mut ModuleIndex<'design>,
     module: &'design str,
     guard_stack: Vec<EirGuardFrame>,
+    guarded_roots: Vec<&'design str>,
 }
 
 impl<'design> EirFactCollector<'design, '_> {
@@ -57,6 +58,7 @@ impl<'design> EirFactCollector<'design, '_> {
                 index: &mut index,
                 module: module.name(),
                 guard_stack: Vec::new(),
+                guarded_roots: Vec::new(),
             }
             .collect_items(module.items())?;
         }
@@ -72,7 +74,7 @@ impl<'design> EirFactCollector<'design, '_> {
                     origin,
                     ..
                 } => {
-                    self.index.roots_for(self.module).insert(name);
+                    self.declare_root(name);
                     self.objects.push(EirObject::new(super::EirObjectInput {
                         module: self.module.to_owned(),
                         name: name.clone(),
@@ -91,7 +93,7 @@ impl<'design> EirFactCollector<'design, '_> {
                     origin,
                     ..
                 } => {
-                    self.index.roots_for(self.module).insert(name);
+                    self.declare_root(name);
                     self.objects.push(EirObject::new(super::EirObjectInput {
                         module: self.module.to_owned(),
                         name: name.clone(),
@@ -107,7 +109,7 @@ impl<'design> EirFactCollector<'design, '_> {
                     origin,
                     ..
                 } => {
-                    self.index.roots_for(self.module).insert(name);
+                    self.declare_root(name);
                     self.objects.push(EirObject::new(super::EirObjectInput {
                         module: self.module.to_owned(),
                         name: name.clone(),
@@ -200,15 +202,39 @@ impl<'design> EirFactCollector<'design, '_> {
         Ok(())
     }
 
+    fn declare_root(&mut self, name: &'design str) {
+        // Only roll back names introduced by this guard. A shadowed parent
+        // root must still be visible when the guard ends.
+        if self.index.roots_for(self.module).insert(name) && !self.guard_stack.is_empty() {
+            self.guarded_roots.push(name);
+        }
+    }
+
     fn with_guard(
         &mut self,
         guard: EirGuardFrame,
         items: &'design [EirItem],
     ) -> Result<(), CompileError> {
+        let mark = self.guarded_roots.len();
+        // A symbolic loop index is an elaboration value, even if a parent
+        // signal happens to share its physical spelling.
+        let shadowed = match &guard {
+            EirGuardFrame::Loop { index, .. } => {
+                self.index.roots_for(self.module).take(index.as_str())
+            }
+            _ => None,
+        };
         self.guard_stack.push(guard);
-        self.collect_items(items)?;
+        let result = self.collect_items(items);
         self.guard_stack.pop();
-        Ok(())
+        if mark < self.guarded_roots.len() || shadowed.is_some() {
+            let roots = self.index.roots_for(self.module);
+            for name in self.guarded_roots.drain(mark..) {
+                roots.remove(name);
+            }
+            roots.extend(shadowed);
+        }
+        result
     }
 
     fn record_reads(&mut self, reads: &[EirExpr], origin: &EirOrigin) -> Result<(), CompileError> {
