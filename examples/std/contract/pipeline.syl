@@ -16,7 +16,8 @@ cell StageStable<T, D: Domain>(
     next previous := stage.payload
     assert(not flush or not stage.valid, "Stage offered a word during flush")
     assert(flush or not waiting or stage.valid, "Stage valid dropped during stall")
-    assert(flush or not waiting or (stage.payload eq previous), "Stage payload changed during stall")
+    assert(flush or not waiting or (stage.payload eq previous),
+        "Stage payload changed during stall ({previous:#x} -> {stage.payload:#x})")
 }
 
 // For std.pipeline.stage_link. A cancellation targets the resident word or,
@@ -37,7 +38,8 @@ cell StageLinkContract<T, D: Domain, COLLAPSE_BUBBLE: bool = true,>(
     next word := select priority { incoming => up_payload, default => word, }
 
     assert(down_valid eq occupied, "Stage lost or duplicated a word")
-    assert(not occupied or (down_payload eq word), "Stage output payload mismatch")
+    assert(not occupied or (down_payload eq word),
+        "Stage output payload mismatch (expected {word:#x}, got {down_payload:#x})")
     assert(up_cancel eq (down_cancel and not occupied), "Stage cancellation propagated incorrectly")
     assert(not (down_cancel and occupied and up_ready), "Stage advertised ready during occupied cancellation")
     signal available: Bit
@@ -59,7 +61,8 @@ cell DropLinkContract<T, D: Domain>(
     assert(down_valid eq (up_valid and not drop), "Drop link valid mismatch")
     assert(up_ready eq (down_ready or drop), "Drop link ready mismatch")
     assert(up_cancel eq (down_cancel or drop), "Drop link cancel mismatch")
-    assert(not down_valid or (down_payload eq up_payload), "Drop link payload mismatch")
+    assert(not down_valid or (down_payload eq up_payload),
+        "Drop link payload mismatch (expected {up_payload:#x}, got {down_payload:#x})")
 }
 
 // ElasticDelay admits one word per unblocked edge into LATENCY slots. Stall

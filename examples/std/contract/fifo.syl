@@ -19,7 +19,8 @@ cell QueueToken<T, CNT_W: nat, D: Domain>(
         remove and live and not oldest => distance - 1,
         default => distance,
     }
-    assert(clear or not (present and oldest) or (rdata eq word), "FIFO head mismatch")
+    assert(clear or not (present and oldest) or (rdata eq word),
+        "FIFO head mismatch (expected {word:#x}, got {rdata:#x})")
 }
 
 // For registered, ordered channels. push and pop mean accepted transfers.

@@ -46,7 +46,8 @@ cell AcceptedLane<T, D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>, accepted: in Bit,
     payload: in T, selected: in T,
 ) {
-    assert(not accepted or (payload eq selected), "Arbiter forwarded the wrong payload")
+    assert(not accepted or (payload eq selected),
+        "Arbiter forwarded the wrong payload (expected {payload:#x}, got {selected:#x})")
 }
 
 // The two standard stream arbiters expose a lane's ready only on transfer.

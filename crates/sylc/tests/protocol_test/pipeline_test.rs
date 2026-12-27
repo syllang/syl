@@ -96,13 +96,18 @@ fn stage_options_conserve_transfers_across_cancel_stall_and_reset() {
         (1, "Stage ready disagrees"),
         (2, "Stage cancellation propagated incorrectly"),
         (3, "Stage lost or duplicated a word"),
-        (4, "Stage output payload mismatch"),
+        (4, "Stage output payload mismatch (expected 0x11, got 0x00)"),
     ] {
         p.check(&[fill, &[("fault", fault)]], Some(diagnostic));
     }
     p.check(
         &[&[("valid", 1), ("drop", 1), ("leak", 1)]],
         Some("Drop link valid mismatch"),
+    );
+
+    p.check(
+        &[&[("valid", 1), ("payload", 255), ("fault", 5)]],
+        Some("Drop link payload mismatch (expected 0xff, got 0x00)"),
     );
 
     let offered: Edge<'_> = &[("stage_valid", 1), ("stage_payload", 7)];
@@ -122,7 +127,7 @@ fn stage_options_conserve_transfers_across_cancel_stall_and_reset() {
     p.check(&[offered, &[]], Some("Stage valid dropped"));
     p.check(
         &[offered, &[("stage_valid", 1), ("stage_cancel", 1)]],
-        Some("Stage payload changed"),
+        Some("Stage payload changed during stall (0x07 -> 0x00)"),
     );
     p.check(
         &[&[("stage_valid", 1), ("flush", 1)]],

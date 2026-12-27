@@ -33,11 +33,11 @@ fn stream_and_user_contracts_cover_stalls_acceptance_and_reset() {
     );
     p.check(
         &[push, stalled, &[("corrupt", 1)]],
-        Some("Stream payload changed"),
+        Some("Stream payload changed during stall (0x80 -> 0x00, ready=0)"),
     );
     p.check(
         &[push, stalled, &[("corrupt", 1), ("down_ready", 1)]],
-        Some("Stream payload changed"),
+        Some("Stream payload changed during stall (0x80 -> 0x00, ready=1)"),
     );
     p.check(
         &[push, stalled, &[("withdraw", 1)]],
@@ -60,7 +60,7 @@ fn stream_and_user_contracts_cover_stalls_acceptance_and_reset() {
     );
     p.check(
         &[urgent, &[("packet_valid", 1), ("packet_payload", 1)]],
-        Some("Stream payload changed"),
+        Some("Stream payload changed during stall (0x81 -> 0x01, ready=0)"),
     );
     p.check(
         &[&[("packet_valid", 1), ("packet_payload", 128)]],

@@ -16,7 +16,8 @@ cell StreamStable<T, D: Domain>(
     next waiting := valid and not ready
     next previous := payload
     assert(not waiting or valid, "Stream valid dropped during stall (ready={ready})")
-    assert(not waiting or (payload eq previous), "Stream payload changed during stall (ready={ready})")
+    assert(not waiting or (payload eq previous),
+        "Stream payload changed during stall ({previous:#x} -> {payload:#x}, ready={ready})")
 }
 
 // A read-only endpoint can be shared with application-specific checks.
