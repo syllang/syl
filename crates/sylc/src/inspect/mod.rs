@@ -1,5 +1,6 @@
 //! Read-only hardware inspection over the same analysis used by check and emit.
 mod human;
+mod locations;
 
 use crate::{cli_error, output::write_stdout, project::Analysis, sim};
 use syl_session::{
@@ -47,7 +48,8 @@ pub(crate) fn run(args: &Options, analysis: &Analysis) -> Result<(), Box<Diagnos
         max_depth: args.max_depth,
         max_paths: args.max_paths,
     };
-    let report = index.inspect(&request, &token).map_err(diagnostic)?;
+    let mut report = index.inspect(&request, &token).map_err(diagnostic)?;
+    locations::stabilize(&mut report, analysis.snapshot.source_map());
     let text = if args.json {
         let mut json = serde_json::to_string(&report).map_err(|err| {
             cli_error(

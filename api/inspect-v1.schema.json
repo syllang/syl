@@ -26,7 +26,7 @@
     },
     "source": {
       "type": ["object", "null"],
-      "description": "Half-open range in zero-based UTF-16 coordinates and UTF-8 byte offsets, or null if no concrete source survived.",
+      "description": "Half-open range in zero-based UTF-16 coordinates and UTF-8 byte offsets, or null if no concrete source survived. Bundled standard-library sources have stable syl-std:///<sha256>/<module.syl> identities.",
       "required": ["uri", "range", "byte_start", "byte_end"],
       "properties": {
         "uri": {"type": "string"},

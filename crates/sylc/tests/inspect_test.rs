@@ -435,3 +435,62 @@ fn initialization_and_masked_writes_match_the_json_schema() {
         && edge["signal"] == "Top.mask"));
     assert!(!root.join("image.hex").exists());
 }
+
+#[test]
+fn standalone_inspection_uses_stable_embedded_uris_even_in_paths_and_contracts() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let binary = root.join(format!("sylc{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_sylc"), &binary).unwrap();
+    fs::write(
+        root.join("design.syl"),
+        "use std.cdc.TwoStageBitSync
+        cell Top<D:Domain>(clk:in Clock<D>,rst:in Reset<D>,i:in Bit)->y:Bit {
+            let sync = place TwoStageBitSync<D>(clk,rst,i)
+            y:=sync
+        }",
+    )
+    .unwrap();
+    let query = || {
+        Command::new(&binary)
+            .current_dir(root)
+            .env_remove("SYL_STD_ROOT")
+            .args([
+                "inspect",
+                "design.syl",
+                "--top",
+                "Top",
+                "--signal",
+                "sync.stage1",
+                "--json",
+                "--diagnostics-format=json",
+            ])
+            .output()
+            .unwrap()
+    };
+    let first = query();
+    let data = report(&first);
+    assert_eq!(first.stdout, query().stdout);
+    let embedded = &data["hierarchy"][1]["definition"]["uri"];
+    let uri = embedded.as_str().unwrap();
+    assert!(
+        uri.starts_with("syl-std:///") && uri.ends_with("/cdc.syl"),
+        "{uri}"
+    );
+    assert!(
+        data["hierarchy"][1]["source"]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("/design.syl")
+    );
+    let stage = signal(&data, "Top.sync.stage1");
+    for site in [
+        &stage["source"],
+        &stage["drivers"][0]["source"],
+        &stage["consumers"][0]["source"],
+        &data["cdc_edges"][0]["source"],
+        &data["paths"][0]["locations"][0],
+    ] {
+        assert_eq!(&site["uri"], embedded);
+    }
+}
