@@ -70,6 +70,7 @@ struct Scope {
     path: String,
     params: Bindings,
     generates: Vec<Generate>,
+    declarations: BTreeSet<String>,
     signals: BTreeMap<String, SimTarget>,
     memories: BTreeMap<String, MemId>,
 }
@@ -81,6 +82,24 @@ struct Generate {
 }
 
 impl Scope {
+    // Inherited bindings remain visible until a local declaration shadows them.
+    // A duplicate in the same generate block remains an error.
+    fn nested(&self, generate: Generate) -> Self {
+        let mut nested = self.clone();
+        nested.generates.push(generate);
+        nested.declarations.clear();
+        nested
+    }
+
+    fn declare(&mut self, name: &str, kind: &str) -> Result<()> {
+        if !self.declarations.insert(name.into()) {
+            return invalid(format!("duplicate {kind} {}.{name}", self.path));
+        }
+        self.signals.remove(name);
+        self.memories.remove(name);
+        Ok(())
+    }
+
     fn source(&self, physical: &str, origin: &HwOrigin) -> SourceLocation {
         let local = origin
             .expansion_stack()
@@ -255,6 +274,7 @@ impl<'a> Lower<'a> {
             path: place.path,
             params,
             generates: Vec::new(),
+            declarations: BTreeSet::new(),
             signals: BTreeMap::new(),
             memories: BTreeMap::new(),
         };
@@ -325,13 +345,8 @@ impl<'a> Lower<'a> {
         source: SourceLocation,
     ) -> Result<SignalId> {
         let id = SignalId(self.design.signals.len());
-        if scope
-            .signals
-            .insert(physical.into(), SimTarget::whole(id))
-            .is_some()
-        {
-            return invalid(format!("duplicate signal {}.{physical}", scope.path));
-        }
+        scope.declare(physical, "signal")?;
+        scope.signals.insert(physical.into(), SimTarget::whole(id));
         self.design.signals.push(SimSignal {
             source,
             width,

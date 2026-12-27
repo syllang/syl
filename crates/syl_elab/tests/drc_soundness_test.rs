@@ -293,3 +293,139 @@ fn masked_ram_crossing_cannot_use_the_async_payload_as_a_lane_enable() {
         mem m:[4]UInt<8> mem_write_masked(m,ca,1,{mask},a,src) mem_read_sync(m,cb,1,b,dst)}}"),code);
     }
 }
+
+#[test]
+fn generated_signals_need_complete_drives_within_their_declaration() {
+    let undriven = Some("E_MIDDLE_UNDRIVEN_SIGNAL");
+    let source = |body: &str| {
+        format!(
+            "cell T<USE:bool,SUB:bool,W:nat>(i:in Bit,d:in UInt<W>) -> y:Bit {{
+             if USE {{ {body} y := i }} else {{ y := 0 }}
+         }}"
+        )
+    };
+    for valid in [
+        "signal p:Bit:=i",
+        "signal p:UInt<W>:=d",
+        "signal p:UInt<2> p[0]:=i p[1]:=0",
+        "signal p:[2]UInt<W> p[0]:=d p[1]:=d",
+        "signal p:Bit if SUB {p:=i} else {p:=0}",
+    ] {
+        check(&source(valid), None);
+    }
+    for partial in [
+        "signal p:Bit",
+        "signal p:UInt<W> if SUB {p:=d}",
+        "signal p:UInt<2> p[1]:=i",
+        "signal p:[2]UInt<W> p[0]:=d",
+        "signal p:Bit if SUB {p:=i}",
+    ] {
+        check(&source(partial), undriven);
+    }
+    check(
+        "cell T<A:bool>(i:in Bit){ signal p:Bit if A {p:=i} }",
+        undriven,
+    );
+}
+
+#[test]
+fn generate_shadows_and_adjacent_bits_cannot_supply_missing_drivers() {
+    let undriven = Some("E_MIDDLE_UNDRIVEN_SIGNAL");
+    check(
+        "cell T<A:bool>(i:in Bit){ signal p:Bit:=i if A {signal p:Bit} }",
+        undriven,
+    );
+    check(
+        "cell T<A:bool>(i:in Bit){ signal p:Bit if A {signal p:Bit:=i} else {p:=i} }",
+        undriven,
+    );
+    let partial = "cell T<A:bool>(i:in Bit)->y:Bit {
+        if A { signal p:UInt<2> p[0]:=i y:=p[1] } else { y:=0 }
+    }";
+    check(partial, Some("E_MIDDLE_UNDRIVEN_READ"));
+    check(&partial.replace("p[0]:=i", "p[0]:=0 p[1]:=i"), None);
+}
+
+#[test]
+fn generated_declarations_have_distinct_widths_and_drivers() {
+    for branches in [
+        "if A { WIDE } else { signal p:Bit:=i }",
+        "if A { signal p:Bit:=i } else { WIDE }",
+        "signal p:Bit:=i if A { WIDE }",
+    ] {
+        let src = |extra: &str| {
+            format!(
+                "cell T<A:bool>(i:in Bit){{ {} }}",
+                branches.replace("WIDE", &format!("signal p:UInt<2> p[0]:=i {extra}"))
+            )
+        };
+        check(&src(""), Some("E_MIDDLE_UNDRIVEN_SIGNAL"));
+        check(&src("p[1]:=i"), None);
+        check(&src("p[2]:=i"), Some("E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS"));
+    }
+    check(
+        "cell T<A:bool>(i:in Bit){signal p:Bit:=i if A {signal p:Bit:=i}}",
+        None,
+    );
+}
+
+#[test]
+fn generated_next_keeps_branch_local_register_reads_in_scope() {
+    check(
+        "cell T<A:bool>(clk:in Clock,x:in Bit)->y:Bit {
+             reg holder:Bit
+             if A { reg stage:Bit next stage:=x next holder:=stage } else { next holder:=x }
+             y:=holder
+        }",
+        None,
+    );
+}
+
+#[test]
+fn conditional_and_direct_next_updates_share_one_driver() {
+    let source = |updates: &str| {
+        format!("cell T<A:bool>(clk:in Clock,i:in Bit)->o:Bit{{reg q:Bit {updates} o:=q}}")
+    };
+    for updates in [
+        "next q:=i next q:=not i",
+        "next q:=i if A { next q:=not i }",
+        "if A {next q:=i} if A {next q:=not i}",
+    ] {
+        check(&source(updates), Some("E_MIDDLE_DUPLICATE_NEXT_DRIVER"));
+    }
+    check(&source("if A {next q:=i} else {next q:=not i}"), None);
+    check(&source("if A {next q:=i}"), None);
+}
+
+#[test]
+fn crossing_net_names_reserve_declarations_in_descendant_branches() {
+    for suffix in 0..3 {
+        for condition in ["B", "true"] {
+            let p = format!("syl_next_holder_{suffix}");
+            let source = format!(
+                "cell S<A:bool,B:bool>(clk:in Clock,i:in Bit,y:out Bit) {{
+                reg holder: Bit
+                if A {{
+                    if {condition} {{signal {p}: Bit := i next holder := {p}}}
+                    else {{next holder := not i}}
+                }} else {{next holder := not i}}
+                y := holder
+            }}"
+            );
+            check(&source, None);
+        }
+    }
+}
+
+#[test]
+fn bounds_use_the_index_declaration_visible_at_the_access() {
+    for (target, expected) in [
+        ("wide", None),
+        ("narrow", Some("E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS")),
+    ] {
+        check(&format!("cell T<A:bool>(narrow:in UInt<2>,wide:in UInt<4>,i:in UInt<1>,j:in UInt<2>,y:out Bit) {{
+            if A {{signal idx:UInt<1> := i y:=narrow[idx]}}
+            else {{signal idx:UInt<2> := j y:={target}[idx]}}
+        }}"), expected);
+    }
+}

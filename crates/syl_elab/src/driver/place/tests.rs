@@ -1,5 +1,5 @@
 use super::{DriverExpr, DriverObjectTable, DriverPlaceResolver};
-use crate::eir::{EirExpr, EirPlace};
+use crate::eir::{EirExpr, EirGuard, EirPlace};
 
 #[test]
 fn driver_expr_rejects_unsupported_eir_expr() {
@@ -15,8 +15,9 @@ fn driver_expr_rejects_unsupported_eir_expr() {
 #[test]
 fn place_resolver_rejects_unsupported_projection_index() {
     let mut objects = DriverObjectTable::new();
-    objects.intern("Top", "word");
-    let resolver = DriverPlaceResolver::new("Top", &objects);
+    objects.intern_with_bound("Top", "word", &"8".into(), &EirGuard::root());
+    let scope = EirGuard::root();
+    let resolver = DriverPlaceResolver::new("Top", &scope, &objects);
     let place = EirPlace::Index {
         base: Box::new(EirPlace::Ident("word".to_string())),
         index: EirExpr::unsupported("bad index"),
@@ -28,7 +29,8 @@ fn place_resolver_rejects_unsupported_projection_index() {
 #[test]
 fn place_resolver_rejects_unknown_ident() {
     let objects = DriverObjectTable::new();
-    let resolver = DriverPlaceResolver::new("Top", &objects);
+    let scope = EirGuard::root();
+    let resolver = DriverPlaceResolver::new("Top", &scope, &objects);
     let place = EirPlace::Ident("missing".to_string());
 
     let error = resolver

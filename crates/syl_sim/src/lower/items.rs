@@ -40,9 +40,8 @@ impl Lower<'_> {
                     depth,
                 } => {
                     let id = MemId(self.design.memories.len());
-                    if scope.memories.insert(name.clone(), id).is_some() {
-                        return invalid(format!("duplicate memory {}.{name}", scope.path));
-                    }
+                    scope.declare(name, "memory")?;
+                    scope.memories.insert(name.clone(), id);
                     let width = dimension(elem_width, &scope.params)?;
                     let depth = dimension(depth, &scope.params)?;
                     if !init.is_empty() && init.len() != depth as usize {
@@ -82,8 +81,7 @@ impl Lower<'_> {
                     else_items,
                     ..
                 } => {
-                    let mut nested = scope.clone();
-                    nested.generates.push(Generate {
+                    let mut nested = scope.nested(Generate {
                         label: label.clone(),
                         iteration: None,
                     });
@@ -105,12 +103,11 @@ impl Lower<'_> {
                     ..
                 } => {
                     for i in eval(start, &scope.params)?..eval(end, &scope.params)? {
-                        let mut nested = scope.clone();
-                        nested.params.insert(index.clone(), ParamValue::Nat(i));
-                        nested.generates.push(Generate {
+                        let mut nested = scope.nested(Generate {
                             label: format!("{label}[{i}]"),
                             iteration: Some((index.clone(), i)),
                         });
+                        nested.params.insert(index.clone(), ParamValue::Nat(i));
                         self.block(items, &mut nested)?;
                     }
                 }

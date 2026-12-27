@@ -151,7 +151,10 @@ fn drc_defensively_rejects_nonmemory_objects() {
     let facts =
         Arc::new(EirFactCollector::collect(raw.modules(), &OpaqueSummaryTable::new()).unwrap());
     let eir = EirDesignComposer::compose(raw, facts);
-    let errors = MemoryPortDrcChecker::new(&eir).collect_errors();
+    let drivers = crate::driver::DriverFactsCollector::new(&eir, &OpaqueSummaryTable::new())
+        .collect()
+        .unwrap();
+    let errors = MemoryPortDrcChecker::new(&eir, &drivers).collect_errors();
     assert_eq!(errors.len(), 1);
     assert!(errors[0].to_string().contains("signal"));
 }
