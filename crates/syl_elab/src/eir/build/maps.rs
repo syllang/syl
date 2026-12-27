@@ -423,13 +423,12 @@ where
             return expr;
         }
         let base_code = self.map_expr(base, env);
-        let base_key = base_code.fact_key();
         if let Some(ty) = self.map_value_type(base, env)
             && let Some(expr) = self.bundle_field_ref(env.owner, &base_code, &ty, field)
         {
             return expr;
         }
-        EirExpr::ident(format!("{base_key}_{field}"))
+        EirExpr::unsupported(format!("unresolved map field {field}"))
     }
 
     fn map_match_expr(&self, target: &MapExpr, arms: &[MapMatchArm], env: &Env) -> EirExpr {

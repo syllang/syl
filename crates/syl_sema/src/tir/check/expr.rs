@@ -31,9 +31,13 @@ impl TypePhaseChecker {
                 Self::record_recoverable(errors, self.check_hardware_unary_op(*op, expr.span()));
                 self.check_map_expr(expr, errors)
             }
-            HirExprNode::Group(expr)
-            | HirExprNode::GenericApp { callee: expr, .. }
-            | HirExprNode::Field { base: expr, .. } => self.check_map_expr(expr, errors),
+            HirExprNode::Group(expr) | HirExprNode::GenericApp { callee: expr, .. } => {
+                self.check_map_expr(expr, errors)
+            }
+            HirExprNode::Field { base, .. } => {
+                self.check_map_expr(base, errors)?;
+                self.check_field_projection(expr, errors)
+            }
             HirExprNode::Index { base, index } => {
                 self.check_array_index(base, index, errors)?;
                 self.check_map_expr(base, errors)?;
@@ -100,6 +104,35 @@ impl TypePhaseChecker {
                 expr.span(),
             )),
         }
+    }
+
+    fn check_field_projection(
+        &self,
+        expr: &HirBodyExpr,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        use crate::tir::TirType;
+        let HirExprNode::Field { base, field } = &expr.node else {
+            return Ok(());
+        };
+        let ty = self.infer_expr_type(self.current_owner()?, base);
+        // View membership and direction are checked by the capability pass.
+        // A packed value has no implied flattened name for a missing field.
+        if !matches!(
+            ty.endpoint_element(),
+            TirType::Unknown | TirType::View { .. }
+        ) && self.hir.enum_variant_expr(expr).is_none()
+            && self.field_type_for(&ty, field).is_none()
+        {
+            errors.push(CompileError::lowering_at(
+                TirError::UnknownAggregateField {
+                    ty: ty.label(),
+                    field: field.clone(),
+                },
+                expr.span(),
+            ));
+        }
+        Ok(())
     }
 
     fn check_array_index(
@@ -173,7 +206,10 @@ impl TypePhaseChecker {
             HirExprNode::GenericApp { callee, .. } => {
                 self.check_hardware_value_expr(callee, errors)
             }
-            HirExprNode::Field { base, .. } => self.check_hardware_value_expr(base, errors),
+            HirExprNode::Field { base, .. } => {
+                self.check_hardware_value_expr(base, errors)?;
+                self.check_field_projection(expr, errors)
+            }
             HirExprNode::Index { base, index } => {
                 self.check_array_index(base, index, errors)?;
                 self.check_hardware_value_expr(base, errors)?;
@@ -443,7 +479,10 @@ impl TypePhaseChecker {
         Self::record_recoverable(errors, self.record_phase(expr, Phase::Hardware));
         match &expr.node {
             HirExprNode::Ident(_) => Ok(()),
-            HirExprNode::Field { base, .. } => self.check_place_expr(base, errors),
+            HirExprNode::Field { base, .. } => {
+                self.check_place_expr(base, errors)?;
+                self.check_field_projection(expr, errors)
+            }
             HirExprNode::Index { base, index } => {
                 self.check_array_index(base, index, errors)?;
                 self.check_place_expr(base, errors)?;

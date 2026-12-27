@@ -35,7 +35,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         if let Some(var) = env.var(&format!("{base_key}.{field}")) {
             return var.code.clone();
         }
-        EirExpr::ident(format!("{base_key}_{field}"))
+        EirExpr::unsupported(format!("unresolved field {field}"))
     }
 
     pub(in crate::eir::build) fn elab_actual_view_field(
@@ -45,13 +45,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         env: &Env,
     ) -> EirExpr {
         self.resolved_view_field(actual, field, env)
-            .unwrap_or_else(|| {
-                EirExpr::ident(format!(
-                    "{}_{}",
-                    self.elab_expr(actual, env).fact_key(),
-                    field
-                ))
-            })
+            .unwrap_or_else(|| EirExpr::unsupported(format!("unresolved view field {field}")))
     }
 
     fn resolved_view_field(&self, actual: &ElabExpr, field: &str, env: &Env) -> Option<EirExpr> {
@@ -71,8 +65,11 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         env: &Env,
     ) -> Option<EirExpr> {
         let var = env.var(name)?;
-        let elem = var.ty.array().map(|(_, elem)| elem);
-        elem.unwrap_or(&var.ty).view_select()?;
+        let view = match index {
+            Some(_) => var.ty.array()?.1,
+            None => &var.ty,
+        };
+        let ty = self.view_field_type(env.owner, view, field)?;
         // An inline binding may name a slice of a flattened field. Reuse
         // that expression instead of appending a suffix to the slice text.
         let port = env
@@ -82,7 +79,6 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         let Some(index) = index else {
             return Some(port);
         };
-        let ty = self.view_field_type(env.owner, elem?, field)?;
         Some(self.array_index_expr(port, index, Some(self.width_bound(env.owner, &ty))))
     }
 
