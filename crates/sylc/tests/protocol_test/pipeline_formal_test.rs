@@ -8,7 +8,7 @@ fn stage_contract_proves_covers_and_rejects_cancelled_input_acceptance() {
         Command::new(env!("CARGO_BIN_EXE_sylc"))
             .current_dir(&work.0)
             .args(["emit", "--std-root"])
-            .arg(root.join("../../examples/std"))
+            .arg(std_root())
             .arg(root.join("tests/protocol_test/pipeline_test.syl"))
             .args(["--out", "design_test.sv"]),
         "emit checked stage",

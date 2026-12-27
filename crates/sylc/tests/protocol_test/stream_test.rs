@@ -87,8 +87,9 @@ fn taps_keep_their_read_only_capabilities() {
         fs::write(work.0.join("bad_test.syl"), source).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_sylc"))
             .current_dir(&work.0)
-            .env_remove("SYL_STD_ROOT")
-            .args(["check", "bad_test.syl"])
+            .args(["check", "--std-root"])
+            .arg(std_root())
+            .arg("bad_test.syl")
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(1));

@@ -29,6 +29,13 @@ mod pipeline_test;
 #[path = "protocol_test/stream_test.rs"]
 mod stream_test;
 
+fn std_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/std")
+        .canonicalize()
+        .unwrap()
+}
+
 struct Probe {
     design: SimDesign,
     rtl: Option<SimulationDir>,
@@ -43,8 +50,7 @@ impl Probe {
     }
 
     fn from_source(source: PathBuf, top: &str, params: &[(&str, u64)]) -> Self {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let std = root.join("../../examples/std").canonicalize().unwrap();
+        let std = std_root();
         let mut host = AnalysisHost::with_config(ProjectConfig::new().with_std_root(std.clone()));
         let snapshot = host.load(std::slice::from_ref(&source)).unwrap();
         assert!(

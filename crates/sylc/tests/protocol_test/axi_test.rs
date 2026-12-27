@@ -155,7 +155,7 @@ fn roles_and_transparency(p: &Probe) {
 
 #[test]
 fn invalid_axi_geometry_and_disabled_roles_are_rejected() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/std/contract/axi.syl");
+    let file = std_root().join("contract/axi.syl");
     for (params, message) in [
         (&["DATA_W=16"][..], "DATA_W of 32 or 64"),
         (&["COUNT_W=0"][..], "COUNT_W >= 1"),
@@ -165,7 +165,8 @@ fn invalid_axi_geometry_and_disabled_roles_are_rejected() {
         ),
     ] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_sylc"));
-        cmd.arg("sim")
+        cmd.args(["sim", "--std-root"])
+            .arg(std_root())
             .arg(&file)
             .args(["--top", "Axi4LiteContract", "--cycles", "0"]);
         for param in params {
@@ -189,8 +190,9 @@ fn neither_role_can_be_driven_through_an_axi_tap() {
         fs::write(work.0.join("bad_test.syl"), source).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_sylc"))
             .current_dir(&work.0)
-            .env_remove("SYL_STD_ROOT")
-            .args(["check", "bad_test.syl"])
+            .args(["check", "--std-root"])
+            .arg(std_root())
+            .arg("bad_test.syl")
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(1));

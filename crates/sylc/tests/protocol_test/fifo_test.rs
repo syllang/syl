@@ -97,9 +97,10 @@ fn fifo_contracts_check_pre_edge_count_flags_and_oldest_word() {
 
 #[test]
 fn queue_count_must_represent_full_depth() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/std/contract/fifo.syl");
+    let file = std_root().join("contract/fifo.syl");
     let out = Command::new(env!("CARGO_BIN_EXE_sylc"))
-        .arg("sim")
+        .args(["sim", "--std-root"])
+        .arg(std_root())
         .arg(file)
         .args([
             "--top",
