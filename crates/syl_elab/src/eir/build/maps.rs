@@ -253,9 +253,11 @@ where
                             .first()
                             .is_some_and(|a| self.map_signed(a.value(), env))
             }
-            MapExpr::Call { callee, .. } => self
-                .callable_result_for(*callee)
-                .is_some_and(|r| r.ty.type_name() == Some("SInt")),
+            // A nested map has its own result type, including any type
+            // argument inferred from a method receiver.
+            MapExpr::Call { .. } => self
+                .map_value_type(expr, env)
+                .is_some_and(|ty| ty.array().is_none() && ty.type_name() == Some("SInt")),
             _ => false,
         }
     }

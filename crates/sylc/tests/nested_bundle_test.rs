@@ -136,3 +136,103 @@ cell Top(
         "Icarus run",
     );
 }
+
+#[test]
+fn nested_map_results_retain_signedness_across_resize_and_right_shift() {
+    let work = SimulationDir::new("signed_map");
+    fs::write(
+        work.0.join("design.syl"),
+        r#"
+bundle Inner<T> { data:T, flag:Bit }
+bundle Frame<T> { tag:UInt<2>, inner:Inner<T> }
+map field<T>(this p:Frame<T>) -> T = p.inner.data
+map read(p:Frame<SInt<7>>) -> SInt<7> = p.inner.data
+map widened(p:Frame<SInt<7>>) -> SInt<9> = resize<9>(read(p))
+map generic(p:Frame<SInt<7>>) -> SInt<9> = resize<9>(field<SInt<7>>(p))
+map shifted(p:Frame<SInt<7>>) -> SInt<7> = p.field() >> 1
+map unsigned_value(p:Frame<UInt<7>>) -> UInt<9> = resize<9>(p.field())
+cell Top(a:in Frame<SInt<7>>, b:in Frame<UInt<7>>,
+         y:out SInt<9>, z:out SInt<9>, s:out SInt<7>, u:out UInt<9>) {
+    y := widened(a)
+    z := generic(a)
+    s := shifted(a)
+    u := unsigned_value(b)
+}
+"#,
+    )
+    .unwrap();
+    let stimulus: Vec<_> = (0..128u32)
+        .map(|x| {
+            let payload = (x << 1) | 0x201;
+            let signed = if x & 64 == 0 { x } else { x | 384 };
+            let shifted = (x >> 1) | (x & 64);
+            serde_json::json!({
+                "drive": {"a": payload, "b": payload},
+                "expect": {"y": signed, "z": signed, "s": shifted, "u": x}
+            })
+        })
+        .collect();
+    fs::write(
+        work.0.join("input.json"),
+        serde_json::to_vec(&stimulus).unwrap(),
+    )
+    .unwrap();
+    let sylc = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sylc"));
+        cmd.current_dir(&work.0);
+        cmd
+    };
+    run(
+        sylc().args([
+            "sim",
+            "design.syl",
+            "--top",
+            "Top",
+            "--stimulus",
+            "input.json",
+        ]),
+        "simulate signed map results",
+    );
+    if !tool_available("iverilog") {
+        return;
+    }
+    run(
+        sylc().args(["emit", "design.syl", "--out", "design.sv"]),
+        "emit signed map results",
+    );
+    fs::write(
+        work.0.join("bench.sv"),
+        r#"module bench;
+        bit [9:0] a, b;
+        wire [8:0] y, z, u;
+        wire [6:0] s;
+        Top dut(.*);
+        initial begin
+            for (int i = 0; i < 128; i++) begin
+                a = {2'b10, i[6:0], 1'b1}; b = a; #1;
+                if (y !== {{2{i[6]}}, i[6:0]} || z !== y ||
+                    s !== {i[6],i[6:1]} || u !== {2'b00,i[6:0]})
+                    $fatal(1, "signed map result at vector %0d", i);
+            end
+            $finish;
+        end
+    endmodule"#,
+    )
+    .unwrap();
+    run(
+        Command::new("iverilog").current_dir(&work.0).args([
+            "-g2012",
+            "-s",
+            "bench",
+            "-o",
+            "rtl",
+            "design.sv",
+            "bench.sv",
+        ]),
+        "compile signed map results",
+    );
+    run(
+        Command::new("vvp").current_dir(&work.0).arg("rtl"),
+        "run signed map results",
+    );
+}
