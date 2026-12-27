@@ -27,6 +27,7 @@ fn binary(op: Op, a: u64, b: u64) -> Result<u64> {
         Op::Mul => a.checked_mul(b),
         Op::Div => a.checked_div(b),
         Op::Rem => a.checked_rem(b),
+        Op::Shr | Op::AShr => Some(a.checked_shr(b.min(64) as u32).unwrap_or(0)),
         Op::Shl => u32::try_from(b)
             .ok()
             .filter(|s| *s < 64 && a <= (u64::MAX >> s))
@@ -82,7 +83,9 @@ pub(crate) fn eval(expr: &HwExpr, env: &Bindings) -> Result<u64> {
             }
             eval(default, env)
         }
-        HwExpr::Call { name, args } if name == "clog2" && args.len() == 1 => {
+        HwExpr::Call { name, args }
+            if matches!(name.as_str(), "clog2" | "$clog2") && args.len() == 1 =>
+        {
             let value = eval(&args[0], env)?;
             Ok(if value <= 1 {
                 0
@@ -146,6 +149,8 @@ impl Parser<'_> {
             ("==", 6, Op::Eq),
             ("!=", 6, Op::NotEq),
             ("<<", 8, Op::Shl),
+            (">>>", 8, Op::AShr),
+            (">>", 8, Op::Shr),
             ("<=", 7, Op::LtEq),
             (">=", 7, Op::GtEq),
             ("<", 7, Op::Lt),
@@ -171,6 +176,11 @@ impl Parser<'_> {
     }
 
     fn atom(&mut self) -> Result<u64> {
+        if self.eat("$clog2(") {
+            let n = self.infix(0)?;
+            self.expect(")")?;
+            return Ok(u64::from(64 - n.saturating_sub(1).leading_zeros()));
+        }
         if self.eat("!") {
             return Ok((self.atom()? == 0).into());
         }
@@ -178,7 +188,13 @@ impl Parser<'_> {
             return binary(Op::Sub, 0, self.atom()?);
         }
         if self.eat("(") {
-            let value = self.infix(0)?;
+            let mut value = self.infix(0)?;
+            if self.eat("?") {
+                let a = self.infix(0)?;
+                self.expect(":")?;
+                let b = self.infix(0)?;
+                value = if value != 0 { a } else { b };
+            }
             self.expect(")")?;
             return Ok(value);
         }
@@ -224,6 +240,8 @@ impl Parser<'_> {
             "div" => Op::Div,
             "rem" => Op::Rem,
             "shl" => Op::Shl,
+            "shr" => Op::Shr,
+            "ashr" => Op::AShr,
             "eq" => Op::Eq,
             "not_eq" => Op::NotEq,
             "lt" => Op::Lt,

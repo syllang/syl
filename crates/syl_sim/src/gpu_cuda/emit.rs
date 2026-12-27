@@ -100,6 +100,7 @@ impl Emit<'_> {
     }
     fn width(&self, e: &E) -> Result<u32, String> {
         Ok(match e {
+            E::PartSelect { width, .. } | E::Resize { width, .. } => *width,
             E::Read(t) => self.target(t)?.2,
             E::Int(n) => (65 - n.leading_zeros()).max(32),
             E::Zero | E::Bool(_) => 1,
@@ -118,7 +119,7 @@ impl Emit<'_> {
                 | Op::LtEq
                 | Op::AndAnd
                 | Op::OrOr => 1,
-                Op::Shl => self.width(left)?,
+                Op::Shl | Op::Shr | Op::AShr => self.width(left)?,
                 _ => self.width(left)?.max(self.width(right)?),
             },
             E::Mux {
@@ -137,7 +138,7 @@ impl Emit<'_> {
     fn expr(&self, e: &E, context: u32) -> Result<String, String> {
         let width = match e {
             E::Unary {
-                op: HwUnaryOp::Not,
+                op: HwUnaryOp::BitNot,
                 expr,
             } if !matches!(expr.as_ref(), E::Zero | E::HighZ) => self.width(expr)?,
             _ => self.width(e)?.max(context),
@@ -166,35 +167,89 @@ impl Emit<'_> {
                     value
                 });
             }
+            E::Resize { expr, width: w } => {
+                let v = self.expr(expr, *w)?;
+                let bits = format!("(({v}) & wide_mask({w}))");
+                if crate::runtime::signed(expr) {
+                    format!("Wide(signed_bits({bits},{w}))")
+                } else {
+                    bits
+                }
+            }
+            E::Unary {
+                op: HwUnaryOp::Neg,
+                expr,
+            } => format!("(0ull-({}))", self.expr(expr, width)?),
+            E::Unary {
+                op: HwUnaryOp::BitNot,
+                expr,
+            } => format!("~({})", self.expr(expr, width)?),
+            E::Unary {
+                op: HwUnaryOp::Signed,
+                expr,
+            } => format!(
+                "Wide(signed_bits({},{}))",
+                self.expr(expr, 0)?,
+                self.width(expr)?
+            ),
+            E::Unary {
+                op: HwUnaryOp::Unsigned,
+                expr,
+            } => self.expr(expr, 0)?,
             E::Bool(b) => u8::from(*b).to_string(),
             E::Zero => "0ull".into(),
             E::Int(n) => format!("{n}ull"),
             E::Unary {
                 op: HwUnaryOp::Not,
                 expr,
-            } => format!("~({})", self.expr(expr, width)?),
+            } => format!("!({})", self.expr(expr, 0)?),
             E::Binary { op, left, right } => {
-                let op = match op {
-                    Op::Add => "+",
-                    Op::Sub => "-",
-                    Op::Mul => "*",
-                    Op::Eq => "==",
-                    Op::NotEq => "!=",
+                let symbol = match op {
                     Op::BitAnd => "&",
                     Op::BitOr => "|",
                     Op::BitXor => "^",
-                    Op::AndAnd => "&&",
-                    Op::OrOr => "||",
-                    _ => return Err(format!("unsupported binary operation {op:?}")),
+                    Op::AShr => ">>",
+                    _ => <&'static str>::from(*op),
                 };
                 let operand_width = match op {
-                    "&&" | "||" => 0,
-                    "==" | "!=" => self.width(left)?.max(self.width(right)?),
+                    Op::AndAnd | Op::OrOr => 0,
+                    Op::Eq | Op::NotEq | Op::Lt | Op::Gt | Op::LtEq | Op::GtEq => {
+                        self.width(left)?.max(self.width(right)?)
+                    }
                     _ => width,
                 };
-                let a = self.expr(left, operand_width)?;
-                let b = self.expr(right, operand_width)?;
-                format!("(({a}) {op} ({b}))")
+                let shift = matches!(op, Op::Shl | Op::Shr | Op::AShr);
+                let mut a = self.expr(left, operand_width)?;
+                let mut b = self.expr(right, if shift { 0 } else { operand_width })?;
+                if shift {
+                    a = if *op == Op::AShr {
+                        format!("signed_bits({a},{width})")
+                    } else {
+                        format!("Wide({a})")
+                    };
+                    let large = if *op == Op::AShr {
+                        format!("(({a}) >> 127)")
+                    } else {
+                        "0".into()
+                    };
+                    format!("(({b})>=128 ? {large} : (({a}) {symbol} ({b})))")
+                } else {
+                    let signed = crate::runtime::signed(left) && crate::runtime::signed(right);
+                    if signed
+                        && matches!(
+                            op,
+                            Op::Div | Op::Rem | Op::Lt | Op::Gt | Op::LtEq | Op::GtEq
+                        )
+                    {
+                        a = format!("signed_bits({a},{operand_width})");
+                        b = format!("signed_bits({b},{operand_width})");
+                    }
+                    if matches!(op, Op::Div | Op::Rem) {
+                        format!("(({b})==0 ? 0 : (({a}) {symbol} ({b})))")
+                    } else {
+                        format!("(({a}) {symbol} ({b}))")
+                    }
+                }
             }
             E::Mux {
                 cond,
@@ -225,6 +280,17 @@ impl Emit<'_> {
                 }
                 v
             }
+            E::PartSelect {
+                value,
+                base,
+                width: w,
+            } => {
+                let v = self.expr(value, 0)?;
+                let offset = self.expr(base, 0)?;
+                format!(
+                    "(({offset})>=128 ? Wide(0) : ((Wide({v}) >> ({offset})) & wide_mask({w})))"
+                )
+            }
             E::Project {
                 value,
                 selector: Selector::Slice { low, high },
@@ -253,16 +319,21 @@ impl Emit<'_> {
         }
         Ok(self.design.memories[..m]
             .iter()
-            .map(|v| u64::from(v.depth))
+            .map(|v| v.storage_words() as u64)
             .sum::<u64>()
             .to_string())
     }
     fn read_mem(&self, m: usize, address: &E) -> Result<String, String> {
+        let base = self.mem_base(m)?;
+        let mem = &self.design.memories[m];
+        let depth = mem.depth;
+        let addr = self.expr(address, 0)?;
+        let lo = format!("f.read_mem({base},{depth},{addr})");
+        if mem.width <= 64 {
+            return Ok(lo);
+        }
         Ok(format!(
-            "f.read_mem({},{},{})",
-            self.mem_base(m)?,
-            self.design.memories[m].depth,
-            self.expr(address, 0)?
+            "((Wide(f.read_mem(({base})+{depth},{depth},{addr}))<<64) | {lo})"
         ))
     }
     pub fn assign(&self, t: &SimTarget, v: &E) -> Result<String, String> {
@@ -317,7 +388,7 @@ impl Emit<'_> {
                 let (s, l, w) = self.target(&r.target)?;
                 writeln!(
                     sample,
-                    "bool re{i}_{j} = {}; Word rd{i}_{j} = {};",
+                    "bool re{i}_{j} = {}; Wide rd{i}_{j} = {};",
                     self.expr(&r.enable, 0)?,
                     self.read_mem(id, &r.address)?
                 )
@@ -328,13 +399,30 @@ impl Emit<'_> {
             for (j, p) in m.writes.iter().enumerate() {
                 writeln!(
                     sample,
-                    "bool we{i}_{j} = {}; Word wa{i}_{j} = {}, wd{i}_{j} = {};",
+                    "bool we{i}_{j} = {}; Word wa{i}_{j} = {}; Wide wd{i}_{j} = {};",
                     self.expr(&p.enable, 0)?,
                     self.expr(&p.address, 0)?,
                     self.expr(&p.data, m.width)?
                 )
                 .unwrap();
-                writeln!(commit,"if(we{i}_{j} && wa{i}_{j}<{}) f.mem[({}+wa{i}_{j})*f.batch+f.b] = wd{i}_{j} & mask({});",m.depth,self.mem_base(id)?,m.width).unwrap();
+                if let Some((e, lanes)) = &p.mask {
+                    let w = m.width / lanes;
+                    writeln!(
+                        sample,
+                        "Wide wm{i}_{j} = {}; Wide old{i}_{j} = {};",
+                        self.expr(e, *lanes)?,
+                        self.read_mem(id, &p.address)?
+                    )
+                    .unwrap();
+                    writeln!(sample,"for(unsigned k=0;k<{lanes};k++) if(!(wm{i}_{j} & (Wide(1)<<k))) {{ Wide bits=wide_mask({w})<<(k*{w}); wd{i}_{j}=(wd{i}_{j}&~bits)|(old{i}_{j}&bits); }}").unwrap();
+                }
+                let base = self.mem_base(id)?;
+                for limb in 0..m.width.div_ceil(64) {
+                    let offset = limb * m.depth;
+                    let low = limb * 64;
+                    let width = (m.width - low).min(64);
+                    writeln!(commit,"if(we{i}_{j} && wa{i}_{j}<{}) f.mem[({base}+{offset}+wa{i}_{j})*f.batch+f.b] = Word(wd{i}_{j} >> {low}) & mask({width});",m.depth).unwrap();
+                }
             }
         }
         for (i, &id) in resources.assertions.iter().enumerate() {

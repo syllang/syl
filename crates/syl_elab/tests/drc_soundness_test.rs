@@ -259,3 +259,37 @@ fn only_validated_release_stages_may_use_a_foreign_async_reset() {
         Some("E_MIDDLE_RESET_DOMAIN_MISMATCH"),
     );
 }
+
+#[test]
+fn shifts_casts_and_part_selects_keep_static_bit_dependencies() {
+    for (source, code) in [
+        ("(v >> 1)[0]", None),
+        ("(v >>> 1)[0]", None),
+        ("(v >>> 0)[0]", LOOP),
+        ("zext<4>(v)[2]", None),
+        ("sext<4>(v)[3]", None),
+        ("truncate<1>(v)[0]", LOOP),
+        ("resize<4>(v)[0]", LOOP),
+        ("unpack<UInt<2>>(pack(v))[1]", None),
+        ("v[1 +: 1][0]", None),
+        ("v[0 +: 1][0]", LOOP),
+        ("v[as_uint(v[0]) +: 1][0]", LOOP),
+        ("v != 0", LOOP),
+        ("(v >> v)[0]", LOOP),
+    ] {
+        check(
+            &format!(
+                "cell Top(i:in Bit)->q:UInt<2>{{signal v:UInt<2> v[1]:=i v[0]:={source} q:=v}}"
+            ),
+            code,
+        );
+    }
+}
+
+#[test]
+fn masked_ram_crossing_cannot_use_the_async_payload_as_a_lane_enable() {
+    for (mask, code) in [("lanes", None), ("as_bits(src)", CDC)] {
+        check(&format!("@cdc_sync(src,dst,cb) cell Bridge<A:Domain,B:Domain>(ca:in Clock<A>,cb:in Clock<B>,src:in UInt<8>,lanes:in Bits<8>,a:in UInt<2>,b:in UInt<2>)->dst:UInt<8>{{
+        mem m:[4]UInt<8> mem_write_masked(m,ca,1,{mask},a,src) mem_read_sync(m,cb,1,b,dst)}}"),code);
+    }
+}

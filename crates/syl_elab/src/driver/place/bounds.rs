@@ -30,7 +30,11 @@ impl DriverBound {
     pub(crate) fn from_eir_bound(bound: &EirBound) -> Self {
         match DriverBoundFormula::from_eir_expr(bound.expr()) {
             Some(formula) => Self::from_formula(bound.source(), formula),
-            None => Self::from_parts(bound.source().to_string(), None),
+            None => Self {
+                source: bound.source().into(),
+                formula: None,
+                value: bound.default_value,
+            },
         }
     }
 
@@ -274,7 +278,10 @@ impl DriverBoundFormula {
             EirExpr::Zero => Some(Self::zero()),
             EirExpr::Unary { op, expr } => match op {
                 EirUnaryOp::Neg => Self::zero().subtract(&Self::from_eir_expr(expr)?),
-                EirUnaryOp::Not => None,
+                EirUnaryOp::Not
+                | EirUnaryOp::Signed
+                | EirUnaryOp::Unsigned
+                | EirUnaryOp::BitNot => None,
             },
             EirExpr::Binary { op, left, right } => {
                 let left = Self::from_eir_expr(left)?;
@@ -294,6 +301,8 @@ impl DriverBoundFormula {
                     | EirBinaryOp::Div
                     | EirBinaryOp::Rem
                     | EirBinaryOp::Shl
+                    | EirBinaryOp::Shr
+                    | EirBinaryOp::AShr
                     | EirBinaryOp::BitAnd
                     | EirBinaryOp::BitOr
                     | EirBinaryOp::BitXor => None,

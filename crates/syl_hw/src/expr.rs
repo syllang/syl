@@ -61,6 +61,12 @@ pub enum HwUnaryOp {
     Neg,
     #[strum(serialize = "!")]
     Not,
+    #[strum(serialize = "~")]
+    BitNot,
+    #[strum(serialize = "$signed")]
+    Signed,
+    #[strum(serialize = "$unsigned")]
+    Unsigned,
 }
 
 /// A binary operator in the HW IR.
@@ -95,6 +101,10 @@ pub enum HwBinaryOp {
     Rem,
     #[strum(serialize = "<<")]
     Shl,
+    #[strum(serialize = ">>")]
+    Shr,
+    #[strum(serialize = ">>>")]
+    AShr,
     #[strum(serialize = "and")]
     BitAnd,
     #[strum(serialize = "or")]

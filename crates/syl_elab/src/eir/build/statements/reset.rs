@@ -3,12 +3,57 @@ use crate::{
     CompileError, EirError,
     eir::{EirExpr, EirPortDomain, EirReset, EirResetMode, EirResetPolarity},
     mir::MirTypeRef,
-    program::{ElabExpr, ElabExprNode, ElabRegReset},
+    program::{ElabBlock, ElabExpr, ElabExprNode, ElabRegReset, ElabStmt},
 };
 use syl_hir::{HirResetMode, HirResetPolarity};
 use syl_span::Span;
 
 impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
+    pub(super) fn index_controls(&self, body: &ElabBlock, env: &mut Env) {
+        // Hardware wires are concurrent. Resolve control aliases even when their
+        // declaration or continuous drive follows the sampling statement.
+        for stmt in &body.stmts {
+            if let ElabStmt::Signal {
+                name, ty: Some(ty), ..
+            } = stmt
+            {
+                let ty = self.subst_type_vars(ty, &env.type_replacements);
+                if matches!(ty.type_name(), Some("Clock" | "Reset")) {
+                    env.insert(name, EirExpr::ident(env.local_name(name)), ty);
+                }
+            }
+        }
+        // Let bindings are lexical. Keep their wire sources local to the
+        // prepass so later bindings never leak into ordinary expression lowering.
+        let mut lets = std::collections::HashMap::new();
+        for stmt in &body.stmts {
+            let (name, value) = match stmt {
+                ElabStmt::Let {
+                    name,
+                    value: Some(value),
+                    ..
+                }
+                | ElabStmt::Signal {
+                    name,
+                    value: Some(value),
+                    ..
+                } => (name.as_str(), value),
+                ElabStmt::Drive { target, value, .. } if let Some(name) = target.wire_name() => {
+                    (name, value)
+                }
+                _ => continue,
+            };
+            let source = value
+                .wire_name()
+                .and_then(|name| lets.get(name).copied().unwrap_or(Some(name)));
+            if matches!(stmt, ElabStmt::Let { .. }) {
+                lets.insert(name, source);
+            } else if let Some(source) = source {
+                env.record_control_alias(name, source, self);
+            }
+        }
+    }
+
     pub(in crate::eir::build) fn reset_domain<'b>(
         &self,
         ty: &'b MirTypeRef,

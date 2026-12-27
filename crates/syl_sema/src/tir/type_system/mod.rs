@@ -366,9 +366,9 @@ impl TypePhaseChecker {
             }
             HirExprNode::Index { base, index } => {
                 if let HirExprNode::Range { start, end } = &index.node
-                    && let (HirExprNode::Int(high), HirExprNode::Int(low)) =
-                        (&start.node, &end.node)
-                    && let Some(width) = high.checked_sub(*low).and_then(|n| n.checked_add(1))
+                    && let (Some(high), Some(low)) =
+                        (self.nat_value(owner, start), self.nat_value(owner, end))
+                    && let Some(width) = high.checked_sub(low).and_then(|n| n.checked_add(1))
                 {
                     TirType::UInt {
                         width: TirConstTerm::NatLiteral(width),
@@ -381,17 +381,17 @@ impl TypePhaseChecker {
                 TirType::Reset { .. } if *op == syl_syntax::UnaryOp::NotWord => TirType::Bit,
                 ty => ty,
             },
-            HirExprNode::Binary { op, left, .. } if self.binary_returns_bool(*op) => {
-                let _left_type = self.infer_expr_type(owner, left);
-                TirType::Bool
+            HirExprNode::Binary { op, left, right } if self.binary_returns_bool(*op) => {
+                self.comparison_type(owner, expr, [left, right])
             }
-            HirExprNode::Binary { op, left, .. } if self.binary_returns_bit(*op) => {
-                let _left_type = self.infer_expr_type(owner, left);
-                TirType::Bit
-            }
+            HirExprNode::Binary {
+                op: BinaryOp::EqWord,
+                ..
+            } => TirType::Bit,
             HirExprNode::Binary { left, right, op } => match self.infer_expr_type(owner, left) {
                 TirType::Nat
-                    if compat::is_int_literal(left) && !matches!(op, syl_syntax::BinaryOp::Shl) =>
+                    if compat::is_int_literal(left)
+                        && !matches!(op, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::AShr) =>
                 {
                     self.infer_expr_type(owner, right)
                 }
@@ -408,7 +408,10 @@ impl TypePhaseChecker {
                     _ => None,
                 })
                 .unwrap_or(TirType::Unknown),
-            HirExprNode::Call { callee, .. } => self.infer_call_type(owner, callee),
+            HirExprNode::Call { callee, args } => self.bit_call(owner, callee, args).map_or_else(
+                || self.infer_call_type(owner, callee),
+                |r| r.unwrap_or(TirType::Unknown),
+            ),
             HirExprNode::Aggregate { ty, .. } => self
                 .type_from_mir_type_ref(owner, ty)
                 .unwrap_or(TirType::Unknown),
@@ -465,8 +468,8 @@ impl TypePhaseChecker {
                         domain: Some(Box::new(self.type_from_mir_type_ref(owner, arg)?)),
                     });
                 }
+                let width = self.width_term(owner, arg)?;
                 self.check_kind(owner, arg, "nat")?;
-                let width = const_terms.resolve_mir_type_ref(arg);
                 return Ok(match kind {
                     "UInt" => TirType::UInt { width },
                     "Bits" => TirType::Bits { width },
@@ -703,9 +706,5 @@ impl TypePhaseChecker {
                 | BinaryOp::AndAnd
                 | BinaryOp::OrOr
         )
-    }
-
-    fn binary_returns_bit(&self, op: BinaryOp) -> bool {
-        matches!(op, BinaryOp::EqWord)
     }
 }

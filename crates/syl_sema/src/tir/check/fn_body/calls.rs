@@ -85,7 +85,12 @@ impl TypePhaseChecker {
                 ));
                 TirType::Unknown
             }
-        } else if matches!(&root.node, HirExprNode::Ident(name) if name == "clog2")
+        } else if matches!(&root.node, HirExprNode::Ident(name) if name=="bits_of")
+            && let Some(result) = self.bit_call(owner, callee, args)
+        {
+            Self::record_recoverable(errors, result).unwrap_or(TirType::Unknown)
+        } else if let HirExprNode::Ident(name) = &root.node
+            && let Some(op) = syl_hir::math::NatBuiltin::resolve(name)
             && self
                 .hir
                 .expr_resolution(owner, root)
@@ -93,10 +98,10 @@ impl TypePhaseChecker {
                 .flatten()
                 .is_none()
         {
-            if actuals.len() != 1 || actuals.iter().any(|(name, _, _)| name.is_some()) {
+            if actuals.len() != op.arity() || actuals.iter().any(|(name, _, _)| name.is_some()) {
                 errors.push(CompileError::lowering_at(
                     TirError::TypeMismatch {
-                        expected: "one positional nat argument".to_string(),
+                        expected: format!("{} positional nat arguments", op.arity()),
                         actual: format!("{} arguments", actuals.len()),
                     },
                     callee.span(),
@@ -105,7 +110,11 @@ impl TypePhaseChecker {
             for (_, expr, actual) in &actuals {
                 self.check_fn_type(&TirType::Nat, actual, expr, errors);
             }
-            TirType::Nat
+            if op == syl_hir::math::NatBuiltin::IsPow2 {
+                TirType::Bool
+            } else {
+                TirType::Nat
+            }
         } else {
             errors.push(CompileError::lowering_at(
                 TirError::InvalidElaborationExpression,

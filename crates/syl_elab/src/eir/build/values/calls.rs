@@ -91,12 +91,161 @@ where
         let Some(name) = self.elab_expr_name(callee) else {
             return EirExpr::unsupported("call callee is not a name");
         };
+        if syl_hir::math::is_bit_builtin(&name) {
+            let ty = match &callee.node {
+                ElabExprNode::GenericApp { args, .. } => {
+                    args.first().map(|t| t.subst(&env.type_replacements))
+                }
+                _ => None,
+            };
+            let values = args
+                .iter()
+                .map(|a| self.elab_expr(&a.value, env))
+                .collect::<Vec<_>>();
+            if matches!(name.as_str(), "mem_read_comb" | "$part_select") && args.len() >= 2 {
+                let base = &args[0].value;
+                let limit = if name == "mem_read_comb" {
+                    self.memory_depth(&values[0], env)
+                } else {
+                    env.owner
+                        .and_then(|o| self.program.expr_type(o, base))
+                        .and_then(|t| self.tir_to_mir_type(t, base.span()))
+                        .and_then(|t| {
+                            Self::eval_local_nat_expr(&self.width_expr(env.owner, &t), env)
+                        })
+                };
+                let size = values
+                    .get(2)
+                    .map_or(Some(1), |w| Self::eval_local_nat_expr(w, env));
+                self.check_expanded_bound(limit.zip(size), &values[1], args[1].value.span(), env);
+            }
+            return self.bit_builtin(
+                (&name, ty.as_ref()),
+                values,
+                args.first()
+                    .is_some_and(|a| self.is_signed_value(&a.value, env)),
+                env,
+            );
+        }
+        if let Some(op) = syl_hir::math::NatBuiltin::resolve(&name) {
+            let inputs = args
+                .iter()
+                .map(|a| self.elab_expr(&a.value, env))
+                .collect::<Vec<_>>();
+            return self.math_expr(op, inputs);
+        }
         EirExpr::call(
             name,
             args.iter()
                 .map(|arg| self.elab_expr(&arg.value, env))
                 .collect(),
         )
+    }
+
+    pub(in crate::eir::build) fn math_expr(
+        &self,
+        op: syl_hir::math::NatBuiltin,
+        args: Vec<EirExpr>,
+    ) -> EirExpr {
+        use syl_hir::math::NatBuiltin::*;
+        if let Some(values) = args
+            .iter()
+            .map(|a| {
+                if let EirExpr::Int(n) = a {
+                    Some(*n)
+                } else {
+                    None
+                }
+            })
+            .collect::<Option<Vec<_>>>()
+            && let Some(n) = op.evaluate(&values)
+        {
+            return if op == IsPow2 {
+                EirExpr::Bool(n != 0)
+            } else {
+                EirExpr::Int(n)
+            };
+        }
+        match (op, args.as_slice()) {
+            (Clog2, [_]) => EirExpr::call("$clog2", args),
+            (Pow2, [a]) => EirExpr::binary(EirBinaryOp::Shl, EirExpr::Int(1), a.clone()),
+            (Min | Max, [a, b]) => EirExpr::mux(
+                EirExpr::binary(
+                    if op == Min {
+                        EirBinaryOp::Lt
+                    } else {
+                        EirBinaryOp::Gt
+                    },
+                    a.clone(),
+                    b.clone(),
+                ),
+                a.clone(),
+                b.clone(),
+            ),
+            (IsPow2, [a]) => EirExpr::binary(
+                EirBinaryOp::AndAnd,
+                EirExpr::binary(EirBinaryOp::NotEq, a.clone(), EirExpr::Int(0)),
+                EirExpr::binary(
+                    EirBinaryOp::Eq,
+                    EirExpr::binary(
+                        EirBinaryOp::BitAnd,
+                        a.clone(),
+                        EirExpr::binary(EirBinaryOp::Sub, a.clone(), EirExpr::Int(1)),
+                    ),
+                    EirExpr::Int(0),
+                ),
+            ),
+            _ => EirExpr::unsupported("invalid mathematical intrinsic"),
+        }
+    }
+
+    pub(in crate::eir::build) fn bit_builtin(
+        &self,
+        (name, ty): (&str, Option<&crate::mir::MirTypeRef>),
+        args: Vec<EirExpr>,
+        signed: bool,
+        env: &Env,
+    ) -> EirExpr {
+        use EirUnaryOp::{Signed, Unsigned};
+        if name == "bits_of"
+            && let Some(t) = ty
+        {
+            let width = self.width_expr(env.owner, t);
+            return Self::eval_local_nat_expr(&width, env)
+                .map(EirExpr::Int)
+                .unwrap_or(width);
+        }
+        let Some(x) = args.first().cloned() else {
+            return EirExpr::unsupported("missing bit operand");
+        };
+        match name {
+            "$part_select" => EirExpr::call(name, args),
+            "mem_read_comb" if args.len() == 2 => EirExpr::index(x, args[1].clone()),
+            "as_sint" => EirExpr::unary(Signed, x),
+            "as_uint" | "as_bits" | "pack" => EirExpr::unary(Unsigned, x),
+            "unpack" => x,
+            _ => {
+                let Some(ty) = ty else {
+                    return EirExpr::unsupported("missing conversion width");
+                };
+                let width = self.type_value_expr(env.owner, ty);
+                let extend = name == "sext"
+                    || (name == "resize" && signed)
+                    || (name == "SInt"
+                        && (signed
+                            || matches!(
+                                x,
+                                EirExpr::Unary {
+                                    op: EirUnaryOp::Neg,
+                                    ..
+                                }
+                            )));
+                let x = EirExpr::unary(if extend { Signed } else { Unsigned }, x);
+                let result = EirExpr::call("$resize", vec![width, x]);
+                let signed = name == "SInt" || signed && !matches!(name, "UInt" | "Bits");
+                EirExpr::unary(if signed { Signed } else { Unsigned }, result)
+            }
+        }
     }
 
     fn symbolic_const_value(
@@ -141,6 +290,14 @@ where
                         .into_scalar()?,
                 )))
             }
+            ConstExprKind::Math { op, args } => Some(SymbolicConstValue::Scalar(
+                self.math_expr(
+                    *op,
+                    args.iter()
+                        .map(|arg| self.symbolic_const_value(arg, env, locals)?.into_scalar())
+                        .collect::<Option<_>>()?,
+                ),
+            )),
             ConstExprKind::Call { callee, args } => {
                 self.symbolic_const_call(*callee, args, env, locals)
             }
@@ -253,6 +410,8 @@ where
             crate::mir::MirBinaryOp::Div => Some(EirBinaryOp::Div),
             crate::mir::MirBinaryOp::Rem => Some(EirBinaryOp::Rem),
             crate::mir::MirBinaryOp::Shl => Some(EirBinaryOp::Shl),
+            crate::mir::MirBinaryOp::Shr => Some(EirBinaryOp::Shr),
+            crate::mir::MirBinaryOp::AShr => Some(EirBinaryOp::AShr),
             crate::mir::MirBinaryOp::BitAnd => Some(EirBinaryOp::BitAnd),
             crate::mir::MirBinaryOp::BitOr => Some(EirBinaryOp::BitOr),
             crate::mir::MirBinaryOp::BitXor => Some(EirBinaryOp::BitXor),

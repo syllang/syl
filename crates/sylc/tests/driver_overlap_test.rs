@@ -604,9 +604,9 @@ cell Bad(y: out [2] [2] UInt<4>) {
 }
 "#,
         )
-        .expect_err("unsupported deep parent and child projections must be rejected");
+        .expect_err("a bit in an already driven element must conflict with its parent");
 
-    assert!(err.contains("outside the bounds"));
+    assert!(err.contains("duplicate hardware driver"), "{err}");
 }
 
 #[test]

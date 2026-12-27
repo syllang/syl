@@ -11,9 +11,22 @@ use crate::{
 use std::vec::Vec;
 use syl_span::Diagnostic;
 
+mod sv_attributes;
+
 impl Parser {
     pub(super) fn parse_item(&mut self) -> Result<Item, Vec<Diagnostic>> {
         let (attrs, doc) = self.parse_attrs_and_doc()?;
+        for attr in &attrs {
+            if attr.name == "mem_init_file"
+                || (attr.name == "sv_attr"
+                    && !matches!(
+                        self.peek_kind(),
+                        Some(TokenKind::KwCell | TokenKind::KwExtern)
+                    ))
+            {
+                self.error(attr.span, "attribute is not valid on this item");
+            }
+        }
         let mut item = match self.peek_kind() {
             Some(TokenKind::KwUse) => Item::Use(self.parse_use_item()?),
             Some(TokenKind::KwConst) => Item::Const(self.parse_const_item()?),
@@ -69,6 +82,26 @@ impl Parser {
             }
             let next_doc = self.take_doc_for_next_token();
             doc = self.merge_doc(doc, next_doc);
+        }
+        for attr in &attrs {
+            match attr.name.as_str() {
+                "sv_attr" => match attr.args.as_slice() {
+                    [Expr::Str(k, _)] if sv_attributes::valid_key(k) => {}
+                    [Expr::Str(k, _), Expr::Str(v, _)] if sv_attributes::valid_key(k)
+                        && sv_attributes::valid_value(v) => {}
+                    _ => self.error(
+                        attr.span,
+                        "sv_attr requires a non-reserved SystemVerilog identifier and an optional string without attribute delimiters or control characters",
+                    ),
+                },
+                "mem_init_file" if !matches!(attr.args.as_slice(),[Expr::Str(path,_)] if !path.is_empty()) => {
+                    self.error(
+                        attr.span,
+                        "mem_init_file requires a single nonempty path string",
+                    )
+                }
+                _ => {}
+            }
         }
         Ok((attrs, doc))
     }

@@ -1,3 +1,4 @@
+mod expr;
 mod order;
 use super::{FastOp as Op, FastProgram, mask};
 use crate::runtime::signed;
@@ -225,246 +226,6 @@ impl Builder<'_> {
         }
         Ok(out)
     }
-    fn assigned_expr(&mut self, e: &E, width: u32) -> Result<View> {
-        let start = self.ops.len();
-        let next = self.next;
-        let result = self.expr(e, width)?;
-        if !matches!(e, E::Select{arms,..} if arms.len()>=3) || width > 4 || result.low != 0 {
-            return Ok(result);
-        }
-        let mut reads = Vec::new();
-        crate::schedule::collect(e, self.d, &mut reads);
-        let mut ids = reads.into_iter().map(|r| r.signal.0).collect::<Vec<_>>();
-        ids.sort_unstable();
-        ids.dedup();
-        let [a, b] = ids.as_slice() else {
-            return Ok(result);
-        };
-        let (a, b) = (self.signals[*a], self.signals[*b]);
-        if let Some(table) = super::table::compile(
-            &self.ops[start..],
-            [(a.slot, a.width), (b.slot, b.width)],
-            result.slot,
-            width,
-        ) {
-            self.ops.truncate(start);
-            self.next = next;
-            let dst = self.alloc(width);
-            self.ops.push(Op::Lookup {
-                dst: dst.slot,
-                a: a.slot,
-                b: b.slot,
-                table,
-            });
-            return Ok(dst);
-        }
-        Ok(result)
-    }
-    fn expr(&mut self, e: &E, context: u32) -> Result<View> {
-        self.expr_typed(e, context, signed(e))
-    }
-    fn expr_typed(&mut self, e: &E, context: u32, signed_context: bool) -> Result<View> {
-        match e {
-            E::Read(t) => self.target(t),
-            E::Int(x) => {
-                let w = (65 - x.leading_zeros()).max(32);
-                Ok(self.const_word(*x, w))
-            }
-            E::Bool(x) => Ok(self.const_word(u64::from(*x), 1)),
-            E::HighZ | E::Zero => Ok(View::new(self.zero.slot, 1)),
-            E::Project { value, selector } => {
-                let v = self.expr(value, 0)?;
-                self.select(v, selector)
-            }
-            E::Concat(parts) => {
-                let parts = parts
-                    .iter()
-                    .rev()
-                    .map(|p| self.expr(p, 0))
-                    .collect::<Result<Vec<_>>>()?;
-                let out = self.alloc(parts.iter().map(|p| p.width).sum());
-                // Fully initialize all words, including unused bits in the top limb.
-                for i in 0..out.width.div_ceil(64) {
-                    self.ops.push(Op::Const(out.slot + i as usize, 0));
-                }
-                let mut bit = 0;
-                for p in parts {
-                    self.copy(out.slice(bit, p.width), p);
-                    bit += p.width;
-                }
-                Ok(out)
-            }
-            E::MemoryRead { memory, port } => {
-                let m = &self.d.memories[memory.0];
-                let a = self.expr(&m.comb_reads[*port].address, 0)?;
-                self.gather(memory.0, a)
-            }
-            E::Unary { op, expr } => match op {
-                HwUnaryOp::Not => {
-                    let v = self.expr(expr, 0)?;
-                    let w = if matches!(expr.as_ref(), E::Zero | E::HighZ) {
-                        v.width.max(context)
-                    } else {
-                        v.width
-                    };
-                    let ones = self.alloc(w);
-                    for i in 0..w.div_ceil(64) {
-                        self.ops.push(Op::Const(
-                            ones.slot + i as usize,
-                            mask((w - 64 * i).min(64)),
-                        ));
-                    }
-                    self.binary(B::BitXor, v, ones, w)
-                }
-                HwUnaryOp::Neg => {
-                    let v = self.expr_typed(expr, context, signed_context)?;
-                    self.binary(B::Sub, self.zero, v, v.width.max(context))
-                }
-                _ => Err(invalid("unsupported unary operation")),
-            },
-            E::Binary { op, left, right } => {
-                let pred = matches!(
-                    op,
-                    B::Lt | B::LtEq | B::Gt | B::GtEq | B::NotEq | B::Eq | B::AndAnd | B::OrOr
-                );
-                let natural =
-                    self.width(left)?
-                        .max(if *op == B::Shl { 0 } else { self.width(right)? });
-                let ctx = if matches!(op, B::AndAnd | B::OrOr) {
-                    0
-                } else if pred {
-                    natural
-                } else {
-                    context.max(natural)
-                };
-                if ctx > 64
-                    && matches!(op, B::Lt | B::LtEq | B::Gt | B::GtEq)
-                    && let (Some(x), Some(y)) = (
-                        self.sign_flipped_operand(left, ctx),
-                        self.sign_flipped_operand(right, ctx),
-                    )
-                {
-                    let a = self.expr(x, 0)?;
-                    let b = self.expr(y, 0)?;
-                    return self.wide_order(*op, (a, b), ctx, true);
-                }
-                let signed_operands = if pred {
-                    signed(left) && signed(right)
-                } else {
-                    signed_context
-                };
-                let logical = matches!(op, B::AndAnd | B::OrOr);
-                let a = if logical {
-                    self.expr(left, 0)?
-                } else {
-                    self.expr_typed(left, ctx, signed_operands)?
-                };
-                let b = if logical || *op == B::Shl {
-                    self.expr(right, 0)?
-                } else {
-                    self.expr_typed(right, ctx, signed_operands)?
-                };
-                if !matches!(
-                    op,
-                    B::BitAnd
-                        | B::BitOr
-                        | B::BitXor
-                        | B::Add
-                        | B::Sub
-                        | B::Mul
-                        | B::Div
-                        | B::Rem
-                        | B::Eq
-                        | B::NotEq
-                        | B::Lt
-                        | B::LtEq
-                        | B::Gt
-                        | B::GtEq
-                        | B::AndAnd
-                        | B::OrOr
-                        | B::Shl
-                ) {
-                    return Err(invalid("unsupported binary operation"));
-                }
-                if signed_operands
-                    && matches!(op, B::Lt | B::LtEq | B::Gt | B::GtEq | B::Div | B::Rem)
-                {
-                    if ctx > 64 {
-                        if pred {
-                            return self.wide_order(*op, (a, b), ctx, true);
-                        }
-                        return Err(invalid("wide signed arithmetic operand"));
-                    }
-                    return self.signed_word_binary(*op, a, b, ctx);
-                }
-                let w = if pred {
-                    1
-                } else if *op == B::Shl {
-                    a.width.max(ctx)
-                } else {
-                    a.width.max(b.width).max(ctx)
-                };
-                self.binary(*op, a, b, w)
-            }
-            E::Mux {
-                cond,
-                then_value,
-                else_value,
-            } => {
-                let context = context
-                    .max(self.width(then_value)?)
-                    .max(self.width(else_value)?);
-                let c = self.expr(cond, 0)?;
-                let a = self.expr_typed(then_value, context, signed_context)?;
-                let b = self.expr_typed(else_value, context, signed_context)?;
-                self.mux(c, a, b, a.width.max(b.width).max(context))
-            }
-            E::Select { arms, default, .. } => {
-                let context = context.max(self.width(e)?);
-                let mut acc = self.expr_typed(default, context, signed_context)?;
-                for (g, v) in arms.iter().rev() {
-                    let c = self.expr(g, 0)?;
-                    let a = self.expr_typed(v, context, signed_context)?;
-                    acc = self.mux(c, a, acc, a.width.max(acc.width).max(context))?;
-                }
-                Ok(acc)
-            }
-        }
-    }
-    fn width(&self, expr: &E) -> Result<u32> {
-        Ok(match expr {
-            E::Read(t) => self.target(t)?.width,
-            E::Int(n) => (65 - n.leading_zeros()).max(32),
-            E::Zero | E::Bool(_) | E::HighZ => 1,
-            E::Unary { expr, .. } => self.width(expr)?,
-            E::Binary {
-                op: B::Eq | B::NotEq | B::AndAnd | B::OrOr | B::Gt | B::GtEq | B::Lt | B::LtEq,
-                ..
-            } => 1,
-            E::Binary {
-                op: B::Shl, left, ..
-            } => self.width(left)?,
-            E::Binary { left, right, .. } => self.width(left)?.max(self.width(right)?),
-            E::Mux {
-                then_value,
-                else_value,
-                ..
-            } => self.width(then_value)?.max(self.width(else_value)?),
-            E::Select { arms, default, .. } => {
-                let mut w = self.width(default)?;
-                for (_, v) in arms {
-                    w = w.max(self.width(v)?);
-                }
-                w
-            }
-            E::Concat(parts) => parts.iter().try_fold(0u32, |w, p| {
-                w.checked_add(self.width(p)?)
-                    .ok_or_else(|| invalid("concatenation too wide"))
-            })?,
-            E::Project { selector, .. } => selector.width(),
-            E::MemoryRead { memory, .. } => self.d.memories[memory.0].width,
-        })
-    }
     fn gather(&mut self, m: usize, address: View) -> Result<View> {
         let address = self.word(address)?;
         let mem = &self.d.memories[m];
@@ -472,12 +233,15 @@ impl Builder<'_> {
             return Err(invalid("cross-family RAM dependency"));
         }
         let dst = self.alloc(mem.width);
-        self.ops.push(Op::Gather {
-            dst: dst.slot,
-            base: self.mem[m],
-            depth: mem.depth as usize,
-            address,
-        });
+        let depth = mem.depth as usize;
+        for limb in 0..mem.width.div_ceil(64) as usize {
+            self.ops.push(Op::Gather {
+                dst: dst.slot + limb,
+                base: self.mem[m] + limb * depth,
+                depth,
+                address,
+            });
+        }
         Ok(dst)
     }
     fn snapshot(&mut self, v: View, w: u32) -> View {
@@ -560,20 +324,19 @@ pub(super) fn compile_scope(
     if whole && b.signals.iter().any(|v| v.width == 0) {
         return Err(invalid("missing instance family or zero-width signal"));
     }
+    let mut initial = Vec::new();
     for m in &d.memories {
         if !owns(m.source.instance) {
             // Keep the scalar parent RAM offsets identical to the flat layout.
             if whole {
-                b.next += m.depth as usize;
+                b.next += m.storage_words();
             }
             b.mem.push(usize::MAX);
             continue;
         }
-        if m.width > 64 {
-            return Err(invalid("requires <=64-bit memory words"));
-        }
+        initial.extend(m.initial_words().map(|(addr, n)| (b.next + addr, n)));
         b.mem.push(b.next);
-        b.next += m.depth as usize;
+        b.next += m.storage_words();
     }
     b.zero = b.alloc(64);
     let fixed = b.next;
@@ -624,14 +387,32 @@ pub(super) fn compile_scope(
         for p in &m.writes {
             let en = b.expr(&p.enable, 0)?;
             let a = b.expr(&p.address, 0)?;
-            let data = b.expr(&p.data, m.width)?;
-            writes.push(Op::Scatter {
-                base: b.mem[i],
-                depth: m.depth as usize,
-                address: b.word(a)?,
-                data: b.snapshot(data, m.width).slot,
-                enable: b.word(en)?,
-            });
+            let mut data = b.expr(&p.data, m.width)?;
+            if let Some((e, lanes)) = &p.mask {
+                let mask = b.expr(e, *lanes)?;
+                let old = b.gather(i, a)?;
+                let new = b.snapshot(data, m.width);
+                data = b.alloc(m.width);
+                let w = m.width / lanes;
+                for lane in 0..*lanes {
+                    let low = lane * w;
+                    let v = b.mux(mask.slice(lane, 1), new.slice(low, w), old.slice(low, w), w)?;
+                    b.copy(data.slice(low, w), v);
+                }
+            }
+            let data = b.snapshot(data, m.width);
+            let depth = m.depth as usize;
+            let address = b.word(a)?;
+            let enable = b.word(en)?;
+            for limb in 0..m.width.div_ceil(64) as usize {
+                writes.push(Op::Scatter {
+                    base: b.mem[i] + limb * depth,
+                    depth,
+                    address,
+                    data: data.slot + limb,
+                    enable,
+                });
+            }
         }
     }
     for (id, a) in d
@@ -664,6 +445,7 @@ pub(super) fn compile_scope(
         return Err(invalid("requires an external top clock"));
     }
     Ok(FastProgram {
+        initial,
         comb_ends,
         clock_used_in_comb: clock.is_some_and(|clk| comb.iter().any(|op| op.reads(clk))),
         comb,

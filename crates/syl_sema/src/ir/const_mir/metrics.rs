@@ -203,6 +203,7 @@ impl ConstExprKind {
             Self::Field { base, field } => 1 + base.node_count() + field.len(),
             Self::Unary { expr, .. } => 1 + expr.node_count(),
             Self::Binary { left, right, .. } => 1 + left.node_count() + right.node_count(),
+            Self::Math { args, .. } => 1 + args.iter().map(ConstExpr::node_count).sum::<usize>(),
             Self::Call { callee, args } => {
                 callee.get() + args.iter().map(ConstExpr::node_count).sum::<usize>()
             }
@@ -220,7 +221,9 @@ impl ConstExprKind {
             Self::Field { base, .. } => base.local_ref_count(),
             Self::Unary { expr, .. } => expr.local_ref_count(),
             Self::Binary { left, right, .. } => left.local_ref_count() + right.local_ref_count(),
-            Self::Call { args, .. } => args.iter().map(ConstExpr::local_ref_count).sum(),
+            Self::Math { args, .. } | Self::Call { args, .. } => {
+                args.iter().map(ConstExpr::local_ref_count).sum()
+            }
             Self::Unknown(_) | Self::Nat(_) | Self::Bool(_) | Self::Unsupported => 0,
         }
     }
@@ -237,7 +240,9 @@ impl ConstExprKind {
             Self::Binary { left, right, .. } => {
                 left.resolved_local_ref_count() + right.resolved_local_ref_count()
             }
-            Self::Call { args, .. } => args.iter().map(ConstExpr::resolved_local_ref_count).sum(),
+            Self::Math { args, .. } | Self::Call { args, .. } => {
+                args.iter().map(ConstExpr::resolved_local_ref_count).sum()
+            }
             Self::Unknown(_) | Self::Nat(_) | Self::Bool(_) | Self::Unsupported => 0,
         }
     }

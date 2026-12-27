@@ -8,6 +8,7 @@ mod jit_cpu;
 pub use jit_cpu::{JitCpuSimulator, JitProgram};
 pub mod gpu_cuda;
 mod lower;
+mod memory;
 pub mod runtime;
 mod schedule;
 pub mod value;

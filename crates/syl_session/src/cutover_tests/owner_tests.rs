@@ -596,7 +596,16 @@ fn whitespace_in_first_of_one_hundred_cells_only_rechecks_one_owner() {
     let dir = TempTree::new();
     let path = dir.path.join("many.syl");
     let source = (0..100)
-        .map(|i| format!("cell C{i}(x{i}: in Bit, y{i}: out Bit) {{ y{i} := x{i} }}\n"))
+        .map(|i| {
+            if i == 99 {
+                "cell C99(x99: in UInt<8>, y99: out UInt<8>) {
+            @sv_attr(\"keep\") mem words:[pow2(1)] UInt<128> = [0x1_0000_0000_0000_0000,0]
+            y99 := (x99 >>> 1)[0 +: 8] }\n"
+                    .to_owned()
+            } else {
+                format!("cell C{i}(x{i}: in Bit, y{i}: out Bit) {{ y{i} := x{i} }}\n")
+            }
+        })
         .collect::<String>();
     fs::write(&path, &source).unwrap();
     let mut host =
@@ -628,9 +637,11 @@ fn whitespace_in_first_of_one_hundred_cells_only_rechecks_one_owner() {
             .tir_analysis_for_uri_with_token(&uri, &token)
             .unwrap()
             .unwrap();
-        let mut x = span_covering(snapshot, &uri, "x99 }");
-        x.end -= 2;
+        let mut x = span_covering(snapshot, &uri, "x99 >>>");
+        x.end -= 4;
         assert_eq!(tir.hover_at(x).unwrap().span(), x);
+        let literal = span_covering(snapshot, &uri, "0x1_0000_0000_0000_0000");
+        assert!(hir.design().exprs().iter().any(|e| e.span == literal));
         assert!(snapshot.semantic_diagnostics().is_empty());
         assert_eq!(snapshot.hwir().unwrap().modules().len(), 100);
     }

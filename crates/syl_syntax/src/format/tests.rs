@@ -55,3 +55,21 @@ fn generic_and_comparison_delimiters_are_distinct() {
     );
     assert_eq!(format_source(&formatted), formatted);
 }
+
+#[test]
+fn adjacent_right_shifts_remain_operators_after_layout() {
+    let input = r#"@sv_attr("keep")
+cell Shift(x:in UInt<max(1,8)>,s:in UInt<3>)->y:UInt<8>{
+@sv_attr("keep") signal a:UInt<8>:=x>>s
+y:=a>>>(s)
+}"#;
+    let formatted = format_source(input);
+    assert!(
+        formatted.contains(r#"@sv_attr("keep") signal a: UInt<8> := x >> s"#),
+        "{formatted}"
+    );
+    assert!(formatted.contains("y := a >>> (s)"), "{formatted}");
+    assert!(formatted.contains("UInt<max(1, 8)>"), "{formatted}");
+    assert_eq!(format_source(&formatted), formatted);
+    assert!(crate::SourceParser::new(&formatted).parse_file().is_ok());
+}

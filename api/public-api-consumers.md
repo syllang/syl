@@ -26,10 +26,12 @@ Repository-local quality gates and fuzz/smoke jobs. This crate is private and no
 
 Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR
 models.
+- `NatBuiltin` and `MirConstExpr::eval_nat` let type checking and elaboration share constant arithmetic and array lengths. `MirConstExpr::builtin` exposes dimension operands to semantic checks and symbolic lowering.
 
 ## syl_hw
 
 Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `HwOrigin::sv_attrs` preserves declaration hints for SV output. Simulator lowering and the SV emitter consume 128-bit initializer words and parametric lane counts along with signed casts, bit inversion and shifts.
 
 ## syl_lsp
 
@@ -45,6 +47,7 @@ snapshots without owning workspace state.
 
 Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and
 opaque summary contracts.
+- `ConstMirProgram::packed_width` supplies concrete layouts for constant evaluation. Map lowering carries intrinsic arguments and full 128-bit hardware literals to EIR for hardware inlining.
 
 ## syl_session
 
@@ -54,6 +57,7 @@ workspace-scoped analysis.
 ## syl_sim
 
 Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `SimDesign::load_memory_hex` supplies initial images to all engines and the CLI. Embedders use `Simulator::load_memory_hex` to patch a live reference simulation. The accelerated compilers and the reference evaluator consume fixed-width resizes and indexed parts.
 
 ## syl_span
 
@@ -64,6 +68,7 @@ diagnostics.
 
 Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST,
 lossless syntax, tokens, parser entrypoints, and node indexes.
+- `Stmt` declaration attributes and memory words feed HIR indexing. The parser preserves consecutive closing brackets in generic types while recognizing shift expressions. Token, AST and HIR integer payloads carry up to 128 bits through hardware lowering.
 
 ## Item-Level Surface Consumers
 
@@ -286,6 +291,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_emit|variant|syl_emit::VerilogError::UnmatchedEndModule|{ line: usize }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|variant|syl_emit::VerilogError::UnmatchedEnd|{ line: usize }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|variant|syl_emit::VerilogError::UnsupportedFunctionCall|{ module: String, name: String }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_hir|enum|syl_hir::math::NatBuiltin|public` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|enum|syl_hir::model::HirDefKind|public` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|enum|syl_hir::model::HirLocalKind|public` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|enum|syl_hir::model::HirMemberKind|public` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -470,6 +476,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|field|syl_hir::model::item::HirViewField::doc|Option<String>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewField::name|String` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewField::span|syl_span::Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|function|syl_hir::math::is_bit_builtin|fn(name: &str) -> bool` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::ids::DefId::get|fn(self: Self) -> usize` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::ids::DefId::new|fn(value: usize) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::ids::ExprId::get|fn(self: Self) -> usize` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -478,6 +485,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|method|syl_hir::ids::LocalId::new|fn(value: usize) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::ids::PackageId::get|fn(self: Self) -> usize` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::ids::PackageId::new|fn(value: usize) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::math::NatBuiltin::arity|fn(self: Self) -> usize` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::math::NatBuiltin::evaluate|fn(self: Self, args: &[u64]) -> Option<u64>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::math::NatBuiltin::resolve|fn(name: &str) -> Option<Self>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::HirDef::new|fn(id: DefId, name: String, canonical_path: HirPath, kind: HirDefKind, span: Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::HirDesign::bundles_mut|fn(self: &mut Self) -> &mut BTreeMap<DefId, HirBundleItem>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::HirDesign::bundles|fn(self: &Self) -> &BTreeMap<DefId, HirBundleItem>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -576,6 +586,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::binary|fn(self: &Self) -> Option<(MirBinaryOp, &MirConstExpr, &MirConstExpr)>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bool_value_expr|fn(value: bool, span: Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bool_value|fn(self: &Self) -> Option<bool>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::builtin|fn(self: &Self) -> Option<(&str, &[Self])>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::eval_nat|fn(self: &Self, resolve: &impl Fn) -> Option<u64>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::ident_expr|fn(name: String, span: Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::ident|fn(self: &Self) -> Option<&str>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::nat_value|fn(self: &Self) -> Option<u64>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -760,6 +772,11 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|use|MirUnaryOp|named|source=model::MirUnaryOp` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|use|MirUnaryOp|named|source=type_ref::MirUnaryOp` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|use|PackageId|named|source=ids::PackageId` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|variant|syl_hir::math::NatBuiltin::Clog2|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|variant|syl_hir::math::NatBuiltin::IsPow2|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|variant|syl_hir::math::NatBuiltin::Max|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|variant|syl_hir::math::NatBuiltin::Min|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|variant|syl_hir::math::NatBuiltin::Pow2|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::HirDefKind::Bundle|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::HirDefKind::Cell|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::HirDefKind::Const|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -795,7 +812,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|variant|syl_hir::model::body::HirExprNode::Group|(Box<HirExpr>)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirExprNode::Ident|(String)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirExprNode::Index|{ base: Box<HirExpr>, index: Box<HirExpr> }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
-- `syl_hir|variant|syl_hir::model::body::HirExprNode::Int|(u64)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|variant|syl_hir::model::body::HirExprNode::Int|(u128)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirExprNode::Match|{ expr: Box<HirExpr>, arms: Vec<HirMatchArm> }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirExprNode::Place|{ callee: Box<HirExpr>, args: Vec<HirCallArg>, inplace: bool }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirExprNode::Range|{ start: Box<HirExpr>, end: Box<HirExpr> }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -811,11 +828,11 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|variant|syl_hir::model::body::HirStmt::Error|{ span: syl_span::Span }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirStmt::Expr|(HirExpr)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirStmt::Let|{ id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, value: Option<HirExpr>, span: syl_span::Span }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
-- `syl_hir|variant|syl_hir::model::body::HirStmt::Mem|{ id: Option<crate::LocalId>, name: String, ty: super::MirTypeRef, span: syl_span::Span }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|variant|syl_hir::model::body::HirStmt::Mem|{ attrs: Vec<super::HirAttribute>, init: Option<Vec<HirExpr>>, id: Option<crate::LocalId>, name: String, ty: super::MirTypeRef, span: syl_span::Span }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirStmt::Next|{ name: String, value: HirExpr, span: syl_span::Span }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
-- `syl_hir|variant|syl_hir::model::body::HirStmt::Reg|{ id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, reset: Option<HirRegReset>, span: syl_span::Span }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|variant|syl_hir::model::body::HirStmt::Reg|{ attrs: Vec<super::HirAttribute>, id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, reset: Option<HirRegReset>, span: syl_span::Span }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirStmt::Return|(Option<HirExpr>, syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
-- `syl_hir|variant|syl_hir::model::body::HirStmt::Signal|{ id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, value: Option<HirExpr>, span: syl_span::Span }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|variant|syl_hir::model::body::HirStmt::Signal|{ attrs: Vec<super::HirAttribute>, id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, value: Option<HirExpr>, span: syl_span::Span }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirStmt::Var|{ id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, value: Option<HirExpr>, span: syl_span::Span }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::body::HirStmt::While|{ cond: HirExpr, body: HirBlock, span: syl_span::Span }` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::callable::HirCallable::Cell|(super::HirCallableItem)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -838,6 +855,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|variant|syl_hir::model::reset::HirResetMode::Sync|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::reset::HirResetPolarity::ActiveHigh|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::reset::HirResetPolarity::ActiveLow|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::AShr|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Add|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::AndAnd|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Assign|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -855,12 +873,13 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::OrOr|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Rem|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Shl|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Shr|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Sub|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Unsupported|unit` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirPattern::Bool|(bool, syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirPattern::Ident|(String, syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirPattern::Int|(u64, syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
-- `syl_hir|variant|syl_hir::model::type_ref::MirPattern::NegativeInt|(u64, syl_span::Span)` - The parser, HIR and map lowering preserve the magnitude of signed match patterns for range and coverage checks.
+- `syl_hir|variant|syl_hir::model::type_ref::MirPattern::NegativeInt|(u64, syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirPattern::Path|(Vec<String>, syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirPattern::Unsupported|(syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|variant|syl_hir::model::type_ref::MirPattern::Wildcard|(syl_span::Span)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -932,7 +951,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|method|syl_hw::design::HwOrigin::source|fn(self: &Self) -> SourceId` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwOrigin::span_end|fn(self: &Self) -> usize` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwOrigin::span_start|fn(self: &Self) -> usize` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|method|syl_hw::design::HwOrigin::sv_attrs|fn(self: &Self) -> &[(String, Option<String>)]` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwOrigin::with_source_field|fn(self: Self, field: Option<String>) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|method|syl_hw::design::HwOrigin::with_sv_attrs|fn(self: Self, attrs: Vec<(String, Option<String>)>) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwParam::default_expr|fn(self: &Self) -> Option<&HwExpr>` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwParam::default|fn(self: &Self) -> &str` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwParam::doc|fn(self: &Self) -> Option<&str>` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1070,14 +1091,15 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|variant|syl_hw::design::HwItem::ControlSignalDecl|{ width: String, name: String, domain: crate::HwPortDomain }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::InitialError|{ message: crate::HwExpr }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::Instance|(HwInstance)` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
-- `syl_hw|variant|syl_hw::design::HwItem::MemoryDecl|{ name: String, elem_width: String, depth: String }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|variant|syl_hw::design::HwItem::MemoryDecl|{ init: Vec<u128>, init_file: Option<String>, name: String, elem_width: String, depth: String }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::MemorySyncRead|{ clock: crate::HwExpr, memory: String, enable: crate::HwExpr, addr: crate::HwExpr, target: crate::HwExpr }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
-- `syl_hw|variant|syl_hw::design::HwItem::MemoryWrite|{ clock: crate::HwExpr, memory: String, enable: crate::HwExpr, addr: crate::HwExpr, data: crate::HwExpr }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|variant|syl_hw::design::HwItem::MemoryWrite|{ mask: Option<(crate::HwExpr, String, String)>, clock: crate::HwExpr, memory: String, enable: crate::HwExpr, addr: crate::HwExpr, data: crate::HwExpr }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::SignalDecl|{ width: String, name: String }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::StaticFor|{ index: String, start: crate::HwExpr, end: crate::HwExpr, label: String, items: Vec<HwItem> }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::StaticIf|{ cond: crate::HwExpr, label: String, then_items: Vec<HwItem>, else_items: Vec<HwItem> }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::StaticParam|{ name: String, value: crate::HwExpr }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::design::HwItem::StorageDecl|{ width: String, name: String }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|variant|syl_hw::expr::HwBinaryOp::AShr|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::expr::HwBinaryOp::Add|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::expr::HwBinaryOp::AndAnd|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::expr::HwBinaryOp::BitAnd|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1094,6 +1116,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|variant|syl_hw::expr::HwBinaryOp::OrOr|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::expr::HwBinaryOp::Rem|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::expr::HwBinaryOp::Shl|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|variant|syl_hw::expr::HwBinaryOp::Shr|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::expr::HwBinaryOp::Sub|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::expr::HwExpr::Binary|{ op: HwBinaryOp, left: Box<HwExpr>, right: Box<HwExpr> }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::expr::HwExpr::Bool|(bool)` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1112,8 +1135,11 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|variant|syl_hw::expr::HwExpr::Zero|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::expr::HwSelectMode::Priority|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::expr::HwSelectMode::Unique|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|variant|syl_hw::expr::HwUnaryOp::BitNot|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::expr::HwUnaryOp::Neg|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::expr::HwUnaryOp::Not|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|variant|syl_hw::expr::HwUnaryOp::Signed|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|variant|syl_hw::expr::HwUnaryOp::Unsigned|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::format::FormatPiece::Literal|(String)` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::format::FormatPiece::Value|{ expr: E, width: Option<W>, style: FormatStyle }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::format::FormatStyle::Binary|{ prefix: bool, digits: u16 }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1580,6 +1606,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstExpr::field|fn(base: ConstExpr, field: impl Into<String>, span: Span) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstExpr::kind|fn(self: &Self) -> &ConstExprKind` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstExpr::local|fn(local: ConstLocalRef, span: Span) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::ir::const_mir::ConstExpr::math|fn(op: syl_hir::math::NatBuiltin, args: Vec<Self>, span: Span) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstExpr::named_local|fn(name: impl Into<String>, span: Span) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstExpr::nat|fn(value: u64, span: Span) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstExpr::origin|fn(self: &Self) -> Option<ExprId>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -1608,6 +1635,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::function|fn(self: &Self, id: DefId) -> Option<&ConstFunction>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::local_ref_count|fn(self: &Self) -> usize` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::node_count|fn(self: &Self) -> usize` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::packed_width|fn(self: &Self, owner: DefId, ty: &MirTypeRef) -> Option<u64>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::resolved_local_ref_count|fn(self: &Self) -> usize` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::struct_def|fn(self: &Self, id: DefId) -> Option<&ConstStructDef>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::struct_kind|fn(self: &Self, id: DefId) -> Option<ConstStructKind>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2236,13 +2264,13 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::StepLimitExceeded|{ limit: usize }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::UnknownElaborationIdentifier|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::CdcViolation|{ source_domain: String, target_domain: String, signal: String, target: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::diagnostic::error::DriverError::CombinationalCycle|{ module: String, chain: String }` - The CLI and IDE display the closed signal and instance path found during driver analysis.
+- `syl_sema|variant|syl_sema::diagnostic::error::DriverError::CombinationalCycle|{ module: String, chain: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::ContinuousDriveTargetIsReg|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::DriverPlaceOutOfBounds|{ place: String, root: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateHardwareDriver|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateMemoryWritePort|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateNextDriver|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::diagnostic::error::DriverError::InvalidSynchronizer|{ src: String, dst: String, clock: String, reason: String }` - Elaboration reports an unproven crossing and the affected input, output and destination clock.
+- `syl_sema|variant|syl_sema::diagnostic::error::DriverError::InvalidSynchronizer|{ src: String, dst: String, clock: String, reason: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::MissingCellSummary|{ callable: String, instance: String, status: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::NextTargetIsNotReg|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::UndrivenOut|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2328,9 +2356,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::ImmutableAssignment|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidCdcSyncAttribute|{ reason: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidElaborationExpression|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidMatch|{ reason: String }` - Semantic diagnostics identify invalid, repeated, unreachable and missing arms in matches.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidMatch|{ reason: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidResetQualifier|{ detail: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::diagnostic::error::TirError::LiteralOutOfRange|{ value: i128, ty: String }` - Type checking reports the original integer and the hardware type that cannot represent it.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::LiteralOutOfRange|{ value: i128, ty: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::MatchRequiresArm|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingAggregateField|{ ty: String, field: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingReturnValue|{ name: String, expected: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2344,7 +2372,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::UnknownAggregateField|{ ty: String, field: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::UnknownMethod|{ receiver: String, method: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::UnknownType|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::diagnostic::error::TirError::UnsafeResetDrive|{ expected: String, actual: String }` - The CLI and IDE report unverified data to reset conversions as CDC errors.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::UnsafeResetDrive|{ expected: String, actual: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::model::SemanticDiagnosticStage::Driver|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::model::SemanticDiagnosticStage::Lowering|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::facts::capability::CapabilityKind::Clock|{ domain: DomainFact }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2399,6 +2427,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Call|{ callee: syl_hir::DefId, args: Vec<ConstExpr> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Field|{ base: Box<ConstExpr>, field: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Local|(ConstLocalRef)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Math|{ op: syl_hir::math::NatBuiltin, args: Vec<ConstExpr> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Nat|(u64)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Unary|{ op: syl_hir::MirUnaryOp, expr: Box<ConstExpr> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Unknown|(ConstKind)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2416,6 +2445,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::ir::const_mir::Terminator::Return|(Option<ConstExpr>)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Aggregate|{ ty: MapTypeRef, fields: Vec<MapNamedExpr> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Binary|{ op: MapBinaryOp, left: Box<MapExpr>, right: Box<MapExpr> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::BitCall|{ name: String, generic_args: Vec<MapGenericArg>, args: Vec<MapArg> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Bool|(bool)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::BuiltinHighZ|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::BuiltinZero|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2423,11 +2453,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Field|{ base: Box<MapExpr>, field: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Ident|(MapLocalRef)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Index|{ base: Box<MapExpr>, index: Box<MapExpr> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Int|(u64)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Int|(u128)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Match|{ value: Box<MapExpr>, arms: Vec<MapMatchArm> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Select|{ mode: MapSelectMode, arms: Vec<MapSelectArm> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Str|(String)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Unary|{ op: MapUnaryOp, expr: Box<MapExpr> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::AShr|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Add|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::AndAnd|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::BitAnd|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2444,12 +2475,13 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::OrOr|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Rem|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Shl|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Shr|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Sub|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Unsupported|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Bool|(bool)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Ident|(String)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Int|(u64)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::NegativeInt|(u64)` - The parser, HIR and map lowering preserve the magnitude of signed match patterns for range and coverage checks.
+- `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::NegativeInt|(u64)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Path|(Vec<String>)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Unsupported|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Wildcard|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2872,7 +2904,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|variant|syl_session::error::ProjectError::ReadDir|{ path: std::path::PathBuf, source: std::io::Error }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::error::ProjectError::Read|{ path: std::path::PathBuf, source: std::io::Error }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::error::ProjectError::StaleDocumentVersion|{ uri: String, requested: u64, current: u64 }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
-- `syl_sim|enum|syl_sim::backend::CpuSimdMode|public` - The sylc sim command, CPU router tests and benchmarks select a deterministic execution plan.
+- `syl_sim|enum|syl_sim::backend::CpuSimdMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::GpuKernelMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::ResolvedBackend|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::SimBackendChoice|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -2889,7 +2921,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|enum|syl_sim::value::Logic|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::backend::BackendRequest::batch|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::backend::BackendRequest::choice|SimBackendChoice` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|field|syl_sim::backend::BackendRequest::cpu_mode|CpuSimdMode` - The sylc sim command, CPU router tests and benchmarks select a deterministic execution plan.
+- `syl_sim|field|syl_sim::backend::BackendRequest::cpu_mode|CpuSimdMode` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::backend::BackendRequest::cycles|u64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::backend::BackendRequest::direct_vcd|bool` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::backend::BackendRequest::fail_on_x|bool` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -2923,7 +2955,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::batch_run::FailureCoordinate::batch|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::batch_run::FailureCoordinate::cycle|u64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::batch_run::SingleTraceResult::failure|Option<(u64, AssertId)>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|field|syl_sim::batch_run::SingleTraceResult::outputs|Vec<u64>` - The deterministic batch reducer and per-cycle differential tests consume output limbs and the first failing edge.
+- `syl_sim|field|syl_sim::batch_run::SingleTraceResult::outputs|Vec<u64>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::AssertId::0|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::ClockDomain::name|Option<String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::ClockDomain::signal|SignalId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -2946,6 +2978,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::design::MemWritePort::clock|DomainId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::MemWritePort::data|SimExpr` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::MemWritePort::enable|SimExpr` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::design::MemWritePort::mask|Option<(SimExpr, u32)>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::RegId::0|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::ResetDomain::mode|syl_hw::HwResetMode` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::ResetDomain::name|Option<String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -2984,6 +3017,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::design::SimLog::trigger|SimExpr` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::SimMem::comb_reads|Vec<MemCombReadPort>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::SimMem::depth|u32` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::design::SimMem::init_file|Option<String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::design::SimMem::initial|std::collections::BTreeMap<u32, crate::Value>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::SimMem::source|SourceLocation` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::SimMem::sync_reads|Vec<MemSyncReadPort>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::SimMem::width|u32` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3008,7 +3043,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::design::SourceLocation::origin|syl_hw::HwOrigin` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::SourceLocation::path|String` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::TemplateId::0|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|field|syl_sim::fast_cpu::FastProgram::clock_used_in_comb|bool` - FastTile and clock-as-data tests check whether a rising clock invalidates settled combinational values.
+- `syl_sim|field|syl_sim::fast_cpu::FastProgram::clock_used_in_comb|bool` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::gpu_cuda::CodegenOptions::family_index|Option<usize>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::gpu_cuda::CodegenOptions::mode|KernelMode` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::gpu_cuda::GeneratedCuda::family_size|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3080,6 +3115,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::design::SimDesign::assertion|fn(self: &Self, id: AssertId) -> &SimAssert` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SimDesign::from_hwir|fn(hw: &syl_hw::ParametricHwDesign, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<Self, SimError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SimDesign::instance_families|fn(self: &Self) -> &[InstanceFamily]` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::design::SimDesign::load_memory_hex|fn(self: &mut Self, path: &str, content: &str) -> Result<(), SimError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SimDesign::lower|fn(output: &ElaborationOutput, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<Self, SimError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SimDesign::register|fn(self: &Self, id: RegId) -> &SimReg` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SimDesign::signal|fn(self: &Self, id: SignalId) -> &SimSignal` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3093,18 +3129,19 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::fast_cpu::FastTile::lanes|fn(self: &Self) -> usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::fast_cpu::FastTile::tick|fn(self: &mut Self, program: &FastProgram) -> Result<(), (usize, u64)>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::fast_cpu::FastTile::word|fn(self: &Self, program: &FastProgram, signal: SignalId, word: usize) -> &[u64]` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|method|syl_sim::fast_cpu::family::FastFamilyProgram::new|fn(d: &SimDesign) -> Result<Self, RuntimeError>` - The CPU SIMD router and differential tests compile and execute verified sibling subtrees.
-- `syl_sim|method|syl_sim::fast_cpu::family::FastFamilyProgram::run_trajectory|fn(self: &Self, seed: u64, cycles: u64) -> crate::SingleTraceResult` - The CPU SIMD router and differential tests compile and execute verified sibling subtrees.
-- `syl_sim|method|syl_sim::jit_cpu::JitCpuSimulator::run_trajectory|fn(self: &mut Self, seed: u64, lane: usize, cycles: u64) -> SingleTraceResult` - The deterministic batch reducer and per-cycle differential tests consume output limbs and the first failing edge.
-- `syl_sim|method|syl_sim::jit_cpu::JitProgram::new|fn(design: &SimDesign) -> Result<Self, RuntimeError>` - The native CPU backend and single-trajectory tests reuse machine code and per-trajectory storage.
-- `syl_sim|method|syl_sim::jit_cpu::JitProgram::run_trajectory|fn(self: &Self, seed: u64, lane: usize, cycles: u64) -> SingleTraceResult` - The deterministic batch reducer and per-cycle differential tests consume output limbs and the first failing edge.
-- `syl_sim|method|syl_sim::jit_cpu::JitProgram::simulator|fn(self: &Self) -> JitCpuSimulator<'_>` - The native CPU backend and single-trajectory tests reuse machine code and per-trajectory storage.
+- `syl_sim|method|syl_sim::fast_cpu::family::FastFamilyProgram::new|fn(d: &SimDesign) -> Result<Self, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::fast_cpu::family::FastFamilyProgram::run_trajectory|fn(self: &Self, seed: u64, cycles: u64) -> crate::SingleTraceResult` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::jit_cpu::JitCpuSimulator::run_trajectory|fn(self: &mut Self, seed: u64, lane: usize, cycles: u64) -> SingleTraceResult` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::jit_cpu::JitProgram::new|fn(design: &SimDesign) -> Result<Self, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::jit_cpu::JitProgram::run_trajectory|fn(self: &Self, seed: u64, lane: usize, cycles: u64) -> SingleTraceResult` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::jit_cpu::JitProgram::simulator|fn(self: &Self) -> JitCpuSimulator<'_>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::clock|fn(self: &Self, name: &str) -> std::result::Result<DomainId, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::cycle|fn(self: &Self) -> u64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::design|fn(self: &Self) -> &SimDesign` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::drive_named|fn(self: &mut Self, name: &str, value: Value) -> std::result::Result<(), RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::drive|fn(self: &mut Self, id: SignalId, value: Value) -> std::result::Result<(), RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::eval_comb|fn(self: &mut Self) -> std::result::Result<(), RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::runtime::Simulator::load_memory_hex|fn(self: &mut Self, mem_path: &str, content: &str) -> std::result::Result<(), RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::memory|fn(self: &Self, id: MemId, address: u32) -> Option<&Value>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::new|fn(design: &SimDesign) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::port|fn(self: &Self, name: &str) -> std::result::Result<SignalId, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3146,7 +3183,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::batch_run::BatchOptions|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::batch_run::BatchResult|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::batch_run::FailureCoordinate|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|struct|syl_sim::batch_run::SingleTraceResult|public` - The deterministic batch reducer and per-cycle differential tests consume output limbs and the first failing edge.
+- `syl_sim|struct|syl_sim::batch_run::SingleTraceResult|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::AssertId|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::ClockDomain|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::CombAssign|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3177,13 +3214,13 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::fast_cpu::FastBatchCpuSimulator|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::fast_cpu::FastProgram|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::fast_cpu::FastTile|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|struct|syl_sim::fast_cpu::family::FastFamilyProgram|public` - The CPU SIMD router and differential tests compile and execute verified sibling subtrees.
+- `syl_sim|struct|syl_sim::fast_cpu::family::FastFamilyProgram|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::gpu_cuda::CodegenOptions|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::gpu_cuda::GeneratedCuda|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::gpu_cuda::RunnerOptions|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::gpu_cuda::RunnerResult|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|struct|syl_sim::jit_cpu::JitCpuSimulator|public` - The native CPU backend and single-trajectory tests reuse machine code and per-trajectory storage.
-- `syl_sim|struct|syl_sim::jit_cpu::JitProgram|public` - The native CPU backend and single-trajectory tests reuse machine code and per-trajectory storage.
+- `syl_sim|struct|syl_sim::jit_cpu::JitCpuSimulator|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|struct|syl_sim::jit_cpu::JitProgram|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::runtime::AssertionFailure|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::runtime::Simulator|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::runtime::UniqueOverlapViolation|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3203,14 +3240,14 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|use|ClockEvent|named|source=runtime::ClockEvent` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|CombAssign|named|source=design::CombAssign` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|CombId|named|source=design::CombId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|use|CpuSimdMode|named|source=backend::CpuSimdMode` - The sylc sim command, CPU router tests and benchmarks select a deterministic execution plan.
+- `syl_sim|use|CpuSimdMode|named|source=backend::CpuSimdMode` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|CudaCache|named|source=cache::CudaCache` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|DomainId|named|source=design::DomainId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|ExternModel|named|source=runtime::ExternModel` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|FailureCoordinate|named|source=batch_run::FailureCoordinate` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|FastBatchCpuSimulator|named|source=fast_cpu::FastBatchCpuSimulator` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|use|FastFamilyProgram|named|source=family::FastFamilyProgram` - The CPU SIMD router and differential tests compile and execute verified sibling subtrees.
-- `syl_sim|use|FastFamilyProgram|named|source=fast_cpu::FastFamilyProgram` - The CPU SIMD router and differential tests compile and execute verified sibling subtrees.
+- `syl_sim|use|FastFamilyProgram|named|source=family::FastFamilyProgram` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|use|FastFamilyProgram|named|source=fast_cpu::FastFamilyProgram` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|FastProgram|named|source=fast_cpu::FastProgram` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|FastTile|named|source=fast_cpu::FastTile` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|GpuKernelMode|named|source=backend::GpuKernelMode` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3222,8 +3259,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|use|HwUnaryOp|named|source=syl_hw::HwUnaryOp` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|InstanceFamily|named|source=design::InstanceFamily` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|InstanceId|named|source=design::InstanceId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|use|JitCpuSimulator|named|source=jit_cpu::JitCpuSimulator` - The native CPU backend and single-trajectory tests reuse machine code and per-trajectory storage.
-- `syl_sim|use|JitProgram|named|source=jit_cpu::JitProgram` - The native CPU backend and single-trajectory tests reuse machine code and per-trajectory storage.
+- `syl_sim|use|JitCpuSimulator|named|source=jit_cpu::JitCpuSimulator` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|use|JitProgram|named|source=jit_cpu::JitProgram` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|LocalBackend|named|source=backend::LocalBackend` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|Logic|named|source=value::Logic` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|MemCombReadPort|named|source=design::MemCombReadPort` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3252,7 +3289,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|use|SimSignal|named|source=design::SimSignal` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|SimTarget|named|source=design::SimTarget` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|Simulator|named|source=runtime::Simulator` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|use|SingleTraceResult|named|source=batch_run::SingleTraceResult` - The deterministic batch reducer and per-cycle differential tests consume output limbs and the first failing edge.
+- `syl_sim|use|SingleTraceResult|named|source=batch_run::SingleTraceResult` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|SourceLocation|named|source=design::SourceLocation` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|StateMode|named|source=runtime::StateMode` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|TemplateId|named|source=design::TemplateId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3267,18 +3304,18 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|use|select_backend|named|source=backend::select_backend` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|select_local_backend|named|source=backend::select_local_backend` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|try_generate_cuda|named|source=kernel::try_generate_cuda` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|variant|syl_sim::backend::CpuSimdMode::Auto|unit` - The sylc sim command, CPU router tests and benchmarks select a deterministic execution plan.
-- `syl_sim|variant|syl_sim::backend::CpuSimdMode::Batch|unit` - The sylc sim command, CPU router tests and benchmarks select a deterministic execution plan.
-- `syl_sim|variant|syl_sim::backend::CpuSimdMode::Family|unit` - The sylc sim command, CPU router tests and benchmarks select a deterministic execution plan.
+- `syl_sim|variant|syl_sim::backend::CpuSimdMode::Auto|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|variant|syl_sim::backend::CpuSimdMode::Batch|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|variant|syl_sim::backend::CpuSimdMode::Family|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::GpuKernelMode::Auto|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::GpuKernelMode::Batch|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::GpuKernelMode::Family|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|variant|syl_sim::backend::ResolvedBackend::CpuJit|unit` - The sylc sim command, CPU router tests and benchmarks select a deterministic execution plan.
+- `syl_sim|variant|syl_sim::backend::ResolvedBackend::CpuJit|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::ResolvedBackend::CpuRef|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::ResolvedBackend::CpuSimd|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::ResolvedBackend::GpuCuda|(crate::gpu_cuda::KernelMode)` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::Auto|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuJit|unit` - The sylc sim command, CPU router tests and benchmarks select a deterministic execution plan.
+- `syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuJit|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuRef|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuSimd|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::GpuCuda|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3296,8 +3333,10 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|variant|syl_sim::design::SimExpr::Int|(u64)` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::SimExpr::MemoryRead|{ memory: MemId, port: usize }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::SimExpr::Mux|{ cond: Box<SimExpr>, then_value: Box<SimExpr>, else_value: Box<SimExpr> }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|variant|syl_sim::design::SimExpr::PartSelect|{ value: Box<SimExpr>, base: Box<SimExpr>, width: u32 }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::SimExpr::Project|{ value: Box<SimExpr>, selector: Selector }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::SimExpr::Read|(SimTarget)` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|variant|syl_sim::design::SimExpr::Resize|{ width: u32, expr: Box<SimExpr> }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::SimExpr::Select|{ mode: syl_hw::HwSelectMode, arms: Vec<(SimExpr, SimExpr)>, default: Box<SimExpr> }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::SimExpr::Unary|{ op: syl_hw::HwUnaryOp, expr: Box<SimExpr> }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::SimExpr::Zero|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3772,6 +3811,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|use|ViewDirection|named|source=ast::ViewDirection` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|use|ViewField|named|source=ast::ViewField` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|use|format_source|named|source=format::format_source` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|variant|syl_syntax::ast::BinaryOp::AShr|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::BinaryOp::Add|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::BinaryOp::AndAnd|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::BinaryOp::AndWord|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
@@ -3788,6 +3828,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|variant|syl_syntax::ast::BinaryOp::OrWord|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::BinaryOp::Rem|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::BinaryOp::Shl|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|variant|syl_syntax::ast::BinaryOp::Shr|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::BinaryOp::Sub|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::BinaryOp::XorWord|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::BundleItemBuilderError::UninitializedField|(&str)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
@@ -3812,7 +3853,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|variant|syl_syntax::ast::Expr::Group|(Box<Expr>, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Expr::Ident|(String, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Expr::Index|{ base: Box<Expr>, index: Box<Expr>, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
-- `syl_syntax|variant|syl_syntax::ast::Expr::Int|(u64, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|variant|syl_syntax::ast::Expr::Int|(u128, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Expr::Match|{ expr: Box<Expr>, arms: Vec<MatchArm>, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Expr::Place|{ callee: Box<Expr>, args: Vec<CallArg>, inplace: bool, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Expr::Range|{ start: Box<Expr>, end: Box<Expr>, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
@@ -3846,7 +3887,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|variant|syl_syntax::ast::Pattern::Bool|(bool, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Pattern::Ident|(String, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Pattern::Int|(u64, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
-- `syl_syntax|variant|syl_syntax::ast::Pattern::NegativeInt|(u64, syl_span::Span)` - The parser, HIR and map lowering preserve the magnitude of signed match patterns for range and coverage checks.
+- `syl_syntax|variant|syl_syntax::ast::Pattern::NegativeInt|(u64, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Pattern::Path|(Vec<String>, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Pattern::Wildcard|(syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::SelectMode::Priority|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
@@ -3859,11 +3900,11 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|variant|syl_syntax::ast::Stmt::Error|{ span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Stmt::Expr|(Expr)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Stmt::Let|{ name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
-- `syl_syntax|variant|syl_syntax::ast::Stmt::Mem|{ name: String, ty: TypeExpr, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|variant|syl_syntax::ast::Stmt::Mem|{ attrs: Vec<Attribute>, init: Option<Vec<Expr>>, name: String, ty: TypeExpr, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Stmt::Next|{ name: String, value: Expr, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
-- `syl_syntax|variant|syl_syntax::ast::Stmt::Reg|{ name: String, ty: Option<TypeExpr>, reset: Option<RegReset>, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|variant|syl_syntax::ast::Stmt::Reg|{ attrs: Vec<Attribute>, name: String, ty: Option<TypeExpr>, reset: Option<RegReset>, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Stmt::Return|(Option<Expr>, syl_span::Span)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
-- `syl_syntax|variant|syl_syntax::ast::Stmt::Signal|{ name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|variant|syl_syntax::ast::Stmt::Signal|{ attrs: Vec<Attribute>, name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Stmt::Var|{ name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::Stmt::While|{ cond: Expr, body: Block, span: syl_span::Span }` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::ast::StructItemBuilderError::UninitializedField|(&str)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
@@ -4011,7 +4052,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|variant|syl_syntax::token::TokenKind::GtEq|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::token::TokenKind::Gt|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::token::TokenKind::Ident|(String)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
-- `syl_syntax|variant|syl_syntax::token::TokenKind::Int|(u64)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|variant|syl_syntax::token::TokenKind::Int|(u128)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::token::TokenKind::KwAnd|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::token::TokenKind::KwBundle|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|variant|syl_syntax::token::TokenKind::KwCell|unit` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.

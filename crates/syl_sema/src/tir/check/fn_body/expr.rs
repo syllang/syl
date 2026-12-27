@@ -33,7 +33,7 @@ impl TypePhaseChecker {
             HirExprNode::Unary { op, expr: inner } => {
                 let actual = self.check_fn_expr(inner, env, errors)?;
                 let expected = match op {
-                    UnaryOp::Not => TirType::Bool,
+                    UnaryOp::Not | UnaryOp::NotWord => TirType::Bool,
                     UnaryOp::Neg => TirType::Nat,
                     _ => {
                         errors.push(CompileError::lowering_at(
@@ -56,6 +56,8 @@ impl TypePhaseChecker {
                     | BinaryOp::Div
                     | BinaryOp::Rem
                     | BinaryOp::Shl
+                    | BinaryOp::Shr
+                    | BinaryOp::AShr
                     | BinaryOp::Lt
                     | BinaryOp::LtEq
                     | BinaryOp::Gt

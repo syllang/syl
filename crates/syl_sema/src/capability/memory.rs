@@ -12,12 +12,13 @@ impl CapabilityChecker<'_> {
         let HirExprNode::Ident(name) = &callee.node else {
             return Ok(false);
         };
-        if !matches!(name.as_str(), "mem_write" | "mem_read_sync")
-            || matches!(
-                self.ctx.expr_resolution(owner, callee)?,
-                Some(HirResolution::Def(_) | HirResolution::Local(_))
-            )
-        {
+        if !matches!(
+            name.as_str(),
+            "mem_write" | "mem_write_masked" | "mem_read_sync"
+        ) || matches!(
+            self.ctx.expr_resolution(owner, callee)?,
+            Some(HirResolution::Def(_) | HirResolution::Local(_))
+        ) {
             return Ok(false);
         }
         for (index, arg) in args.iter().enumerate() {

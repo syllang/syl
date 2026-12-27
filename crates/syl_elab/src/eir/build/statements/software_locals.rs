@@ -257,7 +257,7 @@ where
 
     fn initial_software_local_numbering_value_impl(expr: &ElabExpr) -> Option<NumberingValue> {
         match &expr.node {
-            ElabExprNode::Int(value) => Some(NumberingValue::Counter(*value)),
+            ElabExprNode::Int(value) => u64::try_from(*value).ok().map(NumberingValue::Counter),
             ElabExprNode::Group(inner) => Self::initial_software_local_numbering_value_impl(inner),
             _ => None,
         }
@@ -509,7 +509,7 @@ where
 
     fn local_const_nat(expr: &ElabExpr, env: &Env) -> Option<u64> {
         match &expr.node {
-            ElabExprNode::Int(value) => Some(*value),
+            ElabExprNode::Int(value) => u64::try_from(*value).ok(),
             ElabExprNode::Ident(name) => {
                 let expr = &env.var(name)?.code;
                 Self::eval_local_nat_expr(expr, env)
@@ -526,7 +526,7 @@ where
                     crate::mir::MirBinaryOp::Mul => Some(lhs * rhs),
                     crate::mir::MirBinaryOp::Div if rhs != 0 => Some(lhs / rhs),
                     crate::mir::MirBinaryOp::Rem if rhs != 0 => Some(lhs % rhs),
-                    crate::mir::MirBinaryOp::Shl => Some(lhs << rhs),
+                    crate::mir::MirBinaryOp::Shl => lhs.checked_shl(rhs.try_into().ok()?),
                     _ => None,
                 }
             }
@@ -586,33 +586,6 @@ where
         }
     }
 
-    fn eval_local_nat_expr(expr: &EirExpr, env: &Env) -> Option<u64> {
-        match expr {
-            EirExpr::Int(value) => Some(*value),
-            EirExpr::Ident(name) => env.var(name).and_then(|var| {
-                if matches!(&var.code, EirExpr::Ident(inner) if inner == name) {
-                    None
-                } else {
-                    Self::eval_local_nat_expr(&var.code, env)
-                }
-            }),
-            EirExpr::Binary { op, left, right } => {
-                let lhs = Self::eval_local_nat_expr(left, env)?;
-                let rhs = Self::eval_local_nat_expr(right, env)?;
-                match op {
-                    crate::eir::EirBinaryOp::Add => Some(lhs + rhs),
-                    crate::eir::EirBinaryOp::Sub => Some(lhs.saturating_sub(rhs)),
-                    crate::eir::EirBinaryOp::Mul => Some(lhs * rhs),
-                    crate::eir::EirBinaryOp::Div if rhs != 0 => Some(lhs / rhs),
-                    crate::eir::EirBinaryOp::Rem if rhs != 0 => Some(lhs % rhs),
-                    crate::eir::EirBinaryOp::Shl => Some(lhs << rhs),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-
     fn field_root_name(expr: &ElabExpr) -> Option<&str> {
         match &expr.node {
             ElabExprNode::Ident(name) => Some(name),
@@ -657,7 +630,11 @@ where
         }
     }
 
-    pub(super) fn tir_to_mir_type(&self, ty: &TirType, span: Span) -> Option<MirTypeRef> {
+    pub(in crate::eir::build) fn tir_to_mir_type(
+        &self,
+        ty: &TirType,
+        span: Span,
+    ) -> Option<MirTypeRef> {
         match ty {
             TirType::Nat => Some(MirTypeRef::path_type(vec!["nat".to_string()], span)),
             TirType::Bool => Some(MirTypeRef::path_type(vec!["bool".to_string()], span)),

@@ -27,7 +27,7 @@ impl<'a> SvBackendValidator<'a> {
 
     fn check_item(&self, module: &SvModule, item: &SvItem) -> Result<(), CompileError> {
         match item {
-            SvItem::MemoryDecl { .. } => Ok(()),
+            SvItem::Attributes(_) | SvItem::MemoryDecl { .. } => Ok(()),
             SvItem::MemoryWrite {
                 clock,
                 enable,
@@ -42,6 +42,13 @@ impl<'a> SvBackendValidator<'a> {
                 target: data,
                 ..
             } => {
+                if let SvItem::MemoryWrite {
+                    mask: Some((mask, _, _)),
+                    ..
+                } = item
+                {
+                    Self::check_expr(&module.name, mask)?;
+                }
                 for expr in [clock, enable, addr, data] {
                     Self::check_expr(&module.name, expr)?;
                 }

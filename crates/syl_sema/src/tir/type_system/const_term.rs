@@ -47,6 +47,16 @@ impl TirConstTerm {
         }
     }
 
+    pub(in crate::tir) fn default_nat(&self, checker: &TypePhaseChecker) -> Option<u64> {
+        match self {
+            Self::Named {
+                resolution: Some(TirConstResolution::Local(id)),
+                ..
+            } => checker.generic_defaults.get(id).copied(),
+            _ => None,
+        }
+    }
+
     pub fn label(&self) -> String {
         match self {
             Self::Unknown => "<unknown>".to_string(),
@@ -57,8 +67,7 @@ impl TirConstTerm {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn local(&self) -> Option<LocalId> {
+    pub(in crate::tir) fn local(&self) -> Option<LocalId> {
         match self {
             Self::Named {
                 resolution: Some(TirConstResolution::Local(id)),
@@ -88,6 +97,14 @@ impl<'checker> TirConstTermResolver<'checker> {
             if let Ok(value) = name.parse::<u64>() {
                 return TirConstTerm::NatLiteral(value);
             }
+            if let Some(TirConstResolution::Local(id)) = self.resolve_mir_type_path(path, ty) {
+                if let Some(term) = self.checker.local_widths.get(&id) {
+                    return term.clone();
+                }
+                if let Some(n) = self.checker.local_nats.get(&id) {
+                    return TirConstTerm::NatLiteral(*n);
+                }
+            }
             return match name.as_str() {
                 "true" => TirConstTerm::BoolLiteral(true),
                 "false" => TirConstTerm::BoolLiteral(false),
@@ -97,13 +114,31 @@ impl<'checker> TirConstTermResolver<'checker> {
                 },
             };
         }
+        if ty.type_name() == Some("bits_of")
+            && let Some([arg]) = ty.args()
+            && let Ok(t) = self.checker.type_from_mir_type_ref(self.owner, arg)
+            && let Some(term) = self.checker.packed_term(&t)
+        {
+            return term;
+        }
+        if let Some(n) = self.checker.type_nat(self.owner, ty) {
+            return TirConstTerm::NatLiteral(n);
+        }
         TirConstTerm::Expr {
             label: self.checker.mir_type_label(self.owner, ty),
         }
     }
 
     pub(crate) fn resolve_mir_const_expr(&self, expr: &MirConstExpr) -> TirConstTerm {
-        if let Some(value) = expr.nat_value() {
+        if let Some(value) = expr.eval_nat(&|name| {
+            let arg = MirTypeRef::path_type(vec![name.into()], expr.span());
+            if expr.ident().is_some()
+                && !matches!(self.resolve_mir_type_ref(&arg), TirConstTerm::NatLiteral(_))
+            {
+                return None;
+            }
+            self.checker.type_nat(self.owner, &arg)
+        }) {
             return TirConstTerm::NatLiteral(value);
         }
         if let Some(value) = expr.bool_value() {

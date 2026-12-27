@@ -179,7 +179,17 @@ impl<'d> Simulator<'d> {
                 memories: design
                     .memories
                     .iter()
-                    .map(|m| vec![initial(m.width); m.depth as usize])
+                    .map(|m| {
+                        let mut words = vec![initial(m.width); m.depth as usize];
+                        for (&i, v) in &m.initial {
+                            words[i as usize] = if mode == StateMode::FourState {
+                                v.clone()
+                            } else {
+                                v.clone().into_two_state()
+                            };
+                        }
+                        words
+                    })
                     .collect(),
                 inout_drives: design
                     .instances
@@ -259,6 +269,20 @@ impl<'d> Simulator<'d> {
     }
     pub fn read_named(&self, name: &str) -> Result<&Value> {
         Ok(self.read(self.port(name)?))
+    }
+    /// Load readmemh text into this trajectory. An invalid image leaves memory unchanged.
+    pub fn load_memory_hex(&mut self, mem_path: &str, content: &str) -> Result<()> {
+        let i = self
+            .design
+            .memory_index(mem_path)
+            .map_err(RuntimeError::Invalid)?;
+        let updates = self.design.memories[i]
+            .parse_hex(content)
+            .map_err(RuntimeError::Invalid)?;
+        for (addr, value) in updates {
+            self.trajectory.memories[i][addr as usize] = self.project(value);
+        }
+        Ok(())
     }
     pub fn memory(&self, id: MemId, address: u32) -> Option<&Value> {
         self.trajectory.memory(id, address)
@@ -613,11 +637,18 @@ impl<'d> Simulator<'d> {
                         .as_u64()
                         .filter(|a| *a < u64::from(m.depth))
                 {
-                    writes.push((
-                        index,
-                        addr as usize,
-                        self.eval(&p.data, m.width, site)?.resized(m.width),
-                    ));
+                    let mut data = self.eval(&p.data, m.width, site)?.resized(m.width);
+                    if let Some((mask, lanes)) = &p.mask {
+                        let mask = self.eval(mask, *lanes, site)?;
+                        let lane = m.width / lanes;
+                        let old = &self.trajectory.memories[index][addr as usize];
+                        for i in 0..*lanes {
+                            if mask.bit(i) != Logic::One {
+                                data.insert(i * lane, &old.slice(i * lane, lane));
+                            }
+                        }
+                    }
+                    writes.push((index, addr as usize, data));
                 }
             }
         }

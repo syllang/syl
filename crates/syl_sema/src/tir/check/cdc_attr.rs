@@ -97,7 +97,7 @@ impl TypePhaseChecker {
         if let Some(result) = result {
             directions.insert(result.name.clone(), (false, true, false));
         }
-        for attr in attrs {
+        for attr in attrs.iter().filter(|a| a.name != "sv_attr") {
             let names = attr
                 .args
                 .iter()

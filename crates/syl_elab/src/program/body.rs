@@ -57,17 +57,21 @@ pub(crate) enum ElabStmt {
         span: Span,
     },
     Signal {
+        attrs: Vec<syl_hir::HirAttribute>,
         name: String,
         ty: Option<MirTypeRef>,
         value: Option<ElabExpr>,
         span: Span,
     },
     Mem {
+        attrs: Vec<syl_hir::HirAttribute>,
+        init: Option<Vec<ElabExpr>>,
         name: String,
         ty: MirTypeRef,
         span: Span,
     },
     Reg {
+        attrs: Vec<syl_hir::HirAttribute>,
         name: String,
         ty: Option<MirTypeRef>,
         reset: Option<ElabRegReset>,
@@ -152,29 +156,44 @@ impl From<&HirStmt> for ElabStmt {
                 span: *span,
             },
             HirStmt::Signal {
+                attrs,
                 name,
                 ty,
                 value,
                 span,
                 ..
             } => Self::Signal {
+                attrs: attrs.clone(),
                 name: name.clone(),
                 ty: ty.clone(),
                 value: value.as_ref().map(ElabExpr::from),
                 span: *span,
             },
-            HirStmt::Mem { name, ty, span, .. } => Self::Mem {
+            HirStmt::Mem {
+                name,
+                ty,
+                span,
+                attrs,
+                init,
+                ..
+            } => Self::Mem {
+                attrs: attrs.clone(),
+                init: init
+                    .as_ref()
+                    .map(|v| v.iter().map(ElabExpr::from).collect()),
                 name: name.clone(),
                 ty: ty.clone(),
                 span: *span,
             },
             HirStmt::Reg {
+                attrs,
                 name,
                 ty,
                 reset,
                 span,
                 ..
             } => Self::Reg {
+                attrs: attrs.clone(),
                 name: name.clone(),
                 ty: ty.clone(),
                 reset: reset.as_ref().map(ElabRegReset::from),
@@ -359,7 +378,7 @@ impl From<&HirBodyExpr> for ElabExpr {
 #[non_exhaustive]
 pub(crate) enum ElabExprNode {
     Ident(String),
-    Int(u64),
+    Int(u128),
     Str(String),
     Bool(bool),
     Unary {

@@ -212,6 +212,7 @@ syl_emit|variant|syl_emit::VerilogError::UnmatchedEndGenerate|{ line: usize }
 syl_emit|variant|syl_emit::VerilogError::UnmatchedEndModule|{ line: usize }
 syl_emit|variant|syl_emit::VerilogError::UnmatchedEnd|{ line: usize }
 syl_emit|variant|syl_emit::VerilogError::UnsupportedFunctionCall|{ module: String, name: String }
+syl_hir|enum|syl_hir::math::NatBuiltin|public
 syl_hir|enum|syl_hir::model::HirDefKind|public
 syl_hir|enum|syl_hir::model::HirLocalKind|public
 syl_hir|enum|syl_hir::model::HirMemberKind|public
@@ -396,6 +397,7 @@ syl_hir|field|syl_hir::model::item::HirViewField::direction|HirViewDirection
 syl_hir|field|syl_hir::model::item::HirViewField::doc|Option<String>
 syl_hir|field|syl_hir::model::item::HirViewField::name|String
 syl_hir|field|syl_hir::model::item::HirViewField::span|syl_span::Span
+syl_hir|function|syl_hir::math::is_bit_builtin|fn(name: &str) -> bool
 syl_hir|method|syl_hir::ids::DefId::get|fn(self: Self) -> usize
 syl_hir|method|syl_hir::ids::DefId::new|fn(value: usize) -> Self
 syl_hir|method|syl_hir::ids::ExprId::get|fn(self: Self) -> usize
@@ -404,6 +406,9 @@ syl_hir|method|syl_hir::ids::LocalId::get|fn(self: Self) -> usize
 syl_hir|method|syl_hir::ids::LocalId::new|fn(value: usize) -> Self
 syl_hir|method|syl_hir::ids::PackageId::get|fn(self: Self) -> usize
 syl_hir|method|syl_hir::ids::PackageId::new|fn(value: usize) -> Self
+syl_hir|method|syl_hir::math::NatBuiltin::arity|fn(self: Self) -> usize
+syl_hir|method|syl_hir::math::NatBuiltin::evaluate|fn(self: Self, args: &[u64]) -> Option<u64>
+syl_hir|method|syl_hir::math::NatBuiltin::resolve|fn(name: &str) -> Option<Self>
 syl_hir|method|syl_hir::model::HirDef::new|fn(id: DefId, name: String, canonical_path: HirPath, kind: HirDefKind, span: Span) -> Self
 syl_hir|method|syl_hir::model::HirDesign::bundles_mut|fn(self: &mut Self) -> &mut BTreeMap<DefId, HirBundleItem>
 syl_hir|method|syl_hir::model::HirDesign::bundles|fn(self: &Self) -> &BTreeMap<DefId, HirBundleItem>
@@ -502,6 +507,8 @@ syl_hir|method|syl_hir::model::type_ref::MirConstExpr::binary_expr|fn(op: MirBin
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::binary|fn(self: &Self) -> Option<(MirBinaryOp, &MirConstExpr, &MirConstExpr)>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bool_value_expr|fn(value: bool, span: Span) -> Self
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bool_value|fn(self: &Self) -> Option<bool>
+syl_hir|method|syl_hir::model::type_ref::MirConstExpr::builtin|fn(self: &Self) -> Option<(&str, &[Self])>
+syl_hir|method|syl_hir::model::type_ref::MirConstExpr::eval_nat|fn(self: &Self, resolve: &impl Fn) -> Option<u64>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::ident_expr|fn(name: String, span: Span) -> Self
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::ident|fn(self: &Self) -> Option<&str>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::nat_value|fn(self: &Self) -> Option<u64>
@@ -686,6 +693,11 @@ syl_hir|use|MirTypeRef|named|source=type_ref::MirTypeRef
 syl_hir|use|MirUnaryOp|named|source=model::MirUnaryOp
 syl_hir|use|MirUnaryOp|named|source=type_ref::MirUnaryOp
 syl_hir|use|PackageId|named|source=ids::PackageId
+syl_hir|variant|syl_hir::math::NatBuiltin::Clog2|unit
+syl_hir|variant|syl_hir::math::NatBuiltin::IsPow2|unit
+syl_hir|variant|syl_hir::math::NatBuiltin::Max|unit
+syl_hir|variant|syl_hir::math::NatBuiltin::Min|unit
+syl_hir|variant|syl_hir::math::NatBuiltin::Pow2|unit
 syl_hir|variant|syl_hir::model::HirDefKind::Bundle|unit
 syl_hir|variant|syl_hir::model::HirDefKind::Cell|unit
 syl_hir|variant|syl_hir::model::HirDefKind::Const|unit
@@ -721,7 +733,7 @@ syl_hir|variant|syl_hir::model::body::HirExprNode::GenericApp|{ callee: Box<HirE
 syl_hir|variant|syl_hir::model::body::HirExprNode::Group|(Box<HirExpr>)
 syl_hir|variant|syl_hir::model::body::HirExprNode::Ident|(String)
 syl_hir|variant|syl_hir::model::body::HirExprNode::Index|{ base: Box<HirExpr>, index: Box<HirExpr> }
-syl_hir|variant|syl_hir::model::body::HirExprNode::Int|(u64)
+syl_hir|variant|syl_hir::model::body::HirExprNode::Int|(u128)
 syl_hir|variant|syl_hir::model::body::HirExprNode::Match|{ expr: Box<HirExpr>, arms: Vec<HirMatchArm> }
 syl_hir|variant|syl_hir::model::body::HirExprNode::Place|{ callee: Box<HirExpr>, args: Vec<HirCallArg>, inplace: bool }
 syl_hir|variant|syl_hir::model::body::HirExprNode::Range|{ start: Box<HirExpr>, end: Box<HirExpr> }
@@ -737,11 +749,11 @@ syl_hir|variant|syl_hir::model::body::HirStmt::ElabIf|{ cond: HirExpr, then_bloc
 syl_hir|variant|syl_hir::model::body::HirStmt::Error|{ span: syl_span::Span }
 syl_hir|variant|syl_hir::model::body::HirStmt::Expr|(HirExpr)
 syl_hir|variant|syl_hir::model::body::HirStmt::Let|{ id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, value: Option<HirExpr>, span: syl_span::Span }
-syl_hir|variant|syl_hir::model::body::HirStmt::Mem|{ id: Option<crate::LocalId>, name: String, ty: super::MirTypeRef, span: syl_span::Span }
+syl_hir|variant|syl_hir::model::body::HirStmt::Mem|{ attrs: Vec<super::HirAttribute>, init: Option<Vec<HirExpr>>, id: Option<crate::LocalId>, name: String, ty: super::MirTypeRef, span: syl_span::Span }
 syl_hir|variant|syl_hir::model::body::HirStmt::Next|{ name: String, value: HirExpr, span: syl_span::Span }
-syl_hir|variant|syl_hir::model::body::HirStmt::Reg|{ id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, reset: Option<HirRegReset>, span: syl_span::Span }
+syl_hir|variant|syl_hir::model::body::HirStmt::Reg|{ attrs: Vec<super::HirAttribute>, id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, reset: Option<HirRegReset>, span: syl_span::Span }
 syl_hir|variant|syl_hir::model::body::HirStmt::Return|(Option<HirExpr>, syl_span::Span)
-syl_hir|variant|syl_hir::model::body::HirStmt::Signal|{ id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, value: Option<HirExpr>, span: syl_span::Span }
+syl_hir|variant|syl_hir::model::body::HirStmt::Signal|{ attrs: Vec<super::HirAttribute>, id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, value: Option<HirExpr>, span: syl_span::Span }
 syl_hir|variant|syl_hir::model::body::HirStmt::Var|{ id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, value: Option<HirExpr>, span: syl_span::Span }
 syl_hir|variant|syl_hir::model::body::HirStmt::While|{ cond: HirExpr, body: HirBlock, span: syl_span::Span }
 syl_hir|variant|syl_hir::model::callable::HirCallable::Cell|(super::HirCallableItem)
@@ -764,6 +776,7 @@ syl_hir|variant|syl_hir::model::reset::HirResetMode::Async|unit
 syl_hir|variant|syl_hir::model::reset::HirResetMode::Sync|unit
 syl_hir|variant|syl_hir::model::reset::HirResetPolarity::ActiveHigh|unit
 syl_hir|variant|syl_hir::model::reset::HirResetPolarity::ActiveLow|unit
+syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::AShr|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Add|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::AndAnd|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Assign|unit
@@ -781,6 +794,7 @@ syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::NotEq|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::OrOr|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Rem|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Shl|unit
+syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Shr|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Sub|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Unsupported|unit
 syl_hir|variant|syl_hir::model::type_ref::MirPattern::Bool|(bool, syl_span::Span)
@@ -858,7 +872,9 @@ syl_hw|method|syl_hw::design::HwOrigin::source_index|fn(self: &Self) -> usize
 syl_hw|method|syl_hw::design::HwOrigin::source|fn(self: &Self) -> SourceId
 syl_hw|method|syl_hw::design::HwOrigin::span_end|fn(self: &Self) -> usize
 syl_hw|method|syl_hw::design::HwOrigin::span_start|fn(self: &Self) -> usize
+syl_hw|method|syl_hw::design::HwOrigin::sv_attrs|fn(self: &Self) -> &[(String, Option<String>)]
 syl_hw|method|syl_hw::design::HwOrigin::with_source_field|fn(self: Self, field: Option<String>) -> Self
+syl_hw|method|syl_hw::design::HwOrigin::with_sv_attrs|fn(self: Self, attrs: Vec<(String, Option<String>)>) -> Self
 syl_hw|method|syl_hw::design::HwParam::default_expr|fn(self: &Self) -> Option<&HwExpr>
 syl_hw|method|syl_hw::design::HwParam::default|fn(self: &Self) -> &str
 syl_hw|method|syl_hw::design::HwParam::doc|fn(self: &Self) -> Option<&str>
@@ -996,14 +1012,15 @@ syl_hw|variant|syl_hw::design::HwItem::ContinuousDrive|{ lhs: crate::HwExpr, rhs
 syl_hw|variant|syl_hw::design::HwItem::ControlSignalDecl|{ width: String, name: String, domain: crate::HwPortDomain }
 syl_hw|variant|syl_hw::design::HwItem::InitialError|{ message: crate::HwExpr }
 syl_hw|variant|syl_hw::design::HwItem::Instance|(HwInstance)
-syl_hw|variant|syl_hw::design::HwItem::MemoryDecl|{ name: String, elem_width: String, depth: String }
+syl_hw|variant|syl_hw::design::HwItem::MemoryDecl|{ init: Vec<u128>, init_file: Option<String>, name: String, elem_width: String, depth: String }
 syl_hw|variant|syl_hw::design::HwItem::MemorySyncRead|{ clock: crate::HwExpr, memory: String, enable: crate::HwExpr, addr: crate::HwExpr, target: crate::HwExpr }
-syl_hw|variant|syl_hw::design::HwItem::MemoryWrite|{ clock: crate::HwExpr, memory: String, enable: crate::HwExpr, addr: crate::HwExpr, data: crate::HwExpr }
+syl_hw|variant|syl_hw::design::HwItem::MemoryWrite|{ mask: Option<(crate::HwExpr, String, String)>, clock: crate::HwExpr, memory: String, enable: crate::HwExpr, addr: crate::HwExpr, data: crate::HwExpr }
 syl_hw|variant|syl_hw::design::HwItem::SignalDecl|{ width: String, name: String }
 syl_hw|variant|syl_hw::design::HwItem::StaticFor|{ index: String, start: crate::HwExpr, end: crate::HwExpr, label: String, items: Vec<HwItem> }
 syl_hw|variant|syl_hw::design::HwItem::StaticIf|{ cond: crate::HwExpr, label: String, then_items: Vec<HwItem>, else_items: Vec<HwItem> }
 syl_hw|variant|syl_hw::design::HwItem::StaticParam|{ name: String, value: crate::HwExpr }
 syl_hw|variant|syl_hw::design::HwItem::StorageDecl|{ width: String, name: String }
+syl_hw|variant|syl_hw::expr::HwBinaryOp::AShr|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::Add|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::AndAnd|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::BitAnd|unit
@@ -1020,6 +1037,7 @@ syl_hw|variant|syl_hw::expr::HwBinaryOp::NotEq|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::OrOr|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::Rem|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::Shl|unit
+syl_hw|variant|syl_hw::expr::HwBinaryOp::Shr|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::Sub|unit
 syl_hw|variant|syl_hw::expr::HwExpr::Binary|{ op: HwBinaryOp, left: Box<HwExpr>, right: Box<HwExpr> }
 syl_hw|variant|syl_hw::expr::HwExpr::Bool|(bool)
@@ -1038,8 +1056,11 @@ syl_hw|variant|syl_hw::expr::HwExpr::Unary|{ op: HwUnaryOp, expr: Box<HwExpr> }
 syl_hw|variant|syl_hw::expr::HwExpr::Zero|unit
 syl_hw|variant|syl_hw::expr::HwSelectMode::Priority|unit
 syl_hw|variant|syl_hw::expr::HwSelectMode::Unique|unit
+syl_hw|variant|syl_hw::expr::HwUnaryOp::BitNot|unit
 syl_hw|variant|syl_hw::expr::HwUnaryOp::Neg|unit
 syl_hw|variant|syl_hw::expr::HwUnaryOp::Not|unit
+syl_hw|variant|syl_hw::expr::HwUnaryOp::Signed|unit
+syl_hw|variant|syl_hw::expr::HwUnaryOp::Unsigned|unit
 syl_hw|variant|syl_hw::format::FormatPiece::Literal|(String)
 syl_hw|variant|syl_hw::format::FormatPiece::Value|{ expr: E, width: Option<W>, style: FormatStyle }
 syl_hw|variant|syl_hw::format::FormatStyle::Binary|{ prefix: bool, digits: u16 }
@@ -1506,6 +1527,7 @@ syl_sema|method|syl_sema::ir::const_mir::ConstExpr::call|fn(callee: DefId, args:
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::field|fn(base: ConstExpr, field: impl Into<String>, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::kind|fn(self: &Self) -> &ConstExprKind
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::local|fn(local: ConstLocalRef, span: Span) -> Self
+syl_sema|method|syl_sema::ir::const_mir::ConstExpr::math|fn(op: syl_hir::math::NatBuiltin, args: Vec<Self>, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::named_local|fn(name: impl Into<String>, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::nat|fn(value: u64, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::origin|fn(self: &Self) -> Option<ExprId>
@@ -1534,6 +1556,7 @@ syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::field_kind|fn(self: &S
 syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::function|fn(self: &Self, id: DefId) -> Option<&ConstFunction>
 syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::local_ref_count|fn(self: &Self) -> usize
 syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::node_count|fn(self: &Self) -> usize
+syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::packed_width|fn(self: &Self, owner: DefId, ty: &MirTypeRef) -> Option<u64>
 syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::resolved_local_ref_count|fn(self: &Self) -> usize
 syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::struct_def|fn(self: &Self, id: DefId) -> Option<&ConstStructDef>
 syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::struct_kind|fn(self: &Self, id: DefId) -> Option<ConstStructKind>
@@ -2325,6 +2348,7 @@ syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Bool|(bool)
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Call|{ callee: syl_hir::DefId, args: Vec<ConstExpr> }
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Field|{ base: Box<ConstExpr>, field: String }
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Local|(ConstLocalRef)
+syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Math|{ op: syl_hir::math::NatBuiltin, args: Vec<ConstExpr> }
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Nat|(u64)
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Unary|{ op: syl_hir::MirUnaryOp, expr: Box<ConstExpr> }
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Unknown|(ConstKind)
@@ -2342,6 +2366,7 @@ syl_sema|variant|syl_sema::ir::const_mir::Terminator::Goto|(BlockId)
 syl_sema|variant|syl_sema::ir::const_mir::Terminator::Return|(Option<ConstExpr>)
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Aggregate|{ ty: MapTypeRef, fields: Vec<MapNamedExpr> }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Binary|{ op: MapBinaryOp, left: Box<MapExpr>, right: Box<MapExpr> }
+syl_sema|variant|syl_sema::ir::map_ir::MapExpr::BitCall|{ name: String, generic_args: Vec<MapGenericArg>, args: Vec<MapArg> }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Bool|(bool)
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::BuiltinHighZ|unit
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::BuiltinZero|unit
@@ -2349,11 +2374,12 @@ syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Call|{ callee: syl_hir::DefId, g
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Field|{ base: Box<MapExpr>, field: String }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Ident|(MapLocalRef)
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Index|{ base: Box<MapExpr>, index: Box<MapExpr> }
-syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Int|(u64)
+syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Int|(u128)
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Match|{ value: Box<MapExpr>, arms: Vec<MapMatchArm> }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Select|{ mode: MapSelectMode, arms: Vec<MapSelectArm> }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Str|(String)
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Unary|{ op: MapUnaryOp, expr: Box<MapExpr> }
+syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::AShr|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Add|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::AndAnd|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::BitAnd|unit
@@ -2370,6 +2396,7 @@ syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::NotEq|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::OrOr|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Rem|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Shl|unit
+syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Shr|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Sub|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Unsupported|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Bool|(bool)
@@ -2872,6 +2899,7 @@ syl_sim|field|syl_sim::design::MemWritePort::address|SimExpr
 syl_sim|field|syl_sim::design::MemWritePort::clock|DomainId
 syl_sim|field|syl_sim::design::MemWritePort::data|SimExpr
 syl_sim|field|syl_sim::design::MemWritePort::enable|SimExpr
+syl_sim|field|syl_sim::design::MemWritePort::mask|Option<(SimExpr, u32)>
 syl_sim|field|syl_sim::design::RegId::0|usize
 syl_sim|field|syl_sim::design::ResetDomain::mode|syl_hw::HwResetMode
 syl_sim|field|syl_sim::design::ResetDomain::name|Option<String>
@@ -2910,6 +2938,8 @@ syl_sim|field|syl_sim::design::SimLog::source|SourceLocation
 syl_sim|field|syl_sim::design::SimLog::trigger|SimExpr
 syl_sim|field|syl_sim::design::SimMem::comb_reads|Vec<MemCombReadPort>
 syl_sim|field|syl_sim::design::SimMem::depth|u32
+syl_sim|field|syl_sim::design::SimMem::init_file|Option<String>
+syl_sim|field|syl_sim::design::SimMem::initial|std::collections::BTreeMap<u32, crate::Value>
 syl_sim|field|syl_sim::design::SimMem::source|SourceLocation
 syl_sim|field|syl_sim::design::SimMem::sync_reads|Vec<MemSyncReadPort>
 syl_sim|field|syl_sim::design::SimMem::width|u32
@@ -3006,6 +3036,7 @@ syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::with_mode|fn(design: &SimD
 syl_sim|method|syl_sim::design::SimDesign::assertion|fn(self: &Self, id: AssertId) -> &SimAssert
 syl_sim|method|syl_sim::design::SimDesign::from_hwir|fn(hw: &syl_hw::ParametricHwDesign, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<Self, SimError>
 syl_sim|method|syl_sim::design::SimDesign::instance_families|fn(self: &Self) -> &[InstanceFamily]
+syl_sim|method|syl_sim::design::SimDesign::load_memory_hex|fn(self: &mut Self, path: &str, content: &str) -> Result<(), SimError>
 syl_sim|method|syl_sim::design::SimDesign::lower|fn(output: &ElaborationOutput, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<Self, SimError>
 syl_sim|method|syl_sim::design::SimDesign::register|fn(self: &Self, id: RegId) -> &SimReg
 syl_sim|method|syl_sim::design::SimDesign::signal|fn(self: &Self, id: SignalId) -> &SimSignal
@@ -3031,6 +3062,7 @@ syl_sim|method|syl_sim::runtime::Simulator::design|fn(self: &Self) -> &SimDesign
 syl_sim|method|syl_sim::runtime::Simulator::drive_named|fn(self: &mut Self, name: &str, value: Value) -> std::result::Result<(), RuntimeError>
 syl_sim|method|syl_sim::runtime::Simulator::drive|fn(self: &mut Self, id: SignalId, value: Value) -> std::result::Result<(), RuntimeError>
 syl_sim|method|syl_sim::runtime::Simulator::eval_comb|fn(self: &mut Self) -> std::result::Result<(), RuntimeError>
+syl_sim|method|syl_sim::runtime::Simulator::load_memory_hex|fn(self: &mut Self, mem_path: &str, content: &str) -> std::result::Result<(), RuntimeError>
 syl_sim|method|syl_sim::runtime::Simulator::memory|fn(self: &Self, id: MemId, address: u32) -> Option<&Value>
 syl_sim|method|syl_sim::runtime::Simulator::new|fn(design: &SimDesign) -> Self
 syl_sim|method|syl_sim::runtime::Simulator::port|fn(self: &Self, name: &str) -> std::result::Result<SignalId, RuntimeError>
@@ -3222,8 +3254,10 @@ syl_sim|variant|syl_sim::design::SimExpr::HighZ|unit
 syl_sim|variant|syl_sim::design::SimExpr::Int|(u64)
 syl_sim|variant|syl_sim::design::SimExpr::MemoryRead|{ memory: MemId, port: usize }
 syl_sim|variant|syl_sim::design::SimExpr::Mux|{ cond: Box<SimExpr>, then_value: Box<SimExpr>, else_value: Box<SimExpr> }
+syl_sim|variant|syl_sim::design::SimExpr::PartSelect|{ value: Box<SimExpr>, base: Box<SimExpr>, width: u32 }
 syl_sim|variant|syl_sim::design::SimExpr::Project|{ value: Box<SimExpr>, selector: Selector }
 syl_sim|variant|syl_sim::design::SimExpr::Read|(SimTarget)
+syl_sim|variant|syl_sim::design::SimExpr::Resize|{ width: u32, expr: Box<SimExpr> }
 syl_sim|variant|syl_sim::design::SimExpr::Select|{ mode: syl_hw::HwSelectMode, arms: Vec<(SimExpr, SimExpr)>, default: Box<SimExpr> }
 syl_sim|variant|syl_sim::design::SimExpr::Unary|{ op: syl_hw::HwUnaryOp, expr: Box<SimExpr> }
 syl_sim|variant|syl_sim::design::SimExpr::Zero|unit
@@ -3698,6 +3732,7 @@ syl_syntax|use|ViewDecl|named|source=ast::ViewDecl
 syl_syntax|use|ViewDirection|named|source=ast::ViewDirection
 syl_syntax|use|ViewField|named|source=ast::ViewField
 syl_syntax|use|format_source|named|source=format::format_source
+syl_syntax|variant|syl_syntax::ast::BinaryOp::AShr|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::Add|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::AndAnd|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::AndWord|unit
@@ -3714,6 +3749,7 @@ syl_syntax|variant|syl_syntax::ast::BinaryOp::OrOr|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::OrWord|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::Rem|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::Shl|unit
+syl_syntax|variant|syl_syntax::ast::BinaryOp::Shr|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::Sub|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::XorWord|unit
 syl_syntax|variant|syl_syntax::ast::BundleItemBuilderError::UninitializedField|(&str)
@@ -3738,7 +3774,7 @@ syl_syntax|variant|syl_syntax::ast::Expr::GenericApp|{ callee: Box<Expr>, args: 
 syl_syntax|variant|syl_syntax::ast::Expr::Group|(Box<Expr>, syl_span::Span)
 syl_syntax|variant|syl_syntax::ast::Expr::Ident|(String, syl_span::Span)
 syl_syntax|variant|syl_syntax::ast::Expr::Index|{ base: Box<Expr>, index: Box<Expr>, span: syl_span::Span }
-syl_syntax|variant|syl_syntax::ast::Expr::Int|(u64, syl_span::Span)
+syl_syntax|variant|syl_syntax::ast::Expr::Int|(u128, syl_span::Span)
 syl_syntax|variant|syl_syntax::ast::Expr::Match|{ expr: Box<Expr>, arms: Vec<MatchArm>, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Expr::Place|{ callee: Box<Expr>, args: Vec<CallArg>, inplace: bool, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Expr::Range|{ start: Box<Expr>, end: Box<Expr>, span: syl_span::Span }
@@ -3785,11 +3821,11 @@ syl_syntax|variant|syl_syntax::ast::Stmt::ElabIf|{ cond: Expr, then_block: Block
 syl_syntax|variant|syl_syntax::ast::Stmt::Error|{ span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Stmt::Expr|(Expr)
 syl_syntax|variant|syl_syntax::ast::Stmt::Let|{ name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: syl_span::Span }
-syl_syntax|variant|syl_syntax::ast::Stmt::Mem|{ name: String, ty: TypeExpr, span: syl_span::Span }
+syl_syntax|variant|syl_syntax::ast::Stmt::Mem|{ attrs: Vec<Attribute>, init: Option<Vec<Expr>>, name: String, ty: TypeExpr, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Stmt::Next|{ name: String, value: Expr, span: syl_span::Span }
-syl_syntax|variant|syl_syntax::ast::Stmt::Reg|{ name: String, ty: Option<TypeExpr>, reset: Option<RegReset>, span: syl_span::Span }
+syl_syntax|variant|syl_syntax::ast::Stmt::Reg|{ attrs: Vec<Attribute>, name: String, ty: Option<TypeExpr>, reset: Option<RegReset>, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Stmt::Return|(Option<Expr>, syl_span::Span)
-syl_syntax|variant|syl_syntax::ast::Stmt::Signal|{ name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: syl_span::Span }
+syl_syntax|variant|syl_syntax::ast::Stmt::Signal|{ attrs: Vec<Attribute>, name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Stmt::Var|{ name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Stmt::While|{ cond: Expr, body: Block, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::StructItemBuilderError::UninitializedField|(&str)
@@ -3937,7 +3973,7 @@ syl_syntax|variant|syl_syntax::token::TokenKind::Eq|unit
 syl_syntax|variant|syl_syntax::token::TokenKind::GtEq|unit
 syl_syntax|variant|syl_syntax::token::TokenKind::Gt|unit
 syl_syntax|variant|syl_syntax::token::TokenKind::Ident|(String)
-syl_syntax|variant|syl_syntax::token::TokenKind::Int|(u64)
+syl_syntax|variant|syl_syntax::token::TokenKind::Int|(u128)
 syl_syntax|variant|syl_syntax::token::TokenKind::KwAnd|unit
 syl_syntax|variant|syl_syntax::token::TokenKind::KwBundle|unit
 syl_syntax|variant|syl_syntax::token::TokenKind::KwCell|unit

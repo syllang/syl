@@ -23,8 +23,9 @@ fn invalid(e: impl std::fmt::Display) -> RuntimeError {
     RuntimeError::Invalid(format!("cpu-jit: {e}"))
 }
 
-/// Native executable for one immutable design. Each invocation starts from zero state.
+/// Native executable for one immutable design. Each invocation starts from the design image.
 pub struct JitProgram {
+    initial: Vec<(usize, u64)>,
     module: Option<JITModule>,
     run: Run,
     slots: usize,
@@ -241,6 +242,7 @@ impl JitProgram {
         Ok(Self {
             module: Some(module),
             run,
+            initial: p.initial.clone(),
             slots: p.slots,
             outputs,
         })
@@ -266,6 +268,9 @@ pub struct JitCpuSimulator<'a> {
 impl JitCpuSimulator<'_> {
     pub fn run_trajectory(&mut self, seed: u64, lane: usize, cycles: u64) -> SingleTraceResult {
         self.plane.fill(0);
+        for &(s, v) in &self.program.initial {
+            self.plane[s] = v;
+        }
         let p = self.program;
         // SAFETY: static offsets were checked at compilation, dynamic RAM
         // indices are guarded, and this invocation exclusively owns the plane.

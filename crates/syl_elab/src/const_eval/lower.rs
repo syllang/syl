@@ -135,7 +135,10 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
     fn lower(&self, expr: &ElabExpr) -> Result<ConstExpr, CompileError> {
         match &expr.node {
             ElabExprNode::Ident(name) => self.ident_expr(expr, name),
-            ElabExprNode::Int(value) => Ok(ConstExpr::nat(*value, expr.span())),
+            ElabExprNode::Int(value) => Ok(ConstExpr::nat(
+                u64::try_from(*value).map_err(|_| self.invalid(expr))?,
+                expr.span(),
+            )),
             ElabExprNode::Bool(value) => Ok(ConstExpr::bool_value(*value, expr.span())),
             ElabExprNode::Group(expr) | ElabExprNode::GenericApp { callee: expr, .. } => {
                 self.lower(expr)
@@ -295,6 +298,27 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
         args: &[ElabCallArg],
     ) -> Result<ConstExpr, CompileError> {
         let Some(def) = self.const_function_def(callee) else {
+            let name = CalleeName::new(callee).resolve();
+            if name == "bits_of"
+                && let ElabExprNode::GenericApp { args, .. } = &callee.node
+                && let [ty] = args.as_slice()
+                && let Some(owner) = self.owner
+            {
+                // A generic packed width remains a symbolic localparam in RTL.
+                return Ok(match self.const_mir.packed_width(owner, ty) {
+                    Some(width) => ConstExpr::nat(width, expr.span()),
+                    None => ConstExpr::unknown(ConstKind::Nat, expr.span()),
+                });
+            }
+            if let Some(op) = syl_hir::math::NatBuiltin::resolve(&name) {
+                return Ok(ConstExpr::math(
+                    op,
+                    args.iter()
+                        .map(|a| self.lower(&a.value))
+                        .collect::<Result<_, _>>()?,
+                    expr.span(),
+                ));
+            }
             return Err(CompileError::lowering_at(
                 ConstEvalError::UnknownElaborationIdentifier {
                     name: CalleeName::new(callee).resolve(),

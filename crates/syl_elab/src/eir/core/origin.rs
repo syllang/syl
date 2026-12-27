@@ -24,6 +24,7 @@ use syl_span::Span;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub(crate) struct EirOrigin {
+    pub(crate) attrs: Vec<(String, Option<String>)>,
     pub(crate) field: Option<String>,
     span: Span,
     expansion_stack: Vec<EirExpansion>,
@@ -33,11 +34,32 @@ impl EirOrigin {
     pub(crate) fn new(span: Span, expansion_stack: Vec<EirExpansion>) -> Self {
         Self {
             span,
+            attrs: vec![],
             field: None,
             expansion_stack,
         }
     }
 
+    pub(crate) fn with_attrs(mut self, attrs: &[syl_hir::HirAttribute]) -> Self {
+        self.attrs = attrs
+            .iter()
+            .filter(|a| a.name == "sv_attr")
+            .filter_map(|a| {
+                let syl_hir::HirExprNode::Str(k) = &a.args.first()?.node else {
+                    return None;
+                };
+                let value = a.args.get(1).and_then(|e| {
+                    if let syl_hir::HirExprNode::Str(v) = &e.node {
+                        Some(v.clone())
+                    } else {
+                        None
+                    }
+                });
+                Some((k.clone(), value))
+            })
+            .collect();
+        self
+    }
     pub(crate) fn with_field(mut self, field: impl Into<String>) -> Self {
         self.field = Some(field.into());
         self

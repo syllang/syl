@@ -35,10 +35,12 @@ impl TypePhaseChecker {
             | HirExprNode::GenericApp { callee: expr, .. }
             | HirExprNode::Field { base: expr, .. } => self.check_map_expr(expr, errors),
             HirExprNode::Index { base, index } => {
+                self.check_array_index(base, index, errors)?;
                 self.check_map_expr(base, errors)?;
                 if let HirExprNode::Range { start, end } = &index.node {
                     self.check_map_expr(start, errors)?;
-                    self.check_map_expr(end, errors)
+                    self.check_map_expr(end, errors)?;
+                    self.check_slice_bounds(base, (start, end), index.span(), errors)
                 } else {
                     self.check_map_expr(index, errors)
                 }
@@ -100,6 +102,54 @@ impl TypePhaseChecker {
         }
     }
 
+    fn check_array_index(
+        &self,
+        base: &HirBodyExpr,
+        index: &HirBodyExpr,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        use super::super::TirType as T;
+        let owner = self.current_owner()?;
+        if matches!(self.infer_expr_type(owner, base), T::Array { .. })
+            && !self.root_has_kind(base, |k| matches!(k, syl_hir::HirLocalKind::Mem))
+        {
+            let ty = self.infer_expr_type(owner, index);
+            if !matches!(ty, T::UInt { .. } | T::Bit | T::Nat | T::Unknown) {
+                errors.push(CompileError::lowering_at(
+                    TirError::TypeMismatch {
+                        expected: "unsigned array index (UInt, Bit or nat)".into(),
+                        actual: ty.label(),
+                    },
+                    index.span(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_slice_bounds(
+        &self,
+        base: &HirBodyExpr,
+        (start, end): (&HirBodyExpr, &HirBodyExpr),
+        span: Span,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        let owner = self.current_owner()?;
+        let width = self.packed_width(&self.infer_expr_type(owner, base));
+        if !matches!((self.nat_value(owner,start),self.nat_value(owner,end)), (Some(h),Some(l)) if h >= l && h < u64::from(u32::MAX) && width.is_none_or(|n|h<n))
+        {
+            errors.push(CompileError::lowering_at(
+                EirError::InvalidFormat {
+                    message:
+                        "slice bounds must be descending nonnegative constants within the operand"
+                            .into(),
+                },
+                span,
+            ));
+        }
+        Ok(())
+    }
+
     pub(in crate::tir) fn check_hardware_value_expr(
         &mut self,
         expr: &HirBodyExpr,
@@ -125,20 +175,10 @@ impl TypePhaseChecker {
             }
             HirExprNode::Field { base, .. } => self.check_hardware_value_expr(base, errors),
             HirExprNode::Index { base, index } => {
+                self.check_array_index(base, index, errors)?;
                 self.check_hardware_value_expr(base, errors)?;
                 if let HirExprNode::Range { start, end } = &index.node {
-                    if !matches!((&start.node,&end.node), (HirExprNode::Int(h), HirExprNode::Int(l)) if h >= l && *h < u32::MAX as u64)
-                    {
-                        errors.push(CompileError::lowering_at(
-                            EirError::InvalidFormat {
-                                message:
-                                    "slice bounds must be descending nonnegative integer literals"
-                                        .into(),
-                            },
-                            index.span(),
-                        ));
-                    }
-                    Ok(())
+                    self.check_slice_bounds(base, (start, end), index.span(), errors)
                 } else {
                     self.check_hardware_value_expr(index, errors)
                 }
@@ -217,6 +257,10 @@ impl TypePhaseChecker {
         args: &[HirCallArg],
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
+        if let Some(result) = self.bit_call(self.current_owner()?, callee, args) {
+            Self::record_recoverable(errors, result);
+            return self.check_generator_args(args, errors);
+        }
         if let Some(name) = self.hardware_generator_name(callee) {
             errors.push(CompileError::lowering_at(
                 EirError::HardwareGeneratorCallInExpression { name },
@@ -306,6 +350,10 @@ impl TypePhaseChecker {
         args: &[HirCallArg],
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
+        if let Some(result) = self.bit_call(self.current_owner()?, callee, args) {
+            Self::record_recoverable(errors, result);
+            return self.check_generator_args(args, errors);
+        }
         if let Some(name) = self.hardware_generator_name(callee) {
             errors.push(CompileError::lowering_at(
                 EirError::HardwareGeneratorCallInMap { name },
@@ -396,6 +444,7 @@ impl TypePhaseChecker {
             HirExprNode::Ident(_) => Ok(()),
             HirExprNode::Field { base, .. } => self.check_place_expr(base, errors),
             HirExprNode::Index { base, index } => {
+                self.check_array_index(base, index, errors)?;
                 self.check_place_expr(base, errors)?;
                 self.check_hardware_value_expr(index, errors)
             }
@@ -423,17 +472,7 @@ impl TypePhaseChecker {
     }
 
     fn check_hardware_binary_op(&self, op: BinaryOp, span: Span) -> Result<(), CompileError> {
-        if matches!(
-            op,
-            BinaryOp::OrOr
-                | BinaryOp::AndAnd
-                | BinaryOp::EqEq
-                | BinaryOp::NotEq
-                | BinaryOp::Lt
-                | BinaryOp::LtEq
-                | BinaryOp::Gt
-                | BinaryOp::GtEq
-        ) {
+        if matches!(op, BinaryOp::OrOr | BinaryOp::AndAnd) {
             return Err(CompileError::lowering_at(
                 TirError::SoftwareOperatorInHardware {
                     op: <&'static str>::from(op).to_string(),
@@ -581,7 +620,7 @@ impl TypePhaseChecker {
         }
     }
 
-    pub(super) fn expr_name(&self, expr: &HirBodyExpr) -> Option<String> {
+    pub(in crate::tir) fn expr_name(&self, expr: &HirBodyExpr) -> Option<String> {
         let mut current = expr;
         loop {
             match &current.node {

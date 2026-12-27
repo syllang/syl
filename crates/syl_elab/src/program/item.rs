@@ -234,6 +234,7 @@ impl From<&HirCallable> for ElabCallable {
 #[derive(Clone)]
 #[non_exhaustive]
 pub(crate) struct ElabCallableItem {
+    pub(crate) attrs: Vec<syl_hir::HirAttribute>,
     pub(crate) cdc_crossings: Vec<syl_sema::SummaryCdcCrossing>,
     pub(crate) span: syl_span::Span,
     pub(crate) doc: Option<String>,
@@ -247,6 +248,7 @@ pub(crate) struct ElabCallableItem {
 impl From<&HirCallableItem> for ElabCallableItem {
     fn from(value: &HirCallableItem) -> Self {
         Self {
+            attrs: value.attrs.clone(),
             cdc_crossings: source_crossings(&value.attrs),
             span: value.span,
             doc: value.doc.clone(),
@@ -266,6 +268,7 @@ impl From<&HirCallableItem> for ElabCallableItem {
 #[derive(Clone)]
 #[non_exhaustive]
 pub(crate) struct ElabExternCellItem {
+    pub(crate) attrs: Vec<syl_hir::HirAttribute>,
     pub(crate) cdc_crossings: Vec<syl_sema::SummaryCdcCrossing>,
     pub(crate) span: syl_span::Span,
     pub(crate) doc: Option<String>,
@@ -278,6 +281,7 @@ pub(crate) struct ElabExternCellItem {
 impl From<&HirExternCellItem> for ElabExternCellItem {
     fn from(value: &HirExternCellItem) -> Self {
         Self {
+            attrs: value.attrs.clone(),
             cdc_crossings: source_crossings(&value.attrs),
             span: value.span,
             doc: value.doc.clone(),

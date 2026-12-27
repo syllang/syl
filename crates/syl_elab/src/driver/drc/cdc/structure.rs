@@ -173,9 +173,17 @@ impl Implementation<'_> {
                     enable,
                     addr,
                     data,
+                    mask,
                     ..
                 } => {
-                    if from_src(data) && !from_src(enable) && !from_src(addr) {
+                    if let Some((bits, ..)) = mask {
+                        graph.read("", bits, memory, 0);
+                    }
+                    if from_src(data)
+                        && !from_src(enable)
+                        && !from_src(addr)
+                        && !mask.as_ref().is_some_and(|(bits, ..)| from_src(bits))
+                    {
                         writes.insert(memory.as_str());
                     }
                     graph.add(&[enable.clone(), addr.clone(), data.clone()], memory, 0);

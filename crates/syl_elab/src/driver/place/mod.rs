@@ -90,6 +90,11 @@ impl DriverObjectTable {
         self.widths.get(&id)
     }
 
+    pub(crate) fn sibling_width(&self, root: ObjectId, name: &str) -> Option<u64> {
+        let ((module, _), _) = self.objects.iter().find(|(_, id)| **id == root)?;
+        self.width(self.object_id(module, name)?)?.value()
+    }
+
     pub(crate) fn object_id(&self, module: &str, name: &str) -> Option<ObjectId> {
         self.objects
             .get(&(module.to_string(), name.to_string()))

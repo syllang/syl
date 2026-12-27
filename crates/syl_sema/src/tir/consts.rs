@@ -95,6 +95,14 @@ impl TirConstEnv {
             visited: BTreeSet::new(),
             active_exprs: BTreeSet::new(),
         };
+        for (&id, &n) in checker.generic_defaults.iter().chain(&checker.local_nats) {
+            if checker.hir.local(id).is_some_and(|l| l.owner == owner) {
+                env.bindings.insert(
+                    id,
+                    TirConstBinding::immutable(TirConstKind::Nat, Some(TirConstValue::Nat(n))),
+                );
+            }
+        }
         for generic in generics {
             if let Some(kind) = generic
                 .kind
@@ -274,7 +282,10 @@ impl TirConstEnv {
             HirExprNode::Unary { op, expr } => {
                 let kind = self.expr_kind(expr, checker)?;
                 match (op, kind) {
-                    (syl_syntax::UnaryOp::Not, TirConstKind::Bool) => Some(TirConstKind::Bool),
+                    (
+                        syl_syntax::UnaryOp::Not | syl_syntax::UnaryOp::NotWord,
+                        TirConstKind::Bool,
+                    ) => Some(TirConstKind::Bool),
                     _ => None,
                 }
             }
@@ -328,6 +339,8 @@ impl TirConstEnv {
             | BinaryOp::Div
             | BinaryOp::Rem
             | BinaryOp::Shl
+            | BinaryOp::Shr
+            | BinaryOp::AShr
                 if lhs == TirConstKind::Nat && rhs == TirConstKind::Nat =>
             {
                 Some(TirConstKind::Nat)
@@ -342,6 +355,23 @@ impl TirConstEnv {
         args: &[HirCallArg],
         checker: &TypePhaseChecker,
     ) -> Option<TirConstKind> {
+        if let HirExprNode::Ident(name) = &callee.node
+            && let Some(op) = syl_hir::math::NatBuiltin::resolve(name)
+            && self.fn_item(callee, checker).is_none()
+        {
+            return (args.len() == op.arity()
+                && args.iter().all(|a| {
+                    a.name.is_none() && self.expr_kind(&a.value, checker) == Some(TirConstKind::Nat)
+                }))
+            .then_some(if op == syl_hir::math::NatBuiltin::IsPow2 {
+                TirConstKind::Bool
+            } else {
+                TirConstKind::Nat
+            });
+        }
+        if checker.expr_name(callee).as_deref() == Some("bits_of") && args.is_empty() {
+            return Some(TirConstKind::Nat);
+        }
         let item = self.fn_item(callee, checker)?;
         for arg in args {
             if self.expr_kind(&arg.value, checker).is_none()

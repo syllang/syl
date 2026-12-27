@@ -64,6 +64,10 @@ pub enum MirBinaryOp {
     Rem,
     #[strum(serialize = "<<")]
     Shl,
+    #[strum(serialize = ">>")]
+    Shr,
+    #[strum(serialize = ">>>")]
+    AShr,
     #[strum(serialize = "and")]
     BitAnd,
     #[strum(serialize = "or")]
@@ -91,6 +95,8 @@ impl From<BinaryOp> for MirBinaryOp {
             BinaryOp::Div => Self::Div,
             BinaryOp::Rem => Self::Rem,
             BinaryOp::Shl => Self::Shl,
+            BinaryOp::Shr => Self::Shr,
+            BinaryOp::AShr => Self::AShr,
             BinaryOp::AndWord => Self::BitAnd,
             BinaryOp::OrWord => Self::BitOr,
             BinaryOp::XorWord => Self::BitXor,
@@ -455,6 +461,50 @@ impl MirConstExpr {
         }
     }
 
+    /// The mathematical intrinsic and its operands in an array dimension.
+    pub fn builtin(&self) -> Option<(&str, &[Self])> {
+        match &self.kind {
+            MirConstExprKind::Builtin { name, args } => Some((name, args)),
+            _ => None,
+        }
+    }
+
+    /// Evaluate an array length using the caller's local and package constants.
+    pub fn eval_nat(&self, resolve: &impl Fn(&str) -> Option<u64>) -> Option<u64> {
+        use MirBinaryOp::*;
+        if let Some(n) = self.nat_value() {
+            return Some(n);
+        }
+        if let Some(name) = self.ident() {
+            return resolve(name);
+        }
+        if let Some((name, args)) = self.builtin() {
+            let op = crate::math::NatBuiltin::resolve(name)?;
+            if op == crate::math::NatBuiltin::IsPow2 {
+                return None;
+            }
+            return op.evaluate(
+                &args
+                    .iter()
+                    .map(|a| a.eval_nat(resolve))
+                    .collect::<Option<Vec<_>>>()?,
+            );
+        }
+        let (op, left, right) = self.binary()?;
+        let a = left.eval_nat(resolve)?;
+        let b = right.eval_nat(resolve)?;
+        match op {
+            Add => a.checked_add(b),
+            Sub => a.checked_sub(b),
+            Mul => a.checked_mul(b),
+            Div => a.checked_div(b),
+            Rem => a.checked_rem(b),
+            Shr | AShr => Some(a.checked_shr(b.min(64) as u32).unwrap_or(0)),
+            Shl if b < 64 && a <= u64::MAX >> b => Some(a << b),
+            _ => None,
+        }
+    }
+
     /// If this is a boolean constant, returns its value.
     pub fn bool_value(&self) -> Option<bool> {
         match &self.kind {
@@ -511,6 +561,16 @@ impl MirConstExpr {
                 right.subst_type_vars(replacements),
                 self.span,
             ),
+            MirConstExprKind::Builtin { name, args } => Self {
+                span: self.span,
+                kind: MirConstExprKind::Builtin {
+                    name: name.clone(),
+                    args: args
+                        .iter()
+                        .map(|a| a.subst_type_vars(replacements))
+                        .collect(),
+                },
+            },
             MirConstExprKind::Nat(_)
             | MirConstExprKind::Bool(_)
             | MirConstExprKind::Unsupported => self.clone(),
@@ -555,6 +615,10 @@ mod tests;
 #[non_exhaustive]
 pub enum MirConstExprKind {
     Ident(String),
+    Builtin {
+        name: String,
+        args: Vec<MirConstExpr>,
+    },
     Nat(u64),
     Bool(bool),
     Unary {
@@ -574,8 +638,22 @@ impl From<&Expr> for MirConstExpr {
         let span = expr.span();
         let kind = match expr {
             Expr::Ident(name, _) => MirConstExprKind::Ident(name.clone()),
-            Expr::Int(value, _) => MirConstExprKind::Nat(*value),
+            Expr::Int(value, _) => u64::try_from(*value)
+                .map(MirConstExprKind::Nat)
+                .unwrap_or(MirConstExprKind::Unsupported),
             Expr::Bool(value, _) => MirConstExprKind::Bool(*value),
+            Expr::Call { callee, args, .. } => match callee.as_ref() {
+                Expr::Ident(name, _)
+                    if crate::math::NatBuiltin::resolve(name).is_some()
+                        && args.iter().all(|a| a.name.is_none()) =>
+                {
+                    MirConstExprKind::Builtin {
+                        name: name.clone(),
+                        args: args.iter().map(|a| Self::from(&a.value)).collect(),
+                    }
+                }
+                _ => MirConstExprKind::Unsupported,
+            },
             Expr::Unary { op, expr, .. } => MirConstExprKind::Unary {
                 op: MirUnaryOp::from(*op),
                 expr: Box::new(Self::from(expr.as_ref())),

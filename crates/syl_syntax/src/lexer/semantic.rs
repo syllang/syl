@@ -56,7 +56,10 @@ impl<'a> Lexer<'a> {
                     self.scanner.skip_line_comment();
                 }
                 '/' => tokens.push(self.scanner.single(TokenKind::Slash)),
-                '0'..='9' => tokens.push(self.scanner.lex_number()),
+                '_' if self.scanner.peek_digit() => {
+                    tokens.push(self.scanner.lex_number(&mut self.diagnostics))
+                }
+                '0'..='9' => tokens.push(self.scanner.lex_number(&mut self.diagnostics)),
                 '"' => match self.scanner.lex_string() {
                     Ok(token) => tokens.push(token),
                     Err(mut diagnostics) => self.diagnostics.append(&mut diagnostics),

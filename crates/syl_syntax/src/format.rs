@@ -48,6 +48,8 @@ fn generic_delimiters(tokens: &[Lexeme]) -> Vec<bool> {
             | K::Dot
             | K::Comma
             | K::Colon
+            | K::LParen
+            | K::RParen
             | K::LBracket
             | K::RBracket
             | K::Eq => {}
@@ -80,6 +82,8 @@ fn layout(tokens: &[Lexeme]) -> String {
         }
         let open_angle = text == "<" && delimiters[i];
         let close_angle = text == ">" && delimiters[i];
+        // The parser recognizes right shifts only for adjacent > tokens.
+        let shift = text == ">" && i > 0 && tokens[i - 1].text.as_ref() == ">";
         let split = !comment
             && ((prev == "{" && text != "}")
                 || (text == "}" && prev != "{")
@@ -104,7 +108,14 @@ fn layout(tokens: &[Lexeme]) -> String {
                     out.push('\n');
                 }
                 out.push_str(&"    ".repeat(depth));
-            } else if comment || !(tight_right || open_angle || close_angle || joins(prev, text)) {
+            } else if comment
+                || !(tight_right
+                    || shift
+                    || open_angle
+                    || close_angle
+                    || (joins(prev, text)
+                        && !(prev == ">" && text == "(" && !delimiters[i.saturating_sub(1)])))
+            {
                 out.push(' ');
             }
         }
@@ -152,6 +163,10 @@ fn joins(left: &str, right: &str) -> bool {
                     | "eq"
                     | "=="
                     | "!="
+                    | "<<"
+                    | "<="
+                    | ">="
+                    | "<"
             ))
 }
 
