@@ -333,7 +333,8 @@ where
             .ty
             .unwrap_or_else(|| MirTypeRef::path_type(vec!["nat".to_string()], request.span));
         let physical_name = env.local_name(request.name);
-        if let EirExpr::Str(text) = self.elab_expr(request.value, env) {
+        let expression = self.elab_static_expr(request.value, env, ty.path_name() == Some("nat"));
+        if let EirExpr::Str(text) = expression {
             env.insert(request.name, EirExpr::Str(text), ty);
             return Ok(Vec::new());
         }
@@ -369,7 +370,7 @@ where
             env.declare_static_name(&physical_name);
             Ok(vec![EirItem::StaticParam {
                 name: physical_name,
-                value: self.elab_expr(request.value, env),
+                value: expression,
                 origin: env.origin(request.span),
             }])
         } else {

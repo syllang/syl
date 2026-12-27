@@ -31,6 +31,44 @@ where
             .elab_value(self.program, expr, &mut self.const_eval_env(env))
     }
 
+    pub(super) fn elab_static_expr(&self, expr: &ElabExpr, env: &Env, natural: bool) -> EirExpr {
+        if !natural {
+            return self.elab_expr(expr, env);
+        }
+        let mut scope = env.clone();
+        scope.natural_arithmetic = true;
+        self.elab_expr(expr, &scope)
+    }
+
+    pub(super) fn parameter_default(&self, expr: &ElabExpr, env: &Env, natural: bool) -> EirExpr {
+        match self.elab_const_value(expr, env) {
+            Ok(ConstValue::Nat(n)) => EirExpr::Int(n),
+            Ok(ConstValue::Bool(b)) => EirExpr::Bool(b),
+            _ => self.elab_static_expr(expr, env, natural),
+        }
+    }
+
+    // max(a, b) - b stays in the natural domain for every override. Skip
+    // a redundant clamp when the source has already provided this bound.
+    fn natural_difference(&self, left: EirExpr, right: EirExpr) -> EirExpr {
+        if left == right {
+            return EirExpr::Int(0);
+        }
+        if matches!(right, EirExpr::Int(0)) {
+            return left;
+        }
+        let already_bounded = matches!(&left, EirExpr::Mux { cond, then_value, else_value }
+            if matches!(cond.as_ref(), EirExpr::Binary { op: EirBinaryOp::Gt, left, right }
+                if left==then_value && right == else_value)
+                && (**then_value == right || **else_value == right));
+        let bounded = if already_bounded {
+            left
+        } else {
+            self.math_expr(syl_hir::math::NatBuiltin::Max, vec![left, right.clone()])
+        };
+        EirExpr::binary(EirBinaryOp::Sub, bounded, right)
+    }
+
     pub(super) fn elab_const_bool(
         &self,
         expr: &ElabExpr,
@@ -298,6 +336,16 @@ where
                 EirExpr::unary(op, self.elab_expr(expr, env))
             }
             ElabExprNode::Binary { op, left, right } => {
+                if *op == crate::mir::MirBinaryOp::Sub
+                    && env.natural_arithmetic
+                    && env
+                        .owner
+                        .and_then(|owner| self.program.expr_type(owner, expr))
+                        .is_none_or(|ty| matches!(ty, crate::tir::TirType::Nat))
+                {
+                    return self
+                        .natural_difference(self.elab_expr(left, env), self.elab_expr(right, env));
+                }
                 let op = match op {
                     crate::mir::MirBinaryOp::OrOr => EirBinaryOp::OrOr,
                     crate::mir::MirBinaryOp::AndAnd => EirBinaryOp::AndAnd,

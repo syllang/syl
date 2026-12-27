@@ -50,6 +50,8 @@ pub(super) enum CapturedRoot {
 #[derive(Default, Clone)]
 #[non_exhaustive]
 pub(crate) struct Env {
+    // Saturating subtraction applies to constant nat expressions only.
+    pub(super) natural_arithmetic: bool,
     // Physical symbols in substituted arguments outlive the caller's lexical
     // bindings. Keep their read semantics without exposing names to the callee.
     pub(super) captured_roots: Rc<HashMap<String, CapturedRoot>>,

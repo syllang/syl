@@ -246,11 +246,8 @@ where
                 continue;
             }
             let default_expr = param.default.as_ref().map(|e| {
-                let value = match self.elab_const_value(e, env) {
-                    Ok(crate::const_eval::ConstValue::Nat(n)) => crate::eir::EirExpr::Int(n),
-                    Ok(crate::const_eval::ConstValue::Bool(b)) => crate::eir::EirExpr::Bool(b),
-                    _ => self.elab_expr(e, env),
-                };
+                let natural = param.kind.as_ref().and_then(|k| k.path_name()) == Some("nat");
+                let value = self.parameter_default(e, env, natural);
                 (value, e.span())
             });
             let default = default_expr

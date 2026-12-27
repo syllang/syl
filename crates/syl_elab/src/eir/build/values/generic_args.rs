@@ -248,11 +248,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             let value = if let Some(arg) = actual {
                 self.type_arg_value(caller.owner, &arg)
             } else if let Some(default) = &generic.default {
-                let value = match self.elab_const_value(default, env) {
-                    Ok(ConstValue::Nat(n)) => EirExpr::Int(n),
-                    Ok(ConstValue::Bool(b)) => EirExpr::Bool(b),
-                    _ => self.elab_expr(default, env),
-                };
+                let value = self.parameter_default(default, env, kind.path_name() == Some("nat"));
                 // A selection can become constant only after the earlier
                 // parameters are supplied. Never capture a caller name in
                 // the callee environment while folding its selected arm.

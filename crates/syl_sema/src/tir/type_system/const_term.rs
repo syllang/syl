@@ -269,10 +269,10 @@ impl<'checker> TirConstTermResolver<'checker> {
 
     pub(in crate::tir) fn nat_argument(&self, expr: &HirBodyExpr) -> Option<TirConstTerm> {
         let arg = MirTypeRef::nat_argument(expr)?;
-        self.resolve_dimension(arg.nat_expr()?)
+        self.resolve_dimension(arg.nat_expr()?, true)
     }
 
-    fn resolve_dimension(&self, expr: &MirConstExpr) -> Option<TirConstTerm> {
+    fn resolve_dimension(&self, expr: &MirConstExpr, natural: bool) -> Option<TirConstTerm> {
         if let Some(n) = expr.nat_value() {
             return Some(TirConstTerm::NatLiteral(n));
         }
@@ -287,16 +287,26 @@ impl<'checker> TirConstTermResolver<'checker> {
             return Some(TirConstTerm::builtin(
                 name,
                 args.iter()
-                    .map(|arg| self.resolve_dimension(arg))
+                    .map(|arg| self.resolve_dimension(arg, natural))
                     .collect::<Option<_>>()?,
             ));
         }
         let (op, left, right) = expr.binary()?;
-        Some(TirConstTerm::binary(
-            op,
-            self.resolve_dimension(left)?,
-            self.resolve_dimension(right)?,
-        ))
+        let left = self.resolve_dimension(left, natural)?;
+        let right = self.resolve_dimension(right, natural)?;
+        // A natural default clamps subtraction at zero. A literal array
+        // dimension instead requires checked arithmetic at every step.
+        let left = if natural
+            && op == MirBinaryOp::Sub
+            && left != right
+            && !matches!(&left, TirConstTerm::Builtin { name, args }
+                if name == "max" && args.contains(&right))
+        {
+            TirConstTerm::builtin("max", vec![left, right.clone()])
+        } else {
+            left
+        };
+        Some(TirConstTerm::binary(op, left, right))
     }
 
     pub(crate) fn resolve_mir_const_expr(&self, expr: &MirConstExpr) -> TirConstTerm {
@@ -309,7 +319,7 @@ impl<'checker> TirConstTermResolver<'checker> {
         }
         // A compound array length may spell out a deferred default in
         // the caller, or name the same expression through a local alias.
-        self.resolve_dimension(expr)
+        self.resolve_dimension(expr, false)
             .unwrap_or_else(|| TirConstTerm::Expr {
                 label: expr.fact_key(),
             })
