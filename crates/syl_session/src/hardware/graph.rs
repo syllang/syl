@@ -165,11 +165,13 @@ impl Graph {
     // Connections use vector indices, so returned fields and child locals can
     // be disambiguated once, after materializing all active declarations.
     pub fn finalize_paths(&mut self) -> Result<()> {
-        syl_elab::specialization::qualify_local_paths(
-            self.nodes
-                .iter_mut()
-                .map(|n| (&mut n.signal.id, n.signal.name.as_str())),
-        )
+        syl_elab::specialization::qualify_local_paths(self.nodes.iter_mut().map(|n| {
+            (
+                &mut n.signal.id,
+                n.signal.name.as_str(),
+                n.signal.source.as_ref().map(|s| s.byte_start),
+            )
+        }))
         .map_err(HardwareError::InvalidDesign)?;
         self.ids = self
             .nodes

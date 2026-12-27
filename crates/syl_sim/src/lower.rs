@@ -50,7 +50,7 @@ pub(crate) fn concretize(
             .iter_mut()
             .map(|s| &mut s.source)
             .chain(design.memories.iter_mut().map(|m| &mut m.source))
-            .map(|s| (&mut s.path, s.name.as_str())),
+            .map(|s| (&mut s.path, s.name.as_str(), Some(s.origin.span_start()))),
     )
     .map_err(SimError::Invalid)?;
     for reg in &mut design.regs {

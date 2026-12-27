@@ -450,3 +450,34 @@ cell Top<N:nat=2,>(clk:in Clock, data:in [N]Bit, bits:in [2]Bit, k:in UInt<1>) -
                 && d.related_bits.is_some_and(|b| b.dynamic))
     );
 }
+
+#[test]
+fn folded_lexical_shadows_retain_both_sources_and_distinct_consumers() {
+    let source = "cell Alias(x:in Bit,y:out Bit,z:out Bit) {
+    signal p:Bit := x
+    let orig = p
+    if true {
+        signal p:Bit := not x
+        y := orig
+        z := p
+    }
+}";
+    let index = index(&snapshot(source), "Alias");
+    let report = inspect(&index, None);
+    let uri = DocumentUri::new("untitled:syl/design");
+    for (line, column, path, output) in [
+        (1, 11, "Alias.p", "Alias.y"),
+        (4, 15, "Alias.$local.p", "Alias.z"),
+    ] {
+        assert_eq!(
+            index.signals_at(&uri, SourcePosition::new(line, column)),
+            [path]
+        );
+        let net = signal(&report, path);
+        assert!(
+            net.consumers
+                .iter()
+                .any(|d| d.signal.as_deref() == Some(output))
+        );
+    }
+}

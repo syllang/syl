@@ -110,7 +110,7 @@ fn only_colliding_child_locals_gain_a_scope_in_any_declaration_order() {
         if reversed {
             paths.reverse();
         }
-        super::qualify_local_paths(paths.iter_mut().map(|(p, name)| (p, *name))).unwrap();
+        super::qualify_local_paths(paths.iter_mut().map(|(p, name)| (p, *name, None))).unwrap();
         if reversed {
             paths.reverse();
         }
@@ -128,6 +128,19 @@ fn malformed_duplicate_siblings_or_reserved_scopes_still_fail() {
             ("Top.item.valid".to_owned(), "valid"),
             (extra.to_owned(), "valid"),
         ];
-        assert!(super::qualify_local_paths(paths.iter_mut().map(|(p, n)| (p, *n))).is_err());
+        assert!(super::qualify_local_paths(paths.iter_mut().map(|(p, n)| (p, *n, None))).is_err());
     }
+}
+
+#[test]
+fn lexical_shadows_in_folded_blocks_use_declaration_order() {
+    let mut paths = [
+        ("Top.p".to_owned(), 87),
+        ("Top.p".to_owned(), 14),
+        ("Top.p".to_owned(), 34),
+    ];
+    super::qualify_local_paths(paths.iter_mut().map(|(p, i)| (p, "p", Some(*i)))).unwrap();
+    assert_eq!(paths[1].0, "Top.p");
+    assert_eq!(paths[2].0, "Top.$local.p");
+    assert_eq!(paths[0].0, "Top.$local[1].p");
 }
