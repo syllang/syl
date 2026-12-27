@@ -189,3 +189,22 @@ test('malformed reports fail before publishing incorrect signal values or clicka
   assert.throws(() => parseReport({ ...trace(), signals: [{}] }), /width/)
   assert.throws(() => parseReport({ ...sourceMap(), modules: [{ name: 'Gate' }] }), /layout/)
 })
+
+test('the report reader rejects oversized files before JSON parsing and honours cancellation', async t => {
+  const fs = require('node:fs/promises')
+  const os = require('node:os')
+  const { readReportFile } = require('../hardware/reportFile')
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'syl report '))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const file = path.join(root, 'data.json')
+  const token = { isCancellationRequested: false }
+  await fs.writeFile(file, JSON.stringify(trace()))
+  assert.equal((await readReportFile(file, token)).mappings.length, 1)
+  await fs.writeFile(file, Buffer.from([0xff]))
+  await assert.rejects(readReportFile(file, token), /UTF-8 JSON/)
+  await fs.truncate(file, 64 * 1024 * 1024 + 1)
+  await assert.rejects(readReportFile(file, token), /64 MiB.*--signal/)
+  await assert.rejects(readReportFile(root, token))
+  token.isCancellationRequested = true
+  assert.equal(await readReportFile(file, token), undefined)
+})

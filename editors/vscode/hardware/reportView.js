@@ -2,7 +2,8 @@
 
 const vscode = require('vscode')
 const { realpath } = require('node:fs/promises')
-const { parseReport, mappedTargets, verifyContent } = require('./report')
+const { mappedTargets, verifyContent } = require('./report')
+const { readReportFile } = require('./reportFile')
 const { inHistory } = require('./history')
 const { revealSource } = require('./view')
 
@@ -32,15 +33,8 @@ async function openReport(view, uri, token) {
     uri = files[0]
   }
   if (uri.scheme !== 'file' || uri.authority) throw new Error('Select a local hardware report.')
-  const content = await vscode.workspace.fs.readFile(uri)
-  if (token.isCancellationRequested) return
-  let data
-  try {
-    data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(content))
-  } catch {
-    throw new Error('The selected file is not valid UTF-8 JSON.')
-  }
-  await display(view, uri, parseReport(data))
+  const report = await readReportFile(uri.fsPath, token)
+  if (report && !token.isCancellationRequested) await display(view, uri, report)
 }
 
 async function sampleTrace(view, node) {
