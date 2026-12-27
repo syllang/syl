@@ -1,3 +1,6 @@
+#[path = "support/installed_test.rs"]
+mod installed_test;
+
 use std::process::Command;
 
 #[test]
