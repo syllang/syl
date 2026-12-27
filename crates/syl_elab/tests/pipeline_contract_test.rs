@@ -1,0 +1,212 @@
+//! The direct compiler and incremental module queries have different inputs,
+//! but they must agree on the design and on every completed stage.
+
+use std::cell::Cell;
+
+use syl_elab::{EirBuildStage, ElaborationOutput, HardwareCompiler};
+use syl_sema::{SemanticSession, TirAnalysis};
+use syl_span::{Diagnostic, SourceId, Span};
+use syl_syntax::SourceParser;
+
+const VALID: &str = r#"
+cell Child(x: in Bit, y: out Bit) {
+    y := x
+}
+
+cell Top(x: in Bit, y: out Bit) {
+    signal tmp: Bit
+    let child = place Child(x: x, y: tmp)
+    y := tmp
+}
+"#;
+
+fn analyze(source: &str) -> TirAnalysis {
+    let ast = SourceParser::new_in(source, SourceId::new(17))
+        .parse_file()
+        .unwrap();
+    SemanticSession::new(&[ast])
+        .resolve_hir()
+        .unwrap()
+        .check_tir()
+        .unwrap()
+}
+
+fn build_modules(tir: &TirAnalysis, names: &[&str]) -> Vec<EirBuildStage> {
+    let compiler = HardwareCompiler::new();
+    let const_mir = compiler.const_mir_stage(tir).unwrap();
+    let map_ir = compiler.map_ir_stage(tir).unwrap();
+    names
+        .iter()
+        .map(|name| {
+            let path = ["file0".to_owned(), (*name).to_owned()];
+            let module = compiler
+                .module_eir_stage(tir, &const_mir, &map_ir, &path)
+                .unwrap();
+            assert_eq!(module.module_count(), 1);
+            module
+        })
+        .collect()
+}
+
+fn cancel_after(checkpoints: usize) -> impl Fn() -> bool {
+    let calls = Cell::new(0);
+    move || {
+        let previous = calls.get();
+        calls.set(previous + 1);
+        previous >= checkpoints
+    }
+}
+
+const STAGES: [&str; 10] = [
+    "const_mir",
+    "map_ir",
+    "eir_build",
+    "eir_validation",
+    "eir_facts",
+    "eir",
+    "driver_facts",
+    "drc",
+    "metadata",
+    "hwir",
+];
+
+fn completed(output: &ElaborationOutput) -> Vec<&'static str> {
+    let present = [
+        output.const_mir().is_some(),
+        output.map_ir().is_some(),
+        output.eir_build().is_some(),
+        output.eir_validation().is_some(),
+        output.eir_facts().is_some(),
+        output.eir().is_some(),
+        output.driver_facts().is_some(),
+        output.drc().is_some(),
+        output.metadata().is_some(),
+        output.hwir().is_some(),
+    ];
+    STAGES
+        .into_iter()
+        .zip(present)
+        .filter_map(|(stage, present)| present.then_some(stage))
+        .collect()
+}
+
+#[test]
+fn cancellation_exposes_exactly_the_completed_stages() {
+    let tir = analyze(VALID);
+    let compiler = HardwareCompiler::new();
+    for allowed in 0..=STAGES.len() {
+        let output = compiler.output_for_tir_with_token(&tir, &cancel_after(allowed));
+        assert_eq!(completed(&output), STAGES[..allowed]);
+        assert!(output.diagnostics().is_empty());
+
+        // Strict compilation skips the optional metadata pass.
+        let strict = compiler
+            .compile_tir_with_token(&tir, &cancel_after(allowed))
+            .unwrap();
+        assert_eq!(strict.is_some(), allowed >= STAGES.len() - 1);
+    }
+}
+
+#[test]
+fn module_cancellation_keeps_validation_and_composition_boundaries() {
+    let tir = analyze(VALID);
+    let modules = build_modules(&tir, &["Child", "Top"]);
+    let stages = modules.iter().collect::<Vec<_>>();
+    let compiler = HardwareCompiler::new();
+    // Modules already own Const MIR and Map IR. Raw assembly + validation
+    // and fact collection + composition are each one cancellation interval.
+    for (allowed, end) in [2, 4, 6, 7, 8, 9, 10].into_iter().enumerate() {
+        let output = compiler.output_from_modules(&stages, &cancel_after(allowed));
+        assert_eq!(completed(&output), STAGES[2..end]);
+        assert!(output.diagnostics().is_empty());
+    }
+}
+
+#[test]
+fn strict_inspected_and_composed_designs_agree_for_the_same_summaries() {
+    let tir = analyze(VALID);
+    let compiler = HardwareCompiler::new();
+    let inspected = compiler.output_for_tir(&tir);
+    let strict = compiler.compile_tir(&tir).unwrap();
+    let modules = build_modules(&tir, &["Child", "Top"]);
+    let stages = modules.iter().collect::<Vec<_>>();
+    let composed = HardwareCompiler::with_opaque_summaries(tir.opaque_summaries().clone())
+        .output_from_modules(&stages, &|| false);
+
+    assert_eq!(completed(&inspected), STAGES);
+    assert_eq!(completed(&composed), STAGES[2..]);
+    assert!(inspected.diagnostics().is_empty());
+    assert!(composed.diagnostics().is_empty());
+    assert_eq!(inspected.metadata(), composed.metadata());
+    assert_eq!(
+        inspected.eir().unwrap().debug_dump(),
+        composed.eir().unwrap().debug_dump()
+    );
+    // ParametricHwDesign has no PartialEq. Compare its full structure,
+    // including item origins, instead of the module names in debug_dump().
+    for output in [&inspected, &composed] {
+        assert_eq!(
+            format!("{:?}", output.hwir().unwrap()),
+            format!("{strict:?}")
+        );
+    }
+}
+
+#[test]
+fn drc_failure_retains_all_ordered_diagnostics_and_strict_first_error() {
+    let tir = analyze(
+        r#"
+cell Bad(y: out Bit, z: out Bit) {
+    y := 0
+    y := 1
+    z := 0
+    z := 1
+}
+"#,
+    );
+    let compiler = HardwareCompiler::new();
+    let inspected = compiler.output_for_tir(&tir);
+    let [module] = build_modules(&tir, &["Bad"]).try_into().unwrap();
+    let composed = compiler.output_from_modules(&[&module], &|| false);
+
+    assert_eq!(completed(&inspected), STAGES[..7]);
+    assert_eq!(completed(&composed), STAGES[2..7]);
+    let diagnostics = inspected.diagnostics();
+    assert_eq!(diagnostics.len(), 2);
+    for diagnostic in diagnostics {
+        assert_eq!(
+            diagnostic.code.as_deref(),
+            Some("E_MIDDLE_DUPLICATE_HARDWARE_DRIVER")
+        );
+        assert_eq!(diagnostic.span.source, SourceId::new(17));
+        assert!(!diagnostic.related.is_empty());
+    }
+    assert!(diagnostics[0].span.start < diagnostics[1].span.start);
+    assert_eq!(composed.diagnostics(), diagnostics);
+    assert_eq!(compiler.diagnostics(&tir), diagnostics);
+    assert_eq!(
+        compiler.compile_tir(&tir).unwrap_err().diagnostic(),
+        &diagnostics[0]
+    );
+
+    // Cancellation just before DRC must not report later errors.
+    assert!(
+        compiler
+            .diagnostics_with_token(&tir, &cancel_after(7))
+            .is_empty()
+    );
+    assert!(
+        compiler
+            .compile_tir_with_token(&tir, &cancel_after(7))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn module_query_failure_reports_diagnostics_without_inventing_stages() {
+    let diagnostic = Diagnostic::new(Span::default(), "failed to build module");
+    let output = HardwareCompiler::new().diagnostics_output(vec![diagnostic.clone()]);
+    assert!(completed(&output).is_empty());
+    assert_eq!(output.diagnostics(), &[diagnostic]);
+}
