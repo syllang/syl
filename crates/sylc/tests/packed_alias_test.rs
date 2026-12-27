@@ -1,15 +1,9 @@
-use std::{fs, process::Command};
-
-#[path = "support/simulation_dir_test.rs"]
-mod simulation_dir;
-use simulation_dir::{SimulationDir, run, tool_available};
+#[path = "support/packed_test.rs"]
+mod packed;
 
 #[test]
 fn hardware_lets_keep_packed_layout_sign_and_literal_width() {
-    let work = SimulationDir::new("packed_alias");
-    fs::write(
-        work.0.join("design.syl"),
-        r#"
+    let source = r#"
 bundle Word<T> { tag:Bit, data:T, tail:UInt<2> }
 map identity<T>(w:Word<T>) -> Word<T> = w
 cell Relay<T>(x:in T, y:out T) {y:=x}
@@ -41,9 +35,7 @@ cell Top(a:in [2] Word<SInt<5>>, i:in Bit,
     high := floating.data
     place Fill<UInt<9>>(y:cleared)
 }
-"#,
-    )
-    .unwrap();
+"#;
     let mut stimulus = Vec::new();
     for lane in 0..2 {
         for x in 0..32u32 {
@@ -66,48 +58,9 @@ cell Top(a:in [2] Word<SInt<5>>, i:in Bit,
             }));
         }
     }
-    fs::write(
-        work.0.join("input.json"),
-        serde_json::to_vec(&stimulus).unwrap(),
-    )
-    .unwrap();
-    let sylc = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sylc"));
-        cmd.current_dir(&work.0);
-        cmd
-    };
-    run(
-        sylc().args([
-            "sim",
-            "design.syl",
-            "--top",
-            "Top",
-            "--stimulus",
-            "input.json",
-        ]),
-        "simulate typed aliases",
-    );
-    run(
-        sylc().args(["emit", "design.syl", "--out", "design.sv"]),
-        "emit typed aliases",
-    );
-    if tool_available("verilator") {
-        run(
-            Command::new("verilator").current_dir(&work.0).args([
-                "--lint-only",
-                "--sv",
-                "--top-module",
-                "Top",
-                "design.sv",
-            ]),
-            "check alias widths",
-        );
-    }
-    if !tool_available("iverilog") {
-        return;
-    }
-    fs::write(
-        work.0.join("bench.sv"),
+    packed::verify(
+        source,
+        &stimulus,
         r#"module bench;
         bit [15:0] a;
         bit i;
@@ -131,22 +84,84 @@ cell Top(a:in [2] Word<SInt<5>>, i:in Bit,
             $finish;
         end
     endmodule"#,
-    )
-    .unwrap();
-    run(
-        Command::new("iverilog").current_dir(&work.0).args([
-            "-g2012",
-            "-s",
-            "bench",
-            "-o",
-            "rtl",
-            "design.sv",
-            "bench.sv",
-        ]),
-        "compile typed aliases",
     );
-    run(
-        Command::new("vvp").current_dir(&work.0).arg("rtl"),
-        "run typed aliases",
+}
+
+#[test]
+fn fills_are_sized_before_field_index_slice_and_part_selection() {
+    let source = r#"
+        bundle Packet { tag:Bit, data:UInt<3>, tail:UInt<2> }
+        map explicit_fill() -> UInt<3> = z<Packet>().data
+        map decode(p:[2] Packet) -> UInt<3> = p[1].data
+        map clear() -> Packet = zero()
+        map dynamic(i:UInt<2>) -> UInt<3> = zero<UInt<8>>()[i +: 3]
+        cell Extract(p:in [2] Packet) -> y:UInt<3> { y:=p[1].data }
+        cell Top(i:in Bit, j:in UInt<2>, direct:out UInt<3>, lane:out UInt<3>,
+            named:out UInt<3>, mapped:out UInt<3>, returned:out UInt<3>,
+            indexed:out UInt<3>, inlined:out UInt<3>, selected:out UInt<3>,
+            ranged:out UInt<3>, shifted:out UInt<3>, single:out Bit) {
+            direct := zero<Packet>().data
+            lane := z<[2]Packet>()[i].data
+            named := explicit_fill()
+            mapped := decode(z())
+            returned := clear().data
+            indexed := dynamic(j)
+            let value = inplace Extract(p:zero())
+            inlined := value
+            selected := (select { i=>z<Packet>(), default=>zero<Packet>() }).data
+            ranged := zero<UInt<8>>()[5:3]
+            shifted := z<UInt<8>>()[j +: 3]
+            single := z<UInt<8>>()[7]
+        }
+    "#;
+    let stimulus: Vec<_> = (0..4)
+        .map(|j| {
+            serde_json::json!({
+                "drive":{"i":j&1, "j":j},
+                "expect":{"direct":0, "lane":"zzz", "named":"zzz", "mapped":"zzz", "returned":0,
+                    "indexed":0, "inlined":0, "selected": if j&1==1 {"zzz"} else {"000"},
+                    "ranged":0, "shifted":"zzz", "single":"z"}
+            })
+        })
+        .collect();
+    packed::verify(
+        source,
+        &stimulus,
+        r#"module bench;
+        bit i;
+        bit [1:0] j;
+        wire [2:0] direct,lane,named,mapped,returned,indexed,inlined,selected,ranged,shifted;
+        wire single;
+        Top dut(.*);
+        initial begin
+            for (int n=0; n<4; n++) begin
+                i=n[0]; j=n[1:0]; #1;
+                if (direct !== 0 || lane !== 3'bzzz || named !== 3'bzzz ||
+                    mapped !== 3'bzzz || returned !== 0 || indexed !== 0 ||
+                    inlined !== 0 || selected !== (i ? 3'bzzz : 3'b000) ||
+                    ranged !== 0 || shifted !== 3'bzzz || single !== 1'bz)
+                    $fatal(1,"incorrect fill projection");
+            end
+            $finish;
+        end
+    endmodule"#,
     );
+}
+
+#[test]
+fn fill_indices_must_fit_the_declared_shape() {
+    for expr in [
+        "zero<[2]Packet>()[2].data",
+        "z<[2]Packet>()[i].data",
+        "decode(z())",
+    ] {
+        packed::reject(
+            &format!(
+                "bundle Packet {{flag:Bit, data:UInt<3>}}
+             map decode(p:[2] Packet)->UInt<3> = p[2].data
+             cell Top(i:in UInt<2>, y:out UInt<3>) {{y:={expr}}}"
+            ),
+            "index within bounds 0..2",
+        );
+    }
 }

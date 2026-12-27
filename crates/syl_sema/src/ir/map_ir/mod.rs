@@ -539,6 +539,22 @@ impl<'a> MapIrBuilder<'a> {
         }
         let generic_args = self.generic_args(callee);
         match self.ctx.builtin_intrinsic(owner, callee) {
+            Some(builtin @ (BuiltinIntrinsic::HighZ | BuiltinIntrinsic::Zero))
+                if !generic_args.is_empty() =>
+            {
+                // Keep an explicit fill type available to a later packed
+                // projection, even if the map has no assignment context.
+                return Ok(MapExpr::BitCall {
+                    name: if builtin == BuiltinIntrinsic::HighZ {
+                        "z"
+                    } else {
+                        "zero"
+                    }
+                    .into(),
+                    generic_args,
+                    args: vec![],
+                });
+            }
             Some(BuiltinIntrinsic::HighZ) => return Ok(MapExpr::BuiltinHighZ),
             Some(BuiltinIntrinsic::Zero) => return Ok(MapExpr::BuiltinZero),
             _ => {}
