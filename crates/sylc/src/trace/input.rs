@@ -1,11 +1,11 @@
-use super::{Result, error, report::Recording};
+use super::{Result, TraceArgs, error, report::Recording};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
     io::BufReader,
     path::{Path, PathBuf},
 };
-use syl_sim::vcd::{VcdReader, VcdSignal, VcdStream, VcdTick};
+use syl_sim::vcd::{VcdId, VcdReader, VcdSignal, VcdStream, VcdTick};
 
 pub(super) struct Binding {
     pub raw: String,
@@ -21,24 +21,36 @@ pub(super) struct Input {
     pending: Option<VcdTick>,
     pub bindings: BTreeMap<String, Binding>,
     pub timescale_fs: Option<u64>,
+    pub clock: Option<VcdId>,
     pub start: u64,
     pub end: u64,
 }
 
 impl Input {
-    pub fn open(file: &Path, scope: Option<&str>, paths: &[String]) -> Result<Self> {
+    pub fn open(file: &Path, scope: Option<&str>, options: &TraceArgs) -> Result<Self> {
         let fail = |err| error(format!("{}: {err}", file.display()));
         let reader =
             VcdReader::new(BufReader::new(File::open(file).map_err(fail)?)).map_err(fail)?;
         let timescale_fs = reader.timescale_fs();
         let mut bindings = BTreeMap::new();
         let prefix = scope.map(|s| format!("{s}.")).unwrap_or_default();
-        let requested: BTreeSet<_> = paths.iter().map(String::as_str).collect();
+        let requested: BTreeSet<_> = options.signals.iter().map(String::as_str).collect();
+        let mut clock = None;
         let mut ids = BTreeSet::new();
         for (raw, signal) in reader.signals() {
             let Some(path) = raw.strip_prefix(&prefix) else {
                 continue;
             };
+            if Some(path) == options.clock.as_deref() {
+                if signal.width != 1 {
+                    return Err(error(format!(
+                        "{}: clock {raw} is not one bit",
+                        file.display()
+                    )));
+                }
+                clock = Some(signal.id);
+                ids.insert(signal.id);
+            }
             if !requested.is_empty() && !requested.contains(path) {
                 continue;
             }
@@ -50,6 +62,14 @@ impl Input {
                     signal: signal.clone(),
                 },
             );
+        }
+        if let Some(name) = &options.clock
+            && clock.is_none()
+        {
+            return Err(error(format!(
+                "{}: clock {prefix}{name} not found",
+                file.display()
+            )));
         }
         for name in requested {
             if !bindings.contains_key(name) {
@@ -75,12 +95,17 @@ impl Input {
             file: file.to_owned(),
             scope: scope.map(str::to_owned),
             bindings,
+            clock,
             timescale_fs,
             stream,
             pending: Some(first),
             start,
             end: start,
         })
+    }
+
+    pub fn peek(&self) -> Option<u64> {
+        self.pending.as_ref().map(|tick| tick.time)
     }
 
     pub fn next(&mut self) -> Result<Option<VcdTick>> {

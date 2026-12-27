@@ -1,9 +1,10 @@
 //! Inspect four-state VCD data without loading the whole waveform into memory.
+mod compare;
 mod input;
 mod report;
 
 use crate::{cli::CommonArgs, cli_error};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use input::Input;
 use report::{Change, Report, Signal};
 use std::{collections::BTreeMap, path::PathBuf};
@@ -13,6 +14,13 @@ type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
 fn error(message: impl Into<String>) -> Box<Diagnostic> {
     cli_error("E_TRACE", message)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+enum Edge {
+    #[default]
+    Rising,
+    Falling,
 }
 
 #[derive(Debug, PartialEq, Eq, Args)]
@@ -32,6 +40,25 @@ pub(crate) struct TraceArgs {
     /// Include each --signal change through the selected tick.
     #[arg(long, requires = "signals")]
     changes: bool,
+    /// Compare the selected paths and exit 1 on the first difference. By default
+    /// compare the union of settled timestamps over identical recording intervals.
+    #[arg(long, value_name = "VCD", conflicts_with_all = ["at", "changes"])]
+    compare: Option<PathBuf>,
+    /// Strip an enclosing scope from the second recording.
+    #[arg(long, value_name = "PREFIX", requires = "compare")]
+    compare_scope: Option<String>,
+    /// Compare raw tick numbers even when the timescales differ.
+    #[arg(long, requires = "compare", conflicts_with = "clock")]
+    by_tick: bool,
+    /// Compare after each known edge of this clock, paired by ordinal.
+    #[arg(long, value_name = "PATH", requires = "compare")]
+    clock: Option<String>,
+    /// Edge for --clock (default rising).
+    #[arg(long, value_enum, requires = "clock")]
+    edge: Option<Edge>,
+    /// Samples before and after the first mismatch (default 2).
+    #[arg(long, value_name = "N", requires = "compare", value_parser = clap::value_parser!(u16).range(0..=64))]
+    context: Option<u16>,
     /// Write a versioned JSON report with decimal string timestamps.
     #[arg(long)]
     json: bool,
@@ -48,9 +75,18 @@ pub(crate) fn raw(options: &TraceArgs, common: &CommonArgs) -> Result<()> {
             "raw VCD queries do not load a Syl project",
         ));
     }
-    let input = Input::open(&options.vcd, options.scope.as_deref(), &options.signals)?;
-    let report = query(input, options)?;
-    crate::output::write_stdout(&report.render(options.json))
+    let input = Input::open(&options.vcd, options.scope.as_deref(), options)?;
+    let report = if let Some(path) = &options.compare {
+        let other = Input::open(path, options.compare_scope.as_deref(), options)?;
+        compare::run(input, other, options)?
+    } else {
+        query(input, options)?
+    };
+    crate::output::write_stdout(&report.render(options.json))?;
+    if let Some(diff) = &report.mismatch {
+        return Err(cli_error("E_TRACE_MISMATCH", diff.description()));
+    }
+    Ok(())
 }
 
 fn query(mut input: Input, options: &TraceArgs) -> Result<Report> {

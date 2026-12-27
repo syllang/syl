@@ -152,3 +152,211 @@ fn raw_queries_reject_unused_project_options() {
     failure(&output);
     assert_eq!(report(&output)["diagnostics"][0]["code"], "E_CLI");
 }
+
+fn waveform(scale: &str, body: &str) -> String {
+    format!(
+        r#"$timescale {scale} $end
+$scope module Chip $end
+$var wire 1 ! clk $end
+$var wire 4 % z_alias [3:0] $end
+$var wire 4 % data [3:0] $end
+$upscope $end
+$enddefinitions $end
+{body}
+"#
+    )
+}
+
+fn compare(project: &TestProject, extra: &[&str]) -> Output {
+    let mut args = vec!["--compare", "other.vcd"];
+    args.extend_from_slice(extra);
+    inspect(project, &args)
+}
+
+#[test]
+fn absolute_comparison_aligns_timescales_and_carries_forward_sparse_changes() {
+    let project = TestProject::new();
+    project.write(
+        "wave.vcd",
+        &waveform("1ns", "#0 0! bx % #1 1! #4 0! bz1 % #7"),
+    );
+    let other = waveform(
+        "10 ps",
+        "#0 0! bXxXx % #50 #100 1! #250 #400 0! bZZZ1 % #700",
+    );
+    project.write("other.vcd", &other);
+    let output = compare(&project, &[]);
+    success(&output);
+    let data = trace(&output);
+    assert_eq!(data["comparison"]["alignment"], "fs");
+    assert_eq!(data["comparison"]["samples"], "6");
+    assert_eq!(data["comparison"]["equal"], true);
+    assert!(data["mismatch"].is_null());
+    assert_eq!(data["at"], "7");
+    assert_eq!(data["comparison"]["at"], "700");
+
+    project.write("other.vcd", &other.replace("#250", "#250 bz %"));
+    let output = compare(&project, &[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        report(&output)["diagnostics"][0]["code"],
+        "E_TRACE_MISMATCH"
+    );
+    let data = trace(&output);
+    assert_eq!(data["comparison"]["equal"], false);
+    let mismatch = &data["mismatch"];
+    // Only the right recording has a timestamp here. The first alias is
+    // chosen by path, regardless of declaration order. X is distinct from Z.
+    assert_eq!(mismatch["path"], "Chip.data");
+    assert_eq!(mismatch["time"], "2500000");
+    assert_eq!(mismatch["left_tick"], "1");
+    assert_eq!(mismatch["right_tick"], "250");
+    assert_eq!(mismatch["left"], "xxxx");
+    assert_eq!(mismatch["right"], "zzzz");
+    let context = mismatch["context"].as_array().unwrap();
+    assert_eq!(context.len(), 5);
+    assert_eq!(context[0]["time"], "500000");
+    assert_eq!(context[4]["left"], "zzz1");
+    assert_eq!(data["signals"][1]["value"], "xxxx");
+    assert_eq!(data["signals"][1]["compared"]["value"], "zzzz");
+}
+
+#[test]
+fn rising_and_falling_comparison_samples_settled_edges_by_ordinal() {
+    let project = TestProject::new();
+    let first = waveform(
+        "1ns",
+        "#0 0! bx % #1 1! b1 % #2 0! b11 % #3 1! b10 % #4 0! b0 %",
+    );
+    let second = waveform(
+        "1ps",
+        "#11 0! b0 % #14 1! b0 % #14 b1 % #21 0! b10 % #24 1! #28 0! b0 %",
+    );
+    project.write("wave.vcd", &first);
+    project.write("other.vcd", &second);
+    let args = ["--clock", "Chip.clk", "--signal", "Chip.data"];
+    let output = compare(&project, &args);
+    success(&output);
+    let data = trace(&output);
+    assert_eq!(data["comparison"]["alignment"], "rising_edge");
+    assert_eq!(data["comparison"]["samples"], "2");
+    assert_eq!(data["comparison"]["at"], "24");
+    assert_eq!(data["at"], "3");
+    assert_eq!(data["signals"].as_array().unwrap().len(), 1);
+    // Last rising edge, even though the data was cleared at the falling edge.
+    assert_eq!(data["signals"][0]["value"], "0010");
+    let output = compare(
+        &project,
+        &[
+            "--clock",
+            "Chip.clk",
+            "--signal",
+            "Chip.data",
+            "--edge",
+            "falling",
+            "--context",
+            "0",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let data = trace(&output);
+    let mismatch = &data["mismatch"];
+    assert_eq!(mismatch["time"], "1");
+    assert_eq!(mismatch["left_tick"], "2");
+    assert_eq!(mismatch["right_tick"], "21");
+    assert_eq!(mismatch["left"], "0011");
+    assert_eq!(mismatch["right"], "0010");
+    assert_eq!(mismatch["context"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn incomparable_or_incomplete_dumps_never_pass_as_equal() {
+    let project = TestProject::new();
+    let wave = waveform("1ns", "#0 0! b0 % #1 1! #2 0!");
+    project.write("wave.vcd", &wave);
+    let clock = vec!["--clock", "Chip.clk"];
+    for (other, args, reason) in [
+        (wave.replace("#0", "#1"), vec![], "start at different"),
+        (wave.replace("#2", "#3"), vec![], "end at different"),
+        (
+            wave.replace("$timescale 1ns $end", ""),
+            vec![],
+            "lacks $timescale",
+        ),
+        (wave.replace("data", "other"), vec![], "lacks Chip.data"),
+        (
+            wave.replace("4 %", "3 %").replace("[3:0]", "[2:0]"),
+            vec![],
+            "different widths",
+        ),
+        (
+            wave.replace("[3:0]", "[0:3]"),
+            vec![],
+            "different packed ranges",
+        ),
+        (wave.replace("b0 %", ""), vec![], "no recorded value"),
+        (
+            wave.replace("1!", "0!"),
+            clock.clone(),
+            "unequal clock edge counts",
+        ),
+        (wave.replace("1!", "z!"), clock.clone(), "clock is z"),
+        (wave.clone(), vec!["--clock", "Chip.z_alias"], "not one bit"),
+        (
+            wave.clone(),
+            vec!["--clock", "Chip.unknown"],
+            "clock Chip.unknown not found",
+        ),
+        (
+            format!("{}#3 invalid", wave.replace("b0 %", "b1 %")),
+            vec![],
+            "VCD line",
+        ),
+    ] {
+        project.write("other.vcd", &other);
+        let output = compare(&project, &args);
+        failure(&output);
+        let diag = &report(&output)["diagnostics"][0];
+        assert_eq!(diag["code"], "E_TRACE");
+        assert!(diag["message"].as_str().unwrap().contains(reason), "{diag}");
+    }
+    let none = wave.replace("1!", "0!");
+    project.write("wave.vcd", &none);
+    project.write("other.vcd", &none);
+    let output = compare(&project, &clock);
+    failure(&output);
+    assert!(
+        report(&output)["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no comparable")
+    );
+}
+
+#[test]
+fn tick_override_and_explicit_scopes_keep_different_testbenches_comparable() {
+    let project = TestProject::new();
+    let body = "#0 0! bz % #10 1! b0 % #15 0!";
+    project.write("wave.vcd", &waveform("1ns", body));
+    project.write(
+        "other.vcd",
+        &waveform("1ps", body).replace("Chip", "Harness"),
+    );
+    let output = compare(
+        &project,
+        &[
+            "--scope",
+            "Chip",
+            "--compare-scope",
+            "Harness",
+            "--by-tick",
+            "--signal",
+            "data",
+        ],
+    );
+    success(&output);
+    let data = trace(&output);
+    assert_eq!(data["comparison"]["alignment"], "tick");
+    assert_eq!(data["signals"][0]["path"], "data");
+    assert_eq!(data["signals"][0]["compared"]["vcd_path"], "Harness.data");
+}

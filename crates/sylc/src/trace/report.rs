@@ -10,6 +10,8 @@ pub(super) struct Report {
     vcd: Recording,
     at: String,
     signals: Vec<Signal>,
+    pub comparison: Option<Comparison>,
+    pub mismatch: Option<Mismatch>,
 }
 
 #[derive(Serialize)]
@@ -31,12 +33,64 @@ pub(super) struct Signal {
     value: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<Change>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compared: Option<ComparedSignal>,
+}
+
+#[derive(Serialize)]
+pub(super) struct ComparedSignal {
+    pub vcd_path: String,
+    pub code: String,
+    pub value: String,
 }
 
 #[derive(Clone, Serialize)]
 pub(super) struct Change {
     pub time: String,
     pub value: String,
+}
+
+#[derive(Serialize)]
+pub(super) struct Comparison {
+    pub vcd: Recording,
+    pub at: String,
+    pub alignment: &'static str,
+    pub clock: Option<String>,
+    pub samples: String,
+    pub equal: bool,
+}
+
+#[derive(Serialize)]
+pub(super) struct Mismatch {
+    pub path: String,
+    pub alignment: &'static str,
+    #[serde(flatten)]
+    pub sample: Sample,
+    pub context: Vec<Sample>,
+}
+
+impl Mismatch {
+    pub fn description(&self) -> String {
+        format!(
+            "first mismatch at {} {} on {} (left #{} {}, right #{} {})",
+            self.alignment,
+            self.sample.time,
+            self.path,
+            self.sample.left_tick,
+            self.sample.left,
+            self.sample.right_tick,
+            self.sample.right
+        )
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub(super) struct Sample {
+    pub time: String,
+    pub left_tick: String,
+    pub right_tick: String,
+    pub left: String,
+    pub right: String,
 }
 
 impl Signal {
@@ -49,6 +103,7 @@ impl Signal {
             range: binding.signal.range,
             value: value.map(Value::to_binary),
             changes: None,
+            compared: None,
         }
     }
 }
@@ -61,6 +116,8 @@ impl Report {
             vcd,
             at: at.to_string(),
             signals,
+            comparison: None,
+            mismatch: None,
         }
     }
 
@@ -74,8 +131,30 @@ impl Report {
             "{}  ticks {}..={}  sample #{}\n",
             self.vcd.file, self.vcd.start, self.vcd.end, self.at
         );
-        for signal in &self.signals {
+        if let Some(other) = &self.comparison {
             writeln!(
+                output,
+                "{}  {} samples by {}  {}",
+                other.vcd.file,
+                other.samples,
+                other.alignment,
+                if other.equal { "equal" } else { "different" }
+            )
+            .unwrap();
+        }
+        if let Some(diff) = &self.mismatch {
+            writeln!(output, "{}", diff.description()).unwrap();
+            for entry in &diff.context {
+                writeln!(
+                    output,
+                    "  {}  #{} {}  #{} {}",
+                    entry.time, entry.left_tick, entry.left, entry.right_tick, entry.right
+                )
+                .unwrap();
+            }
+        }
+        for signal in &self.signals {
+            write!(
                 output,
                 "{} = {}  ({} bits, code {:?})",
                 signal.path,
@@ -84,6 +163,10 @@ impl Report {
                 signal.code
             )
             .unwrap();
+            if let Some(other) = &signal.compared {
+                write!(output, "  compared {} = {}", other.vcd_path, other.value).unwrap();
+            }
+            output.push('\n');
             for change in signal.changes.iter().flatten() {
                 writeln!(output, "  #{} {}", change.time, change.value).unwrap();
             }
