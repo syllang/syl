@@ -274,3 +274,38 @@ fn defaults_must_not_leak_unevaluated_user_functions_into_rtl() {
     let rtl = simulate(&src, 15, 15);
     assert!(!rtl.contains("bump("), "{rtl}");
 }
+
+#[test]
+fn open_array_lengths_follow_renamed_defaults_through_another_cell() {
+    for mode in ["place", "inplace"] {
+        let src = format!(
+            "cell Pass<N:nat,W:nat=N/8>(x:in [W]Bit)->q:[W]Bit{{q:=x}}
+             cell Wrapper<WIDTH:nat=32>(x:in [WIDTH/8]Bit)->q:[WIDTH/8]Bit{{
+                 const LANES:nat=WIDTH/8
+                 let value={mode} Pass<WIDTH,_>(x:x)
+                 signal copied:[LANES]Bit:=value
+                 q:=copied
+             }}
+             cell Top<A:nat=32,B:nat=32>(x:in [A/8]Bit)->y:[A/8]Bit{{
+                 let value={mode} Wrapper<A>(x:x)
+                 y:=value
+             }}"
+        );
+        let design = MiddleCompiler::new()
+            .compile_sources(&[&src])
+            .unwrap_or_else(|e| panic!("{e}\n{src}"));
+        SystemVerilogBackend::new().emit(&design).unwrap();
+        for bits in [8, 24, 32, 64, 72] {
+            let params = [("A".into(), ParamValue::Nat(bits))].into();
+            let d = SimDesign::from_hwir(&design, "Top", &params).unwrap();
+            let mut sim = Simulator::new(&d);
+            let x = Value::from_u64((bits / 8) as u32, u64::MAX);
+            sim.drive_named("x", x.clone()).unwrap();
+            sim.eval_comb().unwrap();
+            assert_eq!(sim.read_named("y").unwrap(), &x);
+        }
+        reject(&src.replace("Wrapper<A>", "Wrapper<B>"), "type mismatch");
+        reject(&src.replace("y:[A/8]", "y:[B/8]"), "type mismatch");
+        reject(&src.replace("WIDTH/8", "WIDTH/4"), "type mismatch");
+    }
+}
