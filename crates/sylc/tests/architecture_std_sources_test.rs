@@ -47,6 +47,7 @@ fn architecture_std_sources_enter_ordinary_session_pipeline() {
         "std.bundle",
         "std.cdc",
         "std.contract",
+        "std.contract.arbiter",
         "std.contract.fifo",
         "std.fifo",
         "std.logic",

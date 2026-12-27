@@ -8,6 +8,8 @@ use syl_sim::{HwDirection, RuntimeError, SimDesign, Simulator, Value};
 mod simulation_dir;
 use simulation_dir::{SimulationDir, run, tool_available};
 
+#[path = "protocol_test/arbiter_test.rs"]
+mod arbiter_test;
 #[path = "protocol_test/fifo_test.rs"]
 mod fifo_test;
 #[path = "protocol_test/stream_test.rs"]
