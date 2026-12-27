@@ -13,13 +13,14 @@ use tokio::{
     sync::mpsc,
     task::JoinHandle,
 };
-use tower_lsp::{LspService, Server};
+use tower_lsp::Server;
 
 pub(crate) struct TestClient {
     writer: mpsc::UnboundedSender<Vec<u8>>,
     messages: mpsc::UnboundedReceiver<Value>,
     server: JoinHandle<()>,
     reader: JoinHandle<()>,
+    pub(crate) host: Arc<tokio::sync::Mutex<syl_session::AnalysisHost>>,
     pub(crate) scheduler: Arc<BackgroundDrcScheduler>,
     pub(crate) registry: Arc<CancellationRegistry>,
 }
@@ -33,7 +34,8 @@ impl TestClient {
         };
         let (output, mut reader) = mpsc::unbounded_channel::<Vec<u8>>();
         let server_output = ChannelWriter { output };
-        let (service, socket) = LspService::new(SylLanguageServer::new);
+        let (service, socket) = SylLanguageServer::service(false);
+        let host = Arc::clone(&service.inner().host);
         let scheduler = Arc::clone(&service.inner().drc_scheduler);
         let registry = Arc::clone(&service.inner().cancellation_registry);
         let server = tokio::spawn(Server::new(server_input, server_output, socket).serve(service));
@@ -69,6 +71,7 @@ impl TestClient {
             messages,
             server,
             reader,
+            host,
             scheduler,
             registry,
         }

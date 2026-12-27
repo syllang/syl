@@ -36,6 +36,7 @@ impl BackgroundDrcScheduler {
         // cannot install an uncancelled token after this invalidation.
         registry.cancel(CancellationSlot::Diagnostics);
         registry.cancel(CancellationSlot::BackgroundElaboration);
+        registry.cancel(CancellationSlot::Hardware);
         state.generation
     }
 

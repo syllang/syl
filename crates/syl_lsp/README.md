@@ -15,6 +15,8 @@
 
 - LSP hover, definition, completion, and document-symbol responses
 - published diagnostics with UTF-16 ranges derived from grouped query results
+- the stdio extension `syl/inspect`, advertised by `experimental.sylInspect`, with
+  package-scoped hardware results and explicit top or instance choices
 - the `syl_lsp` stdio server runner
 
 ## Allowed Dependencies
@@ -24,7 +26,7 @@
 - `syl_span`
 - `tokio`
 - `tower-lsp`
-- `serde_json` (dynamic watcher registration options)
+- `serde` and `serde_json` (request and response types and dynamic watcher registration options)
 
 ## Forbidden Dependencies
 

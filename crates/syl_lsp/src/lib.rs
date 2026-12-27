@@ -4,6 +4,7 @@ mod diagnostics;
 mod drc;
 mod editor_adapter;
 mod editor_handlers;
+mod hardware;
 mod mapping;
 mod sync;
 mod workspace;
@@ -38,6 +39,7 @@ use workspace::WorkspaceState;
 pub struct SylLanguageServer {
     client: Client,
     no_std: bool,
+    hardware_requests: bool,
     host: Arc<Mutex<AnalysisHost>>,
     diagnostics: Arc<Mutex<LspDiagnosticState>>,
     workspace: Arc<Mutex<WorkspaceState>>,
@@ -57,6 +59,7 @@ impl SylLanguageServer {
         Self {
             client,
             no_std,
+            hardware_requests: false,
             host: Arc::new(Mutex::new(AnalysisHost::with_config(config))),
             diagnostics: Arc::new(Mutex::new(LspDiagnosticState::new())),
             workspace: Arc::new(Mutex::new(WorkspaceState::default())),
@@ -65,6 +68,18 @@ impl SylLanguageServer {
             cancellation_registry: Arc::new(CancellationRegistry::new()),
             adapter: LspAdapter::new(),
         }
+    }
+
+    // A plain LspService::new(Self::new) has only the standard methods. Advertise
+    // extensions only when their handlers are installed on the router.
+    fn service(no_std: bool) -> (LspService<Self>, tower_lsp::ClientSocket) {
+        LspService::build(|client| {
+            let mut server = Self::configured(client, no_std);
+            server.hardware_requests = true;
+            server
+        })
+        .custom_method(hardware::METHOD, Self::inspect)
+        .finish()
     }
 
     async fn analysis_snapshot_with_token(
@@ -114,6 +129,7 @@ impl LanguageServer for SylLanguageServer {
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
                     TextDocumentSyncKind::INCREMENTAL,
                 )),
+                experimental: self.hardware_requests.then(hardware::capabilities),
                 hover_provider: Some(tower_lsp::lsp_types::HoverProviderCapability::Simple(true)),
                 definition_provider: Some(OneOf::Left(true)),
                 document_symbol_provider: Some(OneOf::Left(true)),
@@ -172,8 +188,8 @@ impl LanguageServer for SylLanguageServer {
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
         let uri = params.text_document.uri;
         let version = ClientDocumentVersion::new(params.text_document.version).into_project();
-        let generation = self.next_diagnostics_generation();
         let mut host = self.host.lock().await;
+        let generation = self.next_diagnostics_generation();
         host.open_document(
             DocumentUri::new(uri.to_string()),
             params.text_document.text,
@@ -216,8 +232,8 @@ impl LanguageServer for SylLanguageServer {
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri;
-        let generation = self.next_diagnostics_generation();
         let mut host = self.host.lock().await;
+        let generation = self.next_diagnostics_generation();
         host.close_document(&DocumentUri::new(uri.to_string()));
         self.drc_scheduler.inputs_changed();
         drop(host);
@@ -420,8 +436,7 @@ impl SylLspServerRunner {
     async fn serve_stdio(&self) {
         let stdin = tokio::io::stdin();
         let stdout = tokio::io::stdout();
-        let (service, socket) =
-            LspService::new(|client| SylLanguageServer::configured(client, self.no_std));
+        let (service, socket) = SylLanguageServer::service(self.no_std);
         Server::new(stdin, stdout, socket).serve(service).await;
     }
 }

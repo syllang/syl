@@ -16,6 +16,7 @@ pub(crate) enum CancellationSlot {
     InlayHints,
     SemanticTokens,
     SignatureHelp,
+    Hardware,
 }
 
 #[derive(Debug, Default)]
