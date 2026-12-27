@@ -17,3 +17,7 @@ syl_session.workspace = true
 syl_span.workspace = true
 tokio.workspace = true
 tower-lsp.workspace = true
+
+[dev-dependencies]
+same-file = "1"
+tempfile = "3"

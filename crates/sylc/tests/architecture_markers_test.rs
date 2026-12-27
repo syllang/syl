@@ -669,6 +669,10 @@ fn collect_rs_files(dir: &Path, files: &mut Vec<PathBuf>) {
 }
 
 fn should_skip_path(path: &Path) -> bool {
+    // The VS Code client installs third-party sources inside the workspace.
+    if path.starts_with(workspace_root().join("editors/vscode/node_modules")) {
+        return true;
+    }
     path.components().any(|component| {
         matches!(
             component.as_os_str().to_str(),

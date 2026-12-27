@@ -92,7 +92,7 @@ pub(crate) struct LspDiagnosticState {
     latest_generation: u64,
     fast_by_uri: BTreeMap<String, LspDiagnosticPublication>,
     elab_by_uri: BTreeMap<String, LspDiagnosticPublication>,
-    published: BTreeMap<String, Url>,
+    published: BTreeMap<String, LspDiagnosticPublication>,
     project_errors: BTreeMap<String, Url>,
 }
 
@@ -120,13 +120,16 @@ impl LspDiagnosticState {
         if generation < self.latest_generation {
             return Vec::new();
         }
-        if generation > self.latest_generation {
-            self.elab_by_uri.clear();
-        }
+        let next: BTreeMap<_, _> = current.into_iter().map(|p| (p.uri_key(), p)).collect();
+        // Keep the last checked layer on untouched files until the current
+        // background pass replaces it. Edited versions clear immediately.
+        self.elab_by_uri.retain(|key, _| {
+            next.contains_key(key)
+                && (generation == self.latest_generation
+                    || self.fast_by_uri.get(key) == next.get(key))
+        });
         self.latest_generation = generation;
-        self.fast_by_uri = current.into_iter().map(|p| (p.uri_key(), p)).collect();
-        self.elab_by_uri
-            .retain(|key, _| self.fast_by_uri.contains_key(key));
+        self.fast_by_uri = next;
         let current = self
             .fast_by_uri
             .keys()
@@ -188,7 +191,7 @@ impl LspDiagnosticState {
                     Vec::new(),
                 )
             });
-            self.published.insert(key, publication.uri.clone());
+            self.published.insert(key, publication.clone());
             changed.push(publication);
         }
         changed
@@ -212,28 +215,30 @@ impl LspDiagnosticState {
 
     pub(crate) fn reconcile(
         &mut self,
-        mut current: Vec<LspDiagnosticPublication>,
+        current: Vec<LspDiagnosticPublication>,
     ) -> Vec<LspDiagnosticPublication> {
-        let current_keys = current
-            .iter()
-            .map(LspDiagnosticPublication::uri_key)
-            .collect::<BTreeSet<_>>();
-        for (key, uri) in &self.published {
-            if !current_keys.contains(key) {
-                current.push(LspDiagnosticPublication::new(uri.clone(), None, Vec::new()));
+        let mut previous = std::mem::take(&mut self.published);
+        let mut changed = Vec::new();
+        for publication in current {
+            let key = publication.uri_key();
+            // Version is part of the comparison. An edited overlay receives a
+            // response even if both old and new diagnostics are empty.
+            if previous.remove(&key).as_ref() != Some(&publication)
+                || self.project_errors.contains_key(&key)
+            {
+                changed.push(publication.clone());
             }
+            self.project_errors.remove(&key);
+            self.published.insert(key, publication);
         }
-        for (key, uri) in &self.project_errors {
-            if !current_keys.contains(key) {
-                current.push(LspDiagnosticPublication::new(uri.clone(), None, Vec::new()));
-            }
+        for (key, old) in previous {
+            self.project_errors.insert(key, old.uri);
         }
-        self.published = current
-            .iter()
-            .map(|publication| (publication.uri_key(), publication.uri.clone()))
-            .collect();
-        self.project_errors.clear();
-        current
+        // Clears are one-shot events, not live publications.
+        for uri in std::mem::take(&mut self.project_errors).into_values() {
+            changed.push(LspDiagnosticPublication::new(uri, None, Vec::new()));
+        }
+        changed
     }
 }
 

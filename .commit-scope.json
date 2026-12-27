@@ -181,6 +181,12 @@
       "paths": [
         "crates/syl_sim"
       ]
+    },
+    "editors": {
+      "kind": "path",
+      "paths": [
+        "editors"
+      ]
     }
   },
   "composite_scopes": {
@@ -210,7 +216,8 @@
       "members": [
         "syl_session",
         "syl_query",
-        "syl_lsp"
+        "syl_lsp",
+        "editors"
       ]
     },
     "cli": {

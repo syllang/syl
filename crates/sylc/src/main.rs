@@ -1,6 +1,8 @@
 mod cli;
 mod diagnostics;
+mod runner;
 mod sim;
+mod workflow;
 
 use cli::{CliInvocation, RunMode, SylcApp};
 use diagnostics::{DiagnosticRenderer, project_error};
@@ -56,6 +58,9 @@ impl Report {
 }
 
 fn run(invocation: CliInvocation, cwd: &Path, report: &mut Report) -> Result<(), Box<Diagnostic>> {
+    if let RunMode::Init(path) = &invocation.mode {
+        return workflow::init(path);
+    }
     let manifest = resolve_manifest(&invocation, cwd)?;
     let mut config = manifest.as_ref().map_or_else(
         || ProjectConfig::new().with_workspace_root(cwd.into()),
@@ -70,12 +75,15 @@ fn run(invocation: CliInvocation, cwd: &Path, report: &mut Report) -> Result<(),
     config = ProjectConfig::builder()
         .workspace_roots(config.workspace_roots().to_vec())
         .std_roots(std_roots)
+        .no_std(invocation.common.no_std)
         .package_roots(package_roots)
         .build();
     let inputs = if !invocation.inputs.is_empty() {
         invocation.inputs
     } else if let Some(manifest) = &manifest {
         manifest.workspace_roots().to_vec()
+    } else if matches!(invocation.mode, RunMode::Fmt(_)) {
+        vec![cwd.to_owned()]
     } else {
         Vec::new()
     };
@@ -84,6 +92,9 @@ fn run(invocation: CliInvocation, cwd: &Path, report: &mut Report) -> Result<(),
             "E_CLI",
             "no input files specified and no workspace roots available; pass FILE_OR_DIR or configure syl.toml",
         ));
+    }
+    if let RunMode::Fmt(check) = invocation.mode {
+        return workflow::format(&inputs, check);
     }
     let mut host = AnalysisHost::with_config(config);
     if let Some(manifest) = &manifest {
@@ -105,24 +116,38 @@ fn run(invocation: CliInvocation, cwd: &Path, report: &mut Report) -> Result<(),
             "clean analysis snapshot did not produce a hardware graph",
         )
     })?;
+    if let RunMode::Test(options) = invocation.mode {
+        return runner::run(
+            &options,
+            hwir.modules()
+                .iter()
+                .filter(|m| !m.is_extern())
+                .map(|m| m.name()),
+            |name| syl_sim::SimDesign::from_hwir(hwir, name, &Default::default()),
+        );
+    }
+    let protected = snapshot
+        .files()
+        .iter()
+        .filter_map(|f| f.path())
+        .chain(inputs.iter().map(PathBuf::as_path))
+        .chain(manifest.iter().map(ProjectManifest::manifest_path))
+        .chain(
+            manifest
+                .iter()
+                .flat_map(|m| m.opaque_summary_paths())
+                .map(PathBuf::as_path),
+        );
     if let RunMode::Sim(args) = invocation.mode {
         let params = sim::parameters(&args.params)?;
         let design =
             syl_sim::SimDesign::from_hwir(hwir, &args.top, &params).map_err(sim::design_error)?;
-        let protected = snapshot
-            .files()
-            .iter()
-            .filter_map(|f| f.path())
-            .chain(inputs.iter().map(PathBuf::as_path))
-            .chain(args.stimulus.as_deref())
-            .chain(manifest.iter().map(ProjectManifest::manifest_path))
-            .chain(
-                manifest
-                    .iter()
-                    .flat_map(|m| m.opaque_summary_paths())
-                    .map(PathBuf::as_path),
-            );
-        return sim::run(&design, &args, protected, &mut report.diagnostics);
+        return sim::run(
+            &design,
+            &args,
+            protected.chain(args.stimulus.as_deref()),
+            &mut report.diagnostics,
+        );
     }
     let RunMode::Emit(output) = invocation.mode else {
         return Ok(());
@@ -144,20 +169,10 @@ fn run(invocation: CliInvocation, cwd: &Path, report: &mut Report) -> Result<(),
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let list_dir = fs::canonicalize(list_parent).map_err(project_error_io)?;
-        let list_target = output_target(&list).map_err(project_error_io)?;
-        for file in bundle.files() {
-            if output_target(&directory.join(file.file_name())).map_err(project_error_io)?
-                == list_target
-            {
-                return Err(cli_error(
-                    "E_CLI",
-                    "filelist path collides with a generated module",
-                ));
-            }
-        }
+        let mut outputs = Vec::new();
         let mut filelist = String::new();
         for file in bundle.files() {
-            write_output(&dir.join(file.file_name()), file.content())?;
+            outputs.push((dir.join(file.file_name()), file.content()));
             if list_dir != directory {
                 let path = directory.join(file.file_name());
                 let entry = path.to_string_lossy();
@@ -171,20 +186,21 @@ fn run(invocation: CliInvocation, cwd: &Path, report: &mut Report) -> Result<(),
                 filelist.push('\n');
             }
         }
-        return write_output(
-            &list,
+        outputs.push((
+            list,
             if list_dir == directory {
                 bundle.filelist()
             } else {
                 &filelist
             },
-        );
+        ));
+        return write_outputs(outputs, protected);
     }
     let verilog = backend
         .emit_with_options(hwir, &options, Some(&lookup))
         .map_err(|err| cli_error("E_EMIT", err.to_string()))?;
     if let Some(path) = output.out_path {
-        write_output(&path, &verilog)?;
+        write_outputs(vec![(path, &verilog)], protected)?;
     } else {
         io::stdout()
             .lock()
@@ -232,9 +248,133 @@ fn output_target(path: &Path) -> io::Result<PathBuf> {
 fn project_error_io(err: io::Error) -> Box<Diagnostic> {
     cli_error("E_IO", err.to_string())
 }
-fn write_output(path: &Path, contents: &str) -> Result<(), Box<Diagnostic>> {
-    fs::write(path, contents)
-        .map_err(|err| cli_error("E_IO", format!("failed to write {}: {err}", path.display())))
+
+/// Probe a path without reading its contents, or inspect the file we actually
+/// opened for writing. Only the identity value survives the probe.
+#[cfg(unix)]
+fn file_identity(path: &Path, opened: Option<&fs::File>) -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = match opened {
+        Some(file) => file.metadata()?,
+        None => fs::metadata(path)?,
+    };
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn file_identity(path: &Path, opened: Option<&fs::File>) -> io::Result<(u64, u64)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Request metadata access only, including for directory inputs.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let probe;
+    let file = match opened {
+        Some(file) => file,
+        None => {
+            probe = fs::File::options()
+                .access_mode(0)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)?;
+            &probe
+        }
+    };
+    let info = winapi_util::file::information(file)?;
+    Ok((info.volume_serial_number(), info.file_index()))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_identity(path: &Path, _opened: Option<&fs::File>) -> io::Result<PathBuf> {
+    fs::canonicalize(path)
+}
+
+/// Preflight the entire bundle. Never reopen a checked file by name for truncation.
+fn write_outputs<'a>(
+    outputs: Vec<(PathBuf, &str)>,
+    protected: impl Iterator<Item = &'a Path>,
+) -> Result<(), Box<Diagnostic>> {
+    use std::collections::{HashMap, HashSet};
+
+    let conflict = |input: &Path| {
+        cli_error(
+            "E_CLI",
+            format!("refusing to overwrite input {}", input.display()),
+        )
+    };
+    let mut inputs = HashSet::new();
+    let mut identities = HashMap::new();
+    for input in protected {
+        let canonical = fs::canonicalize(input).map_err(project_error_io)?;
+        if inputs.insert(canonical) {
+            identities.insert(file_identity(input, None).map_err(project_error_io)?, input);
+        }
+    }
+
+    // Check all aliases, including a custom filelist, using metadata only.
+    // A read-only source must report an input collision before any write open.
+    let mut targets = HashSet::new();
+    let mut existing = HashMap::new();
+    let mut plan = Vec::new();
+    for (path, text) in outputs {
+        let target = output_target(&path).map_err(project_error_io)?;
+        if inputs.contains(&target) {
+            return Err(conflict(&target));
+        }
+        let collision = || {
+            cli_error(
+                "E_CLI",
+                format!(
+                    "output or filelist path collides with a generated module: {}",
+                    path.display()
+                ),
+            )
+        };
+        if !targets.insert(target.clone()) {
+            return Err(collision());
+        }
+        let exists = match file_identity(&target, None) {
+            Ok(identity) => {
+                if let Some(input) = identities.get(&identity) {
+                    return Err(conflict(input));
+                }
+                if existing.insert(identity, plan.len()).is_some() {
+                    return Err(collision());
+                }
+                true
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+            Err(err) => return Err(project_error_io(err)),
+        };
+        plan.push((target, text, exists));
+    }
+
+    // Open one file at a time, without truncation. Recheck the open file
+    // against the entire plan so a path swap cannot redirect the write.
+    for (index, (target, text, exists)) in plan.into_iter().enumerate() {
+        let mut file = fs::File::options()
+            .write(true)
+            .create_new(!exists)
+            .open(&target)
+            .map_err(project_error_io)?;
+        let identity = file_identity(&target, Some(&file)).map_err(project_error_io)?;
+        if let Some(input) = identities.get(&identity) {
+            return Err(conflict(input));
+        }
+        if existing.get(&identity).copied() != exists.then_some(index) {
+            return Err(cli_error(
+                "E_CLI",
+                format!("output changed during preflight: {}", target.display()),
+            ));
+        }
+        if exists {
+            file.set_len(0).map_err(project_error_io)?;
+        }
+        file.write_all(text.as_bytes()).map_err(|err| {
+            cli_error(
+                "E_IO",
+                format!("failed to write {}: {err}", target.display()),
+            )
+        })?;
+    }
+    Ok(())
 }
 
 fn resolve_manifest(

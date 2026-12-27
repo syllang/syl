@@ -192,3 +192,20 @@ Related entries contain `message` and nullable `location`. Project errors use
 `E_OPAQUE_SUMMARY_INVALID`, or `E_PROJECT`, with source `syl_session` and no
 location. CLI normalization, emission, and output errors use `E_CLI`, `E_EMIT`,
 and `E_IO` respectively. Clap usage/help errors retain clap's standard output.
+
+### Local workflow
+
+Run `sylc init` or `sylc new demo` for a counter with a self-checking harness.
+Use `sylc check`, `sylc fmt --check` and `sylc test` from the project.
+`sylc fmt [FILE_OR_DIR ...]` recursively formats explicit paths or the manifest
+roots. Outside a project it defaults to the current directory.
+
+Test cells use names starting with `Test` or `test_`, one clock and optional
+resets. All other inputs are errors. Each case gets a fresh native simulator.
+`--reset-cycles 1 --cycles 16` specifies the defaults. Reported cycles include
+reset. `--filter NAME` selects by substring. `--json` writes a machine-readable
+summary including captured logs, elapsed microseconds and the first assertion
+failure to stdout. Failures and empty selections exit nonzero.
+
+`--std-root` and manifest roots override implicit standard library lookup.
+`--no-std` disables discovery, including `SYL_STD_ROOT` and the embedded cache.

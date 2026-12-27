@@ -1,0 +1,5 @@
+cell Scratch(clk: in Clock, en: in Bit, addr: in UInt<2>, data: in UInt<8>) -> q: UInt<8> {
+    mem storage: [4] UInt<8>
+    mem_write(storage, clk, en, addr, data)
+    q := storage[addr]
+}

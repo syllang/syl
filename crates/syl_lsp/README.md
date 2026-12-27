@@ -60,7 +60,8 @@ private so the public surface remains a thin protocol adapter over
 
 Initialization discovers the nearest `syl.toml` above the primary workspace root,
 including search roots and trusted opaque summaries. Without a manifest, every
-workspace folder is a local import root. File notifications reload manifests and
+workspace folder is a local import root. Run `syl_lsp --no-std` to disable
+implicit standard library discovery. Explicit manifest roots remain available. File notifications reload manifests and
 summary files, and refresh `.syl` roots after creates/deletes. Open editor overlays
 survive reloads and take precedence over disk changes. Dynamic watchers are
 registered when supported; clients may also send static file notifications.
@@ -75,10 +76,12 @@ without re-publishing session inputs or waiting on the host during background DR
 Each workspace change cancels both diagnostic tokens before new snapshot work.
 Generation and document-version checks reject stale results. The publisher merges
 fast and DRC layers, clears obsolete diagnostics after edits, removals, or recovery
-from manifest errors, and only republishes changed DRC documents.
+from manifest errors, and only republishes changed diagnostics or newly edited documents.
 
 ## Core Editor Capabilities
 
+Document formatting shares the lossless formatter with `sylc fmt`. Completion
+triggers on `.` and `:` and includes fields, views, variants and unconnected ports.
 The server advertises references, prepare/rename, workspace symbols, inlay hints,
 full semantic tokens, and signature help. The private editor adapter converts
 query DTOs, groups rename edits by URI, and encodes UTF-16 semantic token deltas

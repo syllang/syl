@@ -9,6 +9,8 @@ mod generic;
 mod ident_span;
 mod import_completion;
 mod inlay_hints;
+mod member_completion;
+mod members;
 mod references;
 mod rename;
 mod semantic_tokens;

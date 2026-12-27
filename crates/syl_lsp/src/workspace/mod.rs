@@ -13,6 +13,7 @@ use tower_lsp::lsp_types::{FileChangeType, FileEvent, InitializeParams, Url};
 
 #[derive(Debug, Default)]
 pub(crate) struct WorkspaceState {
+    pub(super) no_std: bool,
     roots: Vec<PathBuf>,
     fallback_uri: Option<Url>,
     manifest_path: Option<PathBuf>,
@@ -64,7 +65,9 @@ impl WorkspaceState {
             let manifest = ProjectManifest::load(path)?;
             // Retain watcher targets even if loading a summary fails, so a fix is observable.
             self.watched_opaque_paths = manifest.opaque_summary_paths().to_vec();
-            host.apply_manifest(&manifest)?;
+            let summaries = manifest.load_opaque_summaries()?;
+            host.reconfigure(manifest.to_project_config().with_no_std(self.no_std));
+            host.set_opaque_summaries(summaries);
             self.load_inputs = if manifest.workspace_roots().is_empty() {
                 self.roots.clone()
             } else {
@@ -74,7 +77,7 @@ impl WorkspaceState {
             let config = self.roots.iter().fold(ProjectConfig::new(), |c, p| {
                 c.with_workspace_root(p.clone())
             });
-            host.reconfigure(config);
+            host.reconfigure(config.with_no_std(self.no_std));
             host.clear_opaque_summaries();
             self.watched_opaque_paths.clear();
             self.load_inputs.clone_from(&self.roots);

@@ -1,3 +1,4 @@
+use super::references::Target;
 use super::{
     editor_api::{check, map_error},
     ident_span, references,
@@ -75,14 +76,14 @@ pub(super) fn query(
         }
     }
     if let Some(hir) = hir {
-        for site in references::collect_sites(snapshot, hir, token)? {
+        for site in references::collect_sites(snapshot, hir, None, token)? {
             if site.span.source != file.source_id() {
                 continue;
             }
             if let Some(mut class) = target_class(snapshot, hir, site.target) {
                 if site.declaration {
                     class.1.push(Modifier::Declaration);
-                    if matches!(site.target, SemanticResolution::Def(_)) {
+                    if matches!(site.target, Target::Def(_)) {
                         class.1.push(Modifier::Definition);
                     }
                 }
@@ -167,14 +168,10 @@ pub(super) fn query(
     Ok(result)
 }
 
-fn target_class(
-    snapshot: &AnalysisSnapshot,
-    hir: &HirAnalysis,
-    target: SemanticResolution,
-) -> Option<Class> {
+fn target_class(snapshot: &AnalysisSnapshot, hir: &HirAnalysis, target: Target) -> Option<Class> {
     let mut modifiers = Vec::new();
     let kind = match target {
-        SemanticResolution::Def(id) => match hir.design().def(id)?.kind {
+        Target::Def(id) => match hir.design().def(id)?.kind {
             HirDefKind::Cell | HirDefKind::ExternCell => Kind::Struct,
             HirDefKind::Fn | HirDefKind::Map => Kind::Function,
             HirDefKind::Enum => Kind::Enum,
@@ -184,7 +181,7 @@ fn target_class(
             }
             _ => Kind::Type,
         },
-        SemanticResolution::Local(id) => {
+        Target::Local(id) => {
             let local = hir.design().local(id)?;
             match local.kind {
                 HirLocalKind::Generic => Kind::TypeParameter,
@@ -211,7 +208,8 @@ fn target_class(
                 _ => Kind::Variable,
             }
         }
-        _ => return None,
+        Target::Member(_) => Kind::Property,
+        Target::Variant(..) => Kind::EnumMember,
     };
     Some((kind, modifiers))
 }

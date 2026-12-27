@@ -1,5 +1,7 @@
-const W: Nat = 8
+const W: nat = 8
+bundle Word { data: UInt<W>, valid: Bit }
+enum State { Idle, Ready }
 
-module Pass(x: in Bit, y: out Bit) {
-    y := x
+cell Pass(x: in Word) -> y: UInt<W> {
+    y := x.data
 }

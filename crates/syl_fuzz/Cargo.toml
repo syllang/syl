@@ -17,4 +17,5 @@ path = "src/bin/parser_fuzz.rs"
 
 [dependencies]
 syl_span.workspace = true
+syl_sema.workspace = true
 syl_syntax.workspace = true

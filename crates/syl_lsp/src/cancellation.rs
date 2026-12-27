@@ -9,6 +9,7 @@ pub(crate) enum CancellationSlot {
     Hover,
     Definition,
     Completion,
+    Formatting,
     References,
     Rename,
     WorkspaceSymbols,

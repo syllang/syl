@@ -67,21 +67,21 @@ fn elab_tir<'db>(
 ) -> Arc<StageOutput<TirAnalysis>> {
     super::observe_cancel(db);
     let Some(file) = lower::file_for_module(db, revision, symbol.module(db)) else {
-        return Arc::clone(super::owner_tir(db, revision, symbol));
+        return Arc::clone(super::anchors::located_tir(db, revision, symbol));
     };
     let item = super::owner_item(db, file, symbol);
     let companions = lower::elab_companions(db, revision, file, symbol, &item.0);
     if companions.is_empty() {
-        return Arc::clone(super::owner_tir(db, revision, symbol));
+        return Arc::clone(super::anchors::located_tir(db, revision, symbol));
     }
     let mut owners = Vec::new();
     for companion in companions {
         let key = lower::key_from_symbol(db, companion);
-        let tir = Arc::clone(super::owner_tir(db, revision, companion));
+        let tir = Arc::clone(super::anchors::located_tir(db, revision, companion));
         owners.push((key, tir));
     }
     let owner_key = lower::key_from_symbol(db, symbol);
-    let owner = Arc::clone(super::owner_tir(db, revision, symbol));
+    let owner = Arc::clone(super::anchors::located_tir(db, revision, symbol));
     owners.push((owner_key, owner));
     let refs = owners
         .iter()
@@ -133,12 +133,7 @@ fn owner_module_eir<'db>(
     let Ok(map_ir) = map_ir.as_ref().as_ref() else {
         return Arc::new(Err(map_ir.as_ref().as_ref().unwrap_err().clone()));
     };
-    let mut canonical_path: Vec<String> = symbol
-        .module(db)
-        .split('.')
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_string)
-        .collect();
+    let mut canonical_path = symbol.module(db).clone();
     canonical_path.push(symbol.name(db).clone());
     Arc::new(
         HardwareCompiler::new()

@@ -1,4 +1,10 @@
-module Broken(x: in Bit, y: out Bit) {
-    y :=
-    const W: Nat = 1
+interface Pipe<T> {
+    data: T
+    valid: Bit
+    view sink { in data, in valid }
+    view source { out data, out valid }
+}
+
+cell Observe(clk: in Clock, stream: in Pipe<UInt<8>>.sink) {
+    log(when: stream.valid, "sample={stream.data:#x}")
 }

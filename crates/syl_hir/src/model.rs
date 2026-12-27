@@ -7,6 +7,7 @@ use strum_macros::IntoStaticStr;
 use syl_span::{SourceId, Span};
 
 mod body;
+mod relocate;
 mod reset;
 pub use reset::{HirResetMode, HirResetPolarity};
 mod callable;
@@ -41,7 +42,7 @@ pub use item::{
 ///
 /// Built by `syl_sema::HirResolver`, then consumed read-only by TIR, elab, and
 /// query layers.
-#[derive(Getters, MutGetters)]
+#[derive(Clone, Getters, MutGetters)]
 #[getset(get = "pub", get_mut = "pub")]
 #[non_exhaustive]
 pub struct HirDesign {
@@ -281,11 +282,39 @@ impl HirDesign {
         self.type_def_for_mir_type(type_ref.owner, &type_ref.ty)
     }
 
-    /// Returns all member declarations for a given owner (for autocompletion).
-    pub fn member_completion_fields_at(&self, owner: DefId, _span: Span) -> Vec<&HirMemberDecl> {
+    /// Resolve a field receiver even when type checking has not completed.
+    pub fn receiver_type(&self, base: &HirBodyExpr) -> Option<DefId> {
+        match self.expr_resolutions.get(&base.id()) {
+            Some(HirResolution::Def(id)) => Some(*id),
+            Some(HirResolution::Local(id)) => {
+                let local = self.local(*id)?;
+                let ty = self
+                    .type_refs
+                    .iter()
+                    .filter(|r| r.owner == local.owner && contains_span(local.span, r.span))
+                    .max_by_key(|r| span_width(r.span))?;
+                self.resolved_type_def_for_ref(ty)
+            }
+            _ => None,
+        }
+    }
+
+    /// Resolve the innermost receiver at the cursor, outside its base expression.
+    pub fn member_completion_fields_at(&self, owner: DefId, span: Span) -> Vec<&HirMemberDecl> {
+        let receiver = self
+            .field_accesses
+            .iter()
+            .filter(|a| {
+                a.owner == owner && contains_span(a.span, span) && a.base.span().end <= span.start
+            })
+            .min_by_key(|a| span_width(a.span))
+            .and_then(|a| self.receiver_type(&a.base))
+            .unwrap_or(owner);
         self.member_decls
             .iter()
-            .filter(|member| owner == member.owner)
+            .filter(|member| {
+                member.owner == receiver && matches!(member.kind, HirMemberKind::Field { .. })
+            })
             .collect()
     }
 
@@ -463,6 +492,7 @@ impl HirImport {
 /// with a unique `DefId`, a human-readable `name`, a `canonical_path` for
 /// cross-referencing, and a `kind` that dispatches to the item's body.
 #[non_exhaustive]
+#[derive(Clone)]
 pub struct HirDef {
     pub id: DefId,
     pub name: String,
@@ -511,6 +541,7 @@ pub enum HirDefKind {
 /// Locals cover parameters, let-bindings, variables, signals, registers,
 /// loop variables, and instance names defined inside a function or cell.
 #[non_exhaustive]
+#[derive(Clone)]
 pub struct HirLocal {
     pub id: LocalId,
     pub owner: DefId,
@@ -569,6 +600,7 @@ impl HirExpr {
 
 /// A field access expression `base.field` in the HIR.
 #[non_exhaustive]
+#[derive(Clone)]
 pub struct HirFieldAccess {
     pub owner: DefId,
     pub base: HirBodyExpr,
@@ -592,6 +624,7 @@ impl HirFieldAccess {
 /// Member declarations associate field/view names with their owner type
 /// and provide the information needed for name resolution and completion.
 #[non_exhaustive]
+#[derive(Clone)]
 pub struct HirMemberDecl {
     pub owner: DefId,
     pub doc: Option<String>,

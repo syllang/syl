@@ -1,0 +1,49 @@
+{
+  "name": "Syl",
+  "scopeName": "source.syl",
+  "patterns": [
+    { "name": "comment.line.documentation.syl", "match": "//[/!].*$" },
+    { "name": "comment.line.double-slash.syl", "match": "//.*$" },
+    { "name": "storage.modifier.attribute.syl", "match": "@[a-zA-Z_]\\w*" },
+    {
+      "begin": "\"", "end": "\"", "name": "string.quoted.double.syl",
+      "patterns": [
+        { "name": "constant.character.escape.syl", "match": "\\\\.|\\{\\{|\\}\\}" },
+        {
+          "begin": "\\{", "end": "\\}", "name": "meta.interpolation.syl",
+          "patterns": [
+            { "name": "constant.other.format.syl", "match": ":#?[0-9]*[xXbdu?s]?(?=\\})" },
+            { "include": "#expression" },
+            { "match": "[A-Za-z_]\\w*", "name": "variable.other.syl" }
+          ]
+        }
+      ]
+    },
+    {
+      "match": "\\b(extern\\s+cell|cell|fn|map)\\s+([a-zA-Z_]\\w*)",
+      "captures": { "1": { "name": "storage.type.syl" }, "2": { "name": "entity.name.function.syl" } }
+    },
+    {
+      "match": "\\b(bundle|struct|interface|enum|view)\\s+([a-zA-Z_]\\w*)",
+      "captures": { "1": { "name": "storage.type.syl" }, "2": { "name": "entity.name.type.syl" } }
+    },
+    { "match": "\\b(use|fn|map|cell|extern|bundle|struct|enum|interface|view|const|let|var|signal|reg|mem|this)\\b", "name": "storage.type.syl" },
+    { "match": "\\b(in|out|inout)\\b", "name": "storage.modifier.syl" },
+    { "match": "\\b(if|else|while|for|return|match|select|unique|priority|default|place|inplace|next)\\b", "name": "keyword.control.syl" },
+    { "include": "#expression" }
+  ],
+  "repository": {
+    "expression": {
+      "patterns": [
+        { "name": "constant.language.syl", "match": "\\b(true|false|ActiveHigh|ActiveLow|Sync|Async)\\b" },
+        { "name": "support.type.syl", "match": "\\b(Bit|Bits|UInt|SInt|Clock|Reset|Domain|Str|nat|bool|string)\\b" },
+        { "name": "support.function.syl", "match": "\\b(assert|log|compile_error|reset|mem_read_sync|mem_write)\\b" },
+        { "name": "keyword.operator.syl", "match": "\\b(and|or|not|xor|eq)\\b|:=|->|=>|\\.\\.|[+*/%=<>!&|-]+" },
+        { "name": "constant.numeric.syl", "match": "\\b[0-9]+\\b" },
+        { "name": "variable.parameter.syl", "match": "\\b[A-Za-z_]\\w*(?=\\s*:(?!=))" },
+        { "name": "entity.name.type.syl", "match": "\\b[A-Z]\\w*\\b" },
+        { "name": "entity.name.function.syl", "match": "\\b[A-Za-z_]\\w*(?=\\s*\\()" }
+      ]
+    }
+  }
+}

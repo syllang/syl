@@ -105,3 +105,175 @@ fn importing_another_symbol_with_new_name_is_a_collision() {
             .is_err()
     );
 }
+
+#[test]
+fn structured_members_keep_identity_across_packages() {
+    use crate::AnalysisQueries;
+    let types = "bundle Packet { data: Bit, tag: Bit }\nstruct Pair { left: nat, right: nat }\ninterface Pipe<T> { data: T, flag: Bit, view sink { in data, out flag } view source { out data, in flag } }\nenum State { Idle, Busy }";
+    let user = "use types.Packet\nuse types.Pipe\nuse types.Pair\nuse types.State\ncell Top(pkt: in Packet, stream: in Pipe<Bit>.sink) { stream.flag := pkt.data and stream.data }\nfn part(pair: Pair) -> nat { pair.left }\nconst MODE = State.Idle";
+    let (s, uris) = workspace(&[("types", types), ("app", user)]);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    for (needle, decl, count, collision) in [
+        ("data and", "data: Bit", 2, "tag"),
+        ("data }", "data: T", 4, "flag"),
+        ("left }", "left: nat", 2, "right"),
+        ("sink)", "sink {", 2, "source"),
+        ("Idle", "Idle,", 2, "Busy"),
+    ] {
+        let pos = position(user, needle);
+        let d = s.definition_at(&uris[1], pos).unwrap();
+        assert_eq!(d.uri, uris[0], "{needle}");
+        assert_eq!(d.range.start, position(types, decl), "{needle}");
+        let refs = s.references_at(&uris[1], pos, true);
+        assert_eq!(refs.len(), count, "{needle}: {refs:?}");
+        assert_eq!(s.references_at(&uris[0], position(types, decl), true), refs);
+        let edit = s.rename_at(&uris[1], pos, "renamed").unwrap().unwrap();
+        assert_eq!(edit.changes.values().map(Vec::len).sum::<usize>(), count);
+        assert!(s.rename_at(&uris[1], pos, collision).is_err());
+    }
+}
+
+#[test]
+fn generic_placement_label_targets_formal_instead_of_result() {
+    use crate::AnalysisQueries;
+    let lib = "cell Foo<W: nat>(input_word: in UInt<W>, choose: in Bit) -> res: UInt<W> { res := input_word }";
+    let app = "use lib.Foo\ncell Top(count: in UInt<32>, valid: in Bit) -> value: UInt<32> { let inst = place Foo<32>(input_word: count, choose: valid) value := inst }";
+    let (s, uris) = workspace(&[("lib", lib), ("app", app)]);
+    let pos = position(app, "choose:");
+    let hover = s.hover_at(&uris[1], pos).unwrap();
+    assert_eq!(hover.contents, "choose: in Bit");
+    let d = s.definition_at(&uris[1], pos).unwrap();
+    assert_eq!(d.uri, uris[0]);
+    assert_eq!(d.range.start, position(lib, "choose:"));
+    assert_eq!(s.references_at(&uris[1], pos, true).len(), 2);
+    assert!(s.rename_at(&uris[1], pos, "input_word").is_err());
+    let symbols = s.document_symbols(&uris[0]);
+    assert_eq!(
+        symbols[0]
+            .children
+            .iter()
+            .filter(|s| s.name == "choose")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn structured_completions_survive_incomplete_expressions() {
+    use crate::AnalysisQueries;
+    let defs = "bundle Packet { data: Bit, tag: Bit }\nstruct Pair { left: nat, right: nat }\ninterface Pipe<T> { data: T, flag: Bit, view sink { in data, out flag } view source { out data, in flag } }\nenum State { Idle, Busy }\ncell Foo<W: nat>(word: in UInt<W>, choose: in Bit) {}\n";
+    for (body, wanted) in [
+        (
+            "cell Top(pkt: in Packet) { let a = pkt.$ }",
+            vec!["data", "tag"],
+        ),
+        (
+            "fn part(pair: Pair) -> nat { pair.$ }",
+            vec!["left", "right"],
+        ),
+        (
+            "cell Top(stream: in Pipe<Bit>.sink) { let a = stream.$ }",
+            vec!["data", "flag"],
+        ),
+        (
+            "cell Top(stream: in Pipe<Bit>.$) {}",
+            vec!["sink", "source"],
+        ),
+        ("const M = State.$", vec!["Idle", "Busy"]),
+        ("cell Top() { place Foo<8>(word: 0, $) }", vec!["choose"]),
+        ("cell Top() { inplace Foo<8>($", vec!["word", "choose"]),
+    ] {
+        let input = format!("{defs}{body}");
+        let pos = position(&input, "$");
+        let (s, uri) = snapshot(&input.replace('$', ""));
+        let items = s.completions_at(&uri, pos).items;
+        assert_eq!(
+            items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
+            wanted,
+            "{body}: {items:?}"
+        );
+        if body.contains("stream.$") {
+            assert!(items[0].detail.as_deref().unwrap().contains("read"));
+            assert!(items[1].detail.as_deref().unwrap().contains("write"));
+        }
+        if body.contains("place") {
+            assert_eq!(
+                items.last().unwrap().insert_text.as_deref(),
+                Some("choose: ")
+            );
+        }
+    }
+}
+
+#[test]
+fn enum_pattern_references_follow_the_scrutinee_and_preserve_the_dot() {
+    use crate::AnalysisQueries;
+    let types = "enum State { Idle, Busy }\nenum Mode { Idle, Active }";
+    let app = "use types.State\nuse types.Mode\nmap ready(s: State) -> Bit = match s { .Idle => 1, .State.Busy => 0 }\nmap active(m: Mode) -> Bit = match m { .Idle => 0, .Active => 1 }";
+    let (s, uris) = workspace(&[("types", types), ("app", app)]);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    assert_eq!(
+        s.definition_at(&uris[1], position(app, "Busy => 0"))
+            .unwrap()
+            .range
+            .start,
+        position(types, "Busy }")
+    );
+    let decl = position(types, "Idle, Busy");
+    let use_pos = position(app, "Idle => 1");
+    let refs = s.references_at(&uris[0], decl, true);
+    assert_eq!(refs.len(), 2, "{refs:?}");
+    assert!(refs.iter().all(|loc| source_at(&s, loc) == "Idle"));
+    assert_eq!(s.references_at(&uris[1], use_pos, true), refs);
+    assert_eq!(
+        s.definition_at(&uris[1], use_pos).unwrap().range.start,
+        decl
+    );
+    let edit = s.rename_at(&uris[1], use_pos, "Waiting").unwrap().unwrap();
+    assert_eq!(edit.changes[&uris[1]].len(), 1);
+    assert_eq!(edit.changes[&uris[1]][0].range.start, use_pos);
+}
+
+#[test]
+fn aggregate_keys_are_references_to_their_own_fields() {
+    let types = "bundle Packet { data: Bit }";
+    let app = "use types.Packet\ncell Build(data: in Bit) -> pkt: Packet { pkt := Packet { data: data } }";
+    let (s, uris) = workspace(&[("types", types), ("app", app)]);
+    let decl = position(types, "data:");
+    let key = position(app, "data: data");
+    let refs = s.references_at(&uris[0], decl, true);
+    assert_eq!(refs.len(), 2, "{refs:?}");
+    assert_eq!(s.references_at(&uris[1], key, true), refs);
+    assert!(refs.iter().any(|loc| loc.range.start == key));
+}
+
+#[test]
+fn placement_completion_binds_positional_arguments_in_source_order() {
+    use crate::AnalysisQueries;
+    for keyword in ["place", "inplace"] {
+        for (args, remaining) in [
+            ("x, $", vec!["b", "c"]),
+            ("c: x, x, $", vec!["b"]),
+            ("a: x, x, $", vec!["c"]),
+            ("x, b$, c: x", vec!["b"]),
+            ("$, c: x", vec!["a", "b"]),
+            ("x, $, b: x", vec!["c"]),
+            ("other(a: x, b: x), $", vec!["b", "c"]),
+            ("other<Bit, Bit>(x, x), c: x, $", vec!["b"]),
+            ("Pair { a: x, b: x }, x, $", vec!["c"]),
+            ("x, x, x, $", vec![]),
+        ] {
+            let text = format!(
+                "cell Foo(a: in Bit, b: in Bit, c: in Bit) {{}}\ncell Top(x: in Bit) {{ {keyword} Foo({args}) }}"
+            );
+            let cursor = position(&text, "$");
+            let (s, uri) = snapshot(&text.replace('$', ""));
+            let items = s.completions_at(&uri, cursor).items;
+            assert_eq!(
+                items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
+                remaining,
+                "{text}: {items:?}"
+            );
+        }
+    }
+}

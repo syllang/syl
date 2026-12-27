@@ -564,3 +564,48 @@ fn valid_unused_import_is_retained_without_breaking_incremental_reuse() {
     read_owner_through_navigation(&unused_sig_edited, "app");
     assert_eq!(unused_sig_edited.execution_count("owner_tir("), owners);
 }
+
+#[test]
+fn whitespace_in_first_of_one_hundred_cells_only_rechecks_one_owner() {
+    let dir = TempTree::new();
+    let path = dir.path.join("many.syl");
+    let source = (0..100)
+        .map(|i| format!("cell C{i}(x{i}: in Bit, y{i}: out Bit) {{ y{i} := x{i} }}\n"))
+        .collect::<String>();
+    fs::write(&path, &source).unwrap();
+    let mut host =
+        AnalysisHost::with_config(ProjectConfig::new().with_workspace_root(dir.path.clone()));
+    host.set_roots(vec![path.clone()]);
+    let older = host.snapshot().unwrap();
+    read_owner_through_navigation(&older, "many");
+    let uri = uri_for_module(&older, "many");
+    let hir = older.execution_count("owner_hir(");
+    let tir = older.execution_count("owner_tir(");
+    assert_eq!(tir, 100);
+    fs::write(&path, source.replacen(":=", ":= ", 1)).unwrap();
+    let newer = host.snapshot().unwrap();
+    read_owner_through_navigation(&newer, "many");
+    assert_eq!(newer.execution_count("owner_hir(") - hir, 1);
+    assert_eq!(newer.execution_count("owner_tir(") - tir, 1);
+    for snapshot in [&newer, &older] {
+        let token = CancellationToken::new();
+        let hir = snapshot
+            .hir_analysis_for_uri_with_token(&uri, &token)
+            .unwrap()
+            .unwrap();
+        let expected = span_covering(snapshot, &uri, "C99");
+        assert_eq!(
+            hir.design().defs().last().unwrap().span.start,
+            expected.start - 5
+        );
+        let tir = snapshot
+            .tir_analysis_for_uri_with_token(&uri, &token)
+            .unwrap()
+            .unwrap();
+        let mut x = span_covering(snapshot, &uri, "x99 }");
+        x.end -= 2;
+        assert_eq!(tir.hover_at(x).unwrap().span(), x);
+        assert!(snapshot.semantic_diagnostics().is_empty());
+        assert_eq!(snapshot.hwir().unwrap().modules().len(), 100);
+    }
+}

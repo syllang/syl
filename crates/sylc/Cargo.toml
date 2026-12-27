@@ -25,6 +25,9 @@ syl_session.workspace = true
 syl_span.workspace = true
 syl_syntax.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"
+
 [dev-dependencies]
 syl_elab.workspace = true
 syl_hw.workspace = true

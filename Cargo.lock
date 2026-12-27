@@ -1373,6 +1373,7 @@ dependencies = [
 name = "syl_fuzz"
 version = "0.1.0"
 dependencies = [
+ "syl_sema",
  "syl_span",
  "syl_syntax",
 ]
@@ -1401,10 +1402,12 @@ dependencies = [
 name = "syl_lsp"
 version = "0.1.0"
 dependencies = [
+ "same-file",
  "serde_json",
  "syl_query",
  "syl_session",
  "syl_span",
+ "tempfile",
  "tokio",
  "tower-lsp",
 ]
@@ -1452,6 +1455,7 @@ dependencies = [
  "syl_sema",
  "syl_span",
  "syl_syntax",
+ "tempfile",
  "thiserror",
  "toml",
  "url",
@@ -1513,6 +1517,7 @@ dependencies = [
  "syl_sim",
  "syl_span",
  "syl_syntax",
+ "winapi-util",
 ]
 
 [[package]]

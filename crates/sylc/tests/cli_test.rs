@@ -685,3 +685,6 @@ mod cuda_cache_test;
 
 #[path = "cli_test/format_test.rs"]
 mod format_test;
+
+#[path = "cli_test/workflow_test.rs"]
+mod workflow_test;

@@ -31,7 +31,12 @@ impl<'a> ImportPathCompletion<'a> {
         CompletionResult {
             items: candidates
                 .into_iter()
-                .map(|(label, kind)| CompletionItem { label, kind })
+                .map(|(label, kind)| CompletionItem {
+                    detail: None,
+                    insert_text: None,
+                    label,
+                    kind,
+                })
                 .collect(),
         }
     }

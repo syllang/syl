@@ -12,6 +12,8 @@ pub struct ProjectConfig {
     #[builder(default)]
     std_roots: Vec<PathBuf>,
     #[builder(default)]
+    no_std: bool,
+    #[builder(default)]
     package_roots: Vec<PathBuf>,
 }
 
@@ -32,12 +34,22 @@ impl ProjectConfig {
         &self.std_roots
     }
 
+    pub(crate) fn no_std(&self) -> bool {
+        self.no_std
+    }
+
     pub fn package_roots(&self) -> &[PathBuf] {
         &self.package_roots
     }
 
     pub fn with_workspace_root(mut self, root: PathBuf) -> Self {
         self.workspace_roots.push(root);
+        self
+    }
+
+    /// Disable automatic standard library discovery. Explicit roots still apply.
+    pub fn with_no_std(mut self, no_std: bool) -> Self {
+        self.no_std = no_std;
         self
     }
 

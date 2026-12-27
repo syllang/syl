@@ -85,7 +85,11 @@ impl ParserFuzzApp {
                 "{label}: lossless parser did not preserve source text"
             ));
         }
-        if self.expect_clean && !output.diagnostics.is_empty() {
+        if output.diagnostics.is_empty() {
+            // Clean syntax is a seed for resolution and type checking too.
+            // Standalone snippets can legitimately reference external names.
+            let _ = syl_sema::SemanticSession::new(&[output.file]).check();
+        } else if self.expect_clean {
             let diagnostics = output
                 .diagnostics
                 .iter()

@@ -374,6 +374,20 @@ impl<'a> SnapshotQueryEngine<'a> {
         else {
             return Ok(self.generic_definition(uri, span));
         };
+        let tir = self
+            .snapshot
+            .tir_analysis_for_uri_with_token(uri, token)
+            .map_err(map_project_error)?;
+        if let Some(exact) = super::members::exact(self.snapshot, hir, tir, span, token)? {
+            return Ok(
+                super::ident_span::location(self.snapshot, exact.declaration).map(|l| {
+                    DefinitionResult {
+                        uri: l.uri,
+                        range: l.range,
+                    }
+                }),
+            );
+        }
         if let Some(definition) = hir.definition_at(span) {
             let Some(file) = self.snapshot.source_map().file(definition.span().source) else {
                 return Ok(None);
@@ -402,10 +416,19 @@ impl<'a> SnapshotQueryEngine<'a> {
             .snapshot
             .hir_analysis_for_uri_with_token(uri, token)
             .map_err(map_project_error)?;
-        if let Some(tir) = self
+        let tir = self
             .snapshot
             .tir_analysis_for_uri_with_token(uri, token)
-            .map_err(map_project_error)?
+            .map_err(map_project_error)?;
+        if let Some(hir) = hir
+            && let Some(exact) = super::members::exact(self.snapshot, hir, tir, span, token)?
+        {
+            return Ok(Some(HoverResult {
+                contents: exact.description,
+                range: self.snapshot.source_map().utf16_range(exact.span),
+            }));
+        }
+        if let Some(tir) = tir
             && let Some(hover) = tir.hover_at(span)
         {
             return Ok(Some(HoverResult {
@@ -441,9 +464,6 @@ impl<'a> SnapshotQueryEngine<'a> {
             CompletionAnalyzer::new(file.ast(), span, source.text()).analyze()
         });
         if let Some(span) = span {
-            if matches!(context, Some(CompletionContext::Invalid)) {
-                return Ok(CompletionResult::default());
-            }
             let collector = CompletionCollector::new(context.as_ref());
             if matches!(context, Some(CompletionContext::ImportPath)) {
                 return Ok(ImportPathCompletion::new(self.snapshot, uri, span).complete());
@@ -461,12 +481,26 @@ impl<'a> SnapshotQueryEngine<'a> {
                         .unwrap_or_default(),
                 });
             };
+            let tir = self
+                .snapshot
+                .tir_analysis_for_uri_with_token(uri, token)
+                .map_err(map_project_error)?;
+            if let Some(items) =
+                super::member_completion::complete(self.snapshot, uri, hir, tir, span)
+            {
+                return Ok(CompletionResult { items });
+            }
+            if matches!(context, Some(CompletionContext::Invalid)) {
+                return Ok(CompletionResult::default());
+            }
             if matches!(context, Some(CompletionContext::FieldAccess)) {
                 return Ok(CompletionResult {
                     items: hir
                         .member_completion_items_at(span)
                         .into_iter()
                         .map(|item| CompletionItem {
+                            detail: None,
+                            insert_text: None,
                             label: item.label().to_string(),
                             kind: collector.kind_for(item.kind()),
                         })
@@ -483,6 +517,8 @@ impl<'a> SnapshotQueryEngine<'a> {
                             .is_none_or(|context| context.accepts_semantic_kind(item.kind()))
                     })
                     .map(|item| CompletionItem {
+                        detail: None,
+                        insert_text: None,
                         label: item.label().to_string(),
                         kind: collector.kind_for(item.kind()),
                     })
@@ -614,6 +650,8 @@ impl<'a> CompletionCollector<'a> {
                     }) =>
                 {
                     Some(CompletionItem {
+                        detail: None,
+                        insert_text: None,
                         label: item.name.clone(),
                         kind: CompletionItemKind::Constant,
                     })
@@ -624,6 +662,8 @@ impl<'a> CompletionCollector<'a> {
                     }) =>
                 {
                     Some(CompletionItem {
+                        detail: None,
+                        insert_text: None,
                         label: item.name.clone(),
                         kind: CompletionItemKind::Function,
                     })
@@ -634,6 +674,8 @@ impl<'a> CompletionCollector<'a> {
                     }) =>
                 {
                     Some(CompletionItem {
+                        detail: None,
+                        insert_text: None,
                         label: item.name.clone(),
                         kind: CompletionItemKind::Function,
                     })
@@ -644,6 +686,8 @@ impl<'a> CompletionCollector<'a> {
                     }) =>
                 {
                     Some(CompletionItem {
+                        detail: None,
+                        insert_text: None,
                         label: item.name.clone(),
                         kind: CompletionItemKind::Type,
                     })
@@ -654,6 +698,8 @@ impl<'a> CompletionCollector<'a> {
                     }) =>
                 {
                     Some(CompletionItem {
+                        detail: None,
+                        insert_text: None,
                         label: item.name.clone(),
                         kind: CompletionItemKind::Type,
                     })
@@ -664,6 +710,8 @@ impl<'a> CompletionCollector<'a> {
                     }) =>
                 {
                     Some(CompletionItem {
+                        detail: None,
+                        insert_text: None,
                         label: item.name.clone(),
                         kind: CompletionItemKind::Type,
                     })
@@ -674,6 +722,8 @@ impl<'a> CompletionCollector<'a> {
                     }) =>
                 {
                     Some(CompletionItem {
+                        detail: None,
+                        insert_text: None,
                         label: item.name.clone(),
                         kind: CompletionItemKind::Module,
                     })
@@ -684,6 +734,8 @@ impl<'a> CompletionCollector<'a> {
                     }) =>
                 {
                     Some(CompletionItem {
+                        detail: None,
+                        insert_text: None,
                         label: item.name.clone(),
                         kind: CompletionItemKind::Module,
                     })

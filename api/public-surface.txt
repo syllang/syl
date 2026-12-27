@@ -451,7 +451,7 @@ syl_hir|method|syl_hir::model::HirDesign::locals|fn(self: &Self) -> &Vec<HirLoca
 syl_hir|method|syl_hir::model::HirDesign::local|fn(self: &Self, id: LocalId) -> Option<&HirLocal>
 syl_hir|method|syl_hir::model::HirDesign::maps_mut|fn(self: &mut Self) -> &mut BTreeMap<DefId, HirMapItem>
 syl_hir|method|syl_hir::model::HirDesign::maps|fn(self: &Self) -> &BTreeMap<DefId, HirMapItem>
-syl_hir|method|syl_hir::model::HirDesign::member_completion_fields_at|fn(self: &Self, owner: DefId, _span: Span) -> Vec<&HirMemberDecl>
+syl_hir|method|syl_hir::model::HirDesign::member_completion_fields_at|fn(self: &Self, owner: DefId, span: Span) -> Vec<&HirMemberDecl>
 syl_hir|method|syl_hir::model::HirDesign::member_decl_definition_at|fn(self: &Self, span: Span) -> Option<&HirMemberDecl>
 syl_hir|method|syl_hir::model::HirDesign::member_decls_mut|fn(self: &mut Self) -> &mut Vec<HirMemberDecl>
 syl_hir|method|syl_hir::model::HirDesign::member_decls|fn(self: &Self) -> &Vec<HirMemberDecl>
@@ -461,7 +461,9 @@ syl_hir|method|syl_hir::model::HirDesign::module_docs|fn(self: &Self) -> &BTreeM
 syl_hir|method|syl_hir::model::HirDesign::package_path_for_def|fn(self: &Self, owner: DefId) -> Option<HirPath>
 syl_hir|method|syl_hir::model::HirDesign::packages_mut|fn(self: &mut Self) -> &mut Vec<HirPackage>
 syl_hir|method|syl_hir::model::HirDesign::packages|fn(self: &Self) -> &Vec<HirPackage>
+syl_hir|method|syl_hir::model::HirDesign::receiver_type|fn(self: &Self, base: &HirBodyExpr) -> Option<DefId>
 syl_hir|method|syl_hir::model::HirDesign::register_extension_method|fn(self: &mut Self, receiver: DefId, name: String, method: DefId)
+syl_hir|method|syl_hir::model::HirDesign::relocated|fn(self: &Self, map: &dyn Fn) -> Self
 syl_hir|method|syl_hir::model::HirDesign::resolved_type_def_for_ref|fn(self: &Self, type_ref: &HirTypeRef) -> Option<DefId>
 syl_hir|method|syl_hir::model::HirDesign::semantic_summary_count|fn(self: &Self) -> usize
 syl_hir|method|syl_hir::model::HirDesign::source_def_ids|fn(self: &Self, source: syl_span::SourceId) -> Vec<DefId>
@@ -1091,6 +1093,7 @@ syl_lsp|method|syl_lsp::SylLanguageServer::new|fn(client: Client) -> Self
 syl_lsp|method|syl_lsp::SylLspServerRunner::new|fn() -> Self
 syl_lsp|method|syl_lsp::SylLspServerRunner::serve|fn(self: &Self)
 syl_lsp|method|syl_lsp::SylLspServerRunner::stdio|fn() -> Self
+syl_lsp|method|syl_lsp::SylLspServerRunner::with_no_std|fn(self: Self, no_std: bool) -> Self
 syl_lsp|struct|syl_lsp::SylLanguageServer|public
 syl_lsp|struct|syl_lsp::SylLspServerRunner|public
 syl_query|enum|syl_query::editor::InlayHintKind|public
@@ -1129,6 +1132,8 @@ syl_query|field|syl_query::editor::WorkspaceSymbolResult::container_name|Option<
 syl_query|field|syl_query::editor::WorkspaceSymbolResult::kind|crate::DocumentSymbolKind
 syl_query|field|syl_query::editor::WorkspaceSymbolResult::location|LocationResult
 syl_query|field|syl_query::editor::WorkspaceSymbolResult::name|String
+syl_query|field|syl_query::navigation::CompletionItem::detail|Option<String>
+syl_query|field|syl_query::navigation::CompletionItem::insert_text|Option<String>
 syl_query|field|syl_query::navigation::CompletionItem::kind|CompletionItemKind
 syl_query|field|syl_query::navigation::CompletionItem::label|String
 syl_query|field|syl_query::navigation::CompletionResult::items|Vec<CompletionItem>
@@ -1141,6 +1146,7 @@ syl_query|field|syl_query::navigation::DocumentSymbolResult::range|syl_span::Sou
 syl_query|field|syl_query::navigation::DocumentSymbolResult::selection_range|syl_span::SourceRange
 syl_query|field|syl_query::navigation::HoverResult::contents|String
 syl_query|field|syl_query::navigation::HoverResult::range|Option<syl_span::SourceRange>
+syl_query|function|syl_query::format_document|fn(snapshot: &syl_session::AnalysisSnapshot, uri: &syl_session::DocumentUri) -> Option<TextEditResult>
 syl_query|method|syl_query::navigation::DiagnosticPackage::name|fn(self: &Self) -> &str
 syl_query|method|syl_query::navigation::DiagnosticRelatedResult::message|fn(self: &Self) -> &str
 syl_query|method|syl_query::navigation::DiagnosticRelatedResult::range|fn(self: &Self) -> SourceRange
@@ -1630,6 +1636,7 @@ syl_sema|method|syl_sema::pipeline::input::SemanticSourceFile::ast|fn(self: &Sel
 syl_sema|method|syl_sema::pipeline::input::SemanticSourceFile::module_path|fn(self: &Self) -> &[String]
 syl_sema|method|syl_sema::pipeline::input::SemanticSourceFile::new|fn(module_path: Vec<String>, ast: &AstFile) -> Self
 syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::diagnostics|fn(self: &Self) -> &[Diagnostic]
+syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::relocated|fn(self: &Self, map: &dyn Fn) -> Self
 syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::stage|fn(self: &Self) -> &HirAnalysis
 syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::with_extra_diagnostics|fn(self: Self, extra: impl IntoIterator) -> Self
 syl_sema|method|syl_sema::pipeline::output::SemanticOutput::diagnostics|fn(self: &Self) -> &[Diagnostic]
@@ -1643,6 +1650,7 @@ syl_sema|method|syl_sema::pipeline::output::StageOutput::into_stage|fn(self: Sel
 syl_sema|method|syl_sema::pipeline::output::StageOutput::map_stage|fn(self: Self, map: impl FnOnce) -> StageOutput<U>
 syl_sema|method|syl_sema::pipeline::output::StageOutput::new|fn(stage: Option<T>, diagnostics: Vec<Diagnostic>) -> Self
 syl_sema|method|syl_sema::pipeline::output::StageOutput::partial_stage|fn(self: &Self) -> Option<&T>
+syl_sema|method|syl_sema::pipeline::output::StageOutput::relocated|fn(self: &Self, map: &dyn Fn) -> Self
 syl_sema|method|syl_sema::pipeline::output::StageOutput::stage|fn(self: &Self) -> Option<&T>
 syl_sema|method|syl_sema::pipeline::session::SemanticSession::check|fn(self: &Self) -> SemanticOutput
 syl_sema|method|syl_sema::pipeline::session::SemanticSession::diagnostics|fn(self: &Self) -> Vec<Diagnostic>
@@ -2514,11 +2522,13 @@ syl_session|method|syl_session::config::ProjectConfig::builder|fn() -> ProjectCo
 syl_session|method|syl_session::config::ProjectConfig::new|fn() -> Self
 syl_session|method|syl_session::config::ProjectConfig::package_roots|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::config::ProjectConfig::std_roots|fn(self: &Self) -> &[PathBuf]
+syl_session|method|syl_session::config::ProjectConfig::with_no_std|fn(self: Self, no_std: bool) -> Self
 syl_session|method|syl_session::config::ProjectConfig::with_package_root|fn(self: Self, root: PathBuf) -> Self
 syl_session|method|syl_session::config::ProjectConfig::with_std_root|fn(self: Self, root: PathBuf) -> Self
 syl_session|method|syl_session::config::ProjectConfig::with_workspace_root|fn(self: Self, root: PathBuf) -> Self
 syl_session|method|syl_session::config::ProjectConfig::workspace_roots|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::config::ProjectConfigBuilder::build|fn(self: Self) -> ProjectConfig
+syl_session|method|syl_session::config::ProjectConfigBuilder::no_std|fn(self: Self, value: bool) -> Self
 syl_session|method|syl_session::config::ProjectConfigBuilder::package_roots|fn(self: Self, value: Vec<PathBuf>) -> Self
 syl_session|method|syl_session::config::ProjectConfigBuilder::push_package_root|fn(self: Self, root: PathBuf) -> Self
 syl_session|method|syl_session::config::ProjectConfigBuilder::push_std_root|fn(self: Self, root: PathBuf) -> Self
@@ -3456,6 +3466,7 @@ syl_syntax|field|syl_syntax::parser::output::ParseOutput::diagnostics|Vec<syl_sp
 syl_syntax|field|syl_syntax::parser::output::ParseOutput::file|crate::AstFile
 syl_syntax|field|syl_syntax::token::Token::kind|TokenKind
 syl_syntax|field|syl_syntax::token::Token::span|syl_span::Span
+syl_syntax|function|syl_syntax::format::format_source|fn(source: &str) -> String
 syl_syntax|method|syl_syntax::ast::AstFile::build_node_index|fn(self: &Self, source: &str) -> AstNodeIndex
 syl_syntax|method|syl_syntax::ast::AstFile::debug_dump|fn(self: &Self) -> String
 syl_syntax|method|syl_syntax::ast::AstFile::new|fn(items: Vec<crate::Item>) -> Self
@@ -3678,6 +3689,7 @@ syl_syntax|use|UseItem|named|source=ast::UseItem
 syl_syntax|use|ViewDecl|named|source=ast::ViewDecl
 syl_syntax|use|ViewDirection|named|source=ast::ViewDirection
 syl_syntax|use|ViewField|named|source=ast::ViewField
+syl_syntax|use|format_source|named|source=format::format_source
 syl_syntax|variant|syl_syntax::ast::BinaryOp::Add|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::AndAnd|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::AndWord|unit

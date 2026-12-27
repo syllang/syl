@@ -284,10 +284,9 @@ async fn watcher_registration_rejection_falls_back_and_changed_paths_reregister(
         .await;
     client.settle().await;
     tokio::time::advance(std::time::Duration::from_millis(150)).await;
-    assert_eq!(
-        client.recv().await["method"],
-        "textDocument/publishDiagnostics"
-    );
+    // Only the manifest changed. The clean main file is already published.
+    client.settle().await;
+    assert!(client.try_recv().is_none());
     // A successful registration must be explicitly replaced on the next edit.
     tree.write("syl.toml", "[paths]\nworkspace_roots=['src']\n");
     client.send(json!({"jsonrpc":"2.0", "method":"workspace/didChangeWatchedFiles", "params":{"changes":[{"uri":tree.uri("syl.toml"),"type":2}]}})).await;
@@ -334,5 +333,66 @@ async fn wire_manifest_error_clears_after_static_file_notification_recovers() {
             .as_array()
             .unwrap()
             .is_empty()
+    );
+}
+
+#[test]
+fn automatic_std_discovery_can_be_disabled_across_manifest_reloads() {
+    let tree = Tree::new();
+    tree.write("syl.toml", "[paths]\nworkspace_roots=['src']\n");
+    tree.write("share/syl/std/probe.syl", "bundle Packet { ready: Bit }\n");
+    tree.write("src/main.syl", "use std.probe.Packet\ncell Top() {}\n");
+    let mut workspace = WorkspaceState::new(&tree.params());
+    let mut host = AnalysisHost::new();
+    workspace.configure_host(&mut host).unwrap();
+    let snapshot = host.snapshot().unwrap();
+    assert!(
+        snapshot.diagnostics().is_empty(),
+        "{:?}",
+        snapshot.diagnostics()
+    );
+    workspace.no_std = true;
+    workspace.configure_host(&mut host).unwrap();
+    let snapshot = host.snapshot().unwrap();
+    assert!(
+        snapshot
+            .diagnostics()
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E_IMPORT_RESOLVE"))
+    );
+    tree.write(
+        "syl.toml",
+        "[paths]\nworkspace_roots=['src']\nstd_roots=['custom']\n",
+    );
+    tree.write("custom/probe.syl", "bundle Packet { data: Bit }\n");
+    workspace.configure_host(&mut host).unwrap();
+    assert!(host.snapshot().unwrap().diagnostics().is_empty());
+}
+
+#[tokio::test]
+async fn wire_invalid_dotted_filename_does_not_change_import_definition() {
+    let tree = Tree::new();
+    tree.write("a.b.syl", "cell A() {}");
+    tree.write("a/b.syl", "cell B() {}");
+    tree.write("app.syl", "use a.b.B\ncell Top() { place B() }");
+    let mut client = TestClient::new();
+    client
+        .initialize(json!({"rootUri":tree.uri(""),"capabilities":{}}))
+        .await;
+    for _ in 0..3 {
+        let publication = client.recv().await;
+        let params = &publication["params"];
+        if params["uri"] == tree.uri("a.b.syl").as_str() {
+            assert_eq!(params["diagnostics"][0]["code"], "E_INVALID_MODULE_PATH");
+        } else {
+            assert_eq!(params["diagnostics"], json!([]), "{publication}");
+        }
+    }
+    client.send(json!({"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":tree.uri("app.syl")},"position":{"line":1,"character":19}}})).await;
+    let response = client.recv().await;
+    assert_eq!(
+        response["result"]["uri"],
+        tree.uri("a/b.syl").as_str(),
+        "{response}"
     );
 }
