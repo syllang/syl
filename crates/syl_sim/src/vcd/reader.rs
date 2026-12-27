@@ -193,7 +193,13 @@ impl<R: BufRead> VcdStream<R> {
                         // Do not hold old values across a gap in the recording,
                         // including dumps that omit the usual explicit X list.
                         self.dumping = false;
-                        for net in self.nets.values().filter(|net| net.selected) {
+                        // Icarus records immutable parameters in the initial
+                        // $dumpall only. They remain known during and after a gap.
+                        for net in self
+                            .nets
+                            .values()
+                            .filter(|net| net.selected && !net.parameter)
+                        {
                             updates.insert(net.id, Value::x(net.width));
                         }
                     }

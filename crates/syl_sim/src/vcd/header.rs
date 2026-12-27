@@ -11,6 +11,7 @@ pub(super) struct Net {
     pub id: VcdId,
     pub width: u32,
     pub selected: bool,
+    pub parameter: bool,
 }
 
 #[derive(Default)]
@@ -70,7 +71,9 @@ impl Header {
         buf: &mut Vec<u8>,
         prefix: &str,
     ) -> io::Result<()> {
-        match tokens.get(buf)? {
+        let kind = tokens.get(buf)?;
+        let parameter = kind == "parameter";
+        match kind {
             "wire" | "reg" | "logic" | "bit" | "parameter" | "integer" | "time" | "supply0"
             | "supply1" | "tri" | "tri0" | "tri1" | "triand" | "trior" | "trireg" | "wand"
             | "wor" | "event" | "port" => {}
@@ -129,7 +132,9 @@ impl Header {
             id,
             width,
             selected: false,
+            parameter,
         });
+        net.parameter |= parameter;
         if net.width != width {
             return Err(invalid(format!("alias width differs for code {code:?}")));
         }

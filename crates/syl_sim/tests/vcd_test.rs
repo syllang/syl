@@ -257,3 +257,36 @@ fn native_writer_round_trips_full_width_values_at_settled_ticks() {
         assert_eq!(index.value_at(path, 8), Some(&Value::z(131)));
     }
 }
+
+#[test]
+fn dump_gaps_preserve_parameters_recorded_only_in_the_initial_dumpall() {
+    let input = r#"
+$scope module Top $end
+$scope begin lanes[2] $end
+$var wire 8 ! data [7:0] $end
+$var parameter 3 * k $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
+$dumpall b10 * $end
+#0 $dumpvars b1 ! $end
+#7000 $dumpoff bx ! $end
+#12000 $dumpon b0 ! $end
+"#;
+    let index = VcdReader::new(input.as_bytes())
+        .unwrap()
+        .index(|_, _| true)
+        .unwrap();
+    assert_eq!(
+        index.changes("Top.lanes[2].k").unwrap(),
+        &[(0, Value::from_u64(3, 2))]
+    );
+    assert_eq!(
+        index.value_at("Top.lanes[2].data", 9000),
+        Some(&Value::x(8))
+    );
+    assert_eq!(
+        index.value_at("Top.lanes[2].data", 12000),
+        Some(&Value::zero(8))
+    );
+}
