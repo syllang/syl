@@ -50,6 +50,9 @@ pub struct SylLanguageServer {
 }
 
 impl SylLanguageServer {
+    /// Constructs the backend for a standard tower-lsp router.
+    ///
+    /// Use [`Self::service`] to also register and advertise Syl-specific requests.
     pub fn new(client: Client) -> Self {
         Self::configured(client, false)
     }
@@ -70,9 +73,12 @@ impl SylLanguageServer {
         }
     }
 
-    // A plain LspService::new(Self::new) has only the standard methods. Advertise
-    // extensions only when their handlers are installed on the router.
-    fn service(no_std: bool) -> (LspService<Self>, tower_lsp::ClientSocket) {
+    /// Builds the service and client socket used by the stdio runner.
+    ///
+    /// Pass the socket to [`tower_lsp::Server::new`] with your own transport.
+    /// The service advertises `experimental.sylInspect` and handles `syl/inspect`.
+    /// Set `no_std` to `true` to disable implicit standard library discovery.
+    pub fn service(no_std: bool) -> (LspService<Self>, tower_lsp::ClientSocket) {
         LspService::build(|client| {
             let mut server = Self::configured(client, no_std);
             server.hardware_requests = true;

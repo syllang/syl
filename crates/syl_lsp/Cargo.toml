@@ -22,3 +22,4 @@ tower-lsp.workspace = true
 [dev-dependencies]
 same-file = "1"
 tempfile = "3"
+tower-service = "0.3"

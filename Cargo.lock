@@ -1422,6 +1422,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower-lsp",
+ "tower-service",
 ]
 
 [[package]]

@@ -1276,6 +1276,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::UnknownInstanceTarget|{ module: String, instance: String, target: String }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::UnknownReference|{ module: String, name: String }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_lsp|method|syl_lsp::SylLanguageServer::new|fn(client: Client) -> Self` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
+- `syl_lsp|method|syl_lsp::SylLanguageServer::service|fn(no_std: bool) -> (LspService<Self>, tower_lsp::ClientSocket)` - The stdio runner and hosts with custom transports share one router that advertises and handles syl/inspect.
 - `syl_lsp|method|syl_lsp::SylLspServerRunner::new|fn() -> Self` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
 - `syl_lsp|method|syl_lsp::SylLspServerRunner::serve|fn(self: &Self)` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
 - `syl_lsp|method|syl_lsp::SylLspServerRunner::stdio|fn() -> Self` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.

@@ -1192,6 +1192,7 @@ syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::UnknownInst
 syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::UnknownInstanceTarget|{ module: String, instance: String, target: String }
 syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::UnknownReference|{ module: String, name: String }
 syl_lsp|method|syl_lsp::SylLanguageServer::new|fn(client: Client) -> Self
+syl_lsp|method|syl_lsp::SylLanguageServer::service|fn(no_std: bool) -> (LspService<Self>, tower_lsp::ClientSocket)
 syl_lsp|method|syl_lsp::SylLspServerRunner::new|fn() -> Self
 syl_lsp|method|syl_lsp::SylLspServerRunner::serve|fn(self: &Self)
 syl_lsp|method|syl_lsp::SylLspServerRunner::stdio|fn() -> Self
