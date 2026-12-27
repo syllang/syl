@@ -5,10 +5,8 @@ use super::{
     EirValidationPass, HardwareMetadataPass, HwLoweringPass, MapIrPass,
 };
 use crate::CompileError;
-use crate::eir::EirRawDesign;
-use crate::pipeline::{
-    ConstMirStage, EirBuildStage, EirValidationStage, ElaborationOutput, MapIrStage,
-};
+use crate::eir::{EirModule, EirRawDesign};
+use crate::pipeline::{ConstMirStage, EirBuildStage, ElaborationOutput, MapIrStage};
 use syl_sema::{OpaqueSummaryTable, TirAnalysis};
 use syl_span::Diagnostic;
 
@@ -36,42 +34,35 @@ pub(crate) fn module_eir_stage(
     Ok(stage)
 }
 
+/// Name disambiguation rewrites instance targets, so keep a single owned
+/// copy of the modules and leave the cached inputs untouched.
+pub(super) fn assemble(stages: &[&EirBuildStage]) -> EirBuildStage {
+    let mut modules = Vec::with_capacity(stages.iter().map(|stage| stage.module_count()).sum());
+    for stage in stages {
+        modules.extend_from_slice(stage.design.modules());
+    }
+    EirBuildStage::new(EirRawDesign::new(EirModule::disambiguate(modules)))
+}
+
 pub(crate) fn output_from_modules<C: Fn() -> bool + ?Sized>(
     opaque_summaries: &OpaqueSummaryTable,
     modules: &[&EirBuildStage],
     cancellation: &C,
 ) -> ElaborationOutput {
-    let raw = EirRawDesign::concat(
-        modules
-            .iter()
-            .map(|stage| EirRawDesign::new(stage.design.modules().to_vec())),
-    );
-    let eir_build = EirBuildStage::new(EirRawDesign::new(crate::eir::EirModule::disambiguate(
-        raw.modules().to_vec(),
-    )));
-    let mut diagnostics = Vec::new();
     if cancellation() {
         return empty_output();
     }
-    let eir_validation = if modules.iter().all(|stage| stage.is_validated()) {
-        Some(EirValidationStage::new(eir_build.design.modules().len()))
-    } else {
-        let unvalidated_modules = modules
-            .iter()
-            .filter(|stage| !stage.is_validated())
-            .flat_map(|stage| stage.design.modules().iter().cloned())
-            .collect();
-        let unvalidated = EirBuildStage::new(EirRawDesign::new(unvalidated_modules));
-        match EirValidationPass::run(&unvalidated) {
-            Ok(_) => Some(EirValidationStage::new(eir_build.design.modules().len())),
-            Err(error) => {
-                diagnostics.push(Diagnostic::from(error));
-                return ElaborationOutput {
-                    eir_build: Some(eir_build),
-                    diagnostics,
-                    ..empty_output()
-                };
-            }
+    let eir_build = assemble(modules);
+    let mut diagnostics = Vec::new();
+    let eir_validation = match EirValidationPass::run_modules(&eir_build, modules) {
+        Ok(validation) => Some(validation),
+        Err(error) => {
+            diagnostics.push(Diagnostic::from(error));
+            return ElaborationOutput {
+                eir_build: Some(eir_build),
+                diagnostics,
+                ..empty_output()
+            };
         }
     };
     if cancellation() {

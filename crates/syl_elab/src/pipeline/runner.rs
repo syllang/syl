@@ -518,6 +518,20 @@ impl EirValidationPass {
         EirValidator::new(eir_build.design.modules()).validate()?;
         Ok(EirValidationStage::new(eir_build.design.modules().len()))
     }
+
+    fn run_modules(
+        assembled: &EirBuildStage,
+        stages: &[&EirBuildStage],
+    ) -> Result<EirValidationStage, CompileError> {
+        // Structural validation is module-local and independent of the names
+        // chosen during assembly. Validate any raw input in its original arena.
+        for stage in stages {
+            if !stage.is_validated() {
+                Self::run(stage)?;
+            }
+        }
+        Ok(EirValidationStage::new(assembled.module_count()))
+    }
 }
 
 #[non_exhaustive]

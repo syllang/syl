@@ -210,3 +210,22 @@ fn module_query_failure_reports_diagnostics_without_inventing_stages() {
     assert!(completed(&output).is_empty());
     assert_eq!(output.diagnostics(), &[diagnostic]);
 }
+
+#[test]
+fn missing_child_module_stops_after_validation_and_before_facts() {
+    let tir = analyze(VALID);
+    let modules = build_modules(&tir, &["Top"]);
+    let output = HardwareCompiler::new().output_from_modules(&[&modules[0]], &|| false);
+    assert_eq!(completed(&output), STAGES[2..4]);
+    let [diagnostic] = output.diagnostics() else {
+        panic!(
+            "expected one missing child error, got {:?}",
+            output.diagnostics()
+        );
+    };
+    assert_eq!(
+        diagnostic.code.as_deref(),
+        Some("E_MIDDLE_UNKNOWN_HW_OBJECT")
+    );
+    assert_eq!(diagnostic.span.source, SourceId::new(17));
+}
