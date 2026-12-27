@@ -729,3 +729,6 @@ mod binding_test;
 
 #[path = "cli_test/build_image_test.rs"]
 mod build_image_test;
+
+#[path = "cli_test/plan_test.rs"]
+mod plan_test;

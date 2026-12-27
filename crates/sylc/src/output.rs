@@ -259,6 +259,23 @@ pub(crate) fn write_outputs<'a>(
     outputs: Vec<(PathBuf, &str)>,
     protected: impl Iterator<Item = &'a Path>,
 ) -> Result<(), Box<Diagnostic>> {
+    write_conditional_outputs(
+        outputs
+            .into_iter()
+            .map(|(path, text)| (path, Some(text)))
+            .collect(),
+        protected,
+        "output or filelist path collides with a generated module",
+    )
+}
+
+/// Resolve every requested path together. A conditional artifact without
+/// content still participates in alias checks and is never opened.
+pub(crate) fn write_conditional_outputs<'a>(
+    outputs: Vec<(PathBuf, Option<&str>)>,
+    protected: impl Iterator<Item = &'a Path>,
+    collision: &str,
+) -> Result<(), Box<Diagnostic>> {
     let inputs = Inputs::collect(protected).map_err(project_error_io)?;
     let plan = outputs
         .iter()
@@ -276,10 +293,7 @@ pub(crate) fn write_outputs<'a>(
         {
             return Err(cli_error(
                 "E_CLI",
-                format!(
-                    "output or filelist path collides with a generated module: {}",
-                    path.display()
-                ),
+                format!("{collision}: {}", path.display()),
             ));
         }
     }
@@ -288,7 +302,10 @@ pub(crate) fn write_outputs<'a>(
     // each handle immediately to keep the descriptor count bounded. The final
     // write still checks its own handle in case the path changed meanwhile.
     if plan.len() > 1 {
-        for destination in plan.iter().filter(|file| file.existing.is_some()) {
+        for ((_, text), destination) in outputs.iter().zip(&plan) {
+            if text.is_none() || destination.existing.is_none() {
+                continue;
+            }
             drop(
                 destination
                     .open_untruncated()
@@ -304,6 +321,7 @@ pub(crate) fn write_outputs<'a>(
     let existing = planned.filter(|(_, file)| file.existing.is_some());
     let mut created = NewOutputs::default();
     for ((path, text), destination) in missing.chain(existing) {
+        let Some(text) = text else { continue };
         let mut file = destination
             .open_untruncated()
             .map_err(OutputError::diagnostic)?;

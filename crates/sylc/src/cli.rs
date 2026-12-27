@@ -75,7 +75,7 @@ pub(crate) enum SylcCommand {
         #[command(flatten)]
         files: CheckArgs,
     },
-    /// Simulate self-contained Test* and test_* cells.
+    /// Run native Test* and test_* cells or a declarative test plan.
     Test {
         #[command(flatten)]
         options: TestOptions,
@@ -120,8 +120,11 @@ pub(crate) struct TestOptions {
     /// Only run cells whose names contain this substring.
     #[arg(long)]
     pub filter: Option<String>,
+    /// Write one machine-readable test report to stdout.
     #[arg(long)]
     pub json: bool,
+    #[command(flatten)]
+    pub bench: crate::plan::PlanArgs,
 }
 
 fn cpu_mode_parser() -> impl TypedValueParser<Value = syl_sim::CpuSimdMode> {
