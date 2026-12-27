@@ -98,3 +98,36 @@ fn hw_dimensions_keep_shift_clog2_and_ternary_spellings() {
         assert_eq!(number(text, &env), Ok(expected), "{text}");
     }
 }
+
+#[test]
+fn only_colliding_child_locals_gain_a_scope_in_any_declaration_order() {
+    for reversed in [true, false] {
+        let mut paths = [
+            ("Top.节点[3].valid".to_owned(), "valid"),
+            ("Top.节点[3].valid".to_owned(), "节点[3].valid"),
+            ("Top.节点[3].data".to_owned(), "data"),
+        ];
+        if reversed {
+            paths.reverse();
+        }
+        super::qualify_local_paths(paths.iter_mut().map(|(p, name)| (p, *name))).unwrap();
+        if reversed {
+            paths.reverse();
+        }
+        assert_eq!(paths[0].0, "Top.节点[3].$local.valid");
+        assert_eq!(paths[1].0, "Top.节点[3].valid");
+        assert_eq!(paths[2].0, "Top.节点[3].data");
+    }
+}
+
+#[test]
+fn malformed_duplicate_siblings_or_reserved_scopes_still_fail() {
+    for extra in ["Top.item.valid", "Top.item.$local.valid"] {
+        let mut paths = [
+            ("Top.item.valid".to_owned(), "item.valid"),
+            ("Top.item.valid".to_owned(), "valid"),
+            (extra.to_owned(), "valid"),
+        ];
+        assert!(super::qualify_local_paths(paths.iter_mut().map(|(p, n)| (p, *n))).is_err());
+    }
+}

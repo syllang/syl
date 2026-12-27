@@ -108,3 +108,49 @@ impl SourceName {
         }
     }
 }
+
+/// Give returned fields their caller-visible paths when a child also declares
+/// a local of the same name. Only the colliding local gains a reserved
+/// `$local` scope, e.g. `Top.stage.$local.valid`. Supply all specialized signals
+/// and memories as (full path, source name) pairs. Names and bindings remain
+/// unchanged. Reject two declarations with the same name in the same scope.
+pub fn qualify_local_paths<'a>(
+    objects: impl IntoIterator<Item = (&'a mut String, &'a str)>,
+) -> Result<(), String> {
+    let mut objects: Vec<_> = objects.into_iter().collect();
+    objects.sort_unstable_by(|a, b| {
+        a.0.as_str()
+            .cmp(b.0.as_str())
+            .then_with(|| b.1.len().cmp(&a.1.len()))
+    });
+    let mut changed = false;
+    for group in objects.chunk_by_mut(|a, b| a.0 == b.0) {
+        let [(public, outer), locals @ ..] = group else {
+            continue;
+        };
+        // The longest source name belongs to the outermost caller. A nested
+        // field can itself shadow a local in a deeper expansion.
+        let mut previous = *outer;
+        for (path, name) in locals {
+            if name.is_empty()
+                || !public.ends_with(*outer)
+                || !previous
+                    .strip_suffix(*name)
+                    .is_some_and(|p| p.ends_with('.'))
+            {
+                return Err(format!("duplicate source path `{public}`"));
+            }
+            path.insert_str(path.len() - name.len(), "$local.");
+            previous = *name;
+            changed = true;
+        }
+    }
+    if changed {
+        // Also reject malformed HWIR that already used the reserved component.
+        objects.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        if let Some(pair) = objects.windows(2).find(|p| p[0].0 == p[1].0) {
+            return Err(format!("duplicate source path `{}`", pair[0].0));
+        }
+    }
+    Ok(())
+}

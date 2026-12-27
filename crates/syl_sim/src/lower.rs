@@ -43,8 +43,23 @@ pub(crate) fn concretize(
             connections: BTreeMap::new(),
         },
     )?;
-    lower.design.comb_eval_order = crate::schedule::order(&mut lower.design)?;
-    Ok(lower.design)
+    let mut design = lower.design;
+    specialization::qualify_local_paths(
+        design
+            .signals
+            .iter_mut()
+            .map(|s| &mut s.source)
+            .chain(design.memories.iter_mut().map(|m| &mut m.source))
+            .map(|s| (&mut s.path, s.name.as_str())),
+    )
+    .map_err(SimError::Invalid)?;
+    for reg in &mut design.regs {
+        reg.source
+            .path
+            .clone_from(&design.signals[reg.signal.0].source.path);
+    }
+    design.comb_eval_order = crate::schedule::order(&mut design)?;
+    Ok(design)
 }
 
 struct Lower<'a> {
