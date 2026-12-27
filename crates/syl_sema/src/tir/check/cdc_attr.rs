@@ -99,7 +99,7 @@ impl TypePhaseChecker {
         }
         for attr in attrs
             .iter()
-            .filter(|attr| !matches!(attr.name.as_str(), "sv_attr" | "fsm"))
+            .filter(|attr| !matches!(attr.name.as_str(), "sv_attr" | "fsm" | "pipeline"))
         {
             let names = attr
                 .args

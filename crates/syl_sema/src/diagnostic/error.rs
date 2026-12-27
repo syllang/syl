@@ -160,6 +160,20 @@ pub enum TirError {
         state: String,
         reset: String,
     },
+    #[error("invalid @pipeline declaration ({reason})")]
+    InvalidPipeline { reason: String },
+    #[error(
+        "pipeline expects {expected} stages but payload crosses {payload} and valid crosses {valid}"
+    )]
+    PipelineLatencyMismatch {
+        expected: usize,
+        payload: usize,
+        valid: usize,
+    },
+    #[error("pipeline flow mismatch ({reason})")]
+    PipelineFlowMismatch { reason: String },
+    #[error("cannot statically check pipeline ({reason})")]
+    PipelineUnsupported { reason: String },
     #[error("invalid CDC synchronizer attribute: {reason}")]
     InvalidCdcSyncAttribute { reason: String },
     #[error("invalid reset qualifier: {detail}")]
@@ -201,6 +215,10 @@ impl TirError {
             Self::FsmIllegalState { .. } => "E_MIDDLE_FSM_ILLEGAL_STATE",
             Self::FsmUnsupportedTransition { .. } => "E_MIDDLE_FSM_UNSUPPORTED_TRANSITION",
             Self::FsmUnreachableState { .. } => "E_MIDDLE_FSM_UNREACHABLE_STATE",
+            Self::InvalidPipeline { .. } => "E_MIDDLE_INVALID_PIPELINE",
+            Self::PipelineLatencyMismatch { .. } => "E_MIDDLE_PIPELINE_LATENCY_MISMATCH",
+            Self::PipelineFlowMismatch { .. } => "E_MIDDLE_PIPELINE_FLOW_MISMATCH",
+            Self::PipelineUnsupported { .. } => "E_MIDDLE_PIPELINE_UNSUPPORTED",
             Self::InvalidCdcSyncAttribute { .. } => "E_MIDDLE_INVALID_CDC_ATTR",
             Self::InvalidResetQualifier { .. } => "E_MIDDLE_INVALID_RESET_QUALIFIER",
         }

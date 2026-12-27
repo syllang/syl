@@ -18,7 +18,7 @@ mod type_system;
 
 pub use binding::{BindingKind, BindingRef};
 pub use builtin::{BuiltinIntrinsic, BuiltinResolver};
-pub use checked::{StateMachine, StateTransition};
+pub use checked::{CheckedPipeline, PipelineStage, StateMachine, StateTransition};
 pub(crate) use checker::HardwareBlockMode;
 pub use checker::TypePhaseChecker;
 pub(crate) use design::RemappedTirTables;

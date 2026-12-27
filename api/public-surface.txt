@@ -1510,6 +1510,18 @@ syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::transitions|Vec<StateT
 syl_sema|field|syl_sema::tir::checked::fsm::StateTransition::from|String
 syl_sema|field|syl_sema::tir::checked::fsm::StateTransition::span|syl_span::Span
 syl_sema|field|syl_sema::tir::checked::fsm::StateTransition::to|String
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::clock|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::flush|Option<syl_hir::LocalId>
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::owner|syl_hir::DefId
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::payload_in|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::payload_out|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::reset|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::stages|Vec<PipelineStage>
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::stall|Option<syl_hir::LocalId>
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::valid_in|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::valid_out|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::PipelineStage::payload|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::PipelineStage::valid|syl_hir::LocalId
 syl_sema|field|syl_sema::tir::type_system::id::TypeId::0|usize
 syl_sema|function|syl_sema::contract::declaration_contracts|fn(module: &[String], text: &str, file: &syl_syntax::AstFile) -> Vec<DeclarationContract>
 syl_sema|function|syl_sema::contract::file_symbol_keys|fn(module: &[String], file: &syl_syntax::AstFile) -> Vec<SymbolKey>
@@ -1903,6 +1915,7 @@ syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::register|f
 syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::summaries|fn(self: &Self) -> impl Iterator<Item = &OpaqueItemSummary>
 syl_sema|method|syl_sema::tir::builtin::BuiltinResolver::new|fn(hir: &HirDesign, owner: Option<DefId>) -> Self
 syl_sema|method|syl_sema::tir::builtin::BuiltinResolver::resolve_call_callee|fn(self: &Self, callee: &HirBodyExpr) -> Option<BuiltinIntrinsic>
+syl_sema|method|syl_sema::tir::checked::pipeline::CheckedPipeline::latency|fn(self: &Self) -> usize
 syl_sema|method|syl_sema::tir::checker::TypePhaseChecker::check_or_collect|fn(self: Self) -> Result<TirDesign, Vec<CompileError>>
 syl_sema|method|syl_sema::tir::checker::TypePhaseChecker::check_output|fn(self: Self) -> StageOutput<TirDesign>
 syl_sema|method|syl_sema::tir::checker::TypePhaseChecker::check|fn(self: Self) -> Result<TirDesign, CompileError>
@@ -1915,6 +1928,7 @@ syl_sema|method|syl_sema::tir::design::TirDesign::expr_phases|fn(self: &Self) ->
 syl_sema|method|syl_sema::tir::design::TirDesign::expr_types|fn(self: &Self) -> &BTreeMap<ExprId, TypeId>
 syl_sema|method|syl_sema::tir::design::TirDesign::hir|fn(self: &Self) -> &HirDesign
 syl_sema|method|syl_sema::tir::design::TirDesign::known_type_label|fn(self: &Self, id: ExprId) -> Option<String>
+syl_sema|method|syl_sema::tir::design::TirDesign::pipelines|fn(self: &Self) -> Result<Vec<CheckedPipeline>, CompileError>
 syl_sema|method|syl_sema::tir::design::TirDesign::state_machines|fn(self: &Self) -> Result<Vec<StateMachine>, CompileError>
 syl_sema|method|syl_sema::tir::design::TirDesign::type_count|fn(self: &Self) -> usize
 syl_sema|method|syl_sema::tir::design::TirDesign::type_table|fn(self: &Self) -> &TirTypeTable
@@ -2007,6 +2021,8 @@ syl_sema|struct|syl_sema::summary::opaque::table::OpaqueSummaryTable|public
 syl_sema|struct|syl_sema::tir::builtin::BuiltinResolver|public
 syl_sema|struct|syl_sema::tir::checked::fsm::StateMachine|public
 syl_sema|struct|syl_sema::tir::checked::fsm::StateTransition|public
+syl_sema|struct|syl_sema::tir::checked::pipeline::CheckedPipeline|public
+syl_sema|struct|syl_sema::tir::checked::pipeline::PipelineStage|public
 syl_sema|struct|syl_sema::tir::checker::TypePhaseChecker|public
 syl_sema|struct|syl_sema::tir::design::TirDesign|public
 syl_sema|struct|syl_sema::tir::type_system::id::TypeId|public
@@ -2047,6 +2063,8 @@ syl_sema|use|CellSummaryStatus|named|source=cell::CellSummaryStatus
 syl_sema|use|CellSummaryStatus|named|source=summary::cell::CellSummaryStatus
 syl_sema|use|CellSummary|named|source=cell::CellSummary
 syl_sema|use|CellSummary|named|source=summary::cell::CellSummary
+syl_sema|use|CheckedPipeline|named|source=checked::CheckedPipeline
+syl_sema|use|CheckedPipeline|named|source=pipeline::CheckedPipeline
 syl_sema|use|CompileError|named|source=diagnostic::CompileError
 syl_sema|use|CompileError|named|source=error::CompileError
 syl_sema|use|CompletionItem|named|source=completion::CompletionItem
@@ -2133,6 +2151,8 @@ syl_sema|use|PackageNodeId|named|source=resolution::PackageNodeId
 syl_sema|use|PackageSummary|named|source=facts::PackageSummary
 syl_sema|use|PackageSummary|named|source=resolution::PackageSummary
 syl_sema|use|Phase|named|source=phase::Phase
+syl_sema|use|PipelineStage|named|source=checked::PipelineStage
+syl_sema|use|PipelineStage|named|source=pipeline::PipelineStage
 syl_sema|use|ProtocolFacts|named|source=facts::ProtocolFacts
 syl_sema|use|ProtocolFacts|named|source=protocol::ProtocolFacts
 syl_sema|use|ProtocolFieldDirection|named|source=facts::ProtocolFieldDirection
@@ -2387,11 +2407,15 @@ syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidCdcSyncAttribute|
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidElaborationExpression|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidFsm|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidMatch|{ reason: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidPipeline|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidResetQualifier|{ detail: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::LiteralOutOfRange|{ value: i128, ty: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::MatchRequiresArm|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingAggregateField|{ ty: String, field: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingReturnValue|{ name: String, expected: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::PipelineFlowMismatch|{ reason: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::PipelineLatencyMismatch|{ expected: usize, payload: usize, valid: usize }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::PipelineUnsupported|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::RecursiveBundle|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::RecursiveStruct|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::RequiresNatExpression|{ context: String }
