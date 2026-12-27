@@ -17,6 +17,64 @@ pub(super) fn prepare(items: &mut Vec<SvItem>, ports: &[SvPort]) {
 struct Scope {
     memories: BTreeMap<String, String>,
     scalars: BTreeSet<String>,
+    genvars: BTreeSet<String>,
+}
+
+impl Scope {
+    // Assignment targets and instance output connections must keep the
+    // original net. A temporary containing a copy would lose the driver.
+    fn packed_target(&self, expr: &mut SvExpr) {
+        let Some((mut base, mut high, mut low)) = self.static_select(expr) else {
+            return;
+        };
+        let mut nested = false;
+        while let Some((parent, _, offset)) = self.static_select(base) {
+            high = format!("({offset}) + ({high})");
+            low = format!("({offset}) + ({low})");
+            base = parent;
+            nested = true;
+        }
+        let SvExpr::Ident(name) = base else {
+            return;
+        };
+        if self.memories.contains_key(name) {
+            return;
+        }
+        if self.scalars.contains(name) {
+            // A checked select of a scalar can only denote the scalar itself.
+            *expr = base.clone();
+        } else if nested {
+            *expr = SvExpr::Slice {
+                value: Box::new(base.clone()),
+                high,
+                low,
+            };
+        }
+    }
+
+    fn static_select<'a>(&self, expr: &'a SvExpr) -> Option<(&'a SvExpr, String, String)> {
+        let index_text = |index: &SvExpr| {
+            (matches!(index, SvExpr::Int(_))
+                || matches!(index, SvExpr::Ident(name) if self.genvars.contains(name)))
+            .then(|| printer::expression(index))
+        };
+        match expr {
+            SvExpr::Slice { value, high, low } => Some((value, high.clone(), low.clone())),
+            SvExpr::Index { value, index } => {
+                let bit = index_text(index)?;
+                Some((value, bit.clone(), bit))
+            }
+            SvExpr::IndexedPartSelect {
+                value,
+                index,
+                width,
+            } => {
+                let low = format!("({}) * ({width})", index_text(index)?);
+                Some((value, format!("({low}) + ({width}) - 1"), low))
+            }
+            _ => None,
+        }
+    }
 }
 
 fn prepare_scope(items: &mut Vec<SvItem>, parent: &Scope) {
@@ -52,8 +110,13 @@ fn prepare_scope(items: &mut Vec<SvItem>, parent: &Scope) {
                 prepare_scope(then_items, &temps.scope);
                 prepare_scope(else_items, &temps.scope);
             }
-            GenerateFor { items, .. } => prepare_scope(items, &temps.scope),
+            GenerateFor { items, genvar, .. } => {
+                let mut nested = temps.scope.clone();
+                nested.genvars.insert(genvar.clone());
+                prepare_scope(items, &nested);
+            }
             Assign { lhs, rhs } => {
+                temps.scope.packed_target(lhs);
                 temps.expr(rhs);
                 // Verilator 5.032 tracks even v[1] = ~v[0] as a whole-wire loop.
                 if let Some(name) = static_part(lhs)
@@ -114,6 +177,7 @@ fn prepare_scope(items: &mut Vec<SvItem>, parent: &Scope) {
             }
             Instance(instance) => {
                 for connection in &mut instance.connections {
+                    temps.scope.packed_target(&mut connection.actual);
                     temps.expr(&mut connection.actual);
                 }
             }
