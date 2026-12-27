@@ -31,6 +31,7 @@ impl SvDesign {
 #[non_exhaustive]
 pub(super) struct SvModule {
     pub(super) attrs: Vec<(String, Option<String>)>,
+    pub(super) canonical_path: Vec<String>,
     pub(super) doc: Option<String>,
     pub(super) name: String,
     pub(super) params: Vec<SvParam>,
@@ -46,6 +47,7 @@ impl SvModule {
         items: Vec<SvItem>,
     ) -> Self {
         Self {
+            canonical_path: Vec::new(),
             doc: None,
             name: name.into(),
             params,
