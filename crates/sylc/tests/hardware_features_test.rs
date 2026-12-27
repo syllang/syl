@@ -470,3 +470,18 @@ fn width_dependencies_survive_const_function_lowering() {
          cell Pass(x:in UInt<K>)->data:UInt<8>{data:=x}",
     );
 }
+
+#[test]
+fn static_slice_targets_check_bounds_and_rhs_width() {
+    let source = "cell Slice(a:in UInt<4>, b:in UInt<4>)->y:UInt<8>{
+        signal x:UInt<8> x[7:4]:=a x[3:0]:=b y:=x
+    }";
+    let rtl = emit(source);
+    assert!(rtl.contains("assign x[7:4] = a;"), "{rtl}");
+    assert!(rtl.contains("assign x[3:0] = b;"), "{rtl}");
+    reject(&source.replace("7:4", "8:5"), "slice bounds");
+    reject(&source.replace("7:4", "a:4"), "slice bounds");
+    reject(&source.replace("7:4", "3:6"), "slice bounds");
+    reject(&source.replace("7:4", "6:3"), "duplicate hardware driver");
+    reject(&source.replace("7:4", "7:5"), "type mismatch");
+}
