@@ -76,6 +76,26 @@ fn installed_sylc(project: &TestProject) -> PathBuf {
     installed
 }
 
+fn run_installed(project: &TestProject, installed: &Path, args: &[&str]) -> Output {
+    let mut command = Command::new(installed);
+    command
+        .current_dir(&project.0)
+        .env_remove("SYL_STD_ROOT")
+        .args(args);
+    // If the temp directory is a different filesystem, the binary was copied.
+    // A concurrent test's fork can briefly inherit the writer until exec.
+    let mut retries = 5;
+    loop {
+        match command.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && retries > 0 => {
+                retries -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => return result.unwrap(),
+        }
+    }
+}
+
 #[test]
 fn installed_diagnostics_keep_embedded_locations_after_exit() {
     let project = TestProject::new();
@@ -85,13 +105,9 @@ fn installed_diagnostics_keep_embedded_locations_after_exit() {
         "use std.fifo.CheckAsyncFifo\ncell Top() { inplace CheckAsyncFifo<6, 3>() }\n",
     );
     let run = |extra: &[&str]| {
-        let output = Command::new(&installed)
-            .current_dir(&project.0)
-            .env_remove("SYL_STD_ROOT")
-            .args(["check", "top.syl"])
-            .args(extra)
-            .output()
-            .unwrap();
+        let mut args = vec!["check", "top.syl"];
+        args.extend_from_slice(extra);
+        let output = run_installed(&project, &installed, &args);
         failure(&output);
         output
     };
@@ -118,6 +134,62 @@ fn installed_diagnostics_keep_embedded_locations_after_exit() {
         own_uri.starts_with("file:") && own_uri.ends_with("/fifo.syl"),
         "{own_uri}"
     );
+}
+
+#[test]
+fn installed_rtl_and_source_map_survive_repeated_std_extraction() {
+    let project = TestProject::new();
+    let installed = installed_sylc(&project);
+    project.write(
+        "top.syl",
+        r#"use std.pulse.RisingEdgeDetector
+cell Edge<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, level: in Bit, pulse: out Bit) {
+    place RisingEdgeDetector<D>(clk: clk, rst: rst, level: level, rising: pulse)
+}
+"#,
+    );
+    let emit = || {
+        let output = run_installed(
+            &project,
+            &installed,
+            &[
+                "emit",
+                "top.syl",
+                "--top",
+                "Edge",
+                "--source-comments",
+                "--source-map",
+                "map.json",
+                "--out",
+                "edge.sv",
+            ],
+        );
+        success(&output);
+        let read = |name: &str| fs::read_to_string(project.0.join(name)).unwrap();
+        (read("edge.sv"), read("map.json"))
+    };
+    let first = emit();
+    assert_eq!(first, emit());
+    let (rtl, json) = first;
+    let map: Value = serde_json::from_str(&json).unwrap();
+    let sources = map["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 2);
+    let asset = sources
+        .iter()
+        .find(|s| s.get("embedded_text").is_some())
+        .unwrap();
+    let identity = format!("syl-std:///{}/pulse.syl", asset["sha256"].as_str().unwrap());
+    assert_eq!(asset["uri"], identity);
+    assert!(
+        asset["embedded_text"]
+            .as_str()
+            .unwrap()
+            .contains("cell RisingEdgeDetector")
+    );
+    assert!(rtl.contains(&identity));
+    let local = sources.iter().find(|s| s["uri"] != identity).unwrap();
+    assert!(local["uri"].as_str().unwrap().starts_with("file:"));
+    assert!(local.get("embedded_text").is_none());
 }
 
 #[test]
