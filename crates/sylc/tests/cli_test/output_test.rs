@@ -274,24 +274,27 @@ fn ambiguous_external_paths_fail_before_emission_but_work_with_local_filelists()
 
 #[cfg(unix)]
 #[test]
-fn filelist_round_trips_literal_backslashes_in_module_paths() {
+fn filelist_round_trips_literal_backslashes_and_comment_delimiters() {
     let project = TestProject::new();
     project.write("top.syl", CLEAN);
-    success(&project.run(
-        ".",
-        &[
-            "emit",
-            "top.syl",
-            "--out-dir",
-            r"generated\sv with spaces",
-            "--filelist",
-            "custom.f",
-        ],
-    ));
-    let contents = fs::read_to_string(project.0.join("custom.f")).unwrap();
-    assert!(
-        contents.contains(r"generated\\sv with spaces"),
-        "{contents}"
-    );
-    lint_filelist(&project.0, "custom.f");
+    for (path, encoded) in [
+        (r"generated\sv with spaces", r"generated\\sv with spaces"),
+        ("*wild", r"\*wild"),
+        ("*with spaces*", r"\*with spaces\*"),
+    ] {
+        success(&project.run(
+            ".",
+            &[
+                "emit",
+                "top.syl",
+                "--out-dir",
+                path,
+                "--filelist",
+                "custom.f",
+            ],
+        ));
+        let contents = fs::read_to_string(project.0.join("custom.f")).unwrap();
+        assert!(contents.contains(encoded), "{contents}");
+        lint_filelist(&project.0, "custom.f");
+    }
 }

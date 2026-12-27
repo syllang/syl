@@ -81,7 +81,9 @@ fn append_filelist_path(list: &mut String, path: &Path) -> Result<(), Box<Diagno
         list.push('"');
     }
     for ch in entry.chars() {
-        if ch == '\\' {
+        // A component beginning with '*' would start a block comment even
+        // inside quotes in a Verilator command file.
+        if matches!(ch, '\\' | '*') {
             list.push('\\');
         }
         list.push(ch);
