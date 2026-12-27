@@ -70,6 +70,10 @@ fn verified_source_links_share_origins_but_preserve_instance_paths() {
     assert_eq!(right["path"], "CounterPair.right.count");
     assert_ne!(left["code"], right["code"]);
     let source = &left["source"];
+    assert_eq!(
+        data["sources"],
+        json!([{"uri": source["uri"], "sha256": source["sha256"]}])
+    );
     assert_eq!(source, &right["source"]);
     assert_eq!(source["sha256"].as_str().unwrap().len(), 64);
     assert!(

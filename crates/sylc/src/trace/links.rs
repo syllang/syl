@@ -4,19 +4,40 @@ use super::{Result, TraceArgs, error, provenance, report::Report, rtl};
 use crate::{
     project::missing_graph,
     sim,
-    source_map::{RtlMap, sha256},
+    source_map::{RtlMap, SourceFile},
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
 use syl_session::{AnalysisSnapshot, hardware::SourceLocation};
 use syl_sim::SimDesign;
-use syl_span::{SourceMap, Span};
+use syl_span::{SourceId, SourceMap, Span};
 
 #[derive(Serialize)]
 pub(super) struct Source {
     #[serde(flatten)]
     pub location: SourceLocation,
     sha256: String,
+}
+
+impl Source {
+    fn resolve(
+        sources: &SourceMap,
+        span: Span,
+        files: &mut BTreeMap<SourceId, SourceFile>,
+    ) -> Option<Self> {
+        let mut location = SourceLocation::from_span(sources, span)?;
+        let file = sources.file(span.source)?;
+        let entry = files
+            .entry(span.source)
+            .or_insert_with(|| SourceFile::from(file));
+        // The live editor location can point to a temporary library extraction.
+        // Reports use the stable URI, just like the matching RTL source map.
+        location.uri.clone_from(&entry.uri);
+        Some(Self {
+            location,
+            sha256: entry.sha256.clone(),
+        })
+    }
 }
 
 struct Target {
@@ -110,26 +131,20 @@ impl<'a> Links<'a> {
 
     pub fn annotate(&self, report: &mut Report) {
         report.top = Some(self.top.clone());
-        let mut hashes = BTreeMap::new();
+        let mut files = BTreeMap::new();
         for signal in &mut report.signals {
             let target = &self.targets[&signal.path];
             signal.rtl = self.map.as_ref().and_then(|map| target.rtl.location(map));
-            let Some(location) = SourceLocation::from_span(self.sources, target.span) else {
-                continue;
-            };
-            let id = target.span.source;
-            let file = self.sources.file(id).expect("checked source span");
-            let hash = hashes
-                .entry(id)
-                .or_insert_with(|| sha256(file.text().as_bytes()));
-            signal.source = Some(Source {
-                location,
-                sha256: hash.clone(),
-            });
+            signal.source = Source::resolve(self.sources, target.span, &mut files);
         }
+        report.sources = files.into_values().collect();
+        report.sources.sort_unstable_by(|a, b| a.uri.cmp(&b.uri));
     }
 
     pub fn span(&self, path: &str) -> Span {
         self.targets[path].span
     }
 }
+
+#[cfg(test)]
+mod tests;
