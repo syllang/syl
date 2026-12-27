@@ -22,6 +22,8 @@ mod axi_test;
 mod elastic_test;
 #[path = "protocol_test/fifo_test.rs"]
 mod fifo_test;
+#[path = "protocol_test/pipeline_formal_test.rs"]
+mod pipeline_formal_test;
 #[path = "protocol_test/pipeline_test.rs"]
 mod pipeline_test;
 #[path = "protocol_test/stream_test.rs"]
