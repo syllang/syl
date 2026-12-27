@@ -19,6 +19,7 @@ impl TirConstEnv {
         };
         let tir = TirDesignBuilder::default()
             .hir(checker.hir.clone())
+            .active_widths(checker.active_widths.borrow().clone())
             .type_table(checker.type_table.clone())
             .enum_variant_values(checker.enum_variant_values.clone())
             .expr_phases(checker.expr_phases.clone())

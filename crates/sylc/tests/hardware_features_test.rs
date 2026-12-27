@@ -454,3 +454,19 @@ fn sv_attributes_reject_reserved_identifiers_and_block_delimiters() {
     let rtl = emit(r#"@sv_attr("Keep_2","yes") cell G(){}"#);
     assert!(rtl.contains(r#"(* Keep_2 = "yes" *)"#));
 }
+
+#[test]
+fn width_dependencies_survive_const_function_lowering() {
+    reject(
+        "fn width()->nat{bits_of<UInt<W>>()} const W:nat=width()",
+        "packable",
+    );
+    reject(
+        "const A:nat=bits_of<UInt<B>>() const B:nat=bits_of<UInt<A>>()",
+        "packable",
+    );
+    emit(
+        "const W:nat=8 fn width()->nat{bits_of<UInt<W>>()} const K:nat=width()
+         cell Pass(x:in UInt<K>)->data:UInt<8>{data:=x}",
+    );
+}
