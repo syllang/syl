@@ -1,9 +1,8 @@
 //! Stage regular files under controlled names, then elaborate and link-check
 //! in isolation. Never permit frontend object or dependency outputs in the project.
-use super::{Result, abi::Abi, invalid, json, options::Request};
+use super::{Result, abi::Abi, invalid, json, options::Request, xml};
 use crate::{diagnostics::project_error, project_error_io};
-use serde::Deserialize;
-use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf, process::Command};
 use syl_session::{AnalysisHost, ProjectConfig};
 
 pub(super) struct Frontend {
@@ -45,6 +44,7 @@ impl Frontend {
             .current_dir(self.work.path())
             .args([
                 "--sv",
+                "--no-std",
                 "--top-module",
                 top,
                 "--prefix",
@@ -59,7 +59,7 @@ impl Frontend {
 
     fn check(&self, command: &mut Command) -> Result<()> {
         let output = command.output().map_err(|err| invalid(format!(
-            "import-sv requires Verilator with --json-only support, failed to run 'verilator': {err}"
+            "import-sv requires Verilator with --json-only or --xml-only support, failed to run 'verilator': {err}"
         )))?;
         if !output.status.success() {
             let mut message = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -77,10 +77,26 @@ impl Frontend {
 
     pub fn elaborate(&self, request: &Request) -> Result<Abi> {
         let mut command = self.command(&request.module);
+        // Probe without inputs. A failed elaboration must never be treated
+        // as a reason to switch frontends or suppress diagnostics.
+        let json = Command::new("verilator")
+            .current_dir(self.work.path())
+            .args(["--json-only", "--version"])
+            .output()
+            .map_err(|err| {
+                invalid(format!(
+                    "import-sv requires Verilator, failed to run 'verilator': {err}"
+                ))
+            })?
+            .status
+            .success();
         // -G decimal values may be wider than a legal narrow override. Check
         // the actual elaborated constant for exact equality, then re-enable
         // width diagnostics for the generated, explicitly sized adapter.
-        command.args(["--json-only", "-Wno-WIDTH"]);
+        command.args([
+            if json { "--json-only" } else { "--xml-only" },
+            "-Wno-WIDTH",
+        ]);
         for (name, value) in &request.params {
             let literal = if let Ok(n) = i32::try_from(*value) {
                 format!("32'sh{n:x}")
@@ -92,46 +108,15 @@ impl Frontend {
             command.arg(format!("-G{name}={literal}"));
         }
         self.check(&mut command)?;
-        let meta = fs::read(self.work.path().join("obj/VImport.tree.meta.json"))
-            .map_err(project_error_io)?;
-        self.check_sources(&meta)?;
-        let tree =
-            fs::read(self.work.path().join("obj/VImport.tree.json")).map_err(project_error_io)?;
-        json::decode(&tree, request)
-    }
-
-    fn check_sources(&self, meta: &[u8]) -> Result<()> {
-        #[derive(Deserialize)]
-        struct Metadata {
-            files: BTreeMap<String, Source>,
+        let obj = self.work.path().join("obj");
+        if json {
+            let meta = fs::read(obj.join("VImport.tree.meta.json")).map_err(project_error_io)?;
+            let tree = fs::read(obj.join("VImport.tree.json")).map_err(project_error_io)?;
+            json::decode(&tree, &meta, &self.names, request)
+        } else {
+            let tree = fs::read_to_string(obj.join("VImport.xml")).map_err(project_error_io)?;
+            xml::decode(&tree, &self.names, request)
         }
-        #[derive(Deserialize)]
-        struct Source {
-            filename: String,
-        }
-        let metadata: Metadata = serde_json::from_slice(meta)
-            .map_err(|err| invalid(format!("unsupported Verilator file metadata: {err}")))?;
-        for file in metadata.files.values() {
-            if !self.names.contains(&file.filename)
-                && !matches!(
-                    file.filename.as_str(),
-                    "<verilated_std>" | "<verilated_std_waiver>" | "<built-in>" | "<command-line>"
-                )
-            {
-                return Err(invalid(format!(
-                    "unexpected SV dependency '{}', supply standalone sources without includes",
-                    file.filename
-                )));
-            }
-        }
-        for name in &self.names {
-            if !metadata.files.values().any(|f| f.filename == *name) {
-                return Err(invalid(format!(
-                    "missing SV source '{name}' in Verilator file metadata"
-                )));
-            }
-        }
-        Ok(())
     }
 
     pub fn validate(&self, abi: &Abi, declaration: &str, adapter: &str) -> Result<()> {

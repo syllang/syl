@@ -1,10 +1,12 @@
 //! Import concrete SystemVerilog interfaces as linkable Syl extern cells.
 mod abi;
 mod binding;
+mod boundary;
 mod frontend;
 mod json;
 mod options;
 mod render;
+mod xml;
 
 pub(crate) use binding::read_binding;
 pub(crate) use options::Options;

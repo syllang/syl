@@ -10,11 +10,11 @@ const VENDOR: &str = include_str!("import_sv_test/vendor_test.sv");
 
 fn available() -> bool {
     let supported = Command::new("verilator")
-        .args(["--json-only", "--version"])
+        .arg("--version")
         .output()
         .is_ok_and(|result| result.status.success());
     if !supported {
-        eprintln!("SKIP import-sv integration: no Verilator with --json-only support");
+        eprintln!("SKIP import-sv integration: Verilator unavailable");
     }
     supported
 }
@@ -271,4 +271,162 @@ fn a_hard_link_to_the_input_cannot_be_overwritten_even_if_it_is_the_last_planned
     assert_eq!(fs::read_to_string(dir.join("vendor.sv")).unwrap(), source);
     assert!(!dir.join("generated/Bias.syl").exists());
     assert!(!dir.join("generated/Bias.sv").exists());
+}
+
+#[test]
+fn package_typedefs_and_packed_arrays_preserve_the_concrete_boundary() {
+    if !available() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    fs::write(
+        dir.join("defs.sv"),
+        "package defs; typedef logic signed [6:0] byte_t; endpackage",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("vendor.sv"),
+        r#"
+        module Vendor #(parameter int W=4, parameter int Q=$clog2(W))(
+            input defs::byte_t payload,
+            input [1:0][W-1:0] bits__packed,
+            output [Q-1:0] sel,
+            inout wire [7:5] io
+        );
+            assign sel = bits__packed[0][Q-1:0];
+        endmodule"#,
+    )
+    .unwrap();
+    let args = [
+        "import-sv",
+        "defs.sv",
+        "vendor.sv",
+        "--top",
+        "Vendor",
+        "--out-dir",
+        "gen",
+        "--param",
+        "W=8",
+    ];
+    success(run(dir, SYLC, &args));
+    let binding: Value =
+        serde_json::from_slice(&fs::read(dir.join("gen/Syl_Vendor.json")).unwrap()).unwrap();
+    let ports = &binding["abi"]["ports"];
+    assert_eq!(ports[0]["syl_type"], "SInt<7>");
+    assert_eq!(ports[1]["syl_type"], "UInt<16>");
+    assert_eq!(ports[1]["packed"][0]["left"], 1);
+    assert_eq!(ports[1]["packed"][1]["left"], 7);
+    assert_eq!(ports[2]["syl_type"], "UInt<3>");
+    assert_eq!(ports[3]["direction"], "inout");
+    assert_eq!(ports[3]["packed"][0]["right"], 5);
+    assert_eq!(binding["sources"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn signedness_comes_from_the_outer_packed_type_or_an_explicit_error_on_legacy_xml() {
+    if !available() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    fs::write(
+        dir.join("vendor.sv"),
+        r#"
+        typedef logic signed [2:0] word_t;
+        module Vendor(input word_t [2:0] a, output word_t [2:0] y,
+                      input logic signed [1:0][2:0] b);
+            assign y = a;
+        endmodule"#,
+    )
+    .unwrap();
+    let result = import(dir, &[]);
+    if run(dir, "verilator", &["--json-only", "--version"])
+        .status
+        .success()
+    {
+        success(result);
+        let declaration = fs::read_to_string(dir.join("generated/Bias.syl")).unwrap();
+        assert!(declaration.contains("a: in UInt<9>"));
+        assert!(declaration.contains("y: out UInt<9>"));
+        assert!(declaration.contains("b: in SInt<6>"));
+    } else {
+        failure(result, "ambiguous signed packed array");
+    }
+}
+
+#[test]
+fn generated_edges_are_checked_and_a_sync_reset_cannot_be_imported_as_async() {
+    if !available() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let vendor = dir.join("vendor.sv");
+    fs::write(
+        &vendor,
+        r#"
+        module Vendor #(parameter bit ENABLE=1)(input clk, input a, output logic y);
+            generate if (ENABLE) begin: enabled
+                always_ff @(posedge clk) y <= a;
+            end endgenerate
+        endmodule"#,
+    )
+    .unwrap();
+    failure(import(dir, &[]), "edge");
+    fs::write(
+        &vendor,
+        r#"
+        module Vendor(input clk, input [1:0] a, output logic [1:0] y);
+            for (genvar i=0; i<2; ++i) begin: lane
+                always_ff @(negedge clk) y[i] <= a[i];
+            end
+        endmodule"#,
+    )
+    .unwrap();
+    failure(import(dir, &["--clock", "clk"]), "edge");
+    fs::write(
+        &vendor,
+        r#"
+        module Vendor(input clk, input rst_n, input a, output logic y);
+            always_ff @(posedge clk) if (!rst_n) y <= 0; else y <= a;
+        endmodule"#,
+    )
+    .unwrap();
+    failure(
+        import(dir, &["--clock", "clk", "--reset", "rst_n:async-low"]),
+        "reset edge",
+    );
+    success(import(
+        dir,
+        &["--clock", "clk", "--reset", "rst_n:sync-low"],
+    ));
+}
+
+#[test]
+fn unsupported_parameter_types_and_implicit_file_dependencies_are_rejected() {
+    if !available() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let vendor = dir.join("vendor.sv");
+    fs::write(
+        &vendor,
+        "module Vendor #(parameter type T = logic [7:0])(input T a); endmodule",
+    )
+    .unwrap();
+    failure(import(dir, &[]), "unsupported SV type");
+    let header = dir.join("defs.svh");
+    fs::write(&header, "typedef logic [6:0] data_t;").unwrap();
+    fs::write(
+        &vendor,
+        format!(
+            "\x60include \"{}\"\nmodule Vendor(input data_t x); endmodule\n",
+            header.to_str().unwrap().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    failure(import(dir, &[]), "unexpected SV dependency");
+    assert!(!dir.join("generated").exists());
 }

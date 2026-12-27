@@ -1,7 +1,8 @@
-//! Decode only the elaborated top boundary. No SystemVerilog token or expression parsing.
+//! Decode only the elaborated boundary from Verilator's --json-only output.
 use super::{
     Result,
-    abi::{Abi, Direction, Parameter, Port, Range, Shape},
+    abi::{Abi, Parameter, Port, Range},
+    boundary::{self, Type},
     invalid,
     options::Request,
 };
@@ -36,9 +37,18 @@ struct Statement {
     var_type: Option<String>,
     dtypep: Option<String>,
     #[serde(default)]
-    valuep: Vec<Value>,
+    valuep: Vec<Constant>,
     #[serde(default)]
     sentreep: Vec<Value>,
+    #[serde(default)]
+    itemsp: Vec<Statement>,
+}
+
+#[derive(Deserialize)]
+struct Constant {
+    #[serde(rename = "type")]
+    kind: String,
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -47,7 +57,26 @@ struct Misc {
     typesp: Vec<Value>,
 }
 
-pub(super) fn decode(bytes: &[u8], request: &Request) -> Result<Abi> {
+pub(super) fn decode(
+    bytes: &[u8],
+    meta: &[u8],
+    names: &[String],
+    request: &Request,
+) -> Result<Abi> {
+    #[derive(Deserialize)]
+    struct Metadata {
+        files: BTreeMap<String, Source>,
+    }
+    #[derive(Deserialize)]
+    struct Source {
+        filename: String,
+    }
+    let metadata: Metadata = serde_json::from_slice(meta)
+        .map_err(|err| invalid(format!("unsupported Verilator file metadata: {err}")))?;
+    boundary::sources(
+        names,
+        metadata.files.into_values().map(|file| file.filename),
+    )?;
     let tree: Netlist = serde_json::from_slice(bytes)
         .map_err(|err| invalid(format!("unsupported Verilator JSON tree: {err}")))?;
     let module = tree
@@ -57,52 +86,51 @@ pub(super) fn decode(bytes: &[u8], request: &Request) -> Result<Abi> {
         .ok_or_else(|| invalid(format!("missing SV module '{}'", request.module)))?;
     let mut types = BTreeMap::new();
     for ty in tree.miscsp.iter().flat_map(|m| &m.typesp) {
+        if ty["type"] == "PARAMTYPEDTYPE" {
+            return Err(invalid("unsupported SV type parameters"));
+        }
         types.insert(field(ty, "addr")?, ty);
     }
     let mut parameters = Vec::new();
     let mut ports = Vec::new();
+    let mut controls = boundary::Controls::default();
     for var in &module.stmtsp {
-        if var.kind == "ALWAYS" {
-            check_edges(request, var)?;
-        }
+        check_edges(request, var, &mut controls)?;
         if var.kind != "VAR" {
             continue;
         }
         let name = &var.name;
-        let resolve = || shape(&types, var);
+        let resolve = || {
+            boundary::shape(name, var.dtypep.as_deref().unwrap_or_default(), |id| {
+                let ty = types
+                    .get(id)
+                    .ok_or_else(|| invalid(format!("unknown SV type '{id}' for '{name}'")))?;
+                dtype(ty)
+            })
+        };
         if var.var_type.as_deref() == Some("GPARAM") {
             let shape = resolve()?;
             let [constant] = var.valuep.as_slice() else {
                 return Err(invalid(format!("expected a constant parameter '{name}'")));
             };
-            let value = field(constant, "name")?;
-            let bits = value
-                .split_once('\'')
-                .map(|(_, digits)| digits.trim_start_matches('s'))
-                .and_then(|digits| digits.strip_prefix('h'))
-                .and_then(|digits| u64::from_str_radix(digits, 16).ok())
-                .filter(|_| constant["type"] == "CONST")
-                .ok_or_else(|| {
-                    invalid(format!(
-                        "expected known integral parameter '{name}', got '{value}'"
-                    ))
-                })?;
-            parameters.push(Parameter::new(request, name, shape, bits)?);
-            continue;
-        }
-        let direction = match var.direction.as_deref() {
-            Some("NONE") => continue,
-            Some("INPUT") => Direction::Input,
-            Some("OUTPUT") => Direction::Output,
-            Some("INOUT") => Direction::Inout,
-            _ => {
+            if constant.kind != "CONST" {
                 return Err(invalid(format!(
-                    "unsupported SV port direction for '{name}'"
+                    "unsupported non-integral parameter '{name}'"
                 )));
             }
-        };
-        ports.push(Port::new(request, name, direction, resolve()?)?);
+            parameters.push(Parameter::new(
+                request,
+                name,
+                shape,
+                boundary::constant(&constant.name)?,
+            )?);
+        } else if var.direction.as_deref() != Some("NONE") {
+            let direction =
+                boundary::direction(var.direction.as_deref().unwrap_or_default(), name)?;
+            ports.push(Port::new(request, name, direction, resolve()?)?);
+        }
     }
+    controls.finish(request)?;
     Abi::new(request, parameters, ports)
 }
 
@@ -112,78 +140,46 @@ fn field<'a>(node: &'a Value, name: &str) -> Result<&'a str> {
         .ok_or_else(|| invalid(format!("missing Verilator JSON field '{name}'")))
 }
 
-fn shape(types: &BTreeMap<&str, &Value>, var: &Statement) -> Result<Shape> {
-    let mut id = var.dtypep.as_deref().unwrap_or_default();
-    let mut shape = Shape::default();
-    for _ in 0..types.len() {
-        let node = types
-            .get(id)
-            .ok_or_else(|| invalid(format!("unknown SV type '{id}' for '{}'", var.name)))?;
-        match field(node, "type")? {
-            "BASICDTYPE" => {
-                let kw = field(node, "keyword")?;
-                if !matches!(
-                    kw,
-                    "logic" | "bit" | "byte" | "shortint" | "int" | "longint" | "integer"
-                ) {
-                    return Err(invalid(format!(
-                        "unsupported SV type '{kw}' for '{}'",
-                        var.name
-                    )));
-                }
-                if let Some(raw) = node.get("range") {
-                    shape.packed.push(range(raw.as_str().unwrap_or_default())?);
-                } else if !matches!(kw, "logic" | "bit") {
-                    return Err(invalid(format!("missing width for '{}'", var.name)));
-                }
-                shape.signed = node["signed"] == true;
-                return Ok(shape);
-            }
-            "REFDTYPE" => id = field(node, "refDTypep")?,
-            "PACKARRAYDTYPE" => {
-                shape.packed.push(range(field(node, "declRange")?)?);
-                id = field(node, "refDTypep")?;
-            }
-            kind => {
-                return Err(invalid(format!(
-                    "unsupported SV type '{kind}' for '{}'",
-                    var.name
-                )));
-            }
-        }
-    }
-    Err(invalid(format!(
-        "cyclic or missing SV type for '{}'",
-        var.name
-    )))
+fn dtype(node: &Value) -> Result<Type<'_>> {
+    Ok(match field(node, "type")? {
+        "BASICDTYPE" => Type::Basic {
+            keyword: field(node, "keyword")?,
+            range: node
+                .get("range")
+                .map(|raw| range(raw.as_str().unwrap_or_default()))
+                .transpose()?,
+            signed: node["signed"] == true,
+        },
+        "REFDTYPE" => Type::Alias(field(node, "refDTypep")?),
+        "PACKARRAYDTYPE" => Type::Packed(
+            field(node, "refDTypep")?,
+            range(field(node, "declRange")?)?,
+            Some(node["signed"] == true),
+        ),
+        kind => Type::Unsupported(kind),
+    })
 }
 
 fn range(raw: &str) -> Result<Range> {
-    let malformed = || {
-        invalid(format!(
-            "unsupported SV range '{raw}', expected nonnegative bounds"
-        ))
-    };
     let bounds = raw
         .strip_prefix('[')
         .and_then(|s| s.strip_suffix(']'))
         .unwrap_or(raw);
-    let (left, right) = bounds.split_once(':').ok_or_else(malformed)?;
-    let parse = |text: &str| {
-        text.parse::<u32>()
-            .ok()
-            .filter(|n| *n <= i32::MAX as u32)
-            .ok_or_else(malformed)
-    };
-    Ok(Range {
-        left: parse(left)?,
-        right: parse(right)?,
-    })
+    let (left, right) = bounds
+        .split_once(':')
+        .ok_or_else(|| invalid(format!("unsupported SV range '{raw}'")))?;
+    boundary::bounds(left, right)
 }
 
-// An edge on a top input cannot silently become a domainless data port.
-// Clock/reset declarations on forwarded signals remain caller contracts.
-fn check_edges(request: &Request, stmt: &Statement) -> Result<()> {
+fn check_edges(
+    request: &Request,
+    stmt: &Statement,
+    controls: &mut boundary::Controls,
+) -> Result<()> {
+    controls.instances |= stmt.kind == "CELL";
+    for item in &stmt.itemsp {
+        check_edges(request, item, controls)?;
+    }
     for tree in &stmt.sentreep {
         let senses = tree["sensesp"]
             .as_array()
@@ -194,16 +190,10 @@ fn check_edges(request: &Request, stmt: &Statement) -> Result<()> {
                 continue;
             }
             let signal = &sense["sensp"][0];
-            let name = field(signal, "name")?;
-            let clock = request.clock.as_deref() == Some(name) && edge == "POS";
-            let reset = request.reset.as_ref().is_some_and(|r| {
-                r.name == name && r.asynchronous && edge == if r.low { "NEG" } else { "POS" }
-            });
-            if signal["type"] != "VARREF" || !(clock || reset) {
-                return Err(invalid(format!(
-                    "SV edge '{edge}' on '{name}' requires a matching --clock or asynchronous --reset"
-                )));
+            if signal["type"] != "VARREF" {
+                return Err(invalid("unsupported SV edge expression"));
             }
+            controls.edge(request, field(signal, "name")?, edge)?;
         }
     }
     Ok(())

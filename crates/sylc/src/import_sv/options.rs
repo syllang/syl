@@ -23,6 +23,9 @@ pub(crate) struct Options {
     #[arg(long, value_name = "SV")]
     clock: Option<String>,
     /// Declare an input reset as SV:sync-high, SV:sync-low, SV:async-high or SV:async-low.
+    ///
+    /// The importer checks top-module event edges, including generated blocks.
+    /// You specify synchronous polarity and the roles of forwarded signals.
     #[arg(long, value_name = "SV:MODE")]
     reset: Option<String>,
     /// Give clock and reset a shared Syl Domain type parameter.
