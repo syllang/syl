@@ -1,4 +1,4 @@
-use crate::{HwInstance, HwItem, ParametricHwDesign, ParametricHwItem, ParametricHwModule};
+use crate::{HwInstance, HwItem, ParametricHwDesign, ParametricHwModule};
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
@@ -205,33 +205,8 @@ fn dependencies<'a>(
     module: &'a ParametricHwModule,
 ) -> Result<Dependencies<'a>, HwSelectionError> {
     let mut found = Dependencies::default();
-    let mut pending = module.items().iter().collect::<Vec<_>>();
-    let mut core = Vec::new();
-    while let Some(item) = pending.pop() {
+    for item in module.leaf_items() {
         match item {
-            ParametricHwItem::StaticIf {
-                then_items,
-                else_items,
-                ..
-            } => {
-                pending.extend(then_items);
-                pending.extend(else_items);
-            }
-            ParametricHwItem::StaticFor { items, .. } => pending.extend(items),
-            ParametricHwItem::Core { item, .. } => core.push(item),
-        }
-    }
-    while let Some(item) = core.pop() {
-        match item {
-            HwItem::StaticIf {
-                then_items,
-                else_items,
-                ..
-            } => {
-                core.extend(then_items);
-                core.extend(else_items);
-            }
-            HwItem::StaticFor { items, .. } => core.extend(items),
             HwItem::Instance(instance) => {
                 let target = resolve(names, instance)?;
                 found.children.insert(target.name(), target);

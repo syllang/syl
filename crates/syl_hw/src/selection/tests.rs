@@ -1,5 +1,5 @@
 use super::*;
-use crate::{HwExpr, HwOrigin};
+use crate::{HwExpr, HwOrigin, ParametricHwItem};
 
 fn module(path: &str, name: &str, items: Vec<ParametricHwItem>) -> ParametricHwModule {
     ParametricHwModule::new(name, vec![], vec![], items)
