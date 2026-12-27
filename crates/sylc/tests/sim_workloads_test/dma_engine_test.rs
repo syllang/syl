@@ -130,6 +130,7 @@ fn dma_handles_byte_tails_delayed_responses_errors_and_reset() {
         ),
         (Inject::EarlyLast, 6, 0x478),
         (Inject::LateLast, 6, 0x47c),
+        (Inject::Write(1), 7, 0x840),
         (Inject::Write(2), 7, 0x840),
         (Inject::Write(3), 7, 0x840),
     ] {

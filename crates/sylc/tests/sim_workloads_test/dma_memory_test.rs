@@ -237,6 +237,9 @@ impl Memory {
                 assert_eq!(last, index + 1 == beats, "WLAST on beat {index}");
                 let lanes = (burst.length - 4 * index as u32).min(4);
                 assert_eq!(mask, (1 << lanes) - 1, "WSTRB on beat {index}");
+                for byte in &word.to_le_bytes()[lanes as usize..] {
+                    assert_eq!(*byte, 0, "inactive WDATA lane on beat {index}");
+                }
                 if w_ready {
                     data.push((word, mask));
                 }
