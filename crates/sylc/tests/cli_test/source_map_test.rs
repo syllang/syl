@@ -184,3 +184,57 @@ fn map_is_available_without_top_or_source_comments_and_does_not_change_rtl() {
     assert_eq!(map["source_comments"], false);
     assert_eq!(map["modules"].as_array().unwrap().len(), 3);
 }
+
+#[test]
+fn inserted_select_wires_keep_utf8_and_editor_offsets_in_generate_scopes() {
+    let project = TestProject::new();
+    let source = r#"/// Select a lane 🧩 before the generated declaration.
+cell Tap(x: in UInt<2>) -> y: UInt<2> { y := x }
+cell Top<ENABLE: bool = true>(x: in UInt<8>, i: in UInt<2>) -> y: UInt<2> {
+    if ENABLE {
+        let sampled = place Tap(x: x[i +: 2])
+        y := sampled
+    } else {
+        y := x[i +: 2]
+    }
+}
+"#;
+    project.write("main.syl", source);
+    let output = project.run(
+        ".",
+        &[
+            "emit",
+            "main.syl",
+            "--top",
+            "Top",
+            "--source-map",
+            "map.json",
+            "--source-comments",
+        ],
+    );
+    success(&output);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains('🧩'));
+    let map: Value =
+        serde_json::from_slice(&fs::read(project.0.join("map.json")).unwrap()).unwrap();
+    let mut wires = vec![];
+    let mut instance = None;
+    for module in map["modules"].as_array().unwrap() {
+        for symbol in module["symbols"].as_array().unwrap() {
+            assert_eq!(slice(&text, &symbol["generated"]), symbol["name"]);
+            if !symbol["source"].is_null() {
+                assert!(!slice(source, &symbol["source"]).is_empty());
+            }
+            if symbol["kind"] == "temporary" {
+                wires.push(symbol);
+            } else if symbol["kind"] == "instance" {
+                instance = Some(symbol);
+            }
+        }
+    }
+    assert_eq!(wires.len(), 2);
+    let instance = instance.unwrap();
+    assert_eq!(wires[0]["scope"], instance["scope"]);
+    assert_ne!(wires[1]["scope"], instance["scope"]);
+    assert!(slice(source, &instance["source"]).contains("place Tap"));
+}
