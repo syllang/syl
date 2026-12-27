@@ -299,7 +299,7 @@ fn crate_contracts() -> &'static [CrateContract] {
         CrateContract {
             name: "syl_elab",
             rank: 4,
-            dependencies: &["syl_hir", "syl_hw", "syl_sema", "syl_span"],
+            dependencies: &["syl_hir", "syl_hw", "syl_sema", "syl_span", "syl_sv_names"],
             dev_dependencies: &["syl_syntax"],
             readme_mentions: &[
                 "syl_hir",

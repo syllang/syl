@@ -1358,6 +1358,7 @@ dependencies = [
  "syl_hw",
  "syl_sema",
  "syl_span",
+ "syl_sv_names",
  "syl_syntax",
 ]
 
