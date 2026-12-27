@@ -1,0 +1,7 @@
+**/.github/**
+**/*.d.ts
+**/*.map
+**/CHANGELOG.md
+**/changelog.md
+**/test/**
+**/tests/**
