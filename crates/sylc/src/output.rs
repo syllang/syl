@@ -1,6 +1,6 @@
 //! Shared output handling for generated files and command results.
 
-use crate::{cli_error, project_error_io};
+use crate::{cli_error, file_identity::FileIdentity, project_error_io};
 use std::{
     collections::{HashMap, HashSet},
     fmt, fs,
@@ -59,48 +59,6 @@ fn output_target(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-#[cfg(any(unix, windows))]
-type FileIdentity = (u64, u64);
-#[cfg(not(any(unix, windows)))]
-type FileIdentity = PathBuf;
-
-/// Probe a path without reading its contents, or inspect the file we actually
-/// opened for writing. Only the identity value survives the probe.
-#[cfg(unix)]
-fn file_identity(path: &Path, opened: Option<&fs::File>) -> io::Result<FileIdentity> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = match opened {
-        Some(file) => file.metadata()?,
-        None => fs::metadata(path)?,
-    };
-    Ok((metadata.dev(), metadata.ino()))
-}
-
-#[cfg(windows)]
-fn file_identity(path: &Path, opened: Option<&fs::File>) -> io::Result<FileIdentity> {
-    use std::os::windows::fs::OpenOptionsExt;
-    // Request metadata access only, including for directory inputs.
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    let probe;
-    let file = match opened {
-        Some(file) => file,
-        None => {
-            probe = fs::File::options()
-                .access_mode(0)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-                .open(path)?;
-            &probe
-        }
-    };
-    let info = winapi_util::file::information(file)?;
-    Ok((info.volume_serial_number(), info.file_index()))
-}
-
-#[cfg(not(any(unix, windows)))]
-fn file_identity(path: &Path, _opened: Option<&fs::File>) -> io::Result<FileIdentity> {
-    fs::canonicalize(path)
-}
-
 #[derive(Debug)]
 pub(crate) enum OutputError {
     Input(PathBuf),
@@ -147,7 +105,7 @@ impl<'a> Inputs<'a> {
         };
         for path in paths {
             if inputs.paths.insert(fs::canonicalize(path)?) {
-                inputs.identities.insert(file_identity(path, None)?, path);
+                inputs.identities.insert(FileIdentity::at(path)?, path);
             }
         }
         Ok(inputs)
@@ -158,7 +116,7 @@ impl<'a> Inputs<'a> {
         if self.paths.contains(&target) {
             return Err(OutputError::Input(target));
         }
-        let existing = match file_identity(&target, None) {
+        let existing = match FileIdentity::at(&target) {
             Ok(identity) => {
                 if let Some(input) = self.identities.get(&identity) {
                     return Err(OutputError::Input(input.to_path_buf()));
@@ -206,7 +164,7 @@ impl Destination {
                 )
             })?;
         if let Some(expected) = &self.existing
-            && &file_identity(&self.target, Some(&file))? != expected
+            && &FileIdentity::opened(&self.target, &file)? != expected
         {
             return Err(OutputError::Changed(self.target.clone()));
         }
@@ -233,7 +191,7 @@ struct NewOutputs<'a> {
 
 impl<'a> NewOutputs<'a> {
     fn record(&mut self, path: &'a Path, file: &fs::File) -> io::Result<()> {
-        self.files.push((path, file_identity(path, Some(file))?));
+        self.files.push((path, FileIdentity::opened(path, file)?));
         Ok(())
     }
 
@@ -245,7 +203,7 @@ impl<'a> NewOutputs<'a> {
 impl Drop for NewOutputs<'_> {
     fn drop(&mut self) {
         for (path, expected) in self.files.drain(..) {
-            if !path.is_symlink() && file_identity(path, None).is_ok_and(|id| id == expected) {
+            if !path.is_symlink() && FileIdentity::at(path).is_ok_and(|id| id == expected) {
                 let _ = fs::remove_file(path);
             }
         }

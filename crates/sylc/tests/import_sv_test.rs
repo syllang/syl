@@ -628,3 +628,50 @@ fn regenerated_bindings_cannot_overwrite_a_locked_adapter() {
     assert_eq!(report["diagnostics"][0]["code"], "E_CLI", "{report}");
     assert_eq!(files.each_ref().map(|file| fs::read(file).unwrap()), before);
 }
+
+#[cfg(unix)]
+#[test]
+fn source_identity_checks_do_not_hold_a_descriptor_per_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let files: Vec<_> = (0..96).map(|i| format!("source_{i}.sv")).collect();
+    for (i, path) in files.iter().enumerate() {
+        fs::write(
+            dir.path().join(path),
+            format!("module Vendor{i}(input a,output y); assign y=a; endmodule\n"),
+        )
+        .unwrap();
+    }
+    fs::hard_link(dir.path().join(&files[0]), dir.path().join("alias.sv")).unwrap();
+    let import = |extra: &[&str]| {
+        // Limit the compiler subprocess only. The final hard link is detected
+        // before starting Verilator even on hosts without an HDL toolchain.
+        Command::new("sh")
+            .current_dir(dir.path())
+            .args(["-c", r#"ulimit -n 64 && exec "$@""#, "import-test"])
+            .arg(SYLC)
+            .args([
+                "import-sv",
+                "--top",
+                "Vendor0",
+                "--name",
+                "Bound",
+                "--out-dir",
+                "generated",
+                "--diagnostics-format",
+                "json",
+            ])
+            .args(&files)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    failure(import(&["alias.sv"]), "duplicate SV source");
+    if available() {
+        success(import(&[]));
+        success(import(&["--check"]));
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(dir.path().join("generated/Bound.json")).unwrap())
+                .unwrap();
+        assert_eq!(manifest["sources"].as_array().unwrap().len(), files.len());
+    }
+}

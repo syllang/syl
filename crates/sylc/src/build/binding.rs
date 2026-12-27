@@ -1,7 +1,7 @@
 //! Match each imported cell to the declaration in the loaded snapshot and copy
 //! verified RTL under portable names. The original paths stay out of file lists.
 use super::{Result, error, identifier};
-use crate::{import_sv, project_error_io};
+use crate::{file_identity::FileIdentity, import_sv, project_error_io};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -64,8 +64,8 @@ impl Imports {
             }
             protected.extend(binding.protected().map(Path::to_owned));
             let mut sources = Vec::new();
-            for (i, path) in binding.sources.iter().enumerate() {
-                let id = files.intern(path, binding.source_text(i)?)?;
+            for (i, source) in binding.sources.iter().enumerate() {
+                let id = files.intern(&source.path, &source.identity, binding.source_text(i)?)?;
                 if let Some(&previous) = sources.last() {
                     files.before(previous, id);
                 }
@@ -94,11 +94,13 @@ impl Imports {
 
 #[derive(Default)]
 struct Sources {
-    ids: BTreeMap<PathBuf, usize>,
+    paths: BTreeMap<PathBuf, FileIdentity>,
+    ids: BTreeMap<FileIdentity, usize>,
     files: Vec<Source>,
 }
 
 struct Source {
+    path: PathBuf,
     text: String,
     pending: usize,
     next: BTreeSet<usize>,
@@ -111,18 +113,30 @@ fn file_name(index: usize) -> String {
 type File = (String, String);
 
 impl Sources {
-    fn intern(&mut self, path: &Path, text: &str) -> Result<usize> {
+    fn intern(&mut self, path: &Path, identity: &FileIdentity, text: &str) -> Result<usize> {
+        // Share hard-linked inputs across bindings while rejecting a path
+        // replaced between two independently verified snapshots.
+        if let Some(previous) = self.paths.insert(path.to_owned(), identity.clone())
+            && previous != *identity
+        {
+            return Err(error(format!(
+                "SV source changed during build: {}",
+                path.display()
+            )));
+        }
         let id = self.files.len();
-        let existing = *self.ids.entry(path.to_owned()).or_insert(id);
+        let existing = *self.ids.entry(identity.clone()).or_insert(id);
         if existing == id {
             self.files.push(Source {
+                path: path.to_owned(),
                 text: text.to_owned(),
                 pending: 0,
                 next: BTreeSet::new(),
             });
         } else if self.files[existing].text != text {
             return Err(error(format!(
-                "conflicting snapshots of {}",
+                "conflicting snapshots of the same SV file at {} and {}",
+                self.files[existing].path.display(),
                 path.display()
             )));
         }
@@ -209,3 +223,7 @@ pub(super) fn valid_filelist(
     }
     seen.len() == count
 }
+
+#[cfg(test)]
+#[path = "binding_test.rs"]
+mod tests;
