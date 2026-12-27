@@ -258,7 +258,7 @@ echo 'engine_0 (smtbmc --presat yices) returned pass' >run/PASS
 echo '; yosys-smt2-cover 0 test harness.sv:2' >run/model/design_smt2.smt2
 echo 'Reached cover statement in step 1 at SylFormalHarness: harness.sv:2
 Status: passed' >run/engine_0/logfile.txt
-echo '{trace}' >run/engine_0/trace0.yw"#
+printf '%s\n' '{trace}' >run/engine_0/trace0.yw"#
             ),
         );
         let out = p
