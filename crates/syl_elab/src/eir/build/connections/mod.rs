@@ -13,8 +13,8 @@ use crate::{
     },
     mir::{MirTypeRef, MirTypeRefExt},
     program::{
-        ElabBlock, ElabCallArg, ElabCallable, ElabCallableItem, ElabExpr, ElabExprNode,
-        ElabPortDirection, ElabStmt, ElabViewDirection,
+        ElabBlock, ElabCallArg, ElabCallable, ElabExpr, ElabPortDirection, ElabStmt,
+        ElabViewDirection,
     },
 };
 use std::collections::BTreeSet;
@@ -268,8 +268,12 @@ where
         let params = self.generic_actuals_for_elab(callable_def, request.callee, request.env);
         let mut conns = Vec::new();
         let mut used_conns = BTreeSet::new();
-        let formals =
-            self.callable_params_for_elab(callable_def, &callable_name, request.callee)?;
+        let formals = self.callable_params_for_elab(
+            callable_def,
+            &callable_name,
+            request.callee,
+            request.env,
+        )?;
         let mut binder = ActualFormalBinder::new(&formals);
         for arg in request.args {
             let formal = binder.resolve(&callable_name, arg.name.as_deref(), arg.span)?;
@@ -297,7 +301,11 @@ where
             )?;
         }
         if let Some(result) = self.callable_result_for(callable_def) {
-            let result_ty = self.specialize_type_for_elab(&result.ty, callable_def, request.callee);
+            let result_ty = result.ty.subst(&self.call_type_replacements(
+                callable_def,
+                request.callee,
+                request.env,
+            ));
             self.push_result_connections(
                 &mut conns,
                 &mut used_conns,
@@ -347,7 +355,7 @@ where
         cell_env.push_expansion(request.callable_name, physical, call_span, binding.into());
         self.insert_call_generics(
             &mut cell_env,
-            request.item,
+            &request.item.generics,
             request.callee,
             request.caller_env,
         );
@@ -365,65 +373,6 @@ where
     fn call_span(&self, callee: &ElabExpr, args: &[ElabCallArg]) -> Span {
         args.iter()
             .fold(callee.span(), |span, arg| span.join(arg.span))
-    }
-
-    fn insert_call_generics(
-        &self,
-        env: &mut Env,
-        item: &ElabCallableItem,
-        callee: &ElabExpr,
-        caller_env: &Env,
-    ) {
-        let actuals = match &callee.node {
-            ElabExprNode::GenericApp { args, .. } => args.as_slice(),
-            _ => &[],
-        };
-        for (idx, generic) in item.generics.iter().enumerate() {
-            if let Some(arg) = actuals.get(idx) {
-                let actual = self.canonicalize_callsite_type(
-                    caller_env.owner,
-                    &arg.subst(&caller_env.type_replacements),
-                );
-                env.type_replacements.insert(generic.name.clone(), actual);
-            }
-            let Some(kind) = &generic.kind else {
-                continue;
-            };
-            let kind_ref = kind.clone();
-            if !matches!(self.static_type_name(&kind_ref), Some("nat" | "bool")) {
-                continue;
-            }
-            let value = actuals
-                .get(idx)
-                .map(|arg| {
-                    self.type_arg_value(caller_env.owner, &arg.subst(&caller_env.type_replacements))
-                })
-                .or_else(|| {
-                    generic
-                        .default
-                        .as_ref()
-                        .map(|expr| self.elab_expr(expr, env))
-                })
-                .unwrap_or_else(|| EirExpr::ident(&generic.name));
-            if let Some(default) = &generic.default
-                && idx >= actuals.len()
-            {
-                let name = match self.elab_const_value(default, env) {
-                    Ok(crate::const_eval::ConstValue::Nat(n)) => Some(n.to_string()),
-                    _ => match &value {
-                        EirExpr::Ident(name) => Some(name.clone()),
-                        _ => None,
-                    },
-                };
-                if let Some(name) = name {
-                    env.type_replacements.insert(
-                        generic.name.clone(),
-                        MirTypeRef::path_type(vec![name], default.span()),
-                    );
-                }
-            }
-            env.insert(&generic.name, value, kind_ref);
-        }
     }
 
     // Resolve concurrent references only after the block's physical names have

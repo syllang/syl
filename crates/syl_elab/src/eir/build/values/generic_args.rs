@@ -1,0 +1,172 @@
+//! Bind cell arguments in the same order for port types and inline bodies.
+use super::{EirBuilder, Env};
+use crate::{
+    const_eval::ConstValue,
+    eir::{EirExpr, EirParamBind},
+    mir::MirTypeRef,
+    program::{ElabExpr, ElabExprNode, ElabSignatureGenericParam},
+};
+use std::collections::HashMap;
+use syl_hir::DefId;
+
+impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
+    // TIR restricts placeholders to defaulted value parameters. Honor a
+    // real binding named "_" in the same scope as the explicit arguments.
+    fn explicit_cell_arg(
+        &self,
+        arg: Option<&MirTypeRef>,
+        generic: &ElabSignatureGenericParam,
+        caller: &Env,
+    ) -> Option<MirTypeRef> {
+        let arg = arg?;
+        if matches!(arg.path(), Some([name]) if name == "_")
+            && generic.default.is_some()
+            && !caller
+                .var("_")
+                .is_some_and(|v| matches!(v.ty.path_name(), Some("nat" | "bool")))
+            && caller
+                .owner
+                .and_then(|owner| self.program.resolve_def_id(owner, "_"))
+                .is_none()
+        {
+            return None;
+        }
+        let actual =
+            self.canonicalize_callsite_type(caller.owner, &arg.subst(&caller.type_replacements));
+        // A later default can depend on a caller-local or imported constant.
+        // Fold it before entering the callee's scope, retaining symbolic args.
+        if matches!(
+            generic.kind.as_ref().and_then(MirTypeRef::path_name),
+            Some("nat" | "bool")
+        ) {
+            let value = actual
+                .path_name()
+                .and_then(|name| caller.var(name))
+                .map(|v| v.code.clone())
+                .unwrap_or_else(|| self.type_arg_value(caller.owner, &actual));
+            let literal = match value {
+                EirExpr::Bool(b) => Some(b.to_string()),
+                _ => Self::eval_local_nat_expr(&value, &Env::default()).map(|n| n.to_string()),
+            };
+            if let Some(text) = literal {
+                return Some(MirTypeRef::path_type(vec![text], arg.span()));
+            }
+        }
+        Some(actual)
+    }
+
+    pub(in crate::eir::build) fn generic_actuals_for_elab(
+        &self,
+        def: DefId,
+        callee: &ElabExpr,
+        env: &Env,
+    ) -> Vec<EirParamBind> {
+        let ElabExprNode::GenericApp { args, .. } = &callee.node else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if let Some(callable) = self.program.callable_by_def(def) {
+            for (idx, generic) in callable.generics().iter().enumerate() {
+                if self.is_domain_param(generic) {
+                    continue;
+                }
+                if let Some(arg) = self.explicit_cell_arg(args.get(idx), generic, env) {
+                    let owner = env.owner.or(Some(def));
+                    if generic.kind.is_none() {
+                        out.push(EirParamBind::new(
+                            format!("{}_WIDTH", generic.name),
+                            self.width(owner, &arg),
+                        ));
+                    } else {
+                        out.push(EirParamBind::new(
+                            &generic.name,
+                            self.type_value_in_env(owner, &arg, env),
+                        ));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn type_value_in_env(&self, owner: Option<DefId>, ty: &MirTypeRef, env: &Env) -> String {
+        if let Some(name) = ty.path_name()
+            && let Some(var) = env.var(name)
+            && !var.software_local
+            && let Some(value) = self.const_value_for_var(name, var, env)
+        {
+            return match value {
+                ConstValue::Nat(value) => value.to_string(),
+                ConstValue::Bool(value) => value.to_string(),
+                ConstValue::Unknown(_) => name.to_string(),
+                _ => name.to_string(),
+            };
+        }
+        if let Some(EirExpr::Str(text)) = ty.path_name().and_then(|n| env.var(n)).map(|v| &v.code) {
+            return format!("{text:?}");
+        }
+        self.type_value(owner, ty)
+    }
+
+    pub(in crate::eir::build) fn call_type_replacements(
+        &self,
+        def: DefId,
+        callee: &ElabExpr,
+        caller: &Env,
+    ) -> HashMap<String, MirTypeRef> {
+        let mut env = Env::with_owner(def);
+        if let Some(callable) = self.program.callable_by_def(def) {
+            self.insert_call_generics(&mut env, callable.generics(), callee, caller);
+        }
+        env.type_replacements
+    }
+
+    pub(in crate::eir::build) fn insert_call_generics(
+        &self,
+        env: &mut Env,
+        generics: &[ElabSignatureGenericParam],
+        callee: &ElabExpr,
+        caller: &Env,
+    ) {
+        let args = match &callee.node {
+            ElabExprNode::GenericApp { args, .. } => args.as_slice(),
+            _ => &[],
+        };
+        for (idx, generic) in generics.iter().enumerate() {
+            let actual = self.explicit_cell_arg(args.get(idx), generic, caller);
+            if let Some(arg) = &actual {
+                env.type_replacements
+                    .insert(generic.name.clone(), arg.clone());
+            }
+            let Some(kind) = &generic.kind else { continue };
+            if !matches!(kind.path_name(), Some("nat" | "bool")) {
+                continue;
+            }
+            let value = if let Some(arg) = actual {
+                self.type_arg_value(caller.owner, &arg)
+            } else if let Some(default) = &generic.default {
+                let value = match self.elab_const_value(default, env) {
+                    Ok(ConstValue::Nat(n)) => EirExpr::Int(n),
+                    Ok(ConstValue::Bool(b)) => EirExpr::Bool(b),
+                    _ => self.elab_expr(default, env),
+                };
+                let name = match &value {
+                    EirExpr::Int(n) => Some(n.to_string()),
+                    EirExpr::Bool(b) => Some(b.to_string()),
+                    EirExpr::Ident(name) => Some(name.clone()),
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    env.type_replacements.insert(
+                        generic.name.clone(),
+                        MirTypeRef::path_type(vec![name], default.span()),
+                    );
+                }
+                value
+            } else {
+                EirExpr::ident(&generic.name)
+            };
+            env.insert(&generic.name, value, kind.clone());
+        }
+    }
+}
