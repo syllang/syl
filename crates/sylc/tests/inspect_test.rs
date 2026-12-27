@@ -1,3 +1,6 @@
+#[path = "inspect_test/stream_test.rs"]
+mod stream_test;
+
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
