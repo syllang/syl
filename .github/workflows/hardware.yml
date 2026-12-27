@@ -63,4 +63,4 @@ jobs:
           echo "$PWD/oss-cad-suite/bin" >> "$GITHUB_PATH"
           echo "$PWD/$llvm/bin" >> "$GITHUB_PATH"
       - name: Check simulation, synthesis, proofs, routing and firmware
-        run: python3 -B scripts/hardware_gate.py
+        run: python3 -B scripts/hardware_gate.py --pinned

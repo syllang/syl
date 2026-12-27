@@ -51,6 +51,35 @@ class HardwareGateTests(unittest.TestCase):
             with patch.object(subprocess, "run", side_effect=probe), self.assertRaises(FileNotFoundError):
                 gate.preflight(["logic"], self.work)
 
+    def test_protocol_requires_verilator_and_yices_proofs(self):
+        def probe(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, cmd[0] + " v1.0")
+
+        with patch.object(subprocess, "run", side_effect=probe) as run:
+            gate.preflight(["protocol"], self.work)
+        tools = {call.args[0][0] for call in run.call_args_list}
+        self.assertLessEqual({"verilator", "make", "g++", "sby", "yosys", "yosys-smtbmc", "yices-smt2"}, tools)
+        self.assertTrue(tools.isdisjoint({"clang", "nextpnr-ice40", "z3"}))
+
+    def test_pinned_versions_reject_shadowed_tools_but_allow_local_alternatives(self):
+        banners = {
+            "llvm-objcopy": "llvm-objcopy, compatible with GNU objcopy\nLLVM version 22.1.8",
+            "yosys": "Yosys 0.69+59 (git sha1 d85872386-dirty, Clang 21.1.8)",
+            "verilator": "Verilator 5.053 devel rev v5.052-85-g270c528af",
+        }
+
+        def probe(cmd, **kwargs):
+            banner = banners.get(cmd[0], gate.CI_VERSIONS.get(cmd[0], "1.0"))
+            return subprocess.CompletedProcess(cmd, 0, banner)
+
+        with patch.dict(gate.GROUPS, sample=set(banners)), patch.object(subprocess, "run", side_effect=probe):
+            gate.preflight(["sample"], self.work, pinned=True)
+            for name, wrong in [("llvm-objcopy", "22.1.80"), ("yosys", "0.69+5"), ("verilator", "5.052")]:
+                with patch.dict(banners, {name: wrong}):
+                    gate.preflight(["sample"], self.work)
+                    with self.assertRaisesRegex(RuntimeError, f"expected {name}"):
+                        gate.preflight(["sample"], self.work, pinned=True)
+
     def test_board_requires_icepack_usage_and_the_actual_simulation_cells(self):
         def probe(cmd, **kwargs):
             if cmd[0] == "icepack":

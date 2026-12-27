@@ -22,6 +22,7 @@ FORMAL = {"sby", "yosys", "yosys-smtbmc", "yices-smt2"}
 GROUPS = {
     "logic": LOGIC,
     "rtl": RTL | {"cc"},
+    "protocol": FORMAL | {"verilator", "make", "g++"},
     "formal": FORMAL | {"z3", "iverilog", "vvp"},
     "dma": RTL | {"abc"},
     "board": RTL | {"yosys-config", "nextpnr-ice40", "icepack"},
@@ -32,9 +33,19 @@ PROBES = {
     "yosys-config": ["--datdir"], "yosys-smtbmc": ["-h"],
     "icepack": ["-h"], "abc": ["-s", "-q", "version"],
 }
+# Check the versions actually resolved on PATH in addition to the archive
+# checksums. The system C/C++ compiler and make come from the runner image.
+CI_VERSIONS = {
+    "python3": "3.14.7", "cargo": "1.96.0", "rustc": "1.96.0",
+    "clang": "22.1.8", "ld.lld": "22.1.8", "llvm-objcopy": "22.1.8",
+    "iverilog": "14.0", "vvp": "14.0", "verilator": "5.053",
+    "yosys": "0.69+59", "abc": "1.01", "sby": "0.69",
+    "yices-smt2": "2.7.0", "z3": "4.15.5",
+    "nextpnr-ice40": "0.11.1", "nextpnr-ecp5": "0.11.1",
+}
 
 
-def preflight(groups, work):
+def preflight(groups, work, *, pinned=False):
     tools = {"cargo", "rustc", "python3", "bash"}.union(*(GROUPS[g] for g in groups))
     for tool in sorted(tools):
         name = tool
@@ -56,10 +67,13 @@ def preflight(groups, work):
         elif tool == "yosys-smtbmc":
             ok = result.returncode == 0 and "yosys-smtbmc" in output
         else:
-            version = re.search(r"^.*\d+\.\d+.*$", output, re.MULTILINE)
+            version = re.search(r"\d+(?:\.\d+)+(?:\+\d+)?", output)
             ok = result.returncode == 0 and version is not None
             if version:
-                output = version.group().strip()
+                output = next(line for line in output.splitlines() if version.group() in line)
+                expected = CI_VERSIONS.get(tool) if pinned else None
+                if expected and version.group() != expected:
+                    raise RuntimeError(f"expected {name} {expected}, got {output}")
         if not ok:
             raise RuntimeError(f"invalid probe {shlex.join(cmd)} (exit {result.returncode}): {output}")
         print(f"{name}: {output.splitlines()[0]}", flush=True)
@@ -115,6 +129,8 @@ def check(group, work):
         for module in ("build_test", "build_image_test", "synth_test"):
             cargo_test("cli_test", module + "::")
         run(sys.executable, "scripts/model_examples_test.py")
+    elif group == "protocol":
+        cargo_test("protocol_test")
     elif group == "formal":
         # The Rust suite requires Yices. Also replay the Stream fault using Z3.
         cargo_test("formal_test")
@@ -144,6 +160,7 @@ def main():
                         help="repeat to combine groups. Logic covers FIR, FSM and typed pipelines")
     parser.add_argument("--preflight", action="store_true",
                         help="only probe tools and build firmware if rv32 is selected")
+    parser.add_argument("--pinned", action="store_true", help="require CI tool versions on PATH")
     args = parser.parse_args()
     groups = dict.fromkeys(args.group or GROUPS)
     os.chdir(ROOT)
@@ -153,7 +170,7 @@ def main():
         # truncates that echo when the temporary script path exceeds COLUMNS.
         os.environ.update(TMPDIR=work, SYL_REQUIRE_FORMAL="1", SYL_REQUIRE_RTL="1",
                           PYTHONDONTWRITEBYTECODE="1", COLUMNS="4096", YOSYS_MAX_THREADS="2")
-        preflight(groups, Path(work))
+        preflight(groups, Path(work), pinned=args.pinned)
         if not args.preflight:
             os.environ["SYLC"] = compiler()
             for group in groups:
