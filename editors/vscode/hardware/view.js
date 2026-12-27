@@ -8,20 +8,28 @@ async function sourceLocations(sources) {
   // Syl canonicalizes file paths. Match a dirty symlink buffer before opening
   // its canonical file, which may still contain the previous revision.
   const aliases = new Map()
+  // A report may point to generated RTL open in any language mode.
+  const imported = sources.some(source => source.sha256)
   const dirty = vscode.workspace.textDocuments.filter(doc => doc.isDirty &&
-    doc.languageId === 'syl' && doc.uri.scheme === 'file' && !doc.uri.authority)
+    (imported || doc.languageId === 'syl') && doc.uri.scheme === 'file' && !doc.uri.authority)
   await Promise.all(dirty.map(async doc => {
     const path = await realpath(doc.uri.fsPath).catch(() => undefined)
     if (path) aliases.set(path, aliases.has(path) ? null : doc.uri)
   }))
-  return sources.map(source => sourceLocation(source, aliases))
+  return Promise.all(sources.map(source => sourceLocation(source, aliases)))
 }
 
-function sourceLocation(source, aliases) {
+async function sourceLocation(source, aliases) {
   let uri = vscode.Uri.parse(source.uri, true)
-  if (uri.scheme === 'file' && aliases.has(uri.fsPath)) {
-    uri = aliases.get(uri.fsPath)
-    if (!uri) throw new Error('Multiple edited buffers refer to the same source file.')
+  if (uri.scheme === 'file' && aliases.size) {
+    // Output paths in a source map may themselves contain symlinks.
+    const key = source.sha256 && !aliases.has(uri.fsPath)
+      ? await realpath(uri.fsPath).catch(() => uri.fsPath)
+      : uri.fsPath
+    if (aliases.has(key)) {
+      uri = aliases.get(key)
+      if (!uri) throw new Error('Multiple edited buffers refer to the same source file.')
+    }
   }
   if (!['file', 'untitled'].includes(uri.scheme) && !(uri.scheme === 'syl-std' && source.sha256)) {
     throw new Error('This source link does not refer to a local file or open buffer.')

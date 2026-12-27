@@ -1,6 +1,7 @@
 'use strict'
 
 const vscode = require('vscode')
+const { realpath } = require('node:fs/promises')
 const { parseReport, mappedTargets, verifyContent } = require('./report')
 const { inHistory } = require('./history')
 const { revealSource } = require('./view')
@@ -65,7 +66,13 @@ async function followMapping(view) {
     vscode.window.activeTextEditor === editor && editor.selection.isEqual(selection)
   // A navigation command selects the whole half-open target range. Its
   // active end is just outside the symbol on an immediate return trip.
-  const choices = mappedTargets(origin.report.mappings, document.uri.toString(), selection.start)
+  const targets = uri => mappedTargets(origin.report.mappings, uri.toString(), selection.start)
+  let choices = targets(document.uri)
+  if (!choices.length && document.uri.scheme === 'file' && !document.uri.authority) {
+    const path = await realpath(document.uri.fsPath).catch(() => undefined)
+    if (!current()) return
+    if (path && path !== document.uri.fsPath) choices = targets(vscode.Uri.file(path))
+  }
   if (!choices.length) {
     vscode.window.showInformationMessage('No Syl and RTL pair covers this location in the loaded report.')
     return

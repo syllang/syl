@@ -82,6 +82,7 @@ async function mappedFiles(vscode) {
     await vscode.commands.executeCommand('syl.goToMappedSource')
     assert.equal(vscode.window.activeTextEditor.document.uri.toString(), source.toString())
 
+    await dirtyRtlAlias(vscode, source, generated, root)
     const embedded = 'syl-std:///' + digest(syl) + '/logic.syl'
     data.sources = [{ uri: embedded, sha256: digest(syl), embedded_text: syl }]
     data.modules[0].symbols[0].source.uri = embedded
@@ -99,4 +100,27 @@ async function mappedFiles(vscode) {
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }
+}
+
+async function dirtyRtlAlias(vscode, source, generated, root) {
+  const link = vscode.Uri.file(path.join(root, 'alias.sv'))
+  try {
+    await fs.symlink(generated.fsPath, link.fsPath)
+  } catch (error) {
+    if (['EPERM', 'ENOTSUP', 'EACCES'].includes(error.code)) return
+    throw error
+  }
+  const rtl = await vscode.window.showTextDocument(link, { preview: false })
+  await rtl.edit(edit => edit.insert(new vscode.Position(0, 0), '// dirty alias\n'))
+  const current = await vscode.window.showTextDocument(source)
+  current.selection = new vscode.Selection(0, 5, 0, 5)
+  await vscode.commands.executeCommand('syl.goToMappedSource')
+  assert.equal(vscode.window.activeTextEditor.document.uri.toString(), source.toString(),
+    'an edited RTL alias must prevent a jump to the stale on-disk version')
+  const restored = await vscode.window.showTextDocument(link)
+  await vscode.commands.executeCommand('undo')
+  restored.selection = new vscode.Selection(0, 7, 0, 7)
+  await vscode.commands.executeCommand('syl.goToMappedSource')
+  assert.equal(vscode.window.activeTextEditor.document.uri.toString(), source.toString(),
+    'a restored RTL alias can navigate back to the mapped Syl source')
 }
