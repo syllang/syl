@@ -354,3 +354,27 @@ fn reset_input_is_not_bit_data_for_a_release_register() {
     rejects("@cdc_sync(r,o,c) cell Bridge<D:Domain>(c:in Clock<D>,r:in Reset<D,Async,ActiveHigh>)->o:Reset<D>{
         reg s1:Bit reset(r,1) reg s2:Bit reset(r,1) next s1:=0 next s2:=r o:=s2 }",MISMATCH);
 }
+
+#[test]
+fn computed_interface_dimensions_do_not_specialize_to_generic_defaults() {
+    let cell = "interface Pins<N:nat>{lanes:[N / 8] Bit view sink{in lanes}}
+    cell Capture<W:nat=32>(clk:in Clock,rst:in Reset,en:in Bit,up:in Pins<W>.sink)->held:[W / 8] Bit {
+        reg data:[W / 8] Bit reset(rst,zero<[W / 8] Bit>())
+        next data:=select priority{en=>up.lanes,default=>data,}
+        held:=data
+    }";
+    accepts(cell);
+    accepts(&cell.replace("W:nat=32", "W:nat=64"));
+    accepts(
+        &cell
+            .replace("Pins<W>", "Pins<64>")
+            .replace("[W / 8]", "[8]"),
+    );
+    rejects(
+        &cell
+            .replace("Pins<W>", "Pins<64>")
+            .replace("[W / 8]", "[4]"),
+        MISMATCH,
+    );
+    rejects(&cell.replace("[W / 8]", "[W / 4]"), MISMATCH);
+}

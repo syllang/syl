@@ -301,7 +301,42 @@ impl TypePhaseChecker {
             .zip(base.generic_args())
             .filter_map(|(generic, arg)| Some((generic.id?, arg.clone())))
             .collect();
-        Some(ty.substitute(&bindings))
+        let mut result = ty.substitute(&bindings);
+        if let TirType::Array { .. } = result {
+            // A computed dimension, unlike a bare generic, is not a single
+            // local id. Substitute on its original tree before comparing it.
+            let actuals = generics
+                .iter()
+                .zip(base.generic_args())
+                .filter_map(|(formal, arg)| {
+                    let TirGenericArg::Const(term) = arg else {
+                        return None;
+                    };
+                    let value = self.evaluated_const_term(term);
+                    let ty = syl_hir::MirTypeRef::path_type(vec![value.label()], formal.span);
+                    Some((formal.name.clone(), ty))
+                })
+                .collect();
+            let specialized = field_ty.subst(&actuals);
+            let mut source = &specialized;
+            let mut output = &mut result;
+            while let (Some((dimension, inner)), TirType::Array { len, elem }) =
+                (source.array(), output)
+            {
+                if matches!(len, TirConstTerm::Expr { .. }) {
+                    use crate::ir::mir::MirConstExprFacts;
+                    *len = dimension
+                        .eval_nat(&|_| None)
+                        .map(TirConstTerm::NatLiteral)
+                        .unwrap_or_else(|| TirConstTerm::Expr {
+                            label: dimension.fact_key(),
+                        });
+                }
+                source = inner;
+                output = elem;
+            }
+        }
+        Some(result)
     }
 }
 

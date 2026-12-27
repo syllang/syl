@@ -132,12 +132,16 @@ impl<'checker> TirConstTermResolver<'checker> {
     pub(crate) fn resolve_mir_const_expr(&self, expr: &MirConstExpr) -> TirConstTerm {
         if let Some(value) = expr.eval_nat(&|name| {
             let arg = MirTypeRef::path_type(vec![name.into()], expr.span());
-            if expr.ident().is_some()
-                && !matches!(self.resolve_mir_type_ref(&arg), TirConstTerm::NatLiteral(_))
-            {
+            let term = self.resolve_mir_type_ref(&arg);
+            if expr.ident().is_some() && !matches!(term, TirConstTerm::NatLiteral(_)) {
                 return None;
             }
-            self.checker.type_nat(self.owner, &arg)
+            // A generic default can prove a bound but cannot replace the
+            // formal parameter in the type of an overridable array.
+            match self.checker.evaluated_const_term(&term) {
+                TirConstTerm::NatLiteral(n) => Some(n),
+                _ => None,
+            }
         }) {
             return TirConstTerm::NatLiteral(value);
         }
