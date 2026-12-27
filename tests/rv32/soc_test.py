@@ -15,6 +15,12 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 BUILD = ROOT / "examples/rv32/firmware/build.py"
 STD = ROOT / "examples/std"
+PIN_CASES = {
+    "demo": (1, "54"),
+    "fault": (0, "a1"),
+    "exit": (0, "b2"),
+    "duplicate_exit": (0, "c3"),
+}
 
 
 def run(*args, cwd=ROOT):
@@ -35,10 +41,11 @@ def firmware(work):
     for name in ("firmware.hex", "firmware.elf"):
         if (demo / name).read_bytes() != (repeat / name).read_bytes():
             raise RuntimeError(f"non-reproducible {name}")
-    for case in ("fault", "exit"):
-        run(sys.executable, BUILD, work / case, "--source", HERE / f"{case}_test.c")
+    for case in PIN_CASES:
+        if case != "demo":
+            run(sys.executable, BUILD, work / case, "--source", HERE / f"{case}_test.c")
 
-    # Check the linker's ROM and stack limits rather than truncating an image.
+    # The linker must reject ROM overflow and leave room for the stack.
     for region, decl, error in (
         ("rom", "const volatile int x[1024] = {1}", "ROM"),
         ("ram", "volatile int x[1024]", "reserve 1 KiB for the stack"),
@@ -46,6 +53,8 @@ def firmware(work):
         source = work / f"{region}_overflow_test.c"
         source.write_text(decl + ";\nint main(void) { return x[0]; }\n", encoding="ascii")
         reject(error, sys.executable, BUILD, work / region, "--source", source)
+        if (work / region).exists():
+            raise RuntimeError(f"published an invalid {region} image")
     print("PASS deterministic firmware and linker limits", flush=True)
 
 
@@ -64,17 +73,38 @@ def verilator(work):
     run(work / "soc/sim", "--fault", cwd=work / "fault")
 
 
+def simulate_pins(executable, directory, passed, gpio):
+    # Icarus may report a runtime $error and still exit successfully.
+    result = subprocess.run(["vvp", executable, f"+pass={passed}", f"+gpio={gpio}"],
+                            cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print(result.stdout, end="", flush=True)
+    if (result.returncode or "PASS Rv32Pins" not in result.stdout
+            or "ERROR:" in result.stdout or "FATAL:" in result.stdout):
+        raise RuntimeError(f"pin checks failed for {directory.name}")
+
+
 def pins(work):
     demo = work / "demo"
     run("iverilog", "-g2012", "-s", "Rv32PinsTest", "-o", "pins_sim",
         "soc.sv", HERE / "pins_test.sv", cwd=demo)
-    for case, passed, gpio in (("demo", 1, "54"), ("fault", 0, "a1"), ("exit", 0, "b2")):
-        run("vvp", demo / "pins_sim", f"+pass={passed}", f"+gpio={gpio}", cwd=work / case)
-    run("yosys", "-Q", "-q", "-p",
-        "read_verilog -sv soc.sv; hierarchy -check -top Rv32Pins; proc; "
-        "select -assert-none t:$dlatch t:$adlatch t:$dlatchsr; "
-        "synth_ecp5 -top Rv32Pins; check -assert; select -assert-min 2 t:DP16KD", cwd=demo)
-    print("PASS Rv32Pins ECP5 synthesis with block RAM", flush=True)
+    for case, (passed, gpio) in PIN_CASES.items():
+        simulate_pins(demo / "pins_sim", work / case, passed, gpio)
+
+    # Replay the optimized, technology-independent netlist. The ECP5 RAM
+    # primitives in Yosys are black boxes, so check mapping separately.
+    setup = ("read_verilog -sv soc.sv; hierarchy -check -top Rv32Pins; proc; "
+             "select -assert-none t:$dlatch t:$adlatch t:$dlatchsr; ")
+    run("yosys", "-Q", "-q", "-p", setup + "flatten; opt; memory -nomap; opt; "
+        "check -assert; write_verilog -noattr lowered.v", cwd=demo)
+    run("iverilog", "-g2012", "-DYOSYS_NETLIST", "-s", "Rv32PinsTest", "-o", "lowered_sim",
+        "lowered.v", HERE / "pins_test.sv", cwd=demo)
+    simulate_pins(demo / "lowered_sim", demo, 1, "54")
+    run("yosys", "-Q", "-q", "-p", setup + "synth_ecp5 -top Rv32Pins; check -assert; "
+        "select -assert-min 2 t:DP16KD; tee -o stats.json stat -json", cwd=demo)
+    stats = json.loads((demo / "stats.json").read_text(encoding="utf-8"))
+    cells = stats["design"]["num_cells_by_type"]
+    print(f"PASS Rv32Pins ECP5 synthesis LUT4={cells['LUT4']} DP16KD={cells['DP16KD']} "
+          f"TRELLIS_FF={cells['TRELLIS_FF']}", flush=True)
 
 
 def native_boot(compiler, demo):

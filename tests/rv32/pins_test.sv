@@ -6,7 +6,11 @@ module Rv32PinsTest;
     reg expected_pass;
     reg [7:0] expected_gpio;
 
+`ifdef YOSYS_NETLIST
+    Rv32Pins dut(.*);
+`else
     Rv32Pins #(.CLKS_PER_BIT(1)) dut(.*);
+`endif
     always #1 clk = !clk;
 
     initial begin

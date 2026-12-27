@@ -65,7 +65,8 @@ void boot(VRv32Soc& dut, bool fault) {
                 SIM_CHECK_EQ(dut.d_rdata, sim::cycle - start, "cycle counter at handshake");
                 ++timer_reads;
             } else if (dut.d_addr == uart + 16) {
-                SIM_CHECK(dut.d_wstrb == 15 && !dut.d_wdata, "firmware reported success");
+                SIM_CHECK_EQ(dut.d_wstrb, 15u, "host exit is a word store");
+                SIM_CHECK_EQ(dut.d_wdata, 0u, "firmware host exit code");
                 ++exits;
             } else if (dut.d_addr >= 0x1000 && dut.d_addr < 0x2000) {
                 byte_store |= dut.d_wstrb == 2;
@@ -97,6 +98,7 @@ void boot(VRv32Soc& dut, bool fault) {
         rx.sample(dut.tx);
     }
     SIM_CHECK(dut.halted && traps == 1, "terminal trap before timeout");
+    const auto active_clocks = sim::cycle - start;
     for (unsigned n = 0; n < 16; ++n) {
         SIM_CHECK(!dut.retire_valid && !dut.d_valid && dut.halted && dut.tx,
                   "halt is quiescent");
@@ -114,7 +116,7 @@ void boot(VRv32Soc& dut, bool fault) {
         std::cout << rx.text;
     }
     std::cout << "PASS Rv32Soc " << (fault ? "ROM fault" : "firmware") << " retired=" << retired
-              << " uart_stalls=" << stalls << " clocks=" << sim::cycle - start << '\n';
+              << " uart_stalls=" << stalls << " active_clocks=" << active_clocks << '\n';
 }
 }
 

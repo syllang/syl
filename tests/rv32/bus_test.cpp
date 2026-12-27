@@ -129,6 +129,7 @@ void check_mmio(VRv32Bus& dut) {
     SIM_CHECK(dut.exit_valid && dut.exit_code == 0x13572468, "first exit preserved");
     access(dut, uart, 1, 0x55);
     SIM_CHECK(!dut.tx, "start bit");
+    access(dut, uart, 2, 0x5500, true); // invalid access cannot stall behind TX
     SIM_CHECK_EQ(access(dut, ready), 0u, "UART busy");
     reset(dut);
     SIM_CHECK_EQ(access(dut, ready), 1u, "reset aborts UART frame");
