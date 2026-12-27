@@ -481,3 +481,62 @@ fn folded_lexical_shadows_retain_both_sources_and_distinct_consumers() {
         );
     }
 }
+
+#[test]
+fn high_fan_in_keeps_all_direct_drivers_and_bounds_enumerated_paths() {
+    let source = "cell Link(x:in Bit,y:out Bit) { y := x }
+        cell Top<W:nat=2048,>(bits:in [W]Bit) -> y:[W]Bit {
+            let lanes = for i in 0..W { inplace Link(bits[i], y[i]) }
+        }";
+    let index = index(&snapshot(source), "Top");
+    let options = InspectOptions {
+        signal: Some("y".into()),
+        max_paths: 4,
+        ..Default::default()
+    };
+    let result = index.inspect(&options, &CancellationToken::new()).unwrap();
+    assert!(result.truncated);
+    assert_eq!(result.paths.len(), 4);
+    assert_eq!(signal(&result, "Top.y").drivers.len(), 2048);
+    assert_eq!(result.paths[0].stop, PathStop::Input);
+    assert_eq!(result.paths[1].stop, PathStop::Output);
+}
+
+#[test]
+fn traversal_stops_on_a_repeated_endpoint_in_each_direction() {
+    // The compiler rejects combinational loops. Exercise the traversal guard on
+    // an isolated graph so its behavior does not rely on a compiler failure.
+    let mut graph = index(
+        &snapshot("cell Top(i:in Bit)->y:Bit{signal a:Bit:=i y:=a}"),
+        "Top",
+    )
+    .graph;
+    let id = graph.ids["Top.a"];
+    let value = graph.whole(id);
+    graph
+        .connect(super::graph::Edge {
+            from: Some(value),
+            to: Some(value),
+            kind: EdgeKind::Continuous,
+            role: Role::Data,
+            site: 0,
+            aligned: true,
+        })
+        .unwrap();
+    let (paths, truncated) = super::paths::enumerate(
+        &graph,
+        id,
+        &InspectOptions::default(),
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    assert!(!truncated);
+    for direction in [Direction::Upstream, Direction::Downstream] {
+        let cycle = paths
+            .iter()
+            .find(|p| p.direction == direction && p.stop == PathStop::Cycle)
+            .unwrap();
+        assert_eq!(cycle.signals, ["Top.a", "Top.a"]);
+        assert_eq!(cycle.bits, [value.bits, value.bits]);
+    }
+}

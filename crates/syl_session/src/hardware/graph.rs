@@ -22,6 +22,8 @@ pub(super) struct Node {
     pub outgoing: Vec<usize>,
     pub top_port: bool,
     pub external: bool,
+    /// Synchronous read ports have a distinct traversal cut from ordinary registers.
+    pub synchronous_read: bool,
     pub clock: Option<usize>,
     pub reset: Option<usize>,
     /// Whole-net copies alone can be followed as clock or reset aliases.
@@ -155,6 +157,7 @@ impl Graph {
             outgoing: Vec::new(),
             top_port,
             external,
+            synchronous_read: false,
             clock: None,
             reset: None,
             alias: None,
@@ -202,7 +205,9 @@ impl Graph {
             self.nodes[from.node].outgoing.push(index);
         }
         if let Some(to) = edge.to {
-            self.nodes[to.node].incoming.push(index);
+            let node = &mut self.nodes[to.node];
+            node.incoming.push(index);
+            node.synchronous_read |= edge.kind == EdgeKind::MemoryRead;
         }
         self.edges.push(edge);
         Ok(())
