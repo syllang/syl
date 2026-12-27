@@ -517,3 +517,67 @@ cell Top(bus:in [3] Lane<UInt<9>>.read, a:out UInt<9>, b:out UInt<9>, c:out UInt
         assert!(top.contains(&format!("bus_valid[{i}]")), "{sv}");
     }
 }
+
+#[test]
+fn map_calls_preserve_checked_receiver_and_argument_binding_order() {
+    let sv = TestCompiler::new()
+        .compile(
+            r#"
+interface Lane<T> {
+    data: T
+    valid: Bit
+    view read { in data in valid }
+}
+map valid<T>(this s: Lane<T>.read) -> Bit = s.valid
+map forwarded<T>(this s: Lane<T>.read) -> Bit = s.valid()
+map first(a: Bit, b: Bit) -> Bit = a
+map nested(x: Bit, y: Bit) -> Bit = first(b: y, x)
+cell Relay(s: in Lane<Bit>.read, y: out Bit) { y := s.forwarded() }
+cell Top(bus: in [2] Lane<Bit>.read, x: in Bit, y: in Bit, a:out Bit, b:out Bit, c:out Bit, d:out Bit) {
+    inplace Relay(s:bus[0], y:a)
+    b := bus[1].valid()
+    c := first(b:y, x)
+    d := nested(y:y, x)
+}
+"#,
+        )
+        .expect("nested receiver calls must keep their exact argument wires");
+    let top = sv.split("module Top").nth(1).expect("top module");
+    for expected in ["a = bus_valid[0]", "b = bus_valid[1]", "c = x", "d = x"] {
+        assert!(top.contains(expected), "{sv}");
+    }
+}
+
+#[test]
+fn lowering_uses_the_visible_extension_method_for_the_checked_view() {
+    let sv = TestCompiler::new()
+        .compile_sources_with_paths(&[
+            (
+                vec!["bus".into()],
+                r#"
+                interface Lane<T> {
+                    data:T ready:Bit
+                    view sink { in data out ready }
+                    view read { in data in ready }
+                }
+                "#,
+            ),
+            (
+                vec!["hidden".into()],
+                "use bus.Lane\nmap probe(this s:Lane<Bit>.read) -> Bit = s.ready",
+            ),
+            (
+                vec!["app".into()],
+                r#"
+                use bus.Lane
+                map probe(this s:Lane<Bit>.sink) -> Bit = s.data
+                cell Top(s:in Lane<Bit>.sink, y:out Bit) {
+                    s.ready := 1
+                    y := s.probe()
+                }
+                "#,
+            ),
+        ])
+        .expect("hidden same-named method cannot replace the checked method");
+    assert!(sv.contains("assign y = s_data;"), "{sv}");
+}

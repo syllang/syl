@@ -586,6 +586,16 @@ where
             ElabExprNode::Index { base, index } => (base.wire_name()?, Some(index)),
             _ => (actual.wire_name()?, None),
         };
+        self.view_field_projection(name, index.map(|i| self.elab_expr(i, env)), field, env)
+    }
+
+    pub(super) fn view_field_projection(
+        &self,
+        name: &str,
+        index: Option<EirExpr>,
+        field: &str,
+        env: &Env,
+    ) -> Option<EirExpr> {
         let var = env.var(name)?;
         let elem = var.ty.array().map(|(_, elem)| elem);
         elem.unwrap_or(&var.ty).view_select()?;
@@ -600,7 +610,6 @@ where
         };
         let ty = self.view_field_type(env.owner, elem?, field)?;
         let width = self.width_bound(env.owner, &ty);
-        let index = self.elab_expr(index, env);
         Some(if width.is_one() {
             EirExpr::index(port, index)
         } else {

@@ -4,24 +4,22 @@ use crate::{
         MapArg, MapBinaryOp, MapExpr, MapFunction, MapGenericArg, MapMatchArm, MapNamedExpr,
         MapPattern, MapSelectArm, MapTypeRef, MapUnaryOp,
     },
+    mir::MirTypeRefExt,
     program::{ElabCallArg, ElabDefKind, ElabExpr, ElabExprNode, ElabResolution},
 };
 use std::collections::HashMap;
 use syl_hir::DefId;
+use syl_sema::binding::ActualFormalBinder;
 
 use super::{EirBuilder, Env, types::MapTypeLowerer};
 
-struct MapElabArgBinding<'a> {
-    map: &'a MapFunction,
-    args: &'a [ElabCallArg],
-    caller_env: &'a Env,
-    map_env: &'a mut Env,
-    replacements: &'a HashMap<String, MapTypeRef>,
+enum MapActual<'a> {
+    Hardware(&'a ElabExpr),
+    Map(&'a MapExpr),
 }
 
 struct MapArgBinding<'a> {
     map: &'a MapFunction,
-    args: &'a [MapArg],
     caller_env: &'a Env,
     map_env: &'a mut Env,
     replacements: &'a HashMap<String, MapTypeRef>,
@@ -37,28 +35,10 @@ where
         args: &[ElabCallArg],
         env: &Env,
     ) -> EirExpr {
-        let Some((map_id, map_name)) = self.map_callee_from_elab(callee, env) else {
+        let Some((map_id, _)) = self.map_callee_from_elab(callee, env) else {
             return self.unknown_call_from_elab(callee, args, env);
         };
-        let Some(map) = self.map_ir.get(map_id) else {
-            return EirExpr::call(
-                map_name,
-                args.iter()
-                    .map(|arg| self.elab_expr(&arg.value, env))
-                    .collect(),
-            );
-        };
-        let mut map_env = Env::with_owner(map_id);
-        let generic_args = self.elab_generic_type_args(callee);
-        let replacements = self.map_generic_replacements(map, &generic_args);
-        self.bind_map_elab_args(MapElabArgBinding {
-            map,
-            args,
-            caller_env: env,
-            map_env: &mut map_env,
-            replacements: &replacements,
-        });
-        self.inline_map(map_id, || self.map_expr(map.body(), &map_env))
+        self.map_extension_call_expr(map_id, &self.elab_generic_type_args(callee), args, env)
     }
 
     pub(super) fn map_call_expr(
@@ -79,13 +59,18 @@ where
         };
         let mut map_env = Env::with_owner(callee);
         let replacements = self.map_generic_replacements(map, generic_args);
-        self.bind_map_args(MapArgBinding {
-            map,
-            args,
-            caller_env: env,
-            map_env: &mut map_env,
-            replacements: &replacements,
-        });
+        if let Err(error) = self.bind_map_args(
+            MapArgBinding {
+                map,
+                caller_env: env,
+                map_env: &mut map_env,
+                replacements: &replacements,
+            },
+            args.iter()
+                .map(|arg| (arg.name(), MapActual::Map(arg.value()))),
+        ) {
+            return EirExpr::unsupported(error.to_string());
+        }
         self.inline_map(callee, || self.map_expr(map.body(), &map_env))
     }
 
@@ -107,13 +92,18 @@ where
         };
         let mut map_env = Env::with_owner(callee);
         let replacements = self.map_generic_replacements(map, generic_args);
-        self.bind_map_elab_args(MapElabArgBinding {
-            map,
-            args,
-            caller_env: env,
-            map_env: &mut map_env,
-            replacements: &replacements,
-        });
+        if let Err(error) = self.bind_map_args(
+            MapArgBinding {
+                map,
+                caller_env: env,
+                map_env: &mut map_env,
+                replacements: &replacements,
+            },
+            args.iter()
+                .map(|arg| (arg.name.as_deref(), MapActual::Hardware(&arg.value))),
+        ) {
+            return EirExpr::unsupported(error.to_string());
+        }
         self.inline_map(callee, || self.map_expr(map.body(), &map_env))
     }
 
@@ -151,45 +141,13 @@ where
         )
     }
 
-    fn bind_map_elab_args(&self, request: MapElabArgBinding<'_>) {
-        let MapElabArgBinding {
-            map,
-            args,
-            caller_env,
-            map_env,
-            replacements,
-        } = request;
-        let mut type_lowerer = MapTypeLowerer::new();
-        for (name, ty) in replacements {
-            map_env.type_replacements.insert(
-                name.clone(),
-                type_lowerer
-                    .lower_type_ref(ty)
-                    .subst(&caller_env.type_replacements),
-            );
-        }
-        for (idx, param) in map.params().iter().enumerate() {
-            let actual = args
-                .iter()
-                .find(|arg| arg.name.as_deref() == Some(param.name()))
-                .or_else(|| args.get(idx));
-            if let Some(actual) = actual {
-                let ty = param.ty().subst(replacements);
-                map_env.insert(
-                    param.name(),
-                    self.elab_expr(&actual.value, caller_env),
-                    type_lowerer
-                        .lower_type_ref(&ty)
-                        .subst(&caller_env.type_replacements),
-                );
-            }
-        }
-    }
-
-    fn bind_map_args(&self, request: MapArgBinding<'_>) {
+    fn bind_map_args<'b>(
+        &self,
+        request: MapArgBinding<'_>,
+        actuals: impl Iterator<Item = (Option<&'b str>, MapActual<'b>)>,
+    ) -> Result<(), crate::CompileError> {
         let MapArgBinding {
             map,
-            args,
             caller_env,
             map_env,
             replacements,
@@ -203,22 +161,49 @@ where
                     .subst(&caller_env.type_replacements),
             );
         }
-        for (idx, param) in map.params().iter().enumerate() {
-            let actual = args
-                .iter()
-                .find(|arg| arg.name() == Some(param.name()))
-                .or_else(|| args.get(idx));
-            if let Some(actual) = actual {
+        let formals: Vec<_> = map
+            .params()
+            .iter()
+            .map(|param| {
                 let ty = param.ty().subst(replacements);
-                map_env.insert(
-                    param.name(),
-                    self.map_expr(actual.value(), caller_env),
+                (
+                    param.name().to_owned(),
                     type_lowerer
                         .lower_type_ref(&ty)
                         .subst(&caller_env.type_replacements),
-                );
+                )
+            })
+            .collect();
+        // Use the same binding order as type and capability checks. Positional
+        // arguments following a named argument fill the next unused formal.
+        let mut binder = ActualFormalBinder::new(&formals);
+        for (label, actual) in actuals {
+            let (name, ty) = binder.resolve("map", label, syl_span::Span::default())?;
+            let value = match actual {
+                MapActual::Hardware(expr) => self.elab_expr(expr, caller_env),
+                MapActual::Map(expr) => self.map_expr(expr, caller_env),
+            };
+            map_env.insert(name, value, ty.clone());
+            if let Some((base, view, _)) = ty.view_shape()
+                && let Some(interface) = self.interface_for_type(map_env.owner, base)
+                && let Some(decl) = interface.views.iter().find(|v| v.name == view)
+            {
+                for field in &decl.fields {
+                    if let Some(field_ty) = self.view_field_type(map_env.owner, ty, &field.name) {
+                        let code = match actual {
+                            MapActual::Hardware(expr) => {
+                                self.elab_actual_view_field(expr, &field.name, caller_env)
+                            }
+                            MapActual::Map(expr) => {
+                                self.map_field_expr(expr, &field.name, caller_env)
+                            }
+                        };
+                        map_env.insert(format!("{name}.{}", field.name), code, field_ty);
+                    }
+                }
             }
         }
+        Ok(())
     }
 
     fn map_generic_replacements(
@@ -389,14 +374,24 @@ where
     }
 
     fn map_field_expr(&self, base: &MapExpr, field: &str, env: &Env) -> EirExpr {
-        let base_code = self.map_expr(base, env);
-        let base_key = base_code.fact_key();
         if let MapExpr::Ident(local) = base
-            && let Some(var) = env.vars.get(local.name())
-            && let Some(expr) = self.view_field_ref(&var.code, &var.ty, field)
+            && let Some(expr) = self.view_field_projection(local.name(), None, field, env)
         {
             return expr;
         }
+        if let MapExpr::Index { base, index } = base
+            && let MapExpr::Ident(local) = base.as_ref()
+            && let Some(expr) = self.view_field_projection(
+                local.name(),
+                Some(self.map_expr(index, env)),
+                field,
+                env,
+            )
+        {
+            return expr;
+        }
+        let base_code = self.map_expr(base, env);
+        let base_key = base_code.fact_key();
         if let MapExpr::Ident(local) = base
             && let Some(var) = env.vars.get(local.name())
             && let Some(expr) = self.bundle_field_ref(env.owner, &var.code, &var.ty, field)

@@ -661,12 +661,15 @@ where
         let (receiver, method_name) = self.method_callee(callee)?;
         let receiver_ty = self.receiver_type(owner, receiver)?;
         let receiver_def = receiver_ty.definition()?;
+        let visible = self.program.resolve_def_id(owner, method_name)?;
         let method = self
             .program
             .extension_methods_for(receiver_def, method_name)
             .iter()
             .copied()
-            .find(|method| self.program.def_kind(*method) == Some(ElabDefKind::Map))?;
+            .find(|method| {
+                *method == visible && self.program.def_kind(*method) == Some(ElabDefKind::Map)
+            })?;
         let mut call_args = vec![ElabCallArg {
             format: None,
             name: None,
