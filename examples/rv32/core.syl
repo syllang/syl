@@ -1,0 +1,188 @@
+use examples.rv32.core_decode.Rv32Control
+use examples.rv32.core_decode.Rv32Decode
+use examples.rv32.core_execute.Rv32Execute
+use examples.rv32.core_execute.Rv32Load
+use examples.rv32.core_execute.Rv32Store
+use examples.rv32.core_fetch.Rv32Fetch
+use examples.rv32.core_fetch.Rv32Registers
+use examples.rv32.core_muldiv.Rv32MulDiv
+
+bundle Rv32Memory {
+    pc: UInt<32>,
+    insn: UInt<32>,
+    rd: UInt<5>,
+    result: UInt<32>,
+    store_data: UInt<32>,
+    funct3: UInt<3>,
+    load: Bit,
+    store: Bit,
+    trap: Bit,
+    cause: UInt<4>,
+}
+
+bundle Rv32Writeback {
+    pc: UInt<32>,
+    insn: UInt<32>,
+    rd: UInt<5>,
+    data: UInt<32>,
+    trap: Bit,
+    cause: UInt<4>,
+}
+
+// In-order RV32IM. Reset starts at byte address 0 with all registers zero.
+// Both ports complete on valid && ready, sampling read data and fault at
+// that edge. Hold stalled requests until accepted. Reset cancels both ports.
+// d_wstrb == 0 reads the aligned word. A faulting store must have no effect.
+//
+// WB reports every completed instruction, including a terminal exception.
+// A zero retire_rd means no register write. A trap has no younger effects,
+// reports the standard synchronous cause once and sets halted until reset.
+// No privilege modes, CSR instructions, interrupts or trap handler are assumed.
+cell Rv32Core<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    i_valid: out Bit, i_addr: out UInt<32>, i_ready: in Bit,
+    i_rdata: in UInt<32>, i_fault: in Bit,
+    d_valid: out Bit, d_addr: out UInt<32>, d_wdata: out UInt<32>, d_wstrb: out UInt<4>,
+    d_ready: in Bit, d_rdata: in UInt<32>, d_fault: in Bit,
+    retire_valid: out Bit, retire_pc: out UInt<32>, retire_insn: out UInt<32>,
+    retire_rd: out UInt<5>, retire_data: out UInt<32>,
+    retire_trap: out Bit, retire_cause: out UInt<4>, halted: out Bit,
+) {
+    reg x_valid: Bit reset(rst, 0)
+    reg x_pc: UInt<32> reset(rst, 0)
+    reg x_insn: UInt<32> reset(rst, 0)
+    reg x: Rv32Control reset(rst, zero<Rv32Control>())
+    reg x_a: UInt<32> reset(rst, 0)
+    reg x_b: UInt<32> reset(rst, 0)
+    reg m_valid: Bit reset(rst, 0)
+    reg m: Rv32Memory reset(rst, zero<Rv32Memory>())
+    reg w_valid: Bit reset(rst, 0)
+    reg w: Rv32Writeback reset(rst, zero<Rv32Writeback>())
+    reg halt: Bit reset(rst, 0)
+
+    // IF/ID. Register reads include same-cycle writeback bypass.
+    signal advance: Bit
+    signal redirect: Bit
+    signal target: UInt<32>
+    signal stop: Bit
+    signal id_valid: Bit
+    signal id_pc: UInt<32>
+    signal id_insn: UInt<32>
+    signal id_fault: Bit
+    place Rv32Fetch<D>(
+        clk: clk, rst: rst, advance: advance, redirect: redirect, target: target, stop: stop,
+        i_valid: i_valid, i_addr: i_addr, i_ready: i_ready, i_rdata: i_rdata, i_fault: i_fault,
+        id_valid: id_valid, id_pc: id_pc, id_insn: id_insn, id_fault: id_fault,
+    )
+    let id = place Rv32Decode(insn: id_insn, fetch_fault: id_fault)
+    signal id_a: UInt<32>
+    signal id_b: UInt<32>
+    signal wb_rd: UInt<5>
+    place Rv32Registers<D>(
+        clk: clk, rst: rst, rs1: id.rs1, rs2: id.rs2,
+        rd: wb_rd, data: w.data, lhs: id_a, rhs: id_b,
+    )
+
+    // EX. A younger MEM result wins over WB. Loads become available in WB,
+    // so insert a single bubble before a consumer of either source.
+    signal mem_forward: Bit := m_valid and not m.trap and not m.load and (m.rd != 0)
+    signal lhs: UInt<32> := select priority {
+        mem_forward and (x.rs1 eq m.rd) => m.result,
+        (wb_rd != 0) and (x.rs1 eq wb_rd) => w.data,
+        default => x_a,
+    }
+    signal rhs: UInt<32> := select priority {
+        mem_forward and (x.rs2 eq m.rd) => m.result,
+        (wb_rd != 0) and (x.rs2 eq wb_rd) => w.data,
+        default => x_b,
+    }
+    signal load_use: Bit := x_valid and x.load and (x.rd != 0) and id_valid and
+        ((x.rd eq id.rs1) or (x.rd eq id.rs2))
+
+    signal mem_wait: Bit
+    signal mem_fault: Bit
+    signal md_valid: Bit := x_valid and x.muldiv and not mem_wait and not mem_fault
+    signal md_ready: Bit
+    signal md_result: UInt<32>
+    place Rv32MulDiv<D>(
+        clk: clk, rst: rst, valid: md_valid, op: x.funct3,
+        lhs: lhs, rhs: rhs, ready: md_ready, result: md_result,
+    )
+    signal result: UInt<32>
+    signal taken: Bit
+    signal trap: Bit
+    signal cause: UInt<4>
+    place Rv32Execute(
+        pc: x_pc, ctrl: x, lhs: lhs, rhs: rhs, md_result: md_result,
+        result: result, taken: taken, target: target, trap: trap, cause: cause,
+    )
+
+    // A MEM fault kills EX before it can redirect, start an M operation or
+    // reach the data bus. Hold bypassed operands as older writes leave WB.
+    signal hold: Bit := mem_wait or (md_valid and not md_ready)
+    signal execute: Bit := x_valid and not hold and not mem_fault
+    redirect := execute and taken and not trap
+    stop := mem_fault or (execute and trap)
+    advance := not hold and not load_use
+    next x_valid := select priority {
+        redirect or stop => 0,
+        hold => x_valid,
+        load_use => 0,
+        default => id_valid,
+    }
+    next x_pc := select priority { hold => x_pc, default => id_pc, }
+    next x_insn := select priority { hold => x_insn, default => id_insn, }
+    next x := select priority { hold => x, default => id, }
+    next x_a := select priority { hold => lhs, default => id_a, }
+    next x_b := select priority { hold => rhs, default => id_b, }
+
+    // EX/MEM retains the complete request under backpressure. An M wait
+    // drains older stages while keeping IF/ID and EX in place.
+    signal computed: Rv32Memory := Rv32Memory {
+        pc: x_pc, insn: x_insn, rd: x.rd, result: result,
+        store_data: rhs, funct3: x.funct3, load: x.load, store: x.store,
+        trap: trap, cause: cause,
+    }
+    next m_valid := mem_wait or execute
+    next m := select priority { mem_wait => m, default => computed, }
+
+    signal request: Bit := m_valid and not m.trap and (m.load or m.store) and not rst
+    signal write_data: UInt<32>
+    signal strobes: UInt<4>
+    place Rv32Store(
+        value: m.store_data, offset: m.result[1:0], funct3: m.funct3,
+        wdata: write_data, wstrb: strobes,
+    )
+    d_valid := request
+    d_addr := m.result
+    d_wdata := select priority { request and m.store => write_data, default => 0, }
+    d_wstrb := select priority { request and m.store => strobes, default => 0, }
+    mem_wait := request and not d_ready
+    mem_fault := request and d_ready and d_fault
+    let loaded = place Rv32Load(word: d_rdata, offset: m.result[1:0], funct3: m.funct3)
+    signal value: UInt<32> := select priority { m.load => loaded, default => m.result, }
+    signal final_cause: UInt<4> := select priority {
+        mem_fault and m.load => 5,
+        mem_fault => 7,
+        default => m.cause,
+    }
+
+    // MEM/WB. A waiting request leaves a bubble in WB on every stalled
+    // cycle. Its handshake always precedes the retirement by one cycle.
+    next w_valid := m_valid and not mem_wait
+    next w := Rv32Writeback {
+        pc: m.pc, insn: m.insn, rd: m.rd, data: value,
+        trap: m.trap or mem_fault, cause: final_cause,
+    }
+    signal commit: Bit := w_valid and not rst
+    wb_rd := select priority { commit and not w.trap => w.rd, default => 0, }
+    retire_valid := commit
+    retire_pc := w.pc
+    retire_insn := w.insn
+    retire_rd := wb_rd
+    retire_data := select priority { wb_rd != 0 => w.data, default => 0, }
+    retire_trap := commit and w.trap
+    retire_cause := select priority { commit and w.trap => w.cause, default => 0, }
+    next halt := halt or (commit and w.trap)
+    halted := halt and not rst
+}
