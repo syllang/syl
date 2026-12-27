@@ -341,3 +341,42 @@ run("echo")
     assert!(!p.0.join("loaded").exists());
     assert!(!p.0.join("peers/__pycache__").exists());
 }
+
+#[test]
+fn signed_memory_initializers_reach_the_extern_as_complete_packed_words() {
+    let p = TestProject::new();
+    p.write(
+        "top.syl",
+        "
+        extern cell SignedTap(clk:in Clock,d:in SInt<65>,q:out SInt<65>)
+        cell Top(clk:in Clock,addr:in UInt<1>)->q:SInt<65> {
+            mem words:[2] SInt<65>=[-1,-0x1_0000_0000_0000_0000]
+            signal selected:SInt<65>:=mem_read_comb(words,addr)
+            let ip=place SignedTap(clk:clk,d:selected,q:q)
+        }",
+    );
+    p.write("flop.py", PEER);
+    let minus_one = "1".repeat(65);
+    let minimum = format!("1{}", "0".repeat(64));
+    p.write(
+        "steps.json",
+        &json!([
+            {"drive":{"addr":0}, "clocks":["clk"], "expect":{"q":minus_one}},
+            {"drive":{"addr":1}, "clocks":["clk"], "expect":{"q":minimum}}
+        ])
+        .to_string(),
+    );
+    success(&invoke(
+        &p,
+        &[
+            "--extern-model",
+            "Top.ip=flop.py",
+            "--stimulus",
+            "steps.json",
+            "--fail-on-x",
+        ],
+    ));
+    let calls = log(&p, "Top.ip");
+    assert_eq!(calls[1]["inputs"]["d"], minus_one);
+    assert_eq!(calls[4]["inputs"]["d"], minimum);
+}

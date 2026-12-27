@@ -25,9 +25,13 @@ def run(mode):
             reply["outputs"]["y"] = "0"
         if op == "eval":
             inputs = request["inputs"]
-            if mode in ("flop", "broken"):
+            if mode in ("flop", "broken", "rom"):
                 if request["clock_changes"].get("clk") == {"from": "0", "to": "1"}:
-                    q = inputs["d"]
+                    if mode == "rom":
+                        words = (0x11, 0xAA, 0x55, 0x44)
+                        q = format(words[int(inputs["addr"], 2)], "08b")
+                    else:
+                        q = inputs["d"]
                 if mode == "broken" and request["sample"]["time"] == 4:
                     q = "z"
                 reply["outputs"] = {"q": q}
@@ -40,6 +44,8 @@ def run(mode):
                 reply["outputs"] = {"pad": inputs["pad"]}
             elif mode == "pad":
                 reply["outputs"] = {"pad": "1" if inputs["en"] == "1" else "z"}
+            elif mode == "clock_echo":
+                reply["outputs"] = {"y": inputs["clk"]}
             elif mode == "bad_seq":
                 reply["seq"] += 1
             elif mode == "bad_version":
