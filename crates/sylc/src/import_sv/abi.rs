@@ -230,6 +230,12 @@ impl Abi {
             names.insert(name);
         }
         for port in &ports {
+            if port.syl_name == request.cell {
+                return Err(invalid(format!(
+                    "adapter name '{}' conflicts with a port, use --name or --port to rename it",
+                    request.cell
+                )));
+            }
             if !names.insert(&port.syl_name) {
                 return Err(invalid(format!(
                     "duplicate Syl port or domain '{}'",

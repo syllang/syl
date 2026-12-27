@@ -1535,6 +1535,7 @@ dependencies = [
  "syl_session",
  "syl_sim",
  "syl_span",
+ "syl_sv_names",
  "syl_syntax",
  "tempfile",
  "url",

@@ -396,6 +396,7 @@ fn crate_contracts() -> &'static [CrateContract] {
                 "syl_session",
                 "syl_sim",
                 "syl_span",
+                "syl_sv_names",
                 "syl_syntax",
             ],
             dev_dependencies: &["syl_elab", "syl_hw", "syl_query", "syl_sema"],

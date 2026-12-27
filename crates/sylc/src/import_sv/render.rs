@@ -1,6 +1,6 @@
 use super::abi::{Abi, ArrayLayout, Direction, Port};
 use sha2::{Digest, Sha256};
-use std::fmt::Write;
+use std::{borrow::Cow, fmt::Write};
 
 pub(super) fn header(abi: &Abi) -> String {
     let bytes =
@@ -38,9 +38,19 @@ pub(super) fn declaration(abi: &Abi) -> String {
     syl_syntax::format_source(&text)
 }
 
+// Validated SV and Syl names contain only identifier characters. Preserve
+// their ABI by escaping reserved words at each SV token boundary.
+fn token(name: &str) -> Cow<'_, str> {
+    if syl_sv_names::is_reserved(name) {
+        Cow::Owned(format!("\\{name} "))
+    } else {
+        Cow::Borrowed(name)
+    }
+}
+
 pub(super) fn adapter(abi: &Abi) -> String {
     let mut text = header(abi);
-    writeln!(text, "module {} (", abi.cell).unwrap();
+    writeln!(text, "module {} (", token(&abi.cell).trim_end()).unwrap();
     for (i, port) in abi.ports.iter().enumerate() {
         let direction = match port.direction {
             Direction::Input => "input",
@@ -57,7 +67,13 @@ pub(super) fn adapter(abi: &Abi) -> String {
             write!(text, "[{}:0] ", port.width - 1).unwrap();
         }
         let comma = if i + 1 == abi.ports.len() { "" } else { "," };
-        writeln!(text, "{}{comma}", port.syl_name).unwrap();
+        let name = token(&port.syl_name);
+        let spelling = if comma.is_empty() {
+            name.trim_end()
+        } else {
+            &name
+        };
+        writeln!(text, "{spelling}{comma}").unwrap();
     }
     text.push_str(");\n");
     for (i, port) in abi.ports.iter().enumerate() {
@@ -65,12 +81,12 @@ pub(super) fn adapter(abi: &Abi) -> String {
             array_wiring(&mut text, i, port, layout);
         }
     }
-    write!(text, "  {}", abi.module).unwrap();
+    write!(text, "  {}", token(&abi.module).trim_end()).unwrap();
     let params: Vec<_> = abi
         .parameters
         .iter()
         .filter(|p| p.overridden)
-        .map(|p| format!(".{}({})", p.name, p.literal))
+        .map(|p| format!(".{}({})", token(&p.name), p.literal))
         .collect();
     if !params.is_empty() {
         write!(text, " #({})", params.join(", ")).unwrap();
@@ -82,9 +98,9 @@ pub(super) fn adapter(abi: &Abi) -> String {
         let signal = if port.unpacked.is_some() {
             format!("syl$array{i}")
         } else {
-            port.syl_name.clone()
+            token(&port.syl_name).into_owned()
         };
-        writeln!(text, "    .{}({signal}){comma}", port.sv_name).unwrap();
+        writeln!(text, "    .{}({signal}){comma}", token(&port.sv_name)).unwrap();
     }
     text.push_str("  );\nendmodule\n");
     text
@@ -132,7 +148,7 @@ fn array_wiring(text: &mut String, id: usize, port: &Port, layout: &ArrayLayout)
         }
         write!(element, "[{subscript}]").unwrap();
     }
-    let mut flat = port.syl_name.clone();
+    let mut flat = token(&port.syl_name).into_owned();
     if port.width > 1 {
         let bits = layout.element_width;
         write!(flat, "[{index} * {bits} +: {bits}]").unwrap();

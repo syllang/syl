@@ -4,7 +4,7 @@ use syl_syntax::lexer::{Lexer, TokenKind};
 
 #[derive(clap::Args, Debug, PartialEq, Eq)]
 pub(crate) struct Options {
-    /// SystemVerilog module to elaborate.
+    /// SystemVerilog module to elaborate. Use raw names without SV escapes.
     #[arg(long, value_name = "MODULE")]
     pub top: String,
     /// Syl extern and adapter name (default Syl_MODULE).
@@ -136,11 +136,8 @@ fn assignments<T>(
 }
 
 pub(super) fn sv_identifier(name: &str) -> Result<()> {
-    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$'))
-    {
+    // Verilator reports the raw logical name, including escaped keywords.
+    if !syl_sv_names::is_simple_identifier(name) && !syl_sv_names::is_reserved(name) {
         return Err(invalid(format!(
             "unsupported SystemVerilog identifier '{name}'"
         )));

@@ -27,6 +27,7 @@ url.workspace = true
 syl_emit.workspace = true
 syl_session.workspace = true
 syl_span.workspace = true
+syl_sv_names.workspace = true
 syl_syntax.workspace = true
 
 [target.'cfg(windows)'.dependencies]

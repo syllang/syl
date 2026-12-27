@@ -19,7 +19,7 @@
 
 ## Allowed Dependencies
 
-- normal dependencies: `syl_session`, `syl_sim`, `syl_emit`, `syl_span`, `syl_syntax`
+- normal dependencies: `syl_session`, `syl_sim`, `syl_emit`, `syl_span`, `syl_sv_names`, `syl_syntax`
 - CLI parsing and serialization: `clap`, `serde`, `serde_json`
 - test-only white-box dependencies: `syl_elab`, `syl_hw`, `syl_sema`
 

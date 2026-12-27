@@ -214,6 +214,10 @@ fn unsafe_or_ambiguous_arguments_fail_before_running_any_frontend() {
         (vec!["--param", "W=-2;"], "decimal"),
         (vec!["--param", "W=18446744073709551616"], "64-bit"),
         (vec!["--port", "a=map"], "invalid Syl identifier"),
+        (
+            vec!["--port", "a.b=q"],
+            "unsupported SystemVerilog identifier",
+        ),
         (vec!["--port", "a=xx", "--port", "a=yy"], "duplicate --port"),
         (vec!["--port", "a=../foo"], "invalid Syl identifier"),
         (
@@ -262,8 +266,8 @@ fn parameter_truncation_bad_directions_and_unsupported_interfaces_fail_before_ou
         (vec!["--clock", "y"], "one-bit unsigned input"),
         (vec!["--clock", "a"], "one-bit unsigned input"),
         (vec!["--port", "a=y"], "duplicate Syl"),
+        (vec!["--port", "a=Bias"], "conflicts with a port"),
         (vec!["--port", "bad=x"], "unknown SV port"),
-        (vec!["--port", "a=always"], "Verilator failed"),
     ] {
         failure(import(dir, &args), expected);
     }
@@ -505,6 +509,9 @@ fn unsupported_parameter_types_and_implicit_file_dependencies_are_rejected() {
 
 #[path = "import_sv_test/array_test.rs"]
 mod array_test;
+
+#[path = "import_sv_test/keyword_test.rs"]
+mod keyword_test;
 
 #[test]
 fn relative_bindings_survive_relocation_and_missing_outputs_can_be_restored() {
