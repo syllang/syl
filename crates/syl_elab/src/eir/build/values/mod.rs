@@ -361,8 +361,8 @@ where
         {
             return EirExpr::Int(value);
         }
-        if self.elab_is_indexed_view_field(base, env) {
-            return self.elab_actual_view_field(base, field, env);
+        if let Some(expr) = self.resolved_view_field(base, field, env) {
+            return expr;
         }
         let base_code = self.elab_expr(base, env);
         let base_key = base_code.fact_key();
@@ -399,20 +399,6 @@ where
             return v;
         }
         EirExpr::ident(format!("{base_key}_{field}"))
-    }
-
-    fn elab_is_indexed_view_field(&self, base: &ElabExpr, env: &Env) -> bool {
-        let ElabExprNode::Index { base, .. } = &base.node else {
-            return false;
-        };
-        let ElabExprNode::Ident(name) = &base.node else {
-            return false;
-        };
-        env.vars.get(name).is_some_and(|var| {
-            var.ty
-                .array()
-                .is_some_and(|(_, elem)| elem.view_select().is_some())
-        })
     }
 
     pub(super) fn elab_aggregate_expr(
@@ -584,40 +570,42 @@ where
         field: &str,
         env: &Env,
     ) -> EirExpr {
-        if let ElabExprNode::Index { base, index } = &actual.node
-            && let ElabExprNode::Ident(name) = &base.node
-            && let Some(var) = env.vars.get(name)
-            && let Some((_, elem)) = var.ty.array()
-            && elem.view_select().is_some()
-        {
-            let port_expr = EirExpr::ident(format!("{}_{}", var.code.fact_key(), field));
-            let width = self
-                .view_field_type(env.owner, elem, field)
-                .map(|ty| self.width_bound(env.owner, &ty))
-                .unwrap_or_else(|| EirBound::new("1", EirExpr::Int(1)));
-            if width.is_one() {
-                return EirExpr::index(port_expr, self.elab_expr(index, env));
-            }
-            return EirExpr::indexed_part_select(port_expr, self.elab_expr(index, env), width);
-        }
-        if let ElabExprNode::Ident(name) = &actual.node
-            && let Some(var) = env.vars.get(name)
-            && let Some((_, elem)) = var.ty.array()
-            && elem.view_select().is_some()
-        {
-            return EirExpr::ident(format!("{}_{}", var.code.fact_key(), field));
-        }
-        if let ElabExprNode::Ident(name) = &actual.node
-            && let Some(var) = env.vars.get(name)
-            && let Some(expr) = self.view_field_ref(&var.code, &var.ty, field)
-        {
-            return expr;
-        }
-        EirExpr::ident(format!(
-            "{}_{}",
-            self.elab_expr(actual, env).fact_key(),
-            field
-        ))
+        self.resolved_view_field(actual, field, env)
+            .unwrap_or_else(|| {
+                EirExpr::ident(format!(
+                    "{}_{}",
+                    self.elab_expr(actual, env).fact_key(),
+                    field
+                ))
+            })
+    }
+
+    fn resolved_view_field(&self, actual: &ElabExpr, field: &str, env: &Env) -> Option<EirExpr> {
+        let (name, index) = match &actual.node {
+            ElabExprNode::Group(inner) => return self.resolved_view_field(inner, field, env),
+            ElabExprNode::Index { base, index } => (base.wire_name()?, Some(index)),
+            _ => (actual.wire_name()?, None),
+        };
+        let var = env.var(name)?;
+        let elem = var.ty.array().map(|(_, elem)| elem);
+        elem.unwrap_or(&var.ty).view_select()?;
+        // An inline binding may name a slice of a flattened field. Reuse
+        // that expression instead of appending a suffix to the slice text.
+        let port = env
+            .var(&format!("{name}.{field}"))
+            .map(|field| field.code.clone())
+            .unwrap_or_else(|| EirExpr::ident(format!("{}_{}", var.code.fact_key(), field)));
+        let Some(index) = index else {
+            return Some(port);
+        };
+        let ty = self.view_field_type(env.owner, elem?, field)?;
+        let width = self.width_bound(env.owner, &ty);
+        let index = self.elab_expr(index, env);
+        Some(if width.is_one() {
+            EirExpr::index(port, index)
+        } else {
+            EirExpr::indexed_part_select(port, index, width)
+        })
     }
 
     pub(super) fn view_field_type(

@@ -485,3 +485,35 @@ fn packed_widths_follow_type_origins_through_imports_and_inplace() {
     assert!(top.contains(".U_WIDTH(3 + 1 + 8)"), "{sv}");
     assert!(!top.contains("T_WIDTH"), "{sv}");
 }
+
+#[test]
+fn grouped_and_inline_view_arguments_keep_the_selected_array_lane() {
+    let sv = TestCompiler::new()
+        .compile(
+            r#"
+interface Lane<T> {
+    data: T
+    valid: Bit
+    view read { in data in valid }
+}
+cell Read(s:in Lane<UInt<9>>.read, y: out UInt<9>, v:out Bit) {
+    y := s.data
+    v := s.valid
+}
+cell Relay(l:in Lane<UInt<9>>.read, y:out UInt<9>, v:out Bit) {
+    place Read(s:l, y:y, v:v)
+}
+cell Top(bus:in [3] Lane<UInt<9>>.read, a:out UInt<9>, b:out UInt<9>, c:out UInt<9>, av:out Bit, bv:out Bit, cv:out Bit) {
+    place Read(s:(bus[0]), y:a, v:av)
+    inplace Read(s:(bus)[1], y:b, v:bv)
+    inplace Relay(l:((bus)[2]), y:c, v:cv)
+}
+"#,
+        )
+        .expect("grouped, inlined, and forwarded view lanes must flatten identically");
+    let top = sv.split("module Top").nth(1).expect("top module");
+    for i in 0..3 {
+        assert!(top.contains(&format!("bus_data[{i}*(9) +: (9)]")), "{sv}");
+        assert!(top.contains(&format!("bus_valid[{i}]")), "{sv}");
+    }
+}
