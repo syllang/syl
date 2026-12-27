@@ -362,6 +362,7 @@ where
         if matches!(regular_value, ConstValue::Unknown(_))
             && !matches!(effective_value, ConstValue::Nat(_) | ConstValue::Bool(_))
         {
+            env.declare_static_name(&physical_name);
             Ok(vec![EirItem::StaticParam {
                 name: physical_name,
                 value: self.elab_expr(request.value, env),

@@ -289,6 +289,7 @@ where
                 Some("nat" | "bool" | "string" | "Str")
             )
         {
+            env.declare_static_name(&param.name);
             env.insert(
                 &param.name,
                 crate::eir::EirExpr::ident(&param.name),

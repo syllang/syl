@@ -73,6 +73,7 @@ where
     ) -> Result<Vec<EirItem>, CompileError> {
         let index = env.unique_label(request.name, request.span);
         let mut loop_env = env.clone();
+        loop_env.declare_static_name(&index);
         loop_env.insert(
             request.name,
             EirExpr::ident(&index),

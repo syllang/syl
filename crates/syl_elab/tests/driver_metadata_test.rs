@@ -233,3 +233,43 @@ cell Other(x: in Bit) -> y: Bit { y := x }
             .is_empty()
     );
 }
+
+#[test]
+fn nested_inline_arguments_keep_static_and_runtime_index_roles() {
+    let source = r#"
+cell Item(clk:in Clock, i:in Bit) -> y:Bit {
+    reg q:Bit
+    next q := i
+    y := q
+}
+cell Wrap(clk:in Clock, i:in Bit) -> y:Bit {
+    let nested = inplace Item(clk, i)
+    y := nested
+}
+cell Top<N:nat=2,>(clk:in Clock, data:in [N] Bit,
+    bits:in [2]Bit, k:in UInt<1>, addr:in UInt<2>, w:in Bit) -> y:Bit {
+    mem ram:[4]Bit
+    mem_write(ram,clk,1,addr,w)
+    let lanes = for j in 0..N { inplace Wrap(clk, data[j]) }
+    let chosen = inplace Wrap(clk, bits[k])
+    let stored = inplace Wrap(clk, ram[addr])
+    y := chosen xor stored
+}"#;
+    let output = DriverMetadataHarness::new()
+        .compile_output(&[source])
+        .unwrap();
+    let metadata = output
+        .metadata()
+        .unwrap_or_else(|| panic!("{:?}", output.diagnostics()));
+    let reads = metadata
+        .read_facts()
+        .iter()
+        .filter(|r| r.module() == "Top" && r.origin().expansion_stack().len() == 2)
+        .map(|r| r.source())
+        .collect::<Vec<_>>();
+    for expected in ["idx(data,j_0)", "idx(bits,k)", "k", "ram", "addr"] {
+        assert!(reads.contains(&expected), "{expected} in {reads:?}");
+    }
+    assert!(!reads.contains(&"j_0"));
+    assert!(!reads.contains(&"idx(ram,addr)"));
+}

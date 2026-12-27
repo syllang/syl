@@ -41,9 +41,18 @@ struct LabelSeries {
     next: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum CapturedRoot {
+    Static,
+    Memory,
+}
+
 #[derive(Default, Clone)]
 #[non_exhaustive]
 pub(crate) struct Env {
+    // Physical symbols in substituted arguments outlive the caller's lexical
+    // bindings. Keep their read semantics without exposing names to the callee.
+    pub(super) captured_roots: Rc<HashMap<String, CapturedRoot>>,
     pub(crate) vars: HashMap<String, VarInfo>,
     pub(crate) type_replacements: HashMap<String, MirTypeRef>,
     // Clones for generated branches share the enclosing module's numbering.
@@ -61,6 +70,14 @@ pub(crate) struct Env {
 }
 
 impl Env {
+    pub(super) fn declare_static_name(&mut self, name: &str) {
+        Rc::make_mut(&mut self.captured_roots).insert(name.to_owned(), CapturedRoot::Static);
+    }
+
+    pub(super) fn declare_memory_name(&mut self, name: &str) {
+        Rc::make_mut(&mut self.captured_roots).insert(name.to_owned(), CapturedRoot::Memory);
+    }
+
     pub(crate) fn with_owner(owner: DefId) -> Self {
         Self {
             owner: Some(owner),
@@ -76,6 +93,7 @@ impl Env {
         enclosing.push(Rc::clone(&self.reserved));
         Self {
             enclosing,
+            captured_roots: Rc::clone(&self.captured_roots),
             expansion_stack: self.expansion_stack.clone(),
             prefix: Some(prefix.into()),
             ..Self::default()

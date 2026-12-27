@@ -4,7 +4,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-use super::{EirBuilder, Env};
+use super::{EirBuilder, Env, env::CapturedRoot};
 
 impl<'a, C> EirBuilder<'a, C>
 where
@@ -182,15 +182,24 @@ where
             {
                 root = value;
             }
-            if env.vars.values().any(|v| {
-                &v.code == root
-                    && (v.software_local || self.const_elaborator.kind_for_type(&v.ty).is_some())
-            }) {
+            let captured = match root {
+                EirExpr::Ident(name) => env.captured_roots.get(name),
+                _ => None,
+            };
+            if matches!(captured, Some(CapturedRoot::Static))
+                || env.vars.values().any(|v| {
+                    &v.code == root
+                        && (v.software_local
+                            || self.const_elaborator.kind_for_type(&v.ty).is_some())
+                })
+            {
                 return;
             }
             // Let bindings inline their value. Recognize the expanded memory
             // root so unpacked reads never use packed-vector bounds checks.
-            let read = if env.vars.values().any(|v| v.is_memory && &v.code == root) {
+            let read = if matches!(captured, Some(CapturedRoot::Memory))
+                || env.vars.values().any(|v| v.is_memory && &v.code == root)
+            {
                 root
             } else {
                 expr

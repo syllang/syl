@@ -79,6 +79,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             depth: self.length_bound(env.owner, len),
             origin: env.origin(span).with_field(name).with_attrs(attrs),
         };
+        env.declare_memory_name(&name_physical);
         env.insert(name, EirExpr::ident(name_physical), ty);
         env.vars
             .get_mut(name)
