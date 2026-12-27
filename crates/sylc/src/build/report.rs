@@ -3,6 +3,7 @@ use super::{
     Result,
     binding::{self, External},
     identifier,
+    image::{self, Image},
     interface::{Interface, Role},
     resources::Resources,
     synthesis::{ParameterValue, Synthesis},
@@ -54,6 +55,8 @@ pub(super) struct BuildReport {
     pub modules: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bindings: Vec<External>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memory_images: Vec<Image>,
     pub filelist: Vec<String>,
     pub interface: Interface,
     pub synthesis: Option<Synthesis>,
@@ -100,6 +103,7 @@ impl BuildReport {
                 "inconsistent top, modules or filelist in build report",
             ));
         }
+        image::validate(&self.memory_images, &self.filelist)?;
         let mut names = BTreeSet::new();
         for parameter in &self.interface.parameters {
             if !identifier(&parameter.name) || !names.insert(&parameter.name) {
@@ -130,6 +134,9 @@ impl BuildReport {
             self.modules.len(),
             self.interface.ports.len()
         );
+        for image in &self.memory_images {
+            writeln!(text, "  Memory image {}", image.file).unwrap();
+        }
         for binding in &self.bindings {
             writeln!(
                 text,

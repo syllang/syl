@@ -714,3 +714,6 @@ mod synth_test;
 
 #[path = "cli_test/binding_test.rs"]
 mod binding_test;
+
+#[path = "cli_test/build_image_test.rs"]
+mod build_image_test;

@@ -1,5 +1,6 @@
 //! Compile one reachable design. All artifacts are preflighted together before publishing.
 mod binding;
+mod image;
 mod interface;
 mod report;
 mod resources;
@@ -141,6 +142,7 @@ impl Bundle {
                 .map(|file| file.module_name().into())
                 .collect(),
             bindings: imports.bindings,
+            memory_images: Vec::new(),
             filelist: files
                 .iter()
                 .map(|(name, _)| name.clone())
@@ -159,12 +161,14 @@ impl Bundle {
             "interface.md".into(),
             report.interface.markdown(&report.top),
         ));
-        Ok(Self {
+        let mut bundle = Self {
             report,
             sv,
             files,
             protected: imports.protected,
-        })
+        };
+        bundle.attach_images(selection.memory_init_files())?;
+        Ok(bundle)
     }
 
     // Tool staging and publication consume the exact same emitted RTL.
@@ -191,6 +195,7 @@ impl Bundle {
         let dir = &options.out_dir;
         fs::create_dir_all(dir)
             .map_err(|e| cli_error("E_IO", format!("cannot create {}: {e}", dir.display())))?;
+        image::prepare_directories(dir, &self.report.memory_images)?;
         let mut outputs: Vec<_> = self
             .artifacts()
             .map(|(name, text)| (dir.join(name), text))

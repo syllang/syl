@@ -1,7 +1,11 @@
 //! Run tools in a fresh working directory and publish artifacts through the shared output writer.
 use super::Result;
 use crate::{cli_error, project_error_io};
-use std::{fs, io, process::Command};
+use std::{
+    fs, io,
+    path::{Component, Path},
+    process::Command,
+};
 
 pub(super) struct Workspace(tempfile::TempDir);
 
@@ -16,7 +20,19 @@ impl Workspace {
         }
         let dir = builder.tempdir().map_err(project_error_io)?;
         for (name, contents) in files {
+            if Path::new(name)
+                .components()
+                .any(|c| !matches!(c, Component::Normal(_)))
+            {
+                return Err(cli_error(
+                    "E_TOOL",
+                    format!("invalid tool input path {name:?}"),
+                ));
+            }
             let path = dir.path().join(name);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(project_error_io)?;
+            }
             let mut file = fs::File::create_new(path).map_err(project_error_io)?;
             io::Write::write_all(&mut file, contents.as_bytes()).map_err(project_error_io)?;
         }
