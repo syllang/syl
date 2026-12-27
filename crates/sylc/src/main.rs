@@ -1,5 +1,6 @@
 mod cli;
 mod diagnostics;
+mod invocation;
 mod runner;
 mod sim;
 mod workflow;

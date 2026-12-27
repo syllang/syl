@@ -1,6 +1,6 @@
+//! Clap declarations and the normalized commands accepted by the driver.
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use std::ffi::OsString;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
@@ -172,35 +172,7 @@ pub(crate) struct OutputArgs {
     #[arg(long)]
     pub source_comments: bool,
 }
-impl OutputArgs {
-    fn merge(self, other: Self) -> Result<Self, String> {
-        fn path(
-            a: Option<PathBuf>,
-            b: Option<PathBuf>,
-            flag: &str,
-        ) -> Result<Option<PathBuf>, String> {
-            if a.is_some() && b.is_some() {
-                return Err(format!("{flag} was specified more than once"));
-            }
-            Ok(a.or(b))
-        }
-        Ok(Self {
-            out_path: path(self.out_path, other.out_path, "--out")?,
-            out_dir: path(self.out_dir, other.out_dir, "--out-dir")?,
-            filelist: path(self.filelist, other.filelist, "--filelist")?,
-            source_comments: self.source_comments || other.source_comments,
-        })
-    }
-    fn validate(&self) -> Result<(), String> {
-        if self.out_path.is_some() && self.out_dir.is_some() {
-            return Err("--out and --out-dir are mutually exclusive".into());
-        }
-        if self.filelist.is_some() && self.out_dir.is_none() {
-            return Err("--filelist requires --out-dir".into());
-        }
-        Ok(())
-    }
-}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RunMode {
     Init(PathBuf),
@@ -215,134 +187,6 @@ pub(crate) struct CliInvocation {
     pub common: CommonArgs,
     pub mode: RunMode,
     pub inputs: Vec<PathBuf>,
-}
-impl SylcApp {
-    pub(crate) fn parse() -> Self {
-        Self::try_parse_from(std::env::args_os()).unwrap_or_else(|error| error.exit())
-    }
-
-    pub(crate) fn try_parse_from<I, T>(args: I) -> Result<Self, clap::Error>
-    where
-        I: IntoIterator<Item = T>,
-        T: Into<OsString> + Clone,
-    {
-        let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
-        let args = explicit_option_values(&args);
-        let mut app = <Self as Parser>::try_parse_from(&args)?;
-        // Clap propagates the deepest global value back to its parents, replacing
-        // earlier occurrences even for Append. Recover only these validated,
-        // repeatable options so roots on both sides retain declaration order.
-        let roots = <Self as Parser>::try_parse_from(root_options(&args))?;
-        app.common.std_roots = roots.common.std_roots;
-        app.common.package_roots = roots.common.package_roots;
-        Ok(app)
-    }
-
-    pub(crate) fn into_invocation(self) -> Result<CliInvocation, String> {
-        if matches!(
-            self.command,
-            Some(
-                SylcCommand::Init { .. }
-                    | SylcCommand::New { .. }
-                    | SylcCommand::Fmt { .. }
-                    | SylcCommand::Test { .. }
-            )
-        ) && (self.legacy.output != OutputArgs::default() || !self.legacy.inputs.is_empty())
-        {
-            return Err("unexpected emit arguments before subcommand".into());
-        }
-        let (mode, inputs) = match self.command {
-            Some(SylcCommand::Init { path } | SylcCommand::New { path }) => {
-                (RunMode::Init(path), Vec::new())
-            }
-            Some(SylcCommand::Fmt { check, files }) => (RunMode::Fmt(check), files.inputs),
-            Some(SylcCommand::Test { options, files }) => (RunMode::Test(options), files.inputs),
-            Some(SylcCommand::Sim(args)) => {
-                if self.legacy.output != OutputArgs::default() || !self.legacy.inputs.is_empty() {
-                    return Err("unexpected emit arguments before sim".into());
-                }
-                let inputs = vec![args.input.clone()];
-                (RunMode::Sim(Box::new(args)), inputs)
-            }
-            Some(SylcCommand::Check(args)) => {
-                if self.legacy.output != OutputArgs::default() {
-                    return Err("output options are only valid for `emit`".into());
-                }
-                if !self.legacy.inputs.is_empty() {
-                    return Err("unexpected positional arguments before `check`".into());
-                }
-                (RunMode::Check, args.inputs)
-            }
-            Some(SylcCommand::Emit(args)) => {
-                if !self.legacy.inputs.is_empty() {
-                    return Err("unexpected positional arguments before `emit`".into());
-                }
-                (
-                    RunMode::Emit(self.legacy.output.merge(args.output)?),
-                    args.inputs,
-                )
-            }
-            None => (RunMode::Emit(self.legacy.output), self.legacy.inputs),
-        };
-        if let RunMode::Emit(output) = &mode {
-            output.validate()?;
-        }
-        Ok(CliInvocation {
-            common: self.common,
-            mode,
-            inputs,
-        })
-    }
-}
-
-fn explicit_option_values(args: &[OsString]) -> Vec<OsString> {
-    let mut normalized: Vec<_> = args.first().cloned().into_iter().collect();
-    let mut args = args.iter().skip(1).peekable();
-    while let Some(arg) = args.next() {
-        if arg == "--" {
-            normalized.push(arg.clone());
-            normalized.extend(args.cloned());
-            break;
-        }
-        let mut arg = arg.clone();
-        if matches!(
-            arg.to_str(),
-            Some(
-                "--manifest"
-                    | "--out-dir"
-                    | "--filelist"
-                    | "--out"
-                    | "--std-root"
-                    | "--package-root"
-                    | "--diagnostics-format"
-            )
-        ) && let Some(value) = args.peek()
-            && (!value.as_encoded_bytes().starts_with(b"-") || *value == "-")
-        {
-            // Subcommand precedence must not turn an option value such as
-            // `--manifest check` into a command. Equals syntax disambiguates
-            // required values while leaving clap to validate missing values.
-            arg.push("=");
-            arg.push(args.next().expect("peeked option value"));
-        }
-        normalized.push(arg);
-    }
-    normalized
-}
-
-fn root_options(args: &[OsString]) -> Vec<OsString> {
-    std::iter::once(OsString::from("sylc"))
-        .chain(
-            args.iter()
-                .skip(1)
-                .take_while(|arg| *arg != "--")
-                .filter(|arg| {
-                    arg.as_encoded_bytes().starts_with(b"--std-root=")
-                        || arg.as_encoded_bytes().starts_with(b"--package-root=")
-                })
-                .cloned(),
-        )
-        .collect()
 }
 
 #[cfg(test)]
