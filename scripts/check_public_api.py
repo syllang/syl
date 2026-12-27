@@ -18,6 +18,8 @@ SIGNATURE_GUARDS = [
     "syl_hw|field|syl_hw::ids::ObjectId::0|usize",
     "syl_hw|method|syl_hw::parametric::ParametricHwDesign::memory_init_files|"
     "fn(self: &Self) -> impl Iterator<Item = &str>",
+    "syl_sim|method|syl_sim::vcd::reader::VcdReader::select|"
+    "fn(self: Self, include: impl FnMut(&str, &VcdSignal) -> bool) -> VcdStream<R>",
 ]
 
 
@@ -123,6 +125,13 @@ def type_name(value):
 def generic_args(args):
     if not args:
         return ""
+    if "parenthesized" in args:
+        # Fn, FnMut and FnOnce carry the call signature in their trait arguments.
+        call = args["parenthesized"]
+        inputs = ", ".join(type_name(value) for value in call["inputs"])
+        output = call.get("output")
+        suffix = f" -> {type_name(output)}" if output is not None else ""
+        return f"({inputs}){suffix}"
     angle = args.get("angle_bracketed")
     if not angle:
         return ""
