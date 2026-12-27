@@ -2,6 +2,8 @@
 mod catalog;
 mod debug;
 mod hardware;
+mod packages;
+mod registers;
 mod verification;
 
 use crate::cli_error;
@@ -36,6 +38,8 @@ struct Example {
     after: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     supporting_file: Option<Fixture>,
+    #[serde(skip_serializing_if = "<[Fixture]>::is_empty")]
+    additional_files: &'static [Fixture],
 }
 
 #[derive(Serialize)]
@@ -50,6 +54,8 @@ fn entries() -> impl Iterator<Item = &'static Explanation> {
         .chain(hardware::ENTRIES)
         .chain(verification::ENTRIES)
         .chain(debug::ENTRIES)
+        .chain(packages::ENTRIES)
+        .chain(registers::ENTRIES)
 }
 
 pub(crate) fn codes() -> Vec<&'static str> {
@@ -86,10 +92,10 @@ pub(crate) fn render(options: &Options) -> Result<String, Box<Diagnostic>> {
     }
     let support = example
         .supporting_file
-        .as_ref()
-        .map_or_else(String::new, |file| {
-            format!("Supporting file {}\n{}\n", file.file, file.contents)
-        });
+        .iter()
+        .chain(example.additional_files)
+        .map(|file| format!("Supporting file {}\n{}\n", file.file, file.contents))
+        .collect::<String>();
     Ok(format!(
         "{code} — {summary}\n\n{suggestion}\n\n{support}Example in {}\n{}\nOne possible correction\n{}\nVerify with `sylc {}`.\n",
         example.file,

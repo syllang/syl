@@ -29,6 +29,10 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         "E_TEST_TIMEOUT",
         "E_REPLAY_INPUT",
         "E_TRACE_MISMATCH",
+        "E_DEPENDENCY_LOCK",
+        "E_DEPENDENCY_FETCH",
+        "E_CSR_ALIGNMENT",
+        "E_CSR_OVERLAP",
         "E_TEST_COVERAGE",
         "E_SIM",
         "E_TEST",
@@ -37,81 +41,107 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         assert!(codes.contains(&code));
     }
     for code in codes {
-        let project = TestProject::new();
-        let guide = project.run(
-            "",
-            &["explain", code, "--json", "--diagnostics-format=json"],
-        );
-        success(&guide);
-        assert_eq!(report(&guide)["diagnostics"], json!([]));
-        let guide: Value = serde_json::from_slice(&guide.stdout).unwrap();
-        assert_eq!(guide["schema_version"], 1);
-        assert_eq!(guide["code"], code);
-        assert!(!guide["summary"].as_str().unwrap().is_empty());
-        assert!(!guide["suggestion"].as_str().unwrap().is_empty());
+        verify_example(code);
+    }
+}
 
-        let example = &guide["example"];
-        if let Some(support) = example.get("supporting_file") {
-            project.write(
-                support["file"].as_str().unwrap(),
-                support["contents"].as_str().unwrap(),
-            );
-        }
-        let mut args = vec!["--diagnostics-format=json"];
-        args.extend(
-            example["args"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_str().unwrap()),
+fn verify_example(code: &str) {
+    let project = TestProject::new();
+    let guide = project.run(
+        "",
+        &["explain", code, "--json", "--diagnostics-format=json"],
+    );
+    success(&guide);
+    assert_eq!(report(&guide)["diagnostics"], json!([]));
+    let guide: Value = serde_json::from_slice(&guide.stdout).unwrap();
+    assert_eq!(guide["schema_version"], 1);
+    assert_eq!(guide["code"], code);
+    assert!(!guide["summary"].as_str().unwrap().is_empty());
+    assert!(!guide["suggestion"].as_str().unwrap().is_empty());
+
+    let example = &guide["example"];
+    for support in example
+        .get("supporting_file")
+        .into_iter()
+        .chain(example["additional_files"].as_array().into_iter().flatten())
+    {
+        project.write(
+            support["file"].as_str().unwrap(),
+            support["contents"].as_str().unwrap(),
         );
-        let run = |source: &str| {
-            project.write(example["file"].as_str().unwrap(), source);
-            Command::new(env!("CARGO_BIN_EXE_sylc"))
-                .current_dir(&project.0)
-                .env_remove("SYL_STD_ROOT")
-                .args(&args)
-                .output()
-                .unwrap()
-        };
-        let before = run(example["before"].as_str().unwrap());
-        let status = match example["severity"].as_str().unwrap() {
-            "error" => 1,
-            "warning" => 0,
-            severity => panic!("unexpected severity {severity}"),
-        };
-        assert_eq!(before.status.code(), Some(status), "{code} {example}");
-        let diagnostics = report(&before);
-        let issues = diagnostics["diagnostics"].as_array().unwrap();
-        assert_eq!(issues.len(), 1, "{code} {diagnostics}");
-        assert_eq!(issues[0]["code"], code, "{diagnostics}");
-        assert_eq!(issues[0]["severity"], example["severity"], "{diagnostics}");
-        let after = run(example["after"].as_str().unwrap());
-        success(&after);
-        assert_eq!(report(&after)["diagnostics"], json!([]), "{code}");
-        if args.contains(&"replay") {
-            let replayed: Value = serde_json::from_slice(&after.stdout).unwrap();
-            assert_eq!(replayed["status"], "reproduced");
-            assert_eq!(replayed["failure"]["cycle"], 1);
+    }
+    let mut args = vec!["--diagnostics-format=json"];
+    args.extend(
+        example["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap()),
+    );
+    let run = |source: &str| {
+        project.write(example["file"].as_str().unwrap(), source);
+        Command::new(env!("CARGO_BIN_EXE_sylc"))
+            .current_dir(&project.0)
+            .env_remove("SYL_STD_ROOT")
+            .args(&args)
+            .output()
+            .unwrap()
+    };
+    if args.contains(&"deps") {
+        assert!(args.contains(&"--offline"));
+    }
+    let before = run(example["before"].as_str().unwrap());
+    let status = match example["severity"].as_str().unwrap() {
+        "error" => 1,
+        "warning" => 0,
+        severity => panic!("unexpected severity {severity}"),
+    };
+    assert_eq!(before.status.code(), Some(status), "{code} {example}");
+    let diagnostics = report(&before);
+    let issues = diagnostics["diagnostics"].as_array().unwrap();
+    assert_eq!(issues.len(), 1, "{code} {diagnostics}");
+    assert_eq!(issues[0]["code"], code, "{diagnostics}");
+    assert_eq!(issues[0]["severity"], example["severity"], "{diagnostics}");
+    let after = run(example["after"].as_str().unwrap());
+    success(&after);
+    assert_eq!(report(&after)["diagnostics"], json!([]), "{code}");
+    check_verdict(code, &project, &args, &before, &after);
+}
+
+fn check_verdict(
+    code: &str,
+    project: &TestProject,
+    args: &[&str],
+    before: &Output,
+    after: &Output,
+) {
+    if args.contains(&"deps") {
+        let check = project.run("", &["deps", "check", "--offline", "--json"]);
+        success(&check);
+        assert_eq!(check.stdout, after.stdout);
+    }
+    if args.contains(&"replay") {
+        let replayed: Value = serde_json::from_slice(&after.stdout).unwrap();
+        assert_eq!(replayed["status"], "reproduced");
+        assert_eq!(replayed["failure"]["cycle"], 1);
+    }
+    if code == "E_TRACE_MISMATCH" {
+        let different: Value = serde_json::from_slice(&before.stdout).unwrap();
+        let equal: Value = serde_json::from_slice(&after.stdout).unwrap();
+        assert_eq!(different["mismatch"]["path"], "Top.y");
+        assert_eq!(equal["comparison"]["equal"], true);
+    }
+    if args.contains(&"--plan") {
+        if code == "E_TEST_PLAN" {
+            assert!(before.stdout.is_empty());
+        } else {
+            let failed: Value = serde_json::from_slice(&before.stdout).unwrap();
+            assert_eq!(failed["status"], "FAIL");
+            assert_eq!(failed["failure"]["code"], code);
         }
-        if code == "E_TRACE_MISMATCH" {
-            let different: Value = serde_json::from_slice(&before.stdout).unwrap();
-            let equal: Value = serde_json::from_slice(&after.stdout).unwrap();
-            assert_eq!(different["mismatch"]["path"], "Top.y");
-            assert_eq!(equal["comparison"]["equal"], true);
-        }
-        if args.contains(&"--plan") {
-            if code == "E_TEST_PLAN" {
-                assert!(before.stdout.is_empty());
-            } else {
-                let failed: Value = serde_json::from_slice(&before.stdout).unwrap();
-                assert_eq!(failed["status"], "FAIL");
-                assert_eq!(failed["failure"]["code"], code);
-            }
-            let fixed: Value = serde_json::from_slice(&after.stdout).unwrap();
-            assert_eq!(fixed["status"], "PASS");
-            assert!(fixed["failure"].is_null());
-        }
+        let fixed: Value = serde_json::from_slice(&after.stdout).unwrap();
+        assert_eq!(fixed["status"], "PASS");
+        assert!(fixed["failure"].is_null());
     }
 }
 

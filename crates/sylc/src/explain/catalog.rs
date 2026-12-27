@@ -8,6 +8,7 @@ pub(super) const fn source(before: &'static str, after: &'static str) -> Example
         before,
         after,
         supporting_file: None,
+        additional_files: &[],
     }
 }
 
@@ -16,6 +17,7 @@ const fn manifest(before: &'static str, after: &'static str) -> Example {
         file: "syl.toml",
         severity: "error",
         args: &["check", "--no-std", "--manifest", "syl.toml", "top.syl"],
+        additional_files: &[],
         before,
         after,
         supporting_file: Some(Fixture {
