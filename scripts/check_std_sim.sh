@@ -40,7 +40,7 @@ reject() {
 }
 
 reject SyncFifo 'DEPTH = 0' --param DEPTH=0
-reject SyncFifo 'ADDR_W too small' --param DEPTH=9
+reject SyncFifo 'ADDR_W too small' --param DEPTH=9 --param ADDR_W=3
 reject SyncFifo 'ADDR_W too small' --param DEPTH=6 --param ADDR_W=2
 reject StreamSyncFifo 'CNT_W too small' --param CNT_W=3
 reject AsyncFifo 'DEPTH == 2^ADDR_W' --param DEPTH=6
@@ -79,6 +79,10 @@ check_geometry CheckSyncFifo '1, 1, 1'
 check_geometry CheckSyncFifo '6, 3, 3'
 check_geometry CheckSyncFifo '8, 3, 4'
 check_geometry CheckAsyncFifo '2, 1'
+check_geometry CheckSyncFifo '1'
+check_geometry CheckSyncFifo '6, _, 4'
+check_geometry CheckSyncFifo '9, _, _'
+check_geometry CheckAsyncFifo '16'
 
 # Icarus may return success after an initial $error. Check its output too.
 fifo_widths() {
@@ -149,8 +153,9 @@ memory_tests() {
 
 fifo_tests() {
     simulate fifo SyncFifo fifo "" -GT_WIDTH=8
-    simulate fifo SyncFifo fifo -DTEST_DEPTH=1 -GT_WIDTH=8 "-GDEPTH=1'd1" -GADDR_W=1 -GCNT_W=1
-    simulate fifo SyncFifo fifo -DTEST_DEPTH=6 -GT_WIDTH=8 "-GDEPTH=3'd6" -GCNT_W=3
+    simulate fifo SyncFifo fifo -DTEST_DEPTH=1 -GT_WIDTH=8 -GDEPTH=1
+    simulate fifo SyncFifo fifo -DTEST_DEPTH=6 -GT_WIDTH=8 -GDEPTH=6
+    simulate fifo SyncFifo fifo -DTEST_DEPTH=9 -GT_WIDTH=8 -GDEPTH=9
     simulate fifo StreamSyncFifo fifo -DTEST_STREAM -GT_WIDTH=8
     simulate typed PacketFifo fifo "-DTEST_PACKET -DTEST_STREAM -DTEST_DEPTH=6"
 }
