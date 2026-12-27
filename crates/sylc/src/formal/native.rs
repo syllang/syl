@@ -45,7 +45,7 @@ pub(super) fn first_failure(
     design: &SimDesign,
     env: &Environment,
     steps: &[Step],
-    record_vcd: bool,
+    record_vcd: Option<&syl_session::AnalysisSnapshot>,
 ) -> Result<Run> {
     let runtime =
         |e: RuntimeError| mismatch(Span::default(), format!("native simulation failed: {e}"));
@@ -56,7 +56,10 @@ pub(super) fn first_failure(
     sim.drive_named(&env.clock, Value::zero(1))
         .map_err(runtime)?;
     let mut vcd = record_vcd
-        .then(|| VcdWriter::new(Vec::new(), design))
+        .map(|snapshot| {
+            let output = crate::trace::with_provenance(Vec::new(), snapshot, design)?;
+            VcdWriter::new(output, design)
+        })
         .transpose()
         .map_err(io_error)?;
     let mut stalled = BTreeMap::new();

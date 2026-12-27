@@ -67,7 +67,6 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
         selected.top().name()
     };
     let design = &SimDesign::from_hwir(hwir, sim_top, &params).map_err(sim::design_error)?;
-    let protected = analysis.protected();
     let (options, mode, goal) = match command {
         args::Command::Prove(p) => (
             &p.options,
@@ -75,7 +74,7 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
             None,
         ),
         args::Command::Cover(c) => (&c.options, Mode::Cover, Some(Goal::resolve(c, design)?)),
-        args::Command::Replay(args) => return replay::run(args, design, protected),
+        args::Command::Replay(args) => return replay::run(args, design, analysis),
     };
     let bundle = SystemVerilogBackend::new()
         .emit_top_files_with_options(
@@ -87,7 +86,7 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
         .map_err(|err| cli_error("E_EMIT", err.to_string()))?;
     let (plan, sv) = Plan::resolve(options, mode, goal, design, &bundle)?;
     let dir = new_directory(options.out_dir.as_deref(), &plan)?;
-    let protected: Vec<_> = protected.collect();
+    let protected: Vec<_> = analysis.protected().collect();
     let harness = plan.harness(design);
     let job = engine::Job::prepare(&plan, &dir);
     let script = plan.script(job.as_ref().is_ok_and(|job| job.legacy_sby));
