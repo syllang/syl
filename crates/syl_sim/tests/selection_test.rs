@@ -1,5 +1,5 @@
 use syl_hw::{
-    HwInstance, HwItem, HwOrigin, ParametricHwDesign, ParametricHwItem, ParametricHwModule,
+    HwExpr, HwInstance, HwItem, HwOrigin, ParametricHwDesign, ParametricHwItem, ParametricHwModule,
 };
 use syl_sim::{SimDesign, SimError};
 
@@ -134,4 +134,32 @@ fn legacy_modules_without_canonical_paths_have_distinct_specialization_families(
     assert!(
         matches!(failure, SimError::Invalid(message) if message.contains("recursive instance Top.loop"))
     );
+}
+
+#[test]
+fn generated_loops_reserve_inherited_scope_work_before_entering_the_body() {
+    let repeat = |index: &str, n, body| ParametricHwItem::StaticFor {
+        index: index.into(),
+        start: HwExpr::Int(0),
+        end: HwExpr::Int(n),
+        label: index.into(),
+        items: vec![body],
+        origin: origin(),
+    };
+    // A self-reference gives a distinct immediate error if we enter the body.
+    let body = || {
+        ParametricHwItem::core(
+            HwItem::Instance(HwInstance::new("Top", vec![], "again", vec![])),
+            origin(),
+        )
+    };
+    for item in [
+        repeat("i", u64::MAX, body()),
+        repeat("i", 1, repeat("j", u64::MAX, body())),
+        repeat("i", 500_000, repeat("j", 200_000, body())),
+    ] {
+        let hw = ParametricHwDesign::new(vec![module("Top", "pkg.Top", vec![item])]);
+        let error = SimDesign::from_hwir(&hw, "Top", &Default::default()).unwrap_err();
+        assert!(matches!(error, SimError::Invalid(message) if message.contains("work budget")));
+    }
 }

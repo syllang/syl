@@ -92,3 +92,35 @@ fn physical_port_and_local_bindings_leave_native_source_paths_unchanged() {
         [GenerateScope::Iteration { index: 2, .. }]
     ));
 }
+
+#[test]
+fn wide_generated_siblings_preserve_the_depth_first_instance_and_binding_order() {
+    let output = fixture::compile(&[(
+        "siblings",
+        r#"
+cell Leaf(y: out Bit) { y := 1 }
+cell Group(y: out Bit) { let child = place Leaf(y: y) }
+cell Top<N: nat = 2,>(y: out [N] Bit) {
+    let lanes = for i in 0..N { place Group(y: y[i]) }
+}
+"#,
+    )]);
+    let params = BTreeMap::from([("N".into(), ParamValue::Nat(1024))]);
+    let (design, bindings) =
+        SimDesign::from_hwir_with_bindings(output.hwir().unwrap(), "Top", &params).unwrap();
+    assert_eq!(design.instances.len(), 2049);
+    assert_eq!(bindings.instances.len(), design.instances.len());
+    for i in 0..1024 {
+        let id = 1 + 2 * i;
+        let lane = &design.instances[id];
+        let child = &design.instances[id + 1];
+        assert_eq!(lane.source.path, format!("Top.lanes[{i}]"));
+        assert_eq!(child.source.path, format!("Top.lanes[{i}].child"));
+        assert_eq!(child.parent, Some(lane.source.instance));
+        assert!(matches!(
+            bindings.instances[id].scopes.as_slice(),
+            [GenerateScope::Iteration { index, .. }] if *index == i as u64
+        ));
+        assert!(bindings.instances[id + 1].scopes.is_empty());
+    }
+}

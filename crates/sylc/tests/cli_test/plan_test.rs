@@ -569,3 +569,46 @@ fn reduced_failure_waveform_verifies_the_source_and_specialization() {
     p.write("top.syl", &format!("// moved source location\n{FAULT}"));
     check_stale(trace("INJECT=true"));
 }
+
+#[test]
+fn plan_specialization_handles_finite_recursion_and_reports_depth_overflow() {
+    let p = TestProject::new();
+    p.write(
+        "top.syl",
+        r#"cell Link<N: nat = 2,>(x: in Bit, y: out Bit) {
+            if N > 1 {
+                const REST: nat = N - 1
+                let next_link = place Link<REST>(x: x, y: y)
+            } else {
+                y := x
+            }
+        }"#,
+    );
+    let run = |n| {
+        p.write(
+            "plan.json",
+            &json!({
+                "schema_version": 1, "top": "Link", "params": {"N": n},
+                "steps": [{"drive": {"x": 1}, "expect": {"y": 1}}]
+            })
+            .to_string(),
+        );
+        test(&p, &["--no-std"])
+    };
+    for depth in [256, 512] {
+        let out = run(depth);
+        success(&out);
+        assert_eq!(results(&out)["status"], "PASS");
+    }
+
+    let out = run(513);
+    failure(&out);
+    let error = &report(&out)["diagnostics"][0];
+    assert_eq!(error["code"], "E_SIM");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("instance depth")
+    );
+}

@@ -1,4 +1,4 @@
-use super::{Generate, Lower, Scope};
+use super::{Lower, Scope};
 use crate::{
     constant::{Result, dimension, eval, invalid},
     design::*,
@@ -6,7 +6,11 @@ use crate::{
 use syl_hw::{HwBinaryOp, HwExpr, HwItem, HwOrigin, HwResetPolarity, HwUnaryOp, ParametricHwItem};
 
 impl Lower<'_> {
-    pub(super) fn block(&mut self, items: &[ParametricHwItem], scope: &mut Scope) -> Result<()> {
+    pub(super) fn predeclare(
+        &mut self,
+        items: &[ParametricHwItem],
+        scope: &mut Scope,
+    ) -> Result<()> {
         // Predeclare all nets in this lexical scope. Next-state and instance
         // connections can reference a wire declared later in source order.
         for item in items {
@@ -71,63 +75,10 @@ impl Lower<'_> {
                 _ => {}
             }
         }
-        for item in items {
-            match item {
-                ParametricHwItem::Core { item, origin } => self.core(item, origin, scope)?,
-                ParametricHwItem::StaticIf {
-                    cond,
-                    label,
-                    then_items,
-                    else_items,
-                    ..
-                } => {
-                    let then_branch = eval(cond, &scope.params)? != 0;
-                    let mut nested = scope.nested(
-                        Generate {
-                            label: label.clone(),
-                            iteration: None,
-                        },
-                        || GenerateScope::Conditional {
-                            label: label.clone(),
-                            then_branch,
-                        },
-                    );
-                    self.block(
-                        if then_branch { then_items } else { else_items },
-                        &mut nested,
-                    )?;
-                }
-                ParametricHwItem::StaticFor {
-                    index,
-                    start,
-                    end,
-                    label,
-                    items,
-                    ..
-                } => {
-                    for i in eval(start, &scope.params)?..eval(end, &scope.params)? {
-                        let mut nested = scope.nested(
-                            Generate {
-                                label: format!("{label}[{i}]"),
-                                iteration: Some((index.clone(), i)),
-                            },
-                            || GenerateScope::Iteration {
-                                label: label.clone(),
-                                variable: index.clone(),
-                                index: i,
-                            },
-                        );
-                        nested.params.insert(index.clone(), ParamValue::Nat(i));
-                        self.block(items, &mut nested)?;
-                    }
-                }
-                _ => return invalid("unrecognized generated item"),
-            }
-        }
         Ok(())
     }
 
-    fn core(&mut self, item: &HwItem, origin: &HwOrigin, scope: &Scope) -> Result<()> {
+    pub(super) fn core(&mut self, item: &HwItem, origin: &HwOrigin, scope: &Scope) -> Result<()> {
         match item {
             HwItem::StaticParam { .. }
             | HwItem::SignalDecl { .. }
@@ -147,7 +98,6 @@ impl Lower<'_> {
                     ),
                 });
             }
-            HwItem::Instance(inst) => self.child(inst, origin, scope)?,
             HwItem::ClockedStorage {
                 clock,
                 target,
