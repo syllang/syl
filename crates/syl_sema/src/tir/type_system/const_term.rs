@@ -81,8 +81,13 @@ impl TirConstTerm {
         }
         // Matching scales need no alignment. Only simplify exact identities,
         // leaving invalid concrete arithmetic to the checked evaluator.
-        if op == MirBinaryOp::Sub && left == right {
+        if op == MirBinaryOp::Sub && left == right && !left.invalid_dimension() {
             return Self::NatLiteral(0);
+        }
+        // Repeated doubling is common in packed widths. Represent the
+        // operand once, keeping the same checked arithmetic as addition.
+        if op == MirBinaryOp::Add && left == right && !matches!(left, Self::Unknown) {
+            return Self::binary(MirBinaryOp::Mul, left, Self::NatLiteral(2));
         }
         if matches!(op, MirBinaryOp::Add | MirBinaryOp::Sub) && right == Self::NatLiteral(0) {
             return left;

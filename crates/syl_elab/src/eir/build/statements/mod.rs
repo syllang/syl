@@ -233,9 +233,9 @@ where
         request: SignalEmit<'_>,
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
-        let mut items = match request.value.map(|value| &value.node) {
-            Some(ElabExprNode::Place { callee, .. }) => self.capture_mutable_args(callee, env),
-            _ => Vec::new(),
+        let (mut items, binding) = match request.value.map(|value| &value.node) {
+            Some(ElabExprNode::Place { callee, .. }) => self.capture_call(callee, env),
+            _ => Default::default(),
         };
         let ty = request
             .ty
@@ -260,6 +260,7 @@ where
                 } = &value.node
                 {
                     items.extend(self.emit_instance(InstanceEmitRequest {
+                        binding,
                         source_name: None,
                         inst_name: &physical_name,
                         callee,
@@ -298,6 +299,7 @@ where
             } = &value.node
             {
                 items.extend(self.emit_instance(InstanceEmitRequest {
+                    binding,
                     source_name: None,
                     inst_name: &physical_name,
                     callee,
@@ -519,8 +521,8 @@ where
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
         let physical_name = env.local_name(request.name);
-        let mut items = self.capture_mutable_args(request.callee, env);
-        if let Some(result_ty) = self.callable_result_type_from_elab(request.callee, env) {
+        let (mut items, binding) = self.capture_call(request.callee, env);
+        if let Some(result_ty) = self.bound_result_type(&binding.env) {
             env.insert(
                 request.name,
                 EirExpr::ident(&physical_name),
@@ -545,6 +547,7 @@ where
             ));
         }
         items.extend(self.emit_instance(InstanceEmitRequest {
+            binding,
             source_name: None,
             inst_name: &physical_name,
             callee: request.callee,

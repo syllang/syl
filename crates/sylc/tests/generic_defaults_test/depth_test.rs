@@ -1,0 +1,64 @@
+use super::*;
+
+fn series(chain: &str, count: usize, mode: &str) -> String {
+    let mut params = "W0:nat".to_string();
+    for i in 1..=count {
+        let previous = format!("W{}", i - 1);
+        let next = chain.replace("PREV", &previous);
+        params.push_str(&format!(",W{i}:nat={next}"));
+    }
+    // The first user-declared parameter intentionally collides with a generated name.
+    format!(
+        "cell Size<{params},OUT:nat=max(1,clog2(W{count}))>()->q:UInt<OUT>{{q:=not zero<UInt<OUT>>()}}
+         cell Top<syl_param_W1_0:nat=1>()->z:UInt<64>{{let v={mode} Size<syl_param_W1_0>() z:=resize<64>(v)}}"
+    )
+}
+
+#[test]
+fn dependent_defaults_share_intermediate_values_for_wires_and_inline_bodies() {
+    for mode in ["place", "inplace"] {
+        for (chain, depth) in [
+            ("max(PREV,PREV)", 24),
+            ("PREV+PREV", 24),
+            ("max(1,clog2(PREV))", 48),
+        ] {
+            let src = series(chain, depth, mode);
+            let design = MiddleCompiler::new().compile_sources(&[&src]).unwrap();
+            let sv = SystemVerilogBackend::new().emit(&design).unwrap();
+            assert!(
+                sv.len() < depth * 1024,
+                "expanded {} bytes for {depth} defaults",
+                sv.len()
+            );
+            for n in [1u64, 3, 17] {
+                let vals = [("syl_param_W1_0".into(), ParamValue::Nat(n))].into();
+                let d = SimDesign::from_hwir(&design, "Top", &vals).unwrap();
+                let mut sim = Simulator::new(&d);
+                sim.eval_comb().unwrap();
+                let bits = match chain {
+                    "PREV+PREV" => n << depth,
+                    "max(PREV,PREV)" => n,
+                    _ => 1,
+                };
+                let width = (64 - (bits - 1).leading_zeros()).max(1);
+                assert_eq!(
+                    sim.read_named("z").unwrap(),
+                    &Value::from_u64(64, (1u64 << width) - 1)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn branching_defaults_respect_the_existing_const_work_limit() {
+    let mut params = "W0:nat,W1:nat".to_string();
+    for i in 2..=30 {
+        params.push_str(&format!(",W{i}:nat=W{}+W{}", i - 1, i - 2));
+    }
+    let text = format!(
+        "cell Size<{params}>()->q:UInt<W30>{{q:=0}}
+         cell Top<X:nat,Y:nat>(){{let v=place Size<X,Y>()}}"
+    );
+    reject(&text, "const evaluation exceeded sandbox limit");
+}

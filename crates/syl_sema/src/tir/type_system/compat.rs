@@ -420,6 +420,45 @@ impl TirType {
 }
 
 impl TirConstTerm {
+    // A symbolic default can mention several earlier defaults, each
+    // already specialized in the caller. Check their total work before
+    // cloning them into this expression. Bound arguments are visited once
+    // per occurrence, never substituted again.
+    pub(in crate::tir) fn substitute_default(
+        &self,
+        bindings: &BTreeMap<LocalId, TirGenericArg>,
+        span: syl_span::Span,
+    ) -> Result<Self, CompileError> {
+        let limit = crate::ir::const_mir::STEP_LIMIT;
+        let mut pending = vec![(self, true)];
+        for _ in 0..limit {
+            let Some((term, unbound)) = pending.pop() else {
+                break;
+            };
+            match term {
+                Self::Binary { left, right, .. } => {
+                    pending.push((left, unbound));
+                    pending.push((right, unbound));
+                }
+                Self::Builtin { args, .. } => pending.extend(args.iter().map(|a| (a, unbound))),
+                _ if unbound
+                    && let Some(TirGenericArg::Const(arg)) =
+                        term.local().and_then(|id| bindings.get(&id)) =>
+                {
+                    pending.push((arg, false))
+                }
+                _ => {}
+            }
+        }
+        if !pending.is_empty() {
+            return Err(CompileError::lowering_at(
+                crate::ConstEvalError::StepLimitExceeded { limit },
+                span,
+            ));
+        }
+        Ok(self.substitute(bindings))
+    }
+
     pub(in crate::tir) fn substitute(&self, bindings: &BTreeMap<LocalId, TirGenericArg>) -> Self {
         if let Self::Named {
             resolution: Some(TirConstResolution::Local(id)),

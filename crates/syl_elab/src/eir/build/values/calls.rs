@@ -455,38 +455,14 @@ where
         self.program.callable_by_def(def)?.result()
     }
 
-    pub(in crate::eir::build) fn callable_params_for_elab(
+    pub(in crate::eir::build) fn bound_result_type(
         &self,
-        def: DefId,
-        callable: &str,
-        callee: &ElabExpr,
-        env: &Env,
-    ) -> Result<Vec<(String, crate::mir::MirTypeRef)>, CompileError> {
-        let Some(callable_ref) = self.program.callable_by_def(def) else {
-            return Err(CompileError::lowering_at(
-                ConstEvalError::UnknownElaborationIdentifier {
-                    name: callable.to_string(),
-                },
-                callee.span(),
-            ));
-        };
-        let replacements = self.call_type_replacements(def, callee, env);
-        Ok(callable_ref
-            .params()
-            .iter()
-            .map(|param| (param.name.clone(), param.ty.subst(&replacements)))
-            .collect())
-    }
-
-    pub(in crate::eir::build) fn callable_result_type_from_elab(
-        &self,
-        callee: &ElabExpr,
         env: &Env,
     ) -> Option<crate::mir::MirTypeRef> {
-        let def = self.callee_def_from_elab(callee, env)?;
+        let def = env.owner?;
         let result = self.callable_result_for(def)?;
         let declared = self.canonicalize_declared_type(def, &result.ty);
-        Some(declared.subst(&self.call_type_replacements(def, callee, env)))
+        Some(declared.subst(&env.type_replacements))
     }
 
     pub(in crate::eir::build) fn callable_from_elab<'b>(

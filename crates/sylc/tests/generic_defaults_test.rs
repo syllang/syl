@@ -1,3 +1,5 @@
+#[path = "generic_defaults_test/depth_test.rs"]
+mod depth_test;
 mod support;
 
 use support::MiddleCompiler;

@@ -1,8 +1,9 @@
 pub(crate) mod request;
 
 pub(crate) use request::{
-    CellArgBindingRequest, CellInlineRequest, ConnectionPushRequest, InstanceEmitRequest, PortSpec,
-    ResultConnectionRequest, ViewArgConnectionRequest, ViewPortSpec, ViewSignalSpec,
+    BoundCall, CellArgBindingRequest, CellInlineRequest, ConnectionPushRequest,
+    InstanceEmitRequest, PortSpec, ResultConnectionRequest, ViewArgConnectionRequest, ViewPortSpec,
+    ViewSignalSpec,
 };
 
 use crate::{
@@ -253,6 +254,7 @@ where
                 ));
             }
             return self.emit_cell_inline(CellInlineRequest {
+                generic_env: &request.binding.env,
                 source_name: request.source_name,
                 callable_def,
                 inst_name: request.inst_name,
@@ -265,15 +267,15 @@ where
         }
         let preferred = self.sanitize(&format!("{}_inst", request.inst_name));
         let safe_name = request.env.instance_label(preferred, request.span);
-        let params = self.generic_actuals_for_elab(callable_def, request.callee, request.env);
+        let params = request.binding.params;
+        let replacements = &request.binding.env.type_replacements;
         let mut conns = Vec::new();
         let mut used_conns = BTreeSet::new();
-        let formals = self.callable_params_for_elab(
-            callable_def,
-            &callable_name,
-            request.callee,
-            request.env,
-        )?;
+        let formals: Vec<_> = callable
+            .params()
+            .iter()
+            .map(|p| (p.name.clone(), p.ty.subst(replacements)))
+            .collect();
         let mut binder = ActualFormalBinder::new(&formals);
         for arg in request.args {
             let formal = binder.resolve(&callable_name, arg.name.as_deref(), arg.span)?;
@@ -301,11 +303,7 @@ where
             )?;
         }
         if let Some(result) = self.callable_result_for(callable_def) {
-            let result_ty = result.ty.subst(&self.call_type_replacements(
-                callable_def,
-                request.callee,
-                request.env,
-            ));
+            let result_ty = result.ty.subst(replacements);
             self.push_result_connections(
                 &mut conns,
                 &mut used_conns,
@@ -353,12 +351,10 @@ where
                 .unwrap_or(request.inst_name)
         });
         cell_env.push_expansion(request.callable_name, physical, call_span, binding.into());
-        self.insert_call_generics(
-            &mut cell_env,
-            &request.item.generics,
-            request.callee,
-            request.caller_env,
-        );
+        cell_env.type_replacements = request.generic_env.type_replacements.clone();
+        for (name, value) in &request.generic_env.vars {
+            cell_env.insert(name, value.code.clone(), value.ty.clone());
+        }
         self.bind_cell_args(&request, &mut cell_env)?;
         if let Some(result) = &request.item.result {
             let result_ty = result.ty.subst(&cell_env.type_replacements);
@@ -398,7 +394,7 @@ where
         request: &CellInlineRequest<'_>,
         cell_env: &mut Env,
     ) -> Result<(), CompileError> {
-        // The caller's type names were resolved by insert_call_generics.
+        // The caller's type names were resolved while binding the call.
         // Reinterpreting raw actuals here could bind them to a different
         // definition or to a shadowing parameter in the inlined cell.
         let formals: Vec<_> = request
