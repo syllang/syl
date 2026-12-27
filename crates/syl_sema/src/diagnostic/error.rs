@@ -140,6 +140,26 @@ pub enum TirError {
         method: String,
         candidates: String,
     },
+    #[error("invalid @fsm declaration ({reason})")]
+    InvalidFsm { reason: String },
+    #[error("state machine {register} needs an explicit transition for .{state}")]
+    FsmMissingTransition { register: String, state: String },
+    #[error("state machine {register} requires a named {enumeration} variant for {role}")]
+    FsmIllegalState {
+        register: String,
+        enumeration: String,
+        role: String,
+    },
+    #[error("cannot statically check state machine {register} ({reason})")]
+    FsmUnsupportedTransition { register: String, reason: String },
+    #[error(
+        "state .{state} in {register} is unreachable from reset .{reset} even when guards are ignored"
+    )]
+    FsmUnreachableState {
+        register: String,
+        state: String,
+        reset: String,
+    },
     #[error("invalid CDC synchronizer attribute: {reason}")]
     InvalidCdcSyncAttribute { reason: String },
     #[error("invalid reset qualifier: {detail}")]
@@ -176,6 +196,11 @@ impl TirError {
             Self::UnknownAggregateField { .. } => "E_MIDDLE_UNKNOWN_AGGREGATE_FIELD",
             Self::UnknownMethod { .. } => "E_MIDDLE_UNKNOWN_METHOD",
             Self::AmbiguousMethod { .. } => "E_MIDDLE_AMBIGUOUS_METHOD",
+            Self::InvalidFsm { .. } => "E_MIDDLE_INVALID_FSM",
+            Self::FsmMissingTransition { .. } => "E_MIDDLE_FSM_MISSING_TRANSITION",
+            Self::FsmIllegalState { .. } => "E_MIDDLE_FSM_ILLEGAL_STATE",
+            Self::FsmUnsupportedTransition { .. } => "E_MIDDLE_FSM_UNSUPPORTED_TRANSITION",
+            Self::FsmUnreachableState { .. } => "E_MIDDLE_FSM_UNREACHABLE_STATE",
             Self::InvalidCdcSyncAttribute { .. } => "E_MIDDLE_INVALID_CDC_ATTR",
             Self::InvalidResetQualifier { .. } => "E_MIDDLE_INVALID_RESET_QUALIFIER",
         }
@@ -560,6 +585,14 @@ impl CompileError {
     }
 
     pub fn lowering_at(kind: impl Into<LoweringError>, span: Span) -> Self {
+        Self::lowering_with_related(kind, span, [])
+    }
+
+    pub(crate) fn lowering_with_related(
+        kind: impl Into<LoweringError>,
+        span: Span,
+        related: impl IntoIterator<Item = (Span, String)>,
+    ) -> Self {
         let kind = kind.into();
         let code = kind.code();
         let message = kind.to_string();
@@ -570,7 +603,7 @@ impl CompileError {
                 span,
                 code,
                 message,
-                [],
+                related,
             )),
         }
     }

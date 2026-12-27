@@ -17,6 +17,9 @@ impl Parser {
     pub(super) fn parse_item(&mut self) -> Result<Item, Vec<Diagnostic>> {
         let (attrs, doc) = self.parse_attrs_and_doc()?;
         for attr in &attrs {
+            if attr.name == "fsm" && !self.check(&TokenKind::KwCell) {
+                self.error(attr.span, "@fsm requires a cell with a body");
+            }
             if attr.name == "mem_init_file"
                 || (attr.name == "sv_attr"
                     && !matches!(
