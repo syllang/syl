@@ -2,6 +2,7 @@
 // edge before traffic. Reset discards outstanding work and masks assertions.
 // No checks for analog reset timing, combinational paths or eventual service.
 // Drive known values on the controls and on all fields of valid channels.
+// Unknown values can mask a violation in four-state simulation.
 use std.bus.Axi4Lite
 
 map outstanding<COUNT_W: nat>(pending: UInt<COUNT_W>, accepted: Bit, retired: Bit) -> UInt<COUNT_W> = select priority {

@@ -1,6 +1,8 @@
 // Single-clock Stage safety properties. Reset at least once before traffic.
 // All inputs are observations. Producer obligations belong to the environment
 // when checking a link and can be checked separately with StageStable.
+// Drive known controls and valid payloads. Unknown values can mask a
+// violation in four-state simulation.
 use std.stage.Stage
 use std.contract.fifo.QueueOrder
 use std.fifo.clog2

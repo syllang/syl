@@ -1,4 +1,5 @@
 // One synchronous clock and reset. Use known control bits and valid data.
+// Unknown values can mask a violation in four-state simulation.
 // The observer has one register per outstanding word. It tracks how many
 // older words must leave before this word becomes the head, independently
 // of the implementation's RAM, addresses, and flags.

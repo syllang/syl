@@ -1,5 +1,7 @@
 // Single-clock arbitration with synchronous reset. These are safety checks.
 // Neither a scheduling policy nor a bound on service time is assumed.
+// Drive known request, grant and handshake bits and known valid payloads.
+// Unknown values can mask a violation in four-state simulation.
 use std.arbiter.PackBits
 use std.contract.StreamContract
 use std.stream.Stream
