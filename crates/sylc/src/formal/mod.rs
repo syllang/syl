@@ -5,6 +5,7 @@ mod eligibility;
 mod engine;
 mod evidence;
 mod harness;
+mod memory;
 mod native;
 mod plan;
 mod replay;
@@ -175,6 +176,13 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
             writeln!(
                 stdout,
                 "assume {stream} holds valid and payload after a stall"
+            )
+            .unwrap();
+        }
+        if let Some(bits) = outcome.unspecified_initial_memory_bits {
+            writeln!(
+                stdout,
+                "cover witness leaves {bits} initial memory bits unspecified"
             )
             .unwrap();
         }

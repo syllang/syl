@@ -114,6 +114,8 @@ fn wrong_assertion_cycle_message_or_source_is_never_a_success() {
 #[test]
 fn rejects_malformed_or_unknown_input_including_rows_after_failure() {
     let p = Project::stream();
+    let case: Value = serde_json::from_str(CASE).unwrap();
+    let first = case["witness"]["steps"][0]["bits"].as_str().unwrap();
     for (path, replacement) in [
         ("/schema_version", json!(2)),
         ("/top", json!("Other")),
@@ -134,6 +136,7 @@ fn rejects_malformed_or_unknown_input_including_rows_after_failure() {
         ("/witness/signals/4/init_only", json!(false)),
         ("/witness/steps", json!([])),
         ("/witness/steps/0/bits", json!("00")),
+        ("/witness/steps/0/bits", json!(format!("?{}", &first[1..]))),
         ("/witness/steps/1/bits", json!("x1000000000")),
         ("/witness/steps/2/bits", json!("100000000001")),
         ("/witness/steps/4/bits", json!("0000000000?")),

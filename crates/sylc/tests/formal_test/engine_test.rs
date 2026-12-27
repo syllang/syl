@@ -91,3 +91,142 @@ fn successful_cover_summary_without_smt_assertions_still_fails() {
             .contains("expected assertions")
     );
 }
+
+fn memory_args(out: &str) -> [&str; 9] {
+    [
+        "cover",
+        "--top",
+        "Top",
+        "--goal",
+        "y",
+        "--depth",
+        "5",
+        "--out-dir",
+        out,
+    ]
+}
+
+// Read three addresses in one bank and write only to the other bank.
+// SMTBMC leaves the three never-read initial words unspecified. With the
+// higher bank written, YW omits those leading '?' bits altogether.
+fn memory_cover(read_high: bool) -> (Project, Value) {
+    let bank = if read_high { 16 } else { 0 };
+    let p = Project::new(&format!(
+        r#"
+        cell Top(clk: in Clock, rst: in Reset, d: in UInt<8>) -> y: Bit {{
+            mem words: [32] UInt<8>
+            reg cur: UInt<5> reset(rst, 0)
+            next cur := cur + 1
+            signal addr: UInt<5> := select priority {{ not rst => cur, default => 0, }}
+            signal rd: UInt<5> := addr xor {bank}
+            signal wr: UInt<5> := rd xor 16
+            mem_write(words, clk, 1, wr, d)
+            y := (words[rd] eq 1) and (addr eq 1)
+        }}
+    "#
+    ));
+    let verdict = result(&p.run(&memory_args("job")), "covered", true);
+    assert_eq!(verdict["cover_cycle"], 3);
+    assert_eq!(verdict["unspecified_initial_memory_bits"], 24);
+    let witness = serde_json::from_str(&p.read("job/run/engine_0/trace0.yw")).unwrap();
+    (p, witness)
+}
+
+#[test]
+fn real_cover_accepts_only_unobserved_initial_memory_words_in_both_yw_encodings() {
+    if !tools_available() {
+        return;
+    }
+    for high in [false, true] {
+        let (_p, trace) = memory_cover(high);
+        let bits = trace["steps"][0]["bits"].as_str().unwrap();
+        assert_eq!(bits.matches('?').count(), if high { 24 } else { 0 });
+        let total = trace["signals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|field| field["width"].as_u64().unwrap())
+            .sum::<u64>();
+        assert_eq!(total - bits.len() as u64, if high { 0 } else { 24 });
+    }
+}
+
+#[test]
+fn real_cover_evidence_rejects_corrupt_memory_metadata_or_unknown_input() {
+    if !tools_available() {
+        return;
+    }
+    let (p, trace) = memory_cover(true);
+    // Reprocess the original PASS result with one artifact corrupted.
+    for tool in ["yosys", "yosys-smtbmc", "yices-smt2"] {
+        executable(&p, tool, "exit 1");
+    }
+    executable(&p, "sby", "exec /bin/cp -R ../job/run run");
+    let reject = |name: &str, file: &str, content: &str| {
+        let path = format!("job/run/{file}");
+        let original = p.read(&path);
+        assert_ne!(original, content);
+        p.write(&path, content);
+        let out = p
+            .command(&memory_args(name))
+            .env("PATH", p.0.path())
+            .output()
+            .unwrap();
+        p.write(&path, &original);
+        let verdict = result(&out, "error", false);
+        assert_eq!(report(&out)["diagnostics"][0]["code"], "E_FORMAL_ENGINE");
+        assert!(
+            verdict["message"].as_str().unwrap().contains("witness"),
+            "{name}: {verdict}"
+        );
+    };
+    let yw = "engine_0/trace0.yw";
+    let bits = trace["steps"][0]["bits"].as_str().unwrap();
+    for (name, changed) in [
+        ("partial", bits.replacen('?', "0", 1)),
+        ("nonbinary", bits.replacen('?', "x", 1)),
+        ("known-word", format!("????????{}", &bits[8..])),
+        ("truncated", bits[8..].to_string()),
+        ("input", format!("{}?0", &bits[..bits.len() - 2])),
+    ] {
+        let mut bad = trace.clone();
+        bad["steps"][0]["bits"] = changed.into();
+        reject(name, yw, &bad.to_string());
+    }
+    let mut bad = trace.clone();
+    bad["steps"][1]["bits"] = "????????0".into();
+    reject("later", yw, &bad.to_string());
+
+    let word = trace["signals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|s| s["path"][2] == "\\[0]")
+        .unwrap();
+    for (name, segment, value) in [
+        ("wrong-name", 1, "\\wrong"),
+        ("wrong-address", 2, "\\[32]"),
+        ("noncanonical", 2, "\\[00]"),
+    ] {
+        let mut bad = trace.clone();
+        bad["signals"][word]["path"][segment] = value.into();
+        reject(name, yw, &bad.to_string());
+    }
+    let mut bad = trace.clone();
+    bad["signals"][word]["width"] = 7.into();
+    bad["steps"][0]["bits"] = bits.replacen('?', "", 1).into();
+    reject("wrong-width", yw, &bad.to_string());
+    let mut bad = trace.clone();
+    bad["signals"][word]["init_only"] = false.into();
+    reject("runtime", yw, &bad.to_string());
+    let smt = "model/design_smt2.smt2";
+    let model = p.read(&format!("job/run/{smt}"));
+    reject(
+        "initialized",
+        smt,
+        &model.replace("\"width\": 256", "\"width\": 7"),
+    );
+    let vcd = "engine_0/trace0.vcd";
+    let dump = p.read(&format!("job/run/{vcd}"));
+    reject("observed", vcd, &dump.replace("bxxxxxxxx ", "b00000000 "));
+}
