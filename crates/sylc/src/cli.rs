@@ -159,6 +159,9 @@ pub(crate) struct EmitArgs {
 
 #[derive(Debug, Default, PartialEq, Eq, Args)]
 pub(crate) struct OutputArgs {
+    /// Emit only this cell and its dependencies. Use a dotted Syl path for ambiguous names.
+    #[arg(long, value_name = "NAME")]
+    pub top: Option<String>,
     /// Write a single SystemVerilog file.
     #[arg(long = "out", value_name = "OUTPUT", conflicts_with = "out_dir")]
     pub out_path: Option<PathBuf>,

@@ -295,3 +295,21 @@ fn option_values_cannot_swallow_a_flag_or_an_end_of_options_marker() {
         })
     );
 }
+
+#[test]
+fn top_selection_is_explicit_and_confined_to_emit_arguments() {
+    for mode in ["emit", "check", "sim", "test"] {
+        let invocation = parse(&["sylc", "--top", mode, "emit", "file.syl"]).unwrap();
+        assert!(
+            matches!(invocation.mode, RunMode::Emit(args) if args.top.as_deref() == Some(mode))
+        );
+    }
+    for args in [
+        vec!["sylc", "--top", "A", "emit", "--top", "B", "file.syl"],
+        vec!["sylc", "--top", "A", "check", "file.syl"],
+        vec!["sylc", "check", "--top", "A", "file.syl"],
+        vec!["sylc", "--top", "A", "sim", "file.syl", "--top", "B"],
+    ] {
+        assert!(parse(&args).is_err(), "accepted {args:?}");
+    }
+}
