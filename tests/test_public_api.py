@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -104,3 +105,26 @@ class ConsumerPolicyTests(unittest.TestCase):
         ), self.assertRaises(SystemExit) as err:
             api.main()
         self.assertEqual(err.exception.code, 2)
+
+
+class RustdocLayoutTests(unittest.TestCase):
+    def test_cross_build_cannot_read_a_stale_default_target_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            (workspace / "Cargo.toml").write_text(
+                '[package]\nname = "probe-api"\nversion = "0.1.0"\nedition = "2024"\n'
+                '[lib]\nname = "contract"\npath = "lib.rs"\n'
+            )
+            (workspace / "lib.rs").write_text("pub struct Current;\n")
+            target = workspace / "separate output"
+            stale = target / "doc"
+            stale.mkdir(parents=True)
+            for name in ("contract", "probe-api"):
+                (stale / f"{name}.json").write_text("stale")
+            env = {
+                "CARGO_TARGET_DIR": str(target),
+                "CARGO_BUILD_TARGET": "embedded-unavailable-in-ci",
+                "CARGO_NET_OFFLINE": "true",
+            }
+            with patch.dict(os.environ, env), patch.object(api, "WORKSPACE", workspace):
+                self.assertIn("probe-api|struct|contract::Current|public", api.current_surface())

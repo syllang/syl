@@ -33,14 +33,24 @@ def workspace_layout():
         stdout=subprocess.PIPE,
     ).stdout
     metadata = json.loads(output)
-    packages = []
-    for package in metadata["packages"]:
-        if any("lib" in target["kind"] for target in package["targets"]):
-            packages.append(package["name"])
-    return sorted(packages), pathlib.Path(metadata["target_directory"])
+    libraries = [
+        (package["name"], target["name"])
+        for package in metadata["packages"]
+        for target in package["targets"]
+        if "lib" in target["kind"]
+    ]
+    # Cargo's rustdoc artifact events can contain an empty filenames list.
+    # Always inspect the host API and explicitly select the same output directory,
+    # even when a developer has configured a separate embedded build target.
+    host = run(
+        [os.environ.get("RUSTC", "rustc"), "--print", "host-tuple"],
+        cwd=WORKSPACE,
+        stdout=subprocess.PIPE,
+    ).stdout.strip()
+    return sorted(libraries), pathlib.Path(metadata["target_directory"]), host
 
 
-def rustdoc_json(package, target_directory):
+def rustdoc_json(package, library, target_directory, host):
     env = os.environ.copy()
     env.setdefault("RUSTC_BOOTSTRAP", "1")
     command = [
@@ -48,6 +58,8 @@ def rustdoc_json(package, target_directory):
         "rustdoc",
         "-p",
         package,
+        "--target",
+        host,
         "--lib",
         "--all-features",
         "--quiet",
@@ -64,7 +76,7 @@ def rustdoc_json(package, target_directory):
             "failed to build rustdoc JSON public surface for "
             f"{package}; install a nightly toolchain or allow RUSTC_BOOTSTRAP=1"
         ) from error
-    return json.loads((target_directory / "doc" / f"{package}.json").read_text())
+    return json.loads((target_directory / host / "doc" / f"{library}.json").read_text())
 
 
 def inner_kind(item):
@@ -223,8 +235,7 @@ def associated_owner_path(data, path):
     return None
 
 
-def records_for_package(package, target_directory):
-    data = rustdoc_json(package, target_directory)
+def records_for_package(package, data):
     records = []
     for raw_id, item in data["index"].items():
         item_id = int(raw_id)
@@ -326,9 +337,10 @@ def impl_records(data, package, item):
 
 def current_surface():
     records = []
-    packages, target_directory = workspace_layout()
-    for package in packages:
-        records.extend(records_for_package(package, target_directory))
+    libraries, target_directory, host = workspace_layout()
+    for package, library in libraries:
+        data = rustdoc_json(package, library, target_directory, host)
+        records.extend(records_for_package(package, data))
     return sorted(set(records))
 
 
