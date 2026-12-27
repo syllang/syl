@@ -14,7 +14,7 @@ pub(super) fn run(
     if args.no_gpu_cache && args.gpu_cache_dir.is_some() {
         return Err(error("--gpu-cache-dir conflicts with --no-gpu-cache"));
     }
-    let trace = args.stimulus.is_some() || args.vcd.is_some();
+    let trace = args.stimulus.is_some() || args.vcd.is_some() || args.models.enabled();
     let batch_option = [
         (args.replay_vcd.is_some(), "--replay-vcd"),
         (args.seed.is_some(), "--seed"),
@@ -27,6 +27,14 @@ pub(super) fn run(
     ]
     .into_iter()
     .find_map(|(present, name)| present.then_some(name));
+    if args.models.enabled() {
+        if let Some(flag) = batch_option {
+            return Err(error(format!("{flag} conflicts with simulation models")));
+        }
+        if !matches!(args.backend.as_deref(), None | Some("auto" | "cpu-ref")) {
+            return Err(error("simulation models require --backend auto or cpu-ref"));
+        }
+    }
     if trace && let Some(flag) = batch_option {
         return Err(error(format!("{flag} conflicts with --stimulus and --vcd")));
     }

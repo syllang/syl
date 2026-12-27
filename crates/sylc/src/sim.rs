@@ -1,9 +1,11 @@
 mod batch;
+mod models;
 use crate::{
     cli::SimArgs,
     cli_error,
     output::{Destination, OutputError, write_stdout_line},
 };
+pub(crate) use models::ModelOptions;
 use serde::Deserialize;
 use std::{
     cell::Cell,
@@ -133,7 +135,9 @@ pub(super) fn run<'a>(
     protected: impl Iterator<Item = &'a Path>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<()> {
-    let protected: Vec<_> = protected.collect();
+    let bindings = models::Bindings::resolve(design, &args.models)?;
+    let mut protected: Vec<_> = protected.collect();
+    protected.extend(bindings.paths());
     if batch::run(snapshot, design, args, &protected, diagnostics)? {
         return Ok(());
     }
@@ -205,6 +209,7 @@ pub(super) fn run<'a>(
             "automatic stepping requires a top clock input; use --stimulus to drive the derived clock inputs",
         ));
     }
+    let models = bindings.launch(&mut sim)?;
     let check = |sim: &Simulator| -> Result<()> {
         if args.fail_on_x
             && let Some(p) = design
@@ -287,6 +292,7 @@ pub(super) fn run<'a>(
     if let Some(writer) = waves.writer {
         writer.finish().map_err(error)?;
     }
+    models.finish(design)?;
     for warning in &sim.unique_violations {
         diagnostics.push(
             Diagnostic::new(warning.span, warning.to_string())
