@@ -385,3 +385,70 @@ fn sv_keyword_escaping_leaves_usable_source_signal_and_identifier_ranges() {
     assert!(text.contains(r"\wire "));
     check_location(&item["rtl"], &text, "wire");
 }
+
+#[test]
+fn query_and_difference_fields_match_the_published_trace_schema() {
+    let p = setup();
+    emit(&p, &["--top", "CounterPair", "--out", "counter.sv"]);
+    let query = trace(&linked(
+        &p,
+        &["--json", "--signal", "CounterPair.sum", "--changes"],
+    ));
+    p.write(
+        "other.vcd",
+        "$timescale 1 ns $end $scope module CounterPair $end
+         $var wire 4 ! sum [3:0] $end $upscope $end $enddefinitions $end #0 bz !",
+    );
+    let out = linked(
+        &p,
+        &[
+            "--json",
+            "--signal",
+            "CounterPair.sum",
+            "--compare",
+            "other.vcd",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(report(&out)["diagnostics"][0]["code"], "E_TRACE_MISMATCH");
+    let diff: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(diff["comparison"]["coverage"]["complete"], false);
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../../api/trace-v1.schema.json")).unwrap();
+    let defs = &schema["$defs"];
+    let signal = &query["signals"][0];
+    for (value, shape) in [
+        (&query, &schema),
+        (&query["sources"][0], &defs["file"]),
+        (&query["vcd"], &defs["recording"]),
+        (&query["vcd"]["provenance"], &defs["provenance"]),
+        (signal, &defs["signal"]),
+        (&signal["source"], &defs["source"]),
+        (&signal["rtl"], &defs["rtl"]),
+        (&signal["rtl"]["range"], &defs["range"]),
+        (&signal["rtl"]["range"]["start"], &defs["position"]),
+        (&signal["changes"][0], &defs["change"]),
+        (&diff, &schema),
+        (&diff["signals"][0], &defs["signal"]),
+        (&diff["signals"][0]["compared"], &defs["compared"]),
+        (&diff["comparison"], &defs["comparison"]),
+        (&diff["comparison"]["coverage"], &defs["coverage"]),
+        (&diff["mismatch"], &defs["mismatch"]),
+        (&diff["mismatch"]["context"][0], &defs["sample"]),
+    ] {
+        for field in shape["required"].as_array().unwrap() {
+            assert!(
+                value.get(field.as_str().unwrap()).is_some(),
+                "missing {field} in {value}"
+            );
+        }
+        for name in value.as_object().unwrap().keys() {
+            let spec = shape["properties"]
+                .get(name)
+                .unwrap_or_else(|| panic!("undocumented {name} in {value}"));
+            if let Some(expected) = spec.get("const") {
+                assert_eq!(value[name], *expected);
+            }
+        }
+    }
+}
