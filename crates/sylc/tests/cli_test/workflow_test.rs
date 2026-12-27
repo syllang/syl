@@ -67,6 +67,59 @@ fn standard_library_discovery_and_isolation() {
     ));
 }
 
+fn installed_sylc(project: &TestProject) -> PathBuf {
+    let binary = Path::new(env!("CARGO_BIN_EXE_sylc"));
+    let installed = project.0.join(binary.file_name().unwrap());
+    if fs::hard_link(binary, &installed).is_err() {
+        fs::copy(binary, &installed).unwrap();
+    }
+    installed
+}
+
+#[test]
+fn installed_diagnostics_keep_embedded_locations_after_exit() {
+    let project = TestProject::new();
+    let installed = installed_sylc(&project);
+    project.write(
+        "top.syl",
+        "use std.fifo.CheckAsyncFifo\ncell Top() { inplace CheckAsyncFifo<6, 3>() }\n",
+    );
+    let run = |extra: &[&str]| {
+        let output = Command::new(&installed)
+            .current_dir(&project.0)
+            .env_remove("SYL_STD_ROOT")
+            .args(["check", "top.syl"])
+            .args(extra)
+            .output()
+            .unwrap();
+        failure(&output);
+        output
+    };
+    let json = ["--diagnostics-format=json"];
+    let first = run(&json);
+    assert_eq!(first.stderr, run(&json).stderr);
+    let location = &report(&first)["diagnostics"][0]["location"];
+    let uri = location["uri"].as_str().unwrap();
+    assert!(
+        uri.starts_with("syl-std:///") && uri.ends_with("/fifo.syl"),
+        "{uri}"
+    );
+    assert_eq!(location["file"], uri);
+    assert!(String::from_utf8(run(&[]).stderr).unwrap().contains(uri));
+
+    // Even a byte-identical installed library keeps its real, persistent URI.
+    let std_root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/std");
+    let explicit = run(&[json[0], "--std-root", std_root]);
+    let report = report(&explicit);
+    let own_uri = report["diagnostics"][0]["location"]["uri"]
+        .as_str()
+        .unwrap();
+    assert!(
+        own_uri.starts_with("file:") && own_uri.ends_with("/fifo.syl"),
+        "{own_uri}"
+    );
+}
+
 #[test]
 fn new_and_init_are_offline_and_refuse_overwrites() {
     for args in [&["init"][..], &["new", "demo"]] {
