@@ -38,7 +38,36 @@ macro_rules! delay {
 
 const DELAY: &str = delay!(1, 0, "x");
 
+const fn inout(before: &'static str, after: &'static str) -> Example {
+    Example {
+        args: &["emit", "--no-std", "top.syl", "--top", "Top"],
+        ..source(before, after)
+    }
+}
+
 pub(super) static ENTRIES: &[Explanation] = &[
+    Explanation {
+        code: "E_MIDDLE_DYNAMIC_INOUT_CONNECTION",
+        summary: "A placed bidirectional pin was connected through a run-time index.",
+        suggestion: "Give every inout port a fixed net, using a constant or generate index. For a run-time choice, separate input sampling, output data and drive enable. This pin only drives data, so a direct indexed drive is sufficient.",
+        example: inout(
+            r#"cell Pin(io: inout Bit, d: in Bit) { io := d }
+cell Top(q: inout [2]Bit, i: in Bit, d: in Bit) {
+    place Pin(io: q[i], d: d)
+}
+"#,
+            "cell Top(q: inout [2]Bit, i: in Bit, d: in Bit) { q[i] := d }\n",
+        ),
+    },
+    Explanation {
+        code: "E_MIDDLE_INOUT_DECODE_LIMIT",
+        summary: "An indexed inout drive needs too many selectable lanes.",
+        suggestion: "Multiply the sizes of the run-time dimensions and compare the result with the reported limit. Use a fixed slice or smaller subarray where the interface permits. Here only bit zero of the selected row is wired, so the decoder selects 128 lanes instead of 8192.",
+        example: inout(
+            "cell Top(q: inout [128]UInt<64>, i: in UInt<7>, j: in UInt<6>) { q[i][j] := 0 }\n",
+            "cell Top(q: inout [128]UInt<64>, i: in UInt<7>) { q[i][0] := 0 }\n",
+        ),
+    },
     Explanation {
         code: "E_MIDDLE_NOT_READABLE",
         summary: "This port or interface field cannot be read in the current scope.",
