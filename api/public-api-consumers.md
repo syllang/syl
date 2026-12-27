@@ -250,6 +250,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::debug_dump|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<String, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit_files_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvBundle, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit_files|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<EmittedSvBundle, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|method|syl_emit::SystemVerilogBackend::emit_mapped_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: Option<&str>, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvSource, CompileError>` - CLI and build integrations emit one dependency-ordered top closure with source locations and external RTL references.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit_top_files_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: &str, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvBundle, CompileError>` - CLI and build integrations emit one dependency-ordered top closure with source locations and external RTL references.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit_top_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: &str, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>` - CLI and build integrations emit one dependency-ordered top closure with source locations and external RTL references.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
@@ -264,22 +265,48 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_emit|method|syl_emit::files::EmittedSvFile::canonical_path|fn(self: &Self) -> &[String]` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::files::EmittedSvFile::content|fn(self: &Self) -> &str` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::files::EmittedSvFile::file_name|fn(self: &Self) -> &str` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|method|syl_emit::files::EmittedSvFile::module_map|fn(self: &Self) -> &SvModuleMap` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
 - `syl_emit|method|syl_emit::files::EmittedSvFile::module_name|fn(self: &Self) -> &str` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|method|syl_emit::files::EmittedSvFile::symbols|fn(self: &Self) -> &[SvSymbol]` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
 - `syl_emit|method|syl_emit::files::SourceLocation::file|fn(self: &Self) -> &str` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::files::SourceLocation::line|fn(self: &Self) -> usize` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::files::SourceLocation::new|fn(file: impl Into<String>, line: usize) -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|method|syl_emit::symbols::EmittedSvSource::content|fn(self: &Self) -> &str` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::EmittedSvSource::modules|fn(self: &Self) -> &[SvModuleMap]` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvModuleMap::canonical_path|fn(self: &Self) -> &[String]` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvModuleMap::module_name|fn(self: &Self) -> &str` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvModuleMap::symbols|fn(self: &Self) -> &[SvSymbol]` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::depth|fn(self: &Self) -> Option<&str>` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::direction|fn(self: &Self) -> Option<&str>` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::end_byte|fn(self: &Self) -> usize` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::is_external_target|fn(self: &Self) -> bool` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::kind|fn(self: &Self) -> &str` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::name|fn(self: &Self) -> &str` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::origin|fn(self: &Self) -> Option<&HwOrigin>` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::scope|fn(self: &Self) -> &[String]` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::source_name|fn(self: &Self) -> Option<&str>` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::start_byte|fn(self: &Self) -> usize` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::target_canonical_path|fn(self: &Self) -> &[String]` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::target|fn(self: &Self) -> Option<&str>` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::width|fn(self: &Self) -> Option<&str>` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
 - `syl_emit|struct|syl_emit::SystemVerilogBackend|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|struct|syl_emit::files::EmitOptions|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|struct|syl_emit::files::EmittedSvBundle|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|struct|syl_emit::files::EmittedSvFile|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|struct|syl_emit::files::SourceLocation|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|struct|syl_emit::symbols::EmittedSvSource|public` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|struct|syl_emit::symbols::SvModuleMap|public` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|struct|syl_emit::symbols::SvSymbol|public` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
 - `syl_emit|trait_method|syl_emit::files::SourceLocationLookup::lookup|fn(self: &Self, source_index: usize, byte_offset: usize) -> Option<SourceLocation>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|trait|syl_emit::files::SourceLocationLookup|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|use|EmitOptions|named|source=files::EmitOptions` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|use|EmittedSvBundle|named|source=files::EmittedSvBundle` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|use|EmittedSvFile|named|source=files::EmittedSvFile` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|use|EmittedSvSource|named|source=symbols::EmittedSvSource` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
 - `syl_emit|use|SourceLocationLookup|named|source=files::SourceLocationLookup` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|use|SourceLocation|named|source=files::SourceLocation` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|use|SvModuleMap|named|source=symbols::SvModuleMap` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|use|SvSymbol|named|source=symbols::SvSymbol` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
 - `syl_emit|variant|syl_emit::CompileError::InvalidHwir|{ report: syl_hw::HwValidationReport }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|variant|syl_emit::CompileError::Top|(syl_hw::HwSelectionError)` - CLI and build integrations emit one dependency-ordered top closure with source locations and external RTL references.
 - `syl_emit|variant|syl_emit::CompileError::UnsupportedHwir|{ message: String }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.

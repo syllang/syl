@@ -23,7 +23,7 @@ impl SvDesign {
 
     #[cfg(test)]
     pub(super) fn emit_text(&self) -> String {
-        printer::text(&self.modules, true)
+        printer::text(&self.modules, true, None)
     }
 }
 
