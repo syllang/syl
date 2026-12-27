@@ -7,6 +7,7 @@
 ## Inputs
 
 - CLI arguments and filesystem paths
+- versioned TOML register maps for `syl_csr`
 - workspace roots resolved from the current process environment
 - `syl.toml` project manifests and optional trusted opaque summary files
 - diagnostics and HW IR obtained through `syl_session` and `syl_emit`
@@ -14,12 +15,13 @@
 ## Outputs
 
 - process exit status
+- generated Syl peripherals, C headers, Rust constants and Markdown register references
 - human-readable or versioned JSON diagnostics on stderr
 - emitted SystemVerilog on stdout or a user-selected output path
 
 ## Allowed Dependencies
 
-- normal dependencies: `syl_session`, `syl_sim`, `syl_emit`, `syl_span`, `syl_sv_names`, `syl_syntax`
+- normal dependencies: `syl_csr`, `syl_session`, `syl_sim`, `syl_emit`, `syl_span`, `syl_sv_names`, `syl_syntax`
 - CLI parsing and serialization: `clap`, `serde`, `serde_json`
 - test-only white-box dependencies: `syl_elab`, `syl_hw`, `syl_sema`
 

@@ -1541,6 +1541,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "syl_csr",
  "syl_elab",
  "syl_emit",
  "syl_hw",
