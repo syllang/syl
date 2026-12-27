@@ -25,7 +25,7 @@ impl Lower<'_> {
             HwExpr::Bool(b) => SimExpr::Bool(*b),
             HwExpr::Zero => SimExpr::Zero,
             HwExpr::HighZ => SimExpr::HighZ,
-            HwExpr::Call { name, args } if name == "$clog2" => {
+            HwExpr::Call { name, .. } if name == "$clog2" => {
                 SimExpr::Int(crate::constant::eval(expr, &scope.params)?)
             }
             HwExpr::Call { name, args } if name == "$part_select" && args.len() == 3 => {
