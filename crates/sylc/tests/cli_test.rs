@@ -704,6 +704,9 @@ mod memory_image_test;
 #[path = "cli_test/models_test.rs"]
 mod models_test;
 
+#[path = "cli_test/stimulus_test.rs"]
+mod stimulus_test;
+
 #[path = "cli_test/workflow_test.rs"]
 mod workflow_test;
 
