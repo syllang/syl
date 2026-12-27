@@ -26,6 +26,7 @@ syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::module|fn(self: &S
 syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::origin|fn(self: &Self) -> &HwOrigin
 syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::target_place|fn(self: &Self) -> &HwPlace
 syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::target|fn(self: &Self) -> &str
+syl_elab|method|syl_elab::metadata::model::HardwareMetadata::cdc_crossings|fn(self: &Self, canonical_path: &[String]) -> &[SummaryCdcCrossing]
 syl_elab|method|syl_elab::metadata::model::HardwareMetadata::cell_summaries|fn(self: &Self) -> &[HardwareCellSummary]
 syl_elab|method|syl_elab::metadata::model::HardwareMetadata::create_facts|fn(self: &Self) -> &[HardwareCreateFact]
 syl_elab|method|syl_elab::metadata::model::HardwareMetadata::debug_dump|fn(self: &Self) -> String

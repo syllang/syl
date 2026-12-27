@@ -197,3 +197,39 @@ cell Top<ENABLE: bool>(y: out Bit) {
     assert!(then_label.is_some());
     assert_eq!(then_label, else_label);
 }
+
+#[test]
+fn cdc_contracts_are_looked_up_by_canonical_module_path() {
+    let output = DriverMetadataHarness::new()
+        .compile_output(&[r#"
+@cdc_sync(async_in, y, clk)
+cell Bridge(clk: in Clock, async_in: in Bit) -> y: Bit {
+    reg a: Bit
+    reg b: Bit
+    next a := async_in
+    next b := a
+    y := b
+}
+cell Other(x: in Bit) -> y: Bit { y := x }
+"#])
+        .unwrap();
+    let meta = output.metadata().unwrap();
+    let modules = output.hwir().unwrap().modules();
+    let path = |name| {
+        modules
+            .iter()
+            .find(|m| m.name() == name)
+            .unwrap()
+            .canonical_path()
+    };
+    let crossings = meta.cdc_crossings(path("Bridge"));
+    assert_eq!(crossings.len(), 1);
+    assert_eq!(crossings[0].input_port(), "async_in");
+    assert_eq!(crossings[0].output_port(), "y");
+    assert_eq!(crossings[0].dst_clock(), "clk");
+    assert!(meta.cdc_crossings(path("Other")).is_empty());
+    assert!(
+        meta.cdc_crossings(&["absent".into(), "Bridge".into()])
+            .is_empty()
+    );
+}

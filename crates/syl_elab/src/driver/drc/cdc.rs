@@ -135,12 +135,7 @@ impl<'a> CdcChecker<'a> {
     }
 
     fn crossings<'m>(&'m self, module: &'m EirModule) -> &'m [SummaryCdcCrossing] {
-        self.opaque
-            .get(&module.canonical_path().join("."))
-            .or_else(|| self.opaque.get(module.name()))
-            .filter(|s| !s.cdc_crossings().is_empty())
-            .map(|s| s.cdc_crossings())
-            .unwrap_or_else(|| module.cdc_crossings())
+        module.cdc_crossings(self.opaque)
     }
 
     fn analyze(
