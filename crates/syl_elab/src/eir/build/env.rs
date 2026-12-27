@@ -2,7 +2,10 @@ use crate::{
     eir::{EirExpansion, EirExpr, EirOrigin},
     mir::MirTypeRef,
 };
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 use syl_hir::DefId;
 use syl_span::Span;
 
@@ -36,8 +39,9 @@ pub(crate) struct Env {
     pub(crate) vars: HashMap<String, VarInfo>,
     pub(crate) type_replacements: HashMap<String, MirTypeRef>,
     // Clones for generated branches share the enclosing module's numbering.
-    labels: std::rc::Rc<std::cell::RefCell<HashMap<String, Vec<Span>>>>,
-    pub(super) reserved: std::collections::HashSet<String>,
+    labels: Rc<std::cell::RefCell<HashMap<String, Vec<Span>>>>,
+    reserved: Rc<HashSet<String>>,
+    enclosing: Vec<Rc<HashSet<String>>>,
     control_aliases: HashMap<String, String>,
     vars_by_static_type: HashMap<String, Vec<String>>,
     pub(crate) expansion_stack: Vec<EirExpansion>,
@@ -54,11 +58,31 @@ impl Env {
         }
     }
 
-    pub(crate) fn with_prefix(prefix: impl Into<String>) -> Self {
+    /// In-place expansion creates an independent Syl scope but shares the
+    /// caller's RTL namespace. Borrow the already reserved names at each
+    /// level without copying every caller declaration per expansion.
+    pub(super) fn inline_scope(&self, prefix: impl Into<String>) -> Self {
+        let mut enclosing = self.enclosing.clone();
+        enclosing.push(Rc::clone(&self.reserved));
         Self {
+            enclosing,
+            expansion_stack: self.expansion_stack.clone(),
             prefix: Some(prefix.into()),
             ..Self::default()
         }
+    }
+
+    pub(super) fn reserve_visible_names(&mut self) {
+        Rc::make_mut(&mut self.reserved).extend(self.vars.keys().cloned());
+    }
+
+    pub(super) fn reserve_local(&mut self, name: &str) {
+        let name = self.local_name(name);
+        Rc::make_mut(&mut self.reserved).insert(name);
+    }
+
+    fn is_reserved(&self, name: &str) -> bool {
+        self.reserved.contains(name) || self.enclosing.iter().any(|scope| scope.contains(name))
     }
 
     pub(crate) fn insert(&mut self, name: impl Into<String>, code: EirExpr, ty: MirTypeRef) {
@@ -186,6 +210,18 @@ impl Env {
                 }
             }
         }
+        self.numbered_label(label, span, prefix == "gen_if")
+    }
+
+    pub(super) fn instance_label(&self, name: String, span: Span) -> String {
+        if self.is_reserved(&name) {
+            self.numbered_label(name, span, false)
+        } else {
+            name
+        }
+    }
+
+    fn numbered_label(&self, label: String, span: Span, conditional: bool) -> String {
         let mut labels = self.labels.borrow_mut();
         let occurrences = labels.entry(label.clone()).or_default();
         let ordinal = occurrences
@@ -197,7 +233,11 @@ impl Env {
             });
         (0usize..)
             .map(|n| format!("{label}_{n}"))
-            .filter(|candidate| !self.reserved.contains(candidate))
+            // A conditional occupies two sibling names in generated RTL.
+            .filter(|candidate| {
+                !self.is_reserved(candidate)
+                    && (!conditional || !self.is_reserved(&format!("{candidate}_else")))
+            })
             .nth(ordinal)
             .expect("finite declarations cannot exhaust generated names")
     }

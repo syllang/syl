@@ -206,3 +206,24 @@ fn initialized_and_masked_memories_use_the_same_escaped_names() {
         "{image}"
     );
 }
+
+#[test]
+fn generated_instances_and_both_conditional_labels_leave_user_names_intact() {
+    let sv = emit(include_str!("../support/generated_names_test.syl"));
+    for spelling in [
+        "input device_inst_0",
+        "wire device_inst;",
+        "wire device_inst_1;",
+        " device_inst_2 (",
+        "input outer_device_inst",
+        " outer_device_inst_0 (",
+        "input gen_if_0_else",
+        "begin : gen_if_1\n",
+        "begin : gen_if_1_else\n",
+    ] {
+        assert!(sv.contains(spelling), "missing {spelling}\n{sv}");
+    }
+    let dir = Scratch::new();
+    dir.write("design.sv", &sv);
+    check_rtl(&dir, "Top", "chparam -set E 0 Top;");
+}

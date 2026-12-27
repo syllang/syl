@@ -163,6 +163,71 @@ cell module<parameter: nat = 4,>(input: in UInt<parameter>, output: out UInt<par
 }
 
 #[test]
+fn colliding_generated_names_preserve_top_selection_and_instance_origins() {
+    let project = TestProject::new();
+    let input = include_str!("../support/generated_names_test.syl");
+    project.write("main.syl", input);
+    let args = [
+        "emit",
+        "--top",
+        "Top",
+        "main.syl",
+        "--source-map",
+        "map.json",
+    ];
+    let output = project.run(".", &args);
+    success(&output);
+    let rtl = String::from_utf8(output.stdout).unwrap();
+    let bytes = fs::read(project.0.join("map.json")).unwrap();
+    let map: Value = serde_json::from_slice(&bytes).unwrap();
+    let modules = map["modules"].as_array().unwrap();
+    assert_eq!(modules.len(), 3);
+    let portably_named = modules
+        .iter()
+        .find(|m| m["canonical_path"] == json!(["main", "module"]))
+        .unwrap()["name"]
+        .as_str()
+        .unwrap();
+    assert_ne!(portably_named, "syl_module");
+    assert_ne!(portably_named, "module");
+    let top = modules.last().unwrap();
+    assert_eq!(top["name"], "Top");
+    let symbols = top["symbols"].as_array().unwrap();
+    for (name, target, source) in [
+        (
+            "device_inst_2",
+            portably_named,
+            "place module(input: device_inst)",
+        ),
+        (
+            "outer_device_inst_0",
+            "syl_module",
+            "place syl_module(input: input)",
+        ),
+    ] {
+        let symbol = symbols.iter().find(|s| s["name"] == name).unwrap();
+        assert_eq!(symbol["source_name"], "device");
+        assert_eq!(symbol["target"], target);
+        assert_eq!(slice(&rtl, &symbol["generated"]), name);
+        assert_eq!(slice(input, &symbol["source"]), source);
+    }
+    for (selector, expected) in [
+        ("module", portably_named),
+        ("main.module", portably_named),
+        (portably_named, portably_named),
+        ("syl_module", "syl_module"),
+    ] {
+        let selected = project.run(".", &["emit", "--top", selector, "main.syl"]);
+        success(&selected);
+        let text = String::from_utf8(selected.stdout).unwrap();
+        assert_eq!(text.matches("\nmodule ").count(), 1);
+        assert!(text.contains(&format!("\nmodule {expected} (")), "{text}");
+    }
+    success(&project.run(".", &args));
+    assert_eq!(fs::read(project.0.join("map.json")).unwrap(), bytes);
+}
+
+#[test]
 fn map_and_rtl_files_share_preflight_and_never_overwrite_inputs() {
     let project = TestProject::new();
     let input = project.write("main.syl", CLEAN);
