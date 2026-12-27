@@ -69,15 +69,20 @@ pub(super) fn verify(source: &str, stimulus: &[serde_json::Value], bench: &str) 
 pub(super) fn reject(source: &str, message: &str) {
     let work = SimulationDir::new("invalid_packed_projection");
     fs::write(work.0.join("design.syl"), source).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_sylc"))
-        .current_dir(&work.0)
-        .args(["emit", "design.syl", "--out", "design.sv"])
-        .output()
-        .unwrap();
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !output.status.success() && error.contains(message),
-        "{source}\n{error}"
-    );
-    assert!(!work.0.join("design.sv").exists());
+    for args in [
+        &["check", "design.syl"][..],
+        &["emit", "design.syl", "--out", "design.sv"][..],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_sylc"))
+            .current_dir(&work.0)
+            .args(args)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains(message),
+            "{args:?}\n{source}\n{error}"
+        );
+        assert!(!work.0.join("design.sv").exists());
+    }
 }

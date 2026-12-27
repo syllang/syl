@@ -1,5 +1,5 @@
 use crate::eir::{EirBinaryOp, EirBound, EirExpr, EirGuard, EirPlace, EirUnaryOp};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use syl_hw::ObjectId;
 
 mod bounds;
@@ -55,6 +55,7 @@ impl DriverObject {
 pub(crate) struct DriverObjectTable {
     objects: BTreeMap<(String, String), Vec<(EirGuard, ObjectId)>>,
     bounds: Vec<(String, DriverBound)>,
+    memories: BTreeSet<ObjectId>,
 }
 
 impl DriverObjectTable {
@@ -62,6 +63,7 @@ impl DriverObjectTable {
         Self {
             objects: BTreeMap::new(),
             bounds: Vec::new(),
+            memories: BTreeSet::new(),
         }
     }
 
@@ -90,15 +92,37 @@ impl DriverObjectTable {
         self.bounds.get(id.get()).map(|(_, width)| width)
     }
 
+    pub(crate) fn mark_memory(&mut self, id: ObjectId) {
+        self.memories.insert(id);
+    }
+
+    fn sibling_id(&self, root: ObjectId, name: &str, scope: &EirGuard) -> Option<ObjectId> {
+        // The index can be declared below the array being indexed.
+        let (module, _) = self.bounds.get(root.get())?;
+        self.object_id(module, name, scope)
+    }
+
     pub(crate) fn sibling_width(
         &self,
         root: ObjectId,
         name: &str,
         scope: &EirGuard,
     ) -> Option<u64> {
-        // The index can be declared below the array being indexed.
-        let (module, _) = self.bounds.get(root.get())?;
-        self.width(self.object_id(module, name, scope)?)?.value()
+        self.width(self.sibling_id(root, name, scope)?)?.value()
+    }
+
+    pub(crate) fn indexed_width(
+        &self,
+        root: ObjectId,
+        name: &str,
+        scope: &EirGuard,
+    ) -> Option<u64> {
+        let id = self.sibling_id(root, name, scope)?;
+        if self.memories.contains(&id) {
+            self.width(id)?.value()
+        } else {
+            Some(1)
+        }
     }
 
     pub(crate) fn object_id(&self, module: &str, name: &str, scope: &EirGuard) -> Option<ObjectId> {

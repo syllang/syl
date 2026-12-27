@@ -86,6 +86,9 @@ impl<'a> DriverFactsCollector<'a> {
                 object.width_bound(),
                 object.guard(),
             );
+            if matches!(kind, CreateKind::Memory) {
+                self.objects.mark_memory(object_id);
+            }
             self.creates.push(CreateFact::new(
                 object.module(),
                 object.name(),

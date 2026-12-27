@@ -1,23 +1,22 @@
 //! Bounds checks that require the actual index after static expansion.
 use super::{EirBuilder, Env};
-use crate::{CompileError, eir::EirExpr};
+use crate::{CompileError, eir::EirExpr, mir::MirTypeRef};
 
 impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
-    // Context-sized fills have no hardware root on which driver DRC can
-    // check bounds. Size them before selecting, and check the whole range
-    // of possible indices just as for reads of concrete hardware places.
+    // DRC checks the projected branches of a selection. For fills and
+    // selections with no place to project, use the declared shape here.
     pub(in crate::eir::build) fn index_source(
         &self,
         value: EirExpr,
         index: Option<&EirExpr>,
         env: &Env,
-        ty: impl FnOnce() -> Option<crate::mir::MirTypeRef>,
+        types: impl FnOnce() -> (Option<MirTypeRef>, Option<MirTypeRef>),
     ) -> EirExpr {
-        if !Self::is_fill(&value) {
+        if !Self::is_fill(&value) && !Self::computed_selection(&value) {
             return value;
         }
-        let Some(ty) = ty() else {
-            return EirExpr::unsupported("a fill projection needs a known packed type");
+        let (Some(ty), index_ty) = types() else {
+            return EirExpr::unsupported("a computed projection needs a known packed type");
         };
         if let Some(index) = index {
             let limit = match ty.array() {
@@ -25,13 +24,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                 None => self.width_bound(env.owner, &ty),
             };
             let size = Self::eval_local_nat_expr(limit.expr(), env);
-            let upper = match index {
-                EirExpr::Int(i) => Some(*i),
-                EirExpr::Zero => Some(0),
-                _ => self
-                    .fixed_width(index, env)
-                    .and_then(|w| 1_u64.checked_shl(w.try_into().ok()?)?.checked_sub(1)),
-            };
+            let upper = self.computed_index_upper(index, index_ty.as_ref(), env);
             if !matches!((upper, size), (Some(i), Some(n)) if i < n) {
                 self.bound_error.borrow_mut().get_or_insert_with(|| {
                     CompileError::lowering_at(
@@ -49,6 +42,79 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         } else {
             value
         }
+    }
+
+    fn computed_index_upper(
+        &self,
+        index: &EirExpr,
+        ty: Option<&MirTypeRef>,
+        env: &Env,
+    ) -> Option<u64> {
+        use crate::eir::EirBinaryOp as B;
+        let mask = |w: u64| 1_u64.checked_shl(w.try_into().ok()?)?.checked_sub(1);
+        match index {
+            EirExpr::Int(i) => Some(*i),
+            EirExpr::Zero => Some(0),
+            // The same syntax can select one packed bit or a memory word.
+            EirExpr::Index { .. } => mask(Self::eval_local_nat_expr(
+                &self.width_expr(env.owner, ty?),
+                env,
+            )?),
+            EirExpr::IndexedPartSelect { width, .. } => {
+                mask(Self::eval_local_nat_expr(width.expr(), env)?)
+            }
+            EirExpr::Binary {
+                op: B::Lt | B::LtEq | B::Gt | B::GtEq | B::Eq | B::NotEq,
+                ..
+            } => Some(1),
+            EirExpr::Binary {
+                op: B::Shr,
+                left,
+                right,
+            } => {
+                let n = self.computed_index_upper(left, ty, env)?;
+                let shift = match **right {
+                    EirExpr::Int(shift) => shift.min(64) as u32,
+                    _ => 0,
+                };
+                Some(n.checked_shr(shift).unwrap_or(0))
+            }
+            EirExpr::Binary {
+                op: op @ (B::Add | B::Mul),
+                left,
+                right,
+            } => {
+                let lhs = self.computed_index_upper(left, None, env)?;
+                let rhs = self.computed_index_upper(right, None, env)?;
+                if *op == B::Add {
+                    lhs.checked_add(rhs)
+                } else {
+                    lhs.checked_mul(rhs)
+                }
+            }
+            _ => mask(self.fixed_width(index, env)?),
+        }
+    }
+
+    fn computed_selection(expr: &EirExpr) -> bool {
+        fn has_place(expr: &EirExpr) -> bool {
+            match expr.projection_root() {
+                EirExpr::Ident(_) => true,
+                EirExpr::Mux {
+                    then_value,
+                    else_value,
+                    ..
+                } => has_place(then_value) || has_place(else_value),
+                EirExpr::Select { arms, default, .. } => {
+                    has_place(default) || arms.iter().any(|arm| has_place(arm.value()))
+                }
+                _ => false,
+            }
+        }
+        matches!(
+            expr.projection_root(),
+            EirExpr::Select { .. } | EirExpr::Mux { .. }
+        ) && !has_place(expr)
     }
 
     pub(super) fn needs_fill_context(value: &EirExpr) -> bool {
@@ -75,7 +141,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
     ) {
         if Self::needs_fill_context(value) {
             let source = std::mem::replace(value, EirExpr::Zero);
-            *value = self.index_source(source, None, env, ty);
+            *value = self.index_source(source, None, env, || (ty(), None));
         }
     }
 

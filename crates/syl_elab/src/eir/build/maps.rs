@@ -326,9 +326,12 @@ where
                     ty.array()
                         .map(|(_, elem)| self.width_bound(env.owner, elem))
                 });
-                let index = self.map_expr(index, env);
-                let base = self.index_source(self.map_expr(base, env), Some(&index), env, || ty);
-                self.array_index_expr(base, index, width)
+                let index_code = self.map_expr(index, env);
+                let base =
+                    self.index_source(self.map_expr(base, env), Some(&index_code), env, || {
+                        (ty, self.map_value_type(index, env))
+                    });
+                self.array_index_expr(base, index_code, width)
             }
             MapExpr::Match { value, arms } => self.map_match_expr(value, arms, env),
             MapExpr::Select { mode, arms } => self.map_select_expr(*mode, arms, env),
@@ -398,7 +401,14 @@ where
                 let decl = bundle.fields.iter().find(|decl| decl.name == *field)?;
                 Some(self.subst_field_type(env.owner, &ty, &decl.ty))
             }
-            MapExpr::Index { base, .. } => Some(self.map_value_type(base, env)?.array()?.1.clone()),
+            MapExpr::Index { base, .. } => {
+                let ty = self.map_value_type(base, env)?;
+                if let Some((_, elem)) = ty.array() {
+                    return Some(elem.clone());
+                }
+                matches!(ty.type_name(), Some("Bit" | "Bits" | "UInt" | "SInt"))
+                    .then(|| MirTypeRef::path_type(vec!["Bit".into()], ty.span()))
+            }
             MapExpr::Call {
                 callee,
                 generic_args,

@@ -110,8 +110,9 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         }
         let base_code = self.elab_expr(base, env);
         if let ElabExprNode::Range { start, end } = &index.node {
-            let base_code =
-                self.index_source(base_code, None, env, || self.operand_type(base, env));
+            let base_code = self.index_source(base_code, None, env, || {
+                (self.operand_type(base, env), None)
+            });
             let bound = |e| {
                 let v = if let Ok(ConstValue::Nat(n)) = self.elab_const_value(e, env) {
                     EirExpr::Int(n)
@@ -134,9 +135,9 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             );
             return EirExpr::index(base_code, address);
         }
-        let index = self.elab_expr(index, env);
-        let base_code = self.index_source(base_code, Some(&index), env, || {
-            self.operand_type(base, env)
+        let index_code = self.elab_expr(index, env);
+        let base_code = self.index_source(base_code, Some(&index_code), env, || {
+            (self.operand_type(base, env), self.operand_type(index, env))
         });
         let element = base
             .wire_name()
@@ -156,16 +157,16 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         if let Some(elem) = element {
             return self.array_index_expr(
                 base_code,
-                index,
+                index_code,
                 Some(self.width_bound(env.owner, &elem)),
             );
         }
-        if let EirExpr::Int(bit) = index
+        if let EirExpr::Int(bit) = index_code
             && let Some(projected) = self.project_bit(&base_code, bit, env)
         {
             return projected;
         }
-        EirExpr::index(base_code, index)
+        EirExpr::index(base_code, index_code)
     }
 
     pub(in crate::eir::build) fn array_index_expr(

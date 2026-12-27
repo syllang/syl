@@ -105,3 +105,68 @@ impl TryFrom<&EirExpr> for EirPlace {
         }
     }
 }
+
+impl EirExpr {
+    pub(in crate::eir) fn projection_root(&self) -> &Self {
+        let mut root = self;
+        while let Self::Index { value, .. }
+        | Self::IndexedPartSelect { value, .. }
+        | Self::Slice { value, .. } = root
+        {
+            root = value;
+        }
+        root
+    }
+
+    /// A projected selection reads its guards and the same projection of
+    /// each branch. Keep the original expression for simulation and RTL.
+    pub(in crate::eir) fn visit_selected_reads(&self, mut visit: impl FnMut(&Self)) -> bool {
+        if !matches!(
+            self,
+            Self::Index { .. } | Self::IndexedPartSelect { .. } | Self::Slice { .. }
+        ) {
+            return false;
+        }
+        match self.projection_root() {
+            Self::Select { arms, default, .. } => {
+                for arm in arms {
+                    visit(arm.guard());
+                    visit(&self.project_onto(arm.value()));
+                }
+                visit(&self.project_onto(default));
+            }
+            Self::Mux {
+                cond,
+                then_value,
+                else_value,
+            } => {
+                visit(cond);
+                visit(&self.project_onto(then_value));
+                visit(&self.project_onto(else_value));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn project_onto(&self, branch: &Self) -> Self {
+        match self {
+            Self::Index { value, index } => {
+                Self::index(value.project_onto(branch), index.as_ref().clone())
+            }
+            Self::IndexedPartSelect {
+                value,
+                index,
+                width,
+            } => Self::indexed_part_select(
+                value.project_onto(branch),
+                index.as_ref().clone(),
+                width.clone(),
+            ),
+            Self::Slice { value, high, low } => {
+                Self::slice(value.project_onto(branch), high.clone(), low.clone())
+            }
+            _ => branch.clone(),
+        }
+    }
+}
