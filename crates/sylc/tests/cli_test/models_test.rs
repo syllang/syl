@@ -201,6 +201,8 @@ fn malformed_frames_incomplete_or_ambiguous_values_and_exit_errors_fail_closed()
     let p = TestProject::new();
     p.write("top.syl", IP);
     for (mode, message) in [
+        ("bad_init", "model init #0: unexpected model output"),
+        ("bad_finish", "model finish #2: unexpected model output"),
         ("bad_seq", "seq 1"),
         ("bad_version", "version 1"),
         ("bad_field", "unknown field"),
@@ -211,6 +213,7 @@ fn malformed_frames_incomplete_or_ambiguous_values_and_exit_errors_fail_closed()
         ("crash", "early exit"),
         ("error", "bad vector"),
         ("missing", "missing model output"),
+        ("null", "reply is missing outputs"),
         ("duplicate", "duplicate port y"),
         ("extra", "unexpected model output"),
         ("short", "width 1"),
@@ -233,7 +236,13 @@ fn malformed_frames_incomplete_or_ambiguous_values_and_exit_errors_fail_closed()
 fn timeout_covers_reads_writes_and_shutdown() {
     let p = TestProject::new();
     p.write("top.syl", IP);
-    for mode in ["stall", "hang", "block_write"] {
+    // Allow for interpreter startup on busy hosts and check the exact
+    // operation, so an initialization timeout cannot masquerade as success.
+    for (mode, op) in [
+        ("stall", "eval #1"),
+        ("hang", "finish #2"),
+        ("block_write", "eval #1"),
+    ] {
         if mode == "block_write" {
             p.write(
                 "top.syl",
@@ -250,11 +259,11 @@ fn timeout_covers_reads_writes_and_shutdown() {
                 "--extern-model",
                 &format!("Top.ip={mode}.py"),
                 "--model-timeout-ms",
-                "500",
+                "2000",
             ],
-            "timed out",
+            &format!("model {op}: model timed out after 2000 ms"),
         );
-        assert!(start.elapsed().as_secs() < 10, "did not interrupt {mode}");
+        assert!(start.elapsed().as_secs() < 20, "did not interrupt {mode}");
     }
 }
 

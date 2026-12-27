@@ -1,6 +1,7 @@
 """Fault injection and request recorder for the CLI integration tests."""
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -20,6 +21,8 @@ def run(mode):
                 q = "x" * ports["q"]["width"]
         with log.open("a") as output:
             output.write(line)
+        if op in ("init", "finish") and mode == f"bad_{op}":
+            reply["outputs"]["y"] = "0"
         if op == "eval":
             inputs = request["inputs"]
             if mode in ("flop", "broken"):
@@ -43,6 +46,8 @@ def run(mode):
                 reply["version"] += 1
             elif mode == "bad_field":
                 reply["unexpected"] = True
+            elif mode == "null":
+                reply["outputs"] = None
             elif mode == "error":
                 reply = {"version": 1, "seq": seq, "error": "bad vector"}
             elif mode == "array":
@@ -64,7 +69,7 @@ def run(mode):
                 print("early exit" + "!" * 100000, file=sys.stderr)
                 sys.exit(17)
             elif mode == "stall":
-                time.sleep(15)
+                time.sleep(30)
             elif mode != "missing":
                 reply["outputs"] = {
                     "extra": {"y": "0", "d": "1"},
@@ -75,12 +80,14 @@ def run(mode):
                 }.get(mode, {"y": inputs.get("d", "0")})
         print(json.dumps(reply), flush=True)
         if mode == "block_write" and op == "init":
-            time.sleep(15)
+            time.sleep(30)
         if op == "finish":
             if mode == "bad_exit":
                 sys.exit(23)
             if mode == "hang":
-                time.sleep(15)
+                # A valid final reply and stdout EOF are insufficient without exit.
+                os.close(sys.stdout.fileno())
+                time.sleep(30)
             if mode == "trailing":
                 print("trailing stdout")
             return
