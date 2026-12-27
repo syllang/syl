@@ -1,10 +1,11 @@
-use crate::{cli_error, project_error_io};
+use crate::{cli_error, output::write_outputs, project::ResolvedProject, project_error_io};
 use std::{
     collections::BTreeSet,
     fs,
     io::Write,
     path::{Path, PathBuf},
 };
+use syl_session::ProjectManifest;
 use syl_span::Diagnostic;
 
 const STARTER: &str = r#"cell Counter(clk: in Clock, rst: in Reset) -> count: UInt<8> {
@@ -27,7 +28,7 @@ pub(super) fn init(path: &Path) -> Result<(), Box<Diagnostic>> {
             "syl.toml",
             "[project]\nname = \"counter\"\n\n[paths]\nworkspace_roots = [\"src\"]\n",
         ),
-        (".gitignore", "/build/\n*.vcd\n"),
+        (".gitignore", "/build/\n/.syl/deps/\n*.vcd\n"),
         ("src/top.syl", STARTER),
     ];
     for (name, _) in files {
@@ -48,12 +49,25 @@ pub(super) fn init(path: &Path) -> Result<(), Box<Diagnostic>> {
     Ok(())
 }
 
-fn collect(path: &Path, files: &mut BTreeSet<PathBuf>) -> std::io::Result<()> {
+fn collect(
+    path: &Path,
+    files: &mut BTreeSet<PathBuf>,
+    excluded: &[PathBuf],
+) -> std::io::Result<()> {
+    if path.ends_with(".syl/deps") {
+        return Ok(());
+    }
+    if !excluded.is_empty() {
+        let canonical = path.canonicalize()?;
+        if excluded.iter().any(|root| canonical.starts_with(root)) {
+            return Ok(());
+        }
+    }
     if path.metadata()?.is_dir() {
         for entry in fs::read_dir(path)? {
             let entry = entry?;
             if !entry.file_type()?.is_symlink() {
-                collect(&entry.path(), files)?;
+                collect(&entry.path(), files, excluded)?;
             }
         }
     } else if path.extension().is_some_and(|s| s == "syl") {
@@ -62,12 +76,17 @@ fn collect(path: &Path, files: &mut BTreeSet<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-pub(super) fn format(inputs: &[PathBuf], check: bool) -> Result<(), Box<Diagnostic>> {
+pub(super) fn format(project: &ResolvedProject, check: bool) -> Result<(), Box<Diagnostic>> {
     let mut files = BTreeSet::new();
-    for input in inputs {
-        collect(input, &mut files).map_err(project_error_io)?;
+    let excluded = project
+        .manifest
+        .as_ref()
+        .map_or(&[][..], ProjectManifest::dependency_roots);
+    for input in project.require_inputs()? {
+        collect(input, &mut files, excluded).map_err(project_error_io)?;
     }
     let mut dirty = Vec::new();
+    let mut writes = Vec::new();
     for path in files {
         let source = fs::read_to_string(&path).map_err(project_error_io)?;
         let formatted = syl_syntax::format_source(&source);
@@ -75,7 +94,7 @@ pub(super) fn format(inputs: &[PathBuf], check: bool) -> Result<(), Box<Diagnost
             if check {
                 dirty.push(path.display().to_string());
             } else {
-                fs::write(&path, formatted).map_err(project_error_io)?;
+                writes.push((path, formatted));
             }
         }
     }
@@ -84,6 +103,15 @@ pub(super) fn format(inputs: &[PathBuf], check: bool) -> Result<(), Box<Diagnost
             "E_FMT",
             format!("formatting required in {}", dirty.join(", ")),
         ));
+    }
+    if !writes.is_empty() {
+        write_outputs(
+            writes
+                .iter()
+                .map(|(p, text)| (p.clone(), text.as_str()))
+                .collect(),
+            project.metadata_inputs(),
+        )?;
     }
     Ok(())
 }

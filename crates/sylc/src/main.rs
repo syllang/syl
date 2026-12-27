@@ -1,6 +1,7 @@
 mod build;
 mod cli;
 mod csr;
+mod deps;
 mod diagnostics;
 mod dispatch;
 mod emit;

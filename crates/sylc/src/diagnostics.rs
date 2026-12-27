@@ -283,7 +283,7 @@ pub(crate) fn project_error(error: ProjectError) -> Box<Diagnostic> {
         ProjectError::ManifestInvalid { .. } => "E_MANIFEST_INVALID",
         ProjectError::OpaqueSummaryParse { .. } => "E_OPAQUE_SUMMARY_PARSE",
         ProjectError::OpaqueSummaryInvalid { .. } => "E_OPAQUE_SUMMARY_INVALID",
-        _ => "E_PROJECT",
+        _ => error.dependency_code().unwrap_or("E_PROJECT"),
     };
     Box::new(
         Diagnostic::new(Span::default(), error.to_string())
