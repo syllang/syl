@@ -1,31 +1,32 @@
-use super::{Budget, Links, Result, TraceArgs, error, provenance::Provenance, report::Recording};
+use super::{Links, Result, TraceArgs, error, provenance::Provenance, report::Recording};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
     io::BufReader,
-    path::{Path, PathBuf},
+    path::Path,
 };
-use syl_sim::vcd::{VcdId, VcdReader, VcdSignal, VcdStream, VcdTick};
+use syl_sim::vcd::{VcdReader, VcdSignal};
 
 pub(super) struct Binding {
     pub raw: String,
     pub signal: VcdSignal,
 }
 
-/// Keep a single timestamp of lookahead, including empty timestamps at the
-/// start or end of a run. Values are never expanded for unrelated identifiers.
+/// VCD path resolution, provenance and report metadata stay with the host.
+/// The comparison engine consumes the readers directly after selection.
 pub(super) struct Input {
-    file: PathBuf,
+    pub reader: VcdReader<BufReader<File>>,
+    pub source: Source,
+    pub bindings: BTreeMap<String, Binding>,
+    pub clock: Option<String>,
+}
+
+pub(super) struct Source {
+    file: String,
     scope: Option<String>,
     provenance: Provenance,
     unmapped: usize,
-    stream: VcdStream<BufReader<File>>,
-    pending: Option<VcdTick>,
-    pub bindings: BTreeMap<String, Binding>,
-    pub timescale_fs: Option<u64>,
-    pub clock: Option<VcdId>,
-    pub start: u64,
-    pub end: u64,
+    timescale_fs: Option<u64>,
 }
 
 impl Input {
@@ -34,10 +35,9 @@ impl Input {
         scope: Option<&str>,
         options: &TraceArgs,
         links: Option<&Links<'_>>,
-        budget: &mut Budget,
     ) -> Result<Self> {
         let fail = |err| error(format!("{}: {err}", file.display()));
-        let reader =
+        let mut reader =
             VcdReader::new(BufReader::new(File::open(file).map_err(fail)?)).map_err(fail)?;
         let timescale_fs = reader.timescale_fs();
         let provenance = Provenance::check(
@@ -50,7 +50,6 @@ impl Input {
         let prefix = scope.map(|s| format!("{s}.")).unwrap_or_default();
         let requested: BTreeSet<_> = options.signals.iter().map(String::as_str).collect();
         let mut clock = None;
-        let mut ids = BTreeSet::new();
         for (raw, signal) in reader.signals() {
             let Some(path) = raw.strip_prefix(&prefix) else {
                 continue;
@@ -67,7 +66,7 @@ impl Input {
                 path
             };
             if Some(path) == options.clock.as_deref() {
-                if clock.is_some_and(|id| id != signal.id) {
+                if clock.is_some_and(|(id, _)| id != signal.id) {
                     return Err(error(format!(
                         "{}: ambiguous VCD clock {path}",
                         file.display()
@@ -79,13 +78,11 @@ impl Input {
                         file.display()
                     )));
                 }
-                clock = Some(signal.id);
-                ids.insert(signal.id);
+                clock = Some((signal.id, raw));
             }
             if !requested.is_empty() && !requested.contains(path) {
                 continue;
             }
-            ids.insert(signal.id);
             if let Some(previous) = bindings.insert(
                 path.to_string(),
                 Binding {
@@ -123,55 +120,46 @@ impl Input {
                 file.display()
             )));
         }
-        for binding in bindings.values() {
-            budget.signal(binding.signal.width)?;
+        let clock = clock.map(|(_, path)| path.clone());
+        // A sparse comparison can discard unrelated names before opening the
+        // other recording. The reader retains codes to validate every event.
+        if options.compare.is_some() && bindings.len() < reader.signals().len() {
+            let selected = bindings
+                .values()
+                .map(|binding| binding.raw.as_str())
+                .chain(clock.as_deref())
+                .collect::<BTreeSet<_>>();
+            reader.retain_signals(|path, _| selected.contains(path));
         }
-        let mut stream = reader.select(|_, signal| ids.contains(&signal.id));
-        let first = stream
-            .next_tick()
-            .map_err(fail)?
-            .ok_or_else(|| error(format!("{}: no VCD timestamps or values", file.display())))?;
-        let start = first.time;
         Ok(Self {
-            file: file.to_owned(),
-            scope: scope.map(str::to_owned),
+            source: Source {
+                file: file.display().to_string(),
+                scope: scope.map(str::to_owned),
+                provenance,
+                unmapped,
+                timescale_fs,
+            },
             bindings,
-            provenance,
-            unmapped,
             clock,
-            timescale_fs,
-            stream,
-            pending: Some(first),
-            start,
-            end: start,
+            reader,
         })
     }
+}
 
-    pub fn peek(&self) -> Option<u64> {
-        self.pending.as_ref().map(|tick| tick.time)
+impl Source {
+    pub fn error(&self, reason: impl std::fmt::Display) -> Box<syl_span::Diagnostic> {
+        error(format!("{}: {reason}", self.file))
     }
 
-    pub fn next(&mut self) -> Result<Option<VcdTick>> {
-        let Some(tick) = self.pending.take() else {
-            return Ok(None);
-        };
-        self.end = tick.time;
-        self.pending = self
-            .stream
-            .next_tick()
-            .map_err(|err| error(format!("{}: {err}", self.file.display())))?;
-        Ok(Some(tick))
-    }
-
-    pub fn metadata(&self) -> Recording {
+    pub fn recording(self, (start, end): (u64, u64)) -> Recording {
         Recording {
-            file: self.file.display().to_string(),
-            scope: self.scope.clone(),
-            provenance: self.provenance.clone(),
+            file: self.file,
+            scope: self.scope,
+            provenance: self.provenance,
             unmapped: self.unmapped,
             timescale_fs: self.timescale_fs.map(|scale| scale.to_string()),
-            start: self.start.to_string(),
-            end: self.end.to_string(),
+            start: start.to_string(),
+            end: end.to_string(),
         }
     }
 }

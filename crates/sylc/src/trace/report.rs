@@ -60,7 +60,7 @@ pub(super) struct Change {
 pub(super) struct Comparison {
     pub vcd: Recording,
     pub at: String,
-    pub alignment: &'static str,
+    pub alignment: String,
     pub clock: Option<String>,
     pub samples: String,
     pub coverage: Coverage,
@@ -78,7 +78,7 @@ pub(super) struct Coverage {
 #[derive(Serialize)]
 pub(super) struct Mismatch {
     pub path: String,
-    pub alignment: &'static str,
+    pub alignment: String,
     #[serde(flatten)]
     pub sample: Sample,
     pub context: Vec<Sample>,
