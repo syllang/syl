@@ -1,7 +1,11 @@
 //! Join concrete, fully qualified hierarchy paths to this analysis snapshot.
 //! Never guess an instance from a leaf name, a suffix, or a VCD code.
-use super::{Result, TraceArgs, error, provenance, report::Report};
-use crate::{project::missing_graph, sim, source_map::sha256};
+use super::{Result, TraceArgs, error, provenance, report::Report, rtl};
+use crate::{
+    project::missing_graph,
+    sim,
+    source_map::{RtlMap, sha256},
+};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use syl_session::{AnalysisSnapshot, hardware::SourceLocation};
@@ -18,6 +22,7 @@ pub(super) struct Source {
 struct Target {
     width: u32,
     span: Span,
+    rtl: rtl::Binding,
 }
 
 pub(super) struct Links<'a> {
@@ -25,6 +30,8 @@ pub(super) struct Links<'a> {
     top: String,
     sources: &'a SourceMap,
     targets: BTreeMap<String, Target>,
+    generated: BTreeMap<String, String>,
+    map: Option<RtlMap>,
 }
 
 impl<'a> Links<'a> {
@@ -38,15 +45,31 @@ impl<'a> Links<'a> {
             module.name()
         };
         let params = sim::parameters(&options.params)?;
-        let design = SimDesign::from_hwir(hwir, selector, &params).map_err(sim::design_error)?;
+        let (design, bindings) = SimDesign::from_hwir_with_bindings(hwir, selector, &params)
+            .map_err(sim::design_error)?;
+        let map = options
+            .source_map
+            .as_deref()
+            .map(|path| rtl::load(path, module.name(), snapshot))
+            .transpose()?;
+        let index = rtl::Index::new(&design, &bindings, map.as_ref())?;
         let digest =
             provenance::source_digest(snapshot, &design).map_err(|err| error(err.to_string()))?;
         let mut targets = BTreeMap::new();
-        for signal in &design.signals {
+        let mut generated = BTreeMap::new();
+        for (signal, physical) in design.signals.iter().zip(&bindings.signals) {
             let path = &signal.source.path;
+            let rtl = index.signal(signal, physical)?;
+            if rtl.path != *path && generated.insert(rtl.path.clone(), path.clone()).is_some() {
+                return Err(error(format!(
+                    "ambiguous generated signal path {}",
+                    rtl.path
+                )));
+            }
             let target = Target {
                 width: signal.width,
                 span: signal.source.span(),
+                rtl,
             };
             if targets.insert(path.clone(), target).is_some() {
                 return Err(error(format!("ambiguous Syl signal path {path}")));
@@ -57,11 +80,23 @@ impl<'a> Links<'a> {
             top: selector.to_owned(),
             sources: snapshot.source_map(),
             targets,
+            generated,
+            map,
         })
     }
 
-    pub fn resolve(&self, path: &str, width: u32) -> Result<Option<&str>> {
-        let Some((name, target)) = self.targets.get_key_value(path) else {
+    pub fn resolve(&self, path: &str, width: u32, native: bool) -> Result<Option<&str>> {
+        let name = if !native && let Some(name) = self.generated.get(path) {
+            if self.targets.contains_key(path) {
+                return Err(error(format!(
+                    "ambiguous native and generated VCD path {path}"
+                )));
+            }
+            name
+        } else {
+            path
+        };
+        let Some((name, target)) = self.targets.get_key_value(name) else {
             return Ok(None);
         };
         if target.width != width {
@@ -78,6 +113,7 @@ impl<'a> Links<'a> {
         let mut hashes = BTreeMap::new();
         for signal in &mut report.signals {
             let target = &self.targets[&signal.path];
+            signal.rtl = self.map.as_ref().and_then(|map| target.rtl.location(map));
             let Some(location) = SourceLocation::from_span(self.sources, target.span) else {
                 continue;
             };

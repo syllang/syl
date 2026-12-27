@@ -78,7 +78,14 @@ fn native_and_verilator_vcd_match_after_settle_and_report_the_first_fault() {
         "native VCD",
     );
     run(
-        cli().arg("emit").arg(&source).args(["--out", "design.sv"]),
+        cli().arg("emit").arg(&source).args([
+            "--out",
+            "design.sv",
+            "--top",
+            "CounterPair",
+            "--source-map",
+            "map.json",
+        ]),
         "sylc emit",
     );
     run(
@@ -108,10 +115,24 @@ fn native_and_verilator_vcd_match_after_settle_and_report_the_first_fault() {
     );
     // The native file starts before reset in four-state mode. Verilator dumps
     // two-state data on a shifted, differently spaced timeline.
-    let compare = |other: &str| {
-        cli()
+    let compare = |other: &str, mapped: bool| {
+        let mut command = cli();
+        command.arg("trace");
+        let signal = if mapped {
+            command.arg(&source).args([
+                "--top",
+                "CounterPair",
+                "--param",
+                "W=4",
+                "--source-map",
+                "map.json",
+            ]);
+            "CounterPair.right.count"
+        } else {
+            "CounterPair.sum"
+        };
+        command
             .args([
-                "trace",
                 "--vcd",
                 "native.vcd",
                 "--compare",
@@ -119,7 +140,7 @@ fn native_and_verilator_vcd_match_after_settle_and_report_the_first_fault() {
                 "--compare-scope",
                 "TOP",
                 "--signal",
-                "CounterPair.sum",
+                signal,
                 "--clock",
                 "CounterPair.clk",
                 "--json",
@@ -129,14 +150,14 @@ fn native_and_verilator_vcd_match_after_settle_and_report_the_first_fault() {
             .output()
             .unwrap()
     };
-    let matched = compare("rtl.vcd");
+    let matched = compare("rtl.vcd", false);
     assert!(matched.status.success(), "{matched:?}");
     let good: Value = serde_json::from_slice(&matched.stdout).unwrap();
     assert_eq!(good["comparison"]["samples"], "6");
     assert_eq!(good["comparison"]["equal"], true);
     assert!(good["mismatch"].is_null());
 
-    let failed = compare("fault.vcd");
+    let failed = compare("fault.vcd", false);
     assert_eq!(failed.status.code(), Some(1), "{failed:?}");
     let bad: Value = serde_json::from_slice(&failed.stdout).unwrap();
     let diff = &bad["mismatch"];
@@ -149,4 +170,43 @@ fn native_and_verilator_vcd_match_after_settle_and_report_the_first_fault() {
     assert_eq!(diff["context"].as_array().unwrap().len(), 5);
     let diagnostics: Value = serde_json::from_slice(&failed.stderr).unwrap();
     assert_eq!(diagnostics["diagnostics"][0]["code"], "E_TRACE_MISMATCH");
+
+    // Verilator aliases right, right_inst.value and right_inst.count. The
+    // logical child path and the generated register still retain their identity.
+    let matched = compare("rtl.vcd", true);
+    assert!(matched.status.success(), "{matched:?}");
+    let good: Value = serde_json::from_slice(&matched.stdout).unwrap();
+    assert_eq!(good["vcd"]["provenance"]["status"], "verified");
+    assert_eq!(
+        good["comparison"]["vcd"]["provenance"]["status"],
+        "unverified"
+    );
+    assert_eq!(good["comparison"]["samples"], "6");
+    assert_eq!(good["comparison"]["equal"], true);
+    let failed = compare("fault.vcd", true);
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    let bad: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    let diff = &bad["mismatch"];
+    assert_eq!(diff["path"], "CounterPair.right.count");
+    assert_eq!(diff["time"], "3");
+    assert_eq!(diff["left"], "0001");
+    assert_eq!(diff["right"], "0000");
+    let signal = &bad["signals"][0];
+    assert_eq!(
+        signal["compared"]["vcd_path"],
+        "TOP.CounterPair.right_inst.count"
+    );
+    assert_eq!(signal["rtl"]["path"], "CounterPair.right_inst.count");
+    let rtl = fs::read_to_string(work.0.join("design.sv")).unwrap();
+    let start = signal["rtl"]["byte_start"].as_u64().unwrap() as usize;
+    let end = signal["rtl"]["byte_end"].as_u64().unwrap() as usize;
+    assert_eq!(&rtl[start..end], "count");
+    let diagnostics: Value = serde_json::from_slice(&failed.stderr).unwrap();
+    let location = &diagnostics["diagnostics"][0]["location"];
+    assert_eq!(location["uri"], signal["source"]["uri"]);
+    assert_eq!(location["byte_start"], signal["source"]["byte_start"]);
+    let text = fs::read_to_string(&source).unwrap();
+    let start = location["byte_start"].as_u64().unwrap() as usize;
+    let end = location["byte_end"].as_u64().unwrap() as usize;
+    assert!(text[start..end].contains("reg count"));
 }

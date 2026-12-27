@@ -30,6 +30,7 @@ pub(super) struct Recording {
 pub(super) struct Signal {
     pub path: String,
     pub source: Option<Source>,
+    pub rtl: Option<super::rtl::Rtl>,
     width: u32,
     vcd_path: String,
     code: String,
@@ -102,6 +103,7 @@ impl Signal {
         Self {
             path: path.to_owned(),
             source: None,
+            rtl: None,
             width: binding.signal.width,
             vcd_path: binding.raw.clone(),
             code: binding.signal.code.clone(),
@@ -195,6 +197,18 @@ impl Report {
                     output,
                     "  Syl {}:{}:{}",
                     source.location.uri,
+                    start.line + 1,
+                    start.character + 1
+                )
+                .unwrap();
+            }
+            if let Some(rtl) = &signal.rtl {
+                let start = rtl.range.start;
+                writeln!(
+                    output,
+                    "  RTL {}  {}:{}:{}",
+                    rtl.path,
+                    rtl.file.as_deref().unwrap_or("<stdout>"),
                     start.line + 1,
                     start.character + 1
                 )

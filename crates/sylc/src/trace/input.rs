@@ -55,7 +55,9 @@ impl Input {
                 continue;
             };
             let path = if let Some(links) = links {
-                let Some(name) = links.resolve(path, signal.width)? else {
+                let Some(name) =
+                    links.resolve(path, signal.width, provenance.status == "verified")?
+                else {
                     unmapped += 1;
                     continue;
                 };

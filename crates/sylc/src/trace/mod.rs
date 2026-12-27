@@ -4,6 +4,7 @@ mod input;
 mod links;
 mod provenance;
 mod report;
+mod rtl;
 
 pub(crate) use provenance::with_provenance;
 
@@ -39,6 +40,9 @@ pub(crate) struct TraceArgs {
     /// Specialize the selected Syl cell, as for sim. Repeat for more parameters.
     #[arg(long = "param", value_name = "K=V", requires = "top")]
     params: Vec<String>,
+    /// Validate an emit --source-map JSON file and include SystemVerilog ranges.
+    #[arg(long, value_name = "PATH", requires = "top")]
+    source_map: Option<PathBuf>,
     /// Strip this enclosing VCD scope before selecting paths (for example TOP).
     #[arg(long, value_name = "PREFIX")]
     scope: Option<String>,
