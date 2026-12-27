@@ -3383,6 +3383,8 @@ syl_span|variant|syl_span::DiagnosticSeverity::Error|unit
 syl_span|variant|syl_span::DiagnosticSeverity::Hint|unit
 syl_span|variant|syl_span::DiagnosticSeverity::Information|unit
 syl_span|variant|syl_span::DiagnosticSeverity::Warning|unit
+syl_sv_names|function|syl_sv_names::is_reserved|fn(name: &str) -> bool
+syl_sv_names|function|syl_sv_names::is_simple_identifier|fn(name: &str) -> bool
 syl_syntax|enum|syl_syntax::ast::BinaryOp|public
 syl_syntax|enum|syl_syntax::ast::BundleItemBuilderError|public
 syl_syntax|enum|syl_syntax::ast::CallableItemBuilderError|public

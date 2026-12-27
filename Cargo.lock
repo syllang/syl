@@ -1492,6 +1492,10 @@ name = "syl_span"
 version = "0.1.0"
 
 [[package]]
+name = "syl_sv_names"
+version = "0.1.0"
+
+[[package]]
 name = "syl_syntax"
 version = "0.1.0"
 dependencies = [

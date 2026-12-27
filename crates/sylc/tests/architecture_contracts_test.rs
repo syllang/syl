@@ -248,6 +248,13 @@ fn crate_contracts() -> &'static [CrateContract] {
             readme_mentions: &["`std` only", "syl_syntax", "syl_sema", "syl_elab", "syl_hw"],
         },
         CrateContract {
+            name: "syl_sv_names",
+            rank: 0,
+            dependencies: &[],
+            dev_dependencies: &[],
+            readme_mentions: &["`std` only", "SystemVerilog", "syl_elab", "syl_emit"],
+        },
+        CrateContract {
             name: "syl_syntax",
             rank: 1,
             dependencies: &["syl_span"],
