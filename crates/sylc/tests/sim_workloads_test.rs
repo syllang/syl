@@ -253,14 +253,7 @@ fn fault_sequence_matches_rtl_and_replays_with_source_location() {
             writeln!(fault_trace, "{cycle} {input} {before} 0").unwrap();
         }
     }
-    rtl::expect_assertion(
-        &w.dir,
-        &w.backends,
-        &fault_trace,
-        20,
-        "assert failed",
-        "guard_inst",
-    );
+    rtl::expect_assertion(&w, &fault_trace, 20, "assert failed", "guard_inst");
     fs::write(
         w.dir.0.join("stimulus.json"),
         serde_json::to_vec(&steps).unwrap(),

@@ -163,17 +163,20 @@ pub fn compare(work: &SimulationDir, backends: &[Backend], trace: &str, cycles: 
     }
 }
 
-pub fn expect_assertion(
-    work: &SimulationDir,
-    backends: &[Backend],
+pub(super) fn expect_assertion(
+    workload: &super::Workload,
     trace: &str,
     cycle: u64,
     message: &str,
     instance: &str,
 ) {
-    fs::write(work.0.join("trace"), trace).unwrap();
-    for backend in backends {
-        let out = backend.command(work).arg("+log_edges").output().unwrap();
+    fs::write(workload.dir.0.join("trace"), trace).unwrap();
+    for backend in &workload.backends {
+        let out = backend
+            .command(&workload.dir)
+            .arg("+log_edges")
+            .output()
+            .unwrap();
         let log = format!(
             "{}{}",
             String::from_utf8_lossy(&out.stdout),

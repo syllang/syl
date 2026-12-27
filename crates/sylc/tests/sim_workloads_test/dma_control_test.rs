@@ -50,14 +50,7 @@ fn check_stalled_address(workload: &Workload) {
     assert_eq!(failure.cycle, cycle);
     assert_eq!(failure.message, message);
     writeln!(dut.rows, "{cycle} {inputs} {before} 0").unwrap();
-    rtl::expect_assertion(
-        &workload.dir,
-        &workload.backends,
-        &dut.rows,
-        cycle,
-        message,
-        "Axi4LiteMasterRules",
-    );
+    rtl::expect_assertion(workload, &dut.rows, cycle, message, "Axi4LiteMasterRules");
 }
 
 // Execute the example software with real AXI-Lite accesses. Alternate both
