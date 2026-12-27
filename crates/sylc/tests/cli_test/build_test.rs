@@ -172,3 +172,71 @@ fn filelist_orders_dependencies_and_is_stable_across_output_directories() {
         );
     }
 }
+
+#[test]
+fn source_maps_match_the_exact_emit_bundle_with_and_without_comments() {
+    for command in ["build", "synth"] {
+        if command == "synth" && !synth_test::available("yosys", "-V") {
+            continue;
+        }
+        let p = TestProject::new();
+        p.write("top.syl", CLEAN);
+        for comments in [false, true] {
+            let mut args = vec![
+                command,
+                "--top",
+                "Top",
+                "top.syl",
+                "--out-dir",
+                "test build",
+                "--source-map",
+                "test build/symbols.json",
+            ];
+            if comments {
+                args.push("--source-comments");
+            }
+            success(&p.run("", &args));
+            let map = p.0.join("test build/symbols.json");
+            let rtl = p.0.join("test build/Top.sv");
+            let content = fs::read(&rtl).unwrap();
+            let bytes = fs::read(&map).unwrap();
+            let symbols: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(symbols["layout"], "split");
+            assert_eq!(symbols["top"], "Top");
+            assert_eq!(symbols["source_comments"], comments);
+            assert_eq!(symbols["modules"][0]["file"], rtl.to_str().unwrap());
+            args[0] = "emit";
+            success(&p.run("", &args));
+            assert_eq!(fs::read(map).unwrap(), bytes);
+            assert_eq!(fs::read(rtl).unwrap(), content);
+        }
+    }
+}
+
+#[test]
+fn source_maps_share_preflight_with_reports_filelists_and_all_sources() {
+    let p = TestProject::new();
+    let source = p.write("top.syl", CLEAN);
+    let manifest = p.write("syl.toml", "");
+    let marker = p.write("build/Top.sv", "previous output");
+    fs::hard_link(&source, p.0.join("alias.json")).unwrap();
+    for map in [
+        "syl.toml",
+        "alias.json",
+        "top.syl",
+        "build/filelist.f",
+        "build/report.json",
+        "build/Top.sv",
+    ] {
+        let result = p.run(
+            "",
+            &["build", "--top", "Top", "top.syl", "--source-map", map],
+        );
+        failure(&result);
+        assert!(String::from_utf8_lossy(&result.stderr).contains("E_CLI"));
+        assert_eq!(fs::read_to_string(&source).unwrap(), CLEAN);
+        assert_eq!(fs::metadata(&manifest).unwrap().len(), 0);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "previous output");
+        assert_eq!(fs::read_dir(p.0.join("build")).unwrap().count(), 1);
+    }
+}

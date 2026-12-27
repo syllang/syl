@@ -6,7 +6,7 @@ use std::{fs, io, process::Command};
 pub(super) struct Workspace(tempfile::TempDir);
 
 impl Workspace {
-    pub fn new(files: &[(String, String)]) -> Result<Self> {
+    pub fn new<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Self> {
         let mut builder = tempfile::Builder::new();
         builder.prefix("sylc-synth-");
         #[cfg(unix)]

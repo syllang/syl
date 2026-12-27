@@ -78,7 +78,7 @@ pub(crate) fn synthesize<'a>(
     let concrete = ConcreteTop::resolve(snapshot, &bundle.report.top, &params)?;
     let script = build_script(&bundle.report, options.target, &params);
     bundle.files.push(("synth.ys".into(), script));
-    let workspace = Workspace::new(&bundle.files)?;
+    let workspace = Workspace::new(bundle.artifacts())?;
     let log = workspace.run("yosys", &["-Q", "-T", "-q", "-s", "synth.ys"])?;
     let rtl = workspace.read("rtl.json")?;
     let mapped = workspace.read("netlist.json")?;
@@ -111,7 +111,7 @@ pub(crate) fn synthesize<'a>(
         ("netlist.json".into(), mapped),
         ("yosys.log".into(), log),
     ]);
-    bundle.publish(&options.build, protected)
+    bundle.publish(snapshot, &options.build, protected)
 }
 
 /// Use the native specializer before synthesis. In SV a zero bit width can

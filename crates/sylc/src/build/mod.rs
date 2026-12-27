@@ -10,6 +10,7 @@ use crate::{
     cli_error,
     output::{write_outputs, write_stdout},
     project_error_io,
+    source_map::{Artifact, SourceLookup},
 };
 use clap::Args;
 use interface::{Interface, Parameter, Port, Role};
@@ -19,7 +20,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
-use syl_emit::SystemVerilogBackend;
+use syl_emit::{EmitOptions, EmittedSvBundle, SystemVerilogBackend};
 use syl_session::AnalysisSnapshot;
 use syl_span::Diagnostic;
 pub(crate) use synthesis::{SynthOptions, synthesize};
@@ -34,6 +35,12 @@ pub(crate) struct BuildOptions {
     /// Write the selected RTL, filelist.f, interface.md and report.json here.
     #[arg(long, default_value = "build", value_name = "DIR")]
     out_dir: PathBuf,
+    /// Map generated SystemVerilog identifiers to Syl source locations.
+    #[arg(long, value_name = "PATH")]
+    source_map: Option<PathBuf>,
+    /// Include Syl source locations in the SystemVerilog.
+    #[arg(long)]
+    source_comments: bool,
     /// Link a checked import-sv binding. Repeat for each reachable external cell.
     #[arg(long = "binding", value_name = "PATH")]
     bindings: Vec<PathBuf>,
@@ -48,7 +55,7 @@ pub(crate) fn run<'a>(
     protected: impl Iterator<Item = &'a Path>,
 ) -> Result<()> {
     let bundle = Bundle::emit(snapshot, options)?;
-    bundle.publish(options, protected)
+    bundle.publish(snapshot, options, protected)
 }
 
 fn error(message: impl Into<String>) -> Box<Diagnostic> {
@@ -66,6 +73,7 @@ fn identifier(name: &str) -> bool {
 
 struct Bundle {
     report: BuildReport,
+    sv: EmittedSvBundle,
     files: Vec<(String, String)>,
     protected: Vec<PathBuf>,
 }
@@ -89,7 +97,12 @@ impl Bundle {
                 .map(|m| (m.name(), m.origin().map(|origin| origin.source()))),
         )?;
         let sv = SystemVerilogBackend::new()
-            .emit_top_files_with_options(hwir, &options.top, &Default::default(), None)
+            .emit_top_files_with_options(
+                hwir,
+                &options.top,
+                &EmitOptions::new().with_source_comments(options.source_comments),
+                Some(&SourceLookup(snapshot.source_map())),
+            )
             .map_err(|e| cli_error("E_EMIT", e.to_string()))?;
         let parameters = top
             .params()
@@ -118,11 +131,6 @@ impl Bundle {
             })
             .collect::<Result<_>>()?;
         let mut files = imports.files;
-        files.extend(
-            sv.files()
-                .iter()
-                .map(|file| (file.file_name().to_owned(), file.content().to_owned())),
-        );
         let report = BuildReport {
             schema_version: 1,
             synthesis: None,
@@ -133,7 +141,11 @@ impl Bundle {
                 .map(|file| file.module_name().into())
                 .collect(),
             bindings: imports.bindings,
-            filelist: files.iter().map(|(name, _)| name.clone()).collect(),
+            filelist: files
+                .iter()
+                .map(|(name, _)| name.clone())
+                .chain(sv.filelist().lines().map(str::to_owned))
+                .collect(),
             interface: Interface {
                 canonical_path: top.canonical_path().to_vec(),
                 documentation: top.doc().map(str::to_owned),
@@ -149,26 +161,54 @@ impl Bundle {
         ));
         Ok(Self {
             report,
+            sv,
             files,
             protected: imports.protected,
         })
     }
 
+    // Tool staging and publication consume the exact same emitted RTL.
+    fn artifacts(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.sv
+            .files()
+            .iter()
+            .map(|f| (f.file_name(), f.content()))
+            .chain(
+                self.files
+                    .iter()
+                    .map(|(name, text)| (name.as_str(), text.as_str())),
+            )
+    }
+
     fn publish<'a>(
-        mut self,
+        self,
+        snapshot: &AnalysisSnapshot,
         options: &BuildOptions,
         protected: impl Iterator<Item = &'a Path>,
     ) -> Result<()> {
         self.report.validate()?;
-        self.files
-            .push(("report.json".into(), self.report.render(true)?));
+        let json = self.report.render(true)?;
         let dir = &options.out_dir;
         fs::create_dir_all(dir)
             .map_err(|e| cli_error("E_IO", format!("cannot create {}: {e}", dir.display())))?;
-        let mut outputs = Vec::with_capacity(self.files.len());
-        for (name, text) in &self.files {
-            let path = dir.join(name);
-            match fs::symlink_metadata(&path) {
+        let mut outputs: Vec<_> = self
+            .artifacts()
+            .map(|(name, text)| (dir.join(name), text))
+            .collect();
+        let map;
+        if let Some(path) = &options.source_map {
+            let directory = dir.canonicalize().map_err(project_error_io)?;
+            map = Artifact::Split(&self.sv).json(
+                snapshot.source_map(),
+                Some(&directory),
+                true,
+                options.source_comments,
+            )?;
+            outputs.push((path.clone(), map.as_str()));
+        }
+        outputs.push((dir.join("report.json"), json.as_str()));
+        for (path, _) in &outputs {
+            match fs::symlink_metadata(path) {
                 Ok(meta) if !meta.is_file() => {
                     return Err(error(format!(
                         "refusing non-regular output {}",
@@ -178,11 +218,14 @@ impl Bundle {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(project_error_io(e)),
                 _ => {}
             }
-            outputs.push((path, text.as_str()));
         }
         let mut inputs = protected.collect::<Vec<_>>();
         inputs.extend(self.protected.iter().map(PathBuf::as_path));
         write_outputs(outputs, inputs.into_iter())?;
-        write_stdout(&self.report.render(options.json)?)
+        if options.json {
+            write_stdout(&json)
+        } else {
+            write_stdout(&self.report.render(false)?)
+        }
     }
 }
