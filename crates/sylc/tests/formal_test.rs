@@ -543,3 +543,53 @@ fn rejects_ambiguous_formal_top_and_resolves_a_dotted_selection() {
 
 #[path = "formal_test/hardware_test.rs"]
 mod hardware_test;
+
+#[test]
+fn public_stream_example_replays_both_designs_and_preserves_a_completed_run() {
+    if !tools_available() {
+        return;
+    }
+    if Command::new("python3").arg("--version").output().is_err() {
+        assert!(
+            std::env::var_os("SYL_REQUIRE_FORMAL").is_none(),
+            "python3 missing"
+        );
+        eprintln!("skipping the Stream example because python3 is missing");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/formal/stream_test.py");
+    let run = || {
+        Command::new("python3")
+            .current_dir(tmp.path())
+            .arg(&script)
+            .args([
+                "--sylc",
+                env!("CARGO_BIN_EXE_sylc"),
+                "--out-dir",
+                "stream proof",
+            ])
+            .output()
+            .unwrap()
+    };
+    let out = run();
+    assert!(out.status.success(), "{out:?}");
+    let root = tmp.path().join("stream proof");
+    let summary = fs::read(root.join("result.json")).unwrap();
+    let value: Value = serde_json::from_slice(&summary).unwrap();
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["status"], "passed");
+    assert_eq!(value["proof"], "proved");
+    assert_eq!(value["cover_cycle"], 4);
+    assert_eq!(value["mutant_bmc"], "failed");
+    assert_eq!(value["replay"], "reproduced");
+    assert_eq!(value["mutant_sim"], "failed");
+    assert_eq!(value["fixed_sim"], "passed");
+    assert_ne!(value["stalled_payload"], value["overwrite_payload"]);
+    assert_eq!(
+        fs::read(root.join("regression.json")).unwrap(),
+        fs::read(root.join("bmc/stimulus.json")).unwrap()
+    );
+    assert!(!run().status.success(), "existing run must never be reused");
+    assert_eq!(fs::read(root.join("result.json")).unwrap(), summary);
+}

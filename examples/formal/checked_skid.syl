@@ -1,0 +1,18 @@
+// The prover constrains only the upstream producer. The downstream
+// receiver can stall for as long as it likes, including forever.
+use std.contract.StreamStable
+use std.skid.SkidBuffer
+use std.stream.Stream
+
+cell CheckedSkid<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, up: in Stream<UInt<8>>.sink,
+) -> down: Stream<UInt<8>>.source {
+    let buffered = place SkidBuffer<UInt<8>, D>(clk: clk, rst: rst, up: up)
+    buffered.ready := down.ready
+    down.valid := buffered.valid
+    down.payload := buffered.payload
+    place StreamStable<UInt<8>, D>(
+        clk: clk, rst: rst, valid: buffered.valid,
+        ready: down.ready, payload: buffered.payload,
+    )
+}
