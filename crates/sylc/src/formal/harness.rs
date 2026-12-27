@@ -1,6 +1,6 @@
 //! Emit a closed formal environment. Only checked identifiers and integer values
 //! enter the wrapper. The SBY script uses fixed local filenames.
-use super::plan::{Goal, Plan};
+use super::plan::{Goal, Mode, Plan};
 use std::fmt::Write;
 use syl_sim::{HwDirection, SimDesign};
 
@@ -107,12 +107,23 @@ impl Plan {
         sv
     }
 
-    pub fn script(&self) -> String {
+    pub fn cover_with_assertions(&self) -> bool {
+        self.mode == Mode::Cover && !self.assertions.is_empty()
+    }
+
+    pub fn script(&self, legacy_sby: bool) -> String {
+        // If a tool was unavailable, leave a config which either preserves
+        // assertions or fails loudly on an old version.
+        let assertion_policy = if self.cover_with_assertions() && !legacy_sby {
+            "cover_assert on\n"
+        } else {
+            ""
+        };
         // Count actual cells after parameter binding, hierarchy selection and
         // flattening. No inactive generate or unrelated module may satisfy this
         // check. SMTBMC --presat also checks assumption consistency at each step.
         format!(
-            "[options]\nmode {}\ndepth {}\ntimeout {}\n\n\
+            "[options]\nmode {}\n{assertion_policy}depth {}\ntimeout {}\n\n\
              [engines]\nsmtbmc --presat {}\n\n\
              [script]\n\
              logger -werror tri-state\n\

@@ -6,7 +6,9 @@ use super::{
 };
 use serde::Serialize;
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     io::{self, BufRead},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
@@ -80,47 +82,96 @@ impl Outcome {
     }
 }
 
-pub(super) fn run(plan: &Plan, design: &SimDesign, dir: &Path) -> Outcome {
-    execute(plan, design, dir).unwrap_or_else(|e| {
-        Outcome::new(
-            Status::Error,
-            format!("SymbiYosys job failed ({e}). See sby.log"),
-        )
-    })
+pub(super) struct Job<'a> {
+    plan: &'a Plan,
+    dir: &'a Path,
+    path: OsString,
+    start: Instant,
+    pub legacy_sby: bool,
 }
 
-fn execute(plan: &Plan, design: &SimDesign, dir: &Path) -> io::Result<Outcome> {
-    let cwd = env::current_dir()?;
-    let paths: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .map(|p| cwd.join(p))
-        .collect();
-    for tool in ["sby", "yosys", "yosys-smtbmc", plan.solver.executable()] {
-        if !paths.iter().any(|p| executable(&p.join(tool))) {
-            return Ok(Outcome::new(
-                Status::MissingTool,
-                format!("required tool {tool} is missing from PATH"),
-            ));
+fn engine_error(err: impl std::fmt::Display) -> Outcome {
+    Outcome::new(
+        Status::Error,
+        format!("SymbiYosys job failed ({err}). See the SBY logs"),
+    )
+}
+
+impl<'a> Job<'a> {
+    pub fn prepare(plan: &'a Plan, dir: &'a Path) -> Result<Self, Outcome> {
+        let cwd = env::current_dir().map_err(engine_error)?;
+        let paths: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+            .map(|p| cwd.join(p))
+            .collect();
+        for tool in ["sby", "yosys", "yosys-smtbmc", plan.solver.executable()] {
+            if !paths.iter().any(|p| executable(&p.join(tool))) {
+                return Err(Outcome::new(
+                    Status::MissingTool,
+                    format!("required tool {tool} is missing from PATH"),
+                ));
+            }
+        }
+        let mut job = Self {
+            plan,
+            dir,
+            path: env::join_paths(&paths).map_err(engine_error)?,
+            start: Instant::now(),
+            legacy_sby: false,
+        };
+        if plan.cover_with_assertions() {
+            // Starting with 0.55 SBY removes $assert in cover mode unless
+            // explicitly requested. Older releases reject this option.
+            let log = "sby-version.log";
+            let exit = job.launch(&["--version"], log)?;
+            let version = fs::read_to_string(dir.join(log)).map_err(engine_error)?;
+            job.legacy_sby = legacy_sby(&version)
+                .filter(|_| exit.success())
+                .ok_or_else(|| {
+                    engine_error("cannot identify SBY version for cover, see sby-version.log")
+                })?;
+        }
+        Ok(job)
+    }
+
+    pub fn run(self, design: &SimDesign) -> Outcome {
+        match self.launch(&["-d", "run", "formal.sby"], "sby.log") {
+            Ok(exit) => classify(self.plan, design, self.dir, exit).unwrap_or_else(engine_error),
+            Err(outcome) => outcome,
         }
     }
-    let log = fs::File::create_new(dir.join("sby.log"))?;
-    let mut command = Command::new("sby");
-    command
-        .args(["-d", "run", "formal.sby"])
-        .current_dir(dir)
-        .env("PATH", env::join_paths(&paths).map_err(io::Error::other)?)
-        .env_remove("YOSYS")
-        .env_remove("SMTBMC")
-        .stdin(Stdio::null())
-        .stderr(log.try_clone()?)
-        .stdout(log);
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command.spawn()?;
-    let limit = Duration::from_secs(plan.timeout_seconds.into());
-    let Some(exit) = wait(&mut child, limit)? else {
-        return Ok(timeout(plan));
-    };
-    classify(plan, design, dir, exit)
+
+    fn launch(&self, args: &[&str], log: &str) -> Result<ExitStatus, Outcome> {
+        let log = fs::File::create_new(self.dir.join(log)).map_err(engine_error)?;
+        let mut command = Command::new("sby");
+        command
+            .args(args)
+            .current_dir(self.dir)
+            .env("PATH", &self.path)
+            .env_remove("YOSYS")
+            .env_remove("SMTBMC")
+            .stdin(Stdio::null())
+            .stderr(log.try_clone().map_err(engine_error)?)
+            .stdout(log);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command.spawn().map_err(engine_error)?;
+        let limit = Duration::from_secs(self.plan.timeout_seconds.into())
+            .saturating_sub(self.start.elapsed());
+        wait(&mut child, limit)
+            .map_err(engine_error)?
+            .ok_or_else(|| timeout(self.plan))
+    }
+}
+
+fn legacy_sby(version: &str) -> Option<bool> {
+    // Also accept packaged and git revisions such as v0.51-6-gff98e51.
+    let release = version.trim().strip_prefix("SBY v")?;
+    if release.contains(['\r', '\n']) {
+        return None;
+    }
+    let (major, rest) = release.split_once('.')?;
+    let minor = rest.split(['.', '-', '+']).next()?;
+    Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?) < (0, 55))
 }
 
 fn executable(path: &Path) -> bool {

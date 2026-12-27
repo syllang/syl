@@ -345,6 +345,9 @@ fn real_sby_proves_covers_and_finds_a_stream_overwrite() {
         if expected == "covered" {
             assert_eq!(value["cover_cycle"], 4);
             assert!(dir.join("run/engine_0/trace0.yw").is_file());
+            let model = fs::read_to_string(dir.join("run/model/design_smt2.smt2")).unwrap();
+            assert_eq!(model.matches("; yosys-smt2-assert ").count(), 2);
+            assert!(dir.join("sby-version.log").is_file());
         } else if !success {
             assert!(dir.join("run/engine_0/trace.yw").is_file());
             assert_eq!(value["native_replay"]["status"], "reproduced", "{value}");
@@ -619,3 +622,7 @@ fn public_stream_example_replays_both_designs_and_preserves_a_completed_run() {
     assert!(!run().status.success(), "existing run must never be reused");
     assert_eq!(fs::read(root.join("result.json")).unwrap(), summary);
 }
+
+#[cfg(unix)]
+#[path = "formal_test/engine_test.rs"]
+mod engine_test;
