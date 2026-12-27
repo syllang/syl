@@ -26,7 +26,7 @@ impl SourceLocationLookup for SourceLookup<'_> {
         let id = SourceId::new(index);
         let file = self.0.file(id)?;
         let position = file.utf16_range(Span::new_in(id, offset, offset))?.start;
-        Some(SourceLocation::new(file.uri(), position.line + 1))
+        Some(SourceLocation::new(file.artifact_uri(), position.line + 1))
     }
 }
 
@@ -88,8 +88,9 @@ impl Artifact<'_> {
             .files()
             .iter()
             .map(|file| SourceFile {
-                uri: file.uri().into(),
+                uri: file.artifact_uri().into(),
                 sha256: sha256(file.text().as_bytes()),
+                embedded_text: file.embedded_text().map(String::from),
             })
             .collect::<Vec<_>>();
         inputs.sort_by(|a, b| a.uri.cmp(&b.uri));
@@ -248,7 +249,7 @@ fn location(file: &Text, start_byte: usize, end_byte: usize) -> Location {
         character: p.character,
     };
     Location {
-        uri: (!file.uri().is_empty()).then(|| file.uri().into()),
+        uri: (!file.artifact_uri().is_empty()).then(|| file.artifact_uri().into()),
         start_byte,
         end_byte,
         range: Range {

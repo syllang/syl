@@ -78,3 +78,46 @@ fn offsets_are_utf8_bytes_and_editor_ranges_are_utf16() {
         }
     );
 }
+
+#[test]
+fn only_embedded_modules_export_stable_identity_and_source_text() {
+    let snapshot = snapshot(SOURCE);
+    let artifact_uri = format!("syl-std:///{}/main.syl", sha256(SOURCE.as_bytes()));
+    let export = |dir: &str| {
+        let mut sources = SourceMap::new();
+        sources.add_embedded_file(format!("file:///{dir}/main.syl"), &artifact_uri, SOURCE);
+        sources.add_file("syl-std:///private.syl", "private overlay");
+        let backend = SystemVerilogBackend::new();
+        let sv = backend
+            .emit_mapped_with_options(
+                snapshot.hwir().unwrap(),
+                Some("Top"),
+                &EmitOptions::new().with_source_comments(true),
+                Some(&SourceLookup(&sources)),
+            )
+            .unwrap();
+        let json = Artifact::Combined(&sv)
+            .json(&sources, None, true, true)
+            .unwrap();
+        (sv.content().to_owned(), json)
+    };
+    let (sv, json) = export("temporary_a");
+    let (sv_b, json_b) = export("temporary_b");
+    assert_eq!(sv, sv_b);
+    assert_eq!(json, json_b);
+    assert!(sv.contains(&artifact_uri));
+    assert!(!json.contains("temporary_a"));
+    assert!(!json.contains("private overlay"));
+    let map: RtlMap = serde_json::from_str(&json).unwrap();
+    let embedded = map
+        .sources
+        .iter()
+        .find(|source| source.uri == artifact_uri)
+        .unwrap();
+    assert_eq!(embedded.embedded_text.as_deref(), Some(SOURCE));
+    assert_eq!(json.matches("embedded_text").count(), 1);
+    for symbol in &map.modules[0].symbols {
+        let source = symbol.source.as_ref().unwrap();
+        assert_eq!(source.uri.as_deref(), Some(artifact_uri.as_str()));
+    }
+}

@@ -28,6 +28,10 @@ pub enum Layout {
 pub struct SourceFile {
     pub uri: String,
     pub sha256: String,
+    /// A bundled standard library module, independent of its extraction path.
+    /// User files and overlays never include their text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedded_text: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
