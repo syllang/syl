@@ -92,7 +92,10 @@ impl TypePhaseChecker {
                 Some(HirResolution::Local(id)) => {
                     return Ok(self.local_nats.get(&id).copied().map(i128::from));
                 }
-                Some(HirResolution::Def(id)) if let Some(item) = self.hir.consts().get(&id) => {
+                Some(HirResolution::Def(id)) => {
+                    let Some(item) = self.hir.consts().get(&id) else {
+                        return Ok(None);
+                    };
                     if depth >= self.hir.consts().len() {
                         return Ok(None);
                     }
