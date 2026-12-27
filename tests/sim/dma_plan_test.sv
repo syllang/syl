@@ -5,10 +5,11 @@ module DmaPlanTest(
     output ok
 );
     wire [34:0] fault;
-    wire [31:0] bytes;
+    wire [6:0] size;
+    wire [31:0] bytes = {25'd0, size};
     wire [3:0] last, mask;
     ValidateTransfer check_job(.job({src, dst, length, 16'h8000}), .fault(fault));
-    PlanBurst plan(.src(src), .dst(dst), .remaining(length), .burst({bytes, last, mask}));
+    PlanBurst plan(.src(src), .dst(dst), .remaining(length), .burst({size, last, mask}));
 
     wire [31:0] distance = src < dst ? dst - src : src - dst;
     wire [31:0] offset = length - 1;

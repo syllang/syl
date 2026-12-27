@@ -58,7 +58,7 @@ cell ValidateTransfer(job: in DmaDescriptor) -> fault: DmaFault {
 
 @layout(packed)
 bundle DmaBurst {
-    bytes: UInt<32>,
+    bytes: UInt<7>,
     last: UInt<4>,
     tail: UInt<4>,
 }
@@ -83,7 +83,7 @@ cell PlanBurst(
         default => 15,
     }
     burst := DmaBurst {
-        bytes: size,
+        bytes: truncate<7>(size),
         last: truncate<4>((size - 1) >> 2),
         tail: mask,
     }

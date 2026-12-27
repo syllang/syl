@@ -72,9 +72,10 @@ cell DmaEngine<D: Domain>(
     signal writing: Bit := phase eq DmaPhase.Send
     signal begin_job: Bit := start and idle and not rst
     let check = place ValidateTransfer(job: job)
-    let burst = place PlanBurst(
-        src: current.source, dst: current.destination, remaining: current.length,
-    )
+    // Register addresses and their plan together. The bus and response
+    // counters share the same snapshot throughout all channel stalls.
+    reg burst: DmaBurst reset(rst, zero<DmaBurst>())
+    signal burst_bytes: UInt<32> := zext<32>(burst.bytes)
 
     // Every accepted AR has space for its entire response. On a bad beat,
     // remember the first offending word, drain through RLAST, then stop.
@@ -131,31 +132,36 @@ cell DmaEngine<D: Domain>(
     signal got_b: Bit := awaiting_b and bus.bvalid
     signal success: Bit := got_b and (bus.bresp eq 0)
     signal write_error: Bit := got_b and (bus.bresp != 0)
-    signal final_burst: Bit := current.length eq burst.bytes
+    signal final_burst: Bit := current.length eq burst_bytes
     signal more: Bit := success and not final_burst
     signal invalid: Bit := check.code != DmaCode.Ok
 
+    signal issue: Bit := (begin_job and not invalid) or more
     next phase := select priority {
-        (begin_job and not invalid) or more => DmaPhase.Address,
+        issue => DmaPhase.Address,
         address and bus.arready => DmaPhase.Receive,
         launch => DmaPhase.Send,
         read_error or got_b => DmaPhase.Idle,
         default => phase,
     }
-    next current := select priority {
+    signal upcoming: DmaDescriptor := select priority {
         begin_job => job,
-        more => DmaDescriptor {
-            source: current.source + burst.bytes,
-            destination: current.destination + burst.bytes,
-            length: current.length - burst.bytes,
+        default => DmaDescriptor {
+            source: current.source + burst_bytes,
+            destination: current.destination + burst_bytes,
+            length: current.length - burst_bytes,
             gain: current.gain,
             bias: current.bias,
         },
-        default => current,
     }
+    let plan = place PlanBurst(
+        src: upcoming.source, dst: upcoming.destination, remaining: upcoming.length,
+    )
+    next current := select priority { issue => upcoming, default => current, }
+    next burst := select priority { issue => plan, default => burst, }
     next bytes_done := select priority {
         begin_job => 0,
-        success => bytes_done + burst.bytes,
+        success => bytes_done + burst_bytes,
         default => bytes_done,
     }
     next code := select priority {
