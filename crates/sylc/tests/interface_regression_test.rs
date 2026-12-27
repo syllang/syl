@@ -217,7 +217,7 @@ cell Top<W: nat>(
         )
         .expect("nested generic map calls must lower through middle Map IR before SV emission");
 
-    assert!(verilog.contains("{value, 0}"));
+    assert!(verilog.contains("{value, (W)'(0)}"));
     assert!(!verilog.contains("high_from_value"));
     assert!(!verilog.contains("make_pair"));
 }

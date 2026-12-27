@@ -161,9 +161,12 @@ where
         } = request;
         let mut type_lowerer = MapTypeLowerer::new();
         for (name, ty) in replacements {
-            map_env
-                .type_replacements
-                .insert(name.clone(), type_lowerer.lower_type_ref(ty));
+            map_env.type_replacements.insert(
+                name.clone(),
+                type_lowerer
+                    .lower_type_ref(ty)
+                    .subst(&caller_env.type_replacements),
+            );
         }
         for (idx, param) in map.params().iter().enumerate() {
             let actual = args
@@ -175,7 +178,9 @@ where
                 map_env.insert(
                     param.name(),
                     self.elab_expr(&actual.value, caller_env),
-                    type_lowerer.lower_type_ref(&ty),
+                    type_lowerer
+                        .lower_type_ref(&ty)
+                        .subst(&caller_env.type_replacements),
                 );
             }
         }
@@ -191,9 +196,12 @@ where
         } = request;
         let mut type_lowerer = MapTypeLowerer::new();
         for (name, ty) in replacements {
-            map_env
-                .type_replacements
-                .insert(name.clone(), type_lowerer.lower_type_ref(ty));
+            map_env.type_replacements.insert(
+                name.clone(),
+                type_lowerer
+                    .lower_type_ref(ty)
+                    .subst(&caller_env.type_replacements),
+            );
         }
         for (idx, param) in map.params().iter().enumerate() {
             let actual = args
@@ -205,7 +213,9 @@ where
                 map_env.insert(
                     param.name(),
                     self.map_expr(actual.value(), caller_env),
-                    type_lowerer.lower_type_ref(&ty),
+                    type_lowerer
+                        .lower_type_ref(&ty)
+                        .subst(&caller_env.type_replacements),
                 );
             }
         }
@@ -362,7 +372,12 @@ where
         let mut parts = Vec::new();
         for field in &bundle.fields {
             if let Some(value) = fields.iter().find(|value| value.name() == field.name) {
-                parts.push(self.map_expr(value.value(), env));
+                parts.push(self.aggregate_part(
+                    &ty,
+                    &field.ty,
+                    self.map_expr(value.value(), env),
+                    env,
+                ));
             } else {
                 parts.push(EirExpr::unsupported(format!(
                     "missing map aggregate field {}",

@@ -346,3 +346,26 @@ cell Top(x:in UInt<32>, a:in UInt<33>, w:in UInt<128>, y:out UInt<32>, z:out UIn
     }
     check_top_sv(&sv);
 }
+
+#[test]
+fn packed_aggregate_literals_use_each_declared_field_width() {
+    let sv = emit(
+        r#"
+enum Kind: UInt<3> { Ok=0, Bad=1 }
+@layout(packed)
+bundle Fault<W:nat> { code: Kind, address: UInt<W>, }
+map make_fault<W:nat>(x:UInt<W>) -> Fault<W> =
+    Fault<W> { code: Kind.Bad, address: 0, }
+map fault_from_value<N:nat>(x: UInt<N>) -> Fault<N> = make_fault<N>(x)
+cell Top(x:in UInt<32>, fault:out Fault<32>, mapped:out Fault<32>) {
+    fault:=Fault<32> {code: Kind.Bad, address: 0, }
+    mapped:=fault_from_value<32>(x)
+}
+"#,
+    );
+    for target in ["fault", "mapped"] {
+        let expected = format!("assign {target} = {{(3)'(1), (32)'(0)}};");
+        assert!(sv.contains(&expected), "{expected}\n{sv}");
+    }
+    check_top_sv(&sv);
+}

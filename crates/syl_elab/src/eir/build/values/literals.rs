@@ -41,4 +41,30 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         }
         value
     }
+
+    pub(in crate::eir::build) fn aggregate_part(
+        &self,
+        bundle: &MirTypeRef,
+        field: &MirTypeRef,
+        value: EirExpr,
+        env: &Env,
+    ) -> EirExpr {
+        // Each concatenation element is self-determined. Give constants and
+        // expressions their field width before packing them into the bundle.
+        match value {
+            EirExpr::Ident(_)
+            | EirExpr::Index { .. }
+            | EirExpr::Slice { .. }
+            | EirExpr::IndexedPartSelect { .. }
+            | EirExpr::Bool(_) => value,
+            EirExpr::Call { ref name, .. } if name == "$resize" => value,
+            _ => {
+                let ty = self
+                    .subst_bundle_field_type(env.owner, bundle, field)
+                    .subst(&env.type_replacements);
+                let width = self.width_expr(env.owner, &ty);
+                EirExpr::call("$resize", vec![width, value])
+            }
+        }
+    }
 }

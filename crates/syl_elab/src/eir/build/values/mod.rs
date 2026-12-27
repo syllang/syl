@@ -431,7 +431,12 @@ where
         let mut parts = Vec::new();
         for field in &bundle.fields {
             if let Some(value) = provided.get(field.name.as_str()) {
-                parts.push(self.elab_expr(&value.value, env));
+                parts.push(self.aggregate_part(
+                    ty,
+                    &field.ty,
+                    self.elab_expr(&value.value, env),
+                    env,
+                ));
             } else {
                 parts.push(EirExpr::unsupported(format!(
                     "missing aggregate field {}",
