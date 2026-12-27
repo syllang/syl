@@ -579,14 +579,14 @@ fn public_stream_example_replays_both_designs_and_preserves_a_completed_run() {
                 "--sylc",
                 env!("CARGO_BIN_EXE_sylc"),
                 "--out-dir",
-                "stream proof",
+                "stream proof+1",
             ])
             .output()
             .unwrap()
     };
     let out = run();
     assert!(out.status.success(), "{out:?}");
-    let root = tmp.path().join("stream proof");
+    let root = tmp.path().join("stream proof+1");
     let summary = fs::read(root.join("result.json")).unwrap();
     let value: Value = serde_json::from_slice(&summary).unwrap();
     assert_eq!(value["schema_version"], 1);
@@ -603,6 +603,16 @@ fn public_stream_example_replays_both_designs_and_preserves_a_completed_run() {
         fs::read(root.join("bmc/stimulus.json")).unwrap()
     );
     let rtl = &value["rtl"];
+    let trace = &value["trace"];
+    assert_eq!(trace["signal"], "CheckedSkid.down.payload");
+    assert_eq!(trace["stale_source_rejected"], true);
+    let digests = &trace["native"];
+    for name in ["fixed", "fault"] {
+        assert_eq!(digests[name]["status"], "verified");
+    }
+    assert_ne!(digests["fixed"]["sha256"], digests["fault"]["sha256"]);
+    let aligned = &trace["rtl"];
+    assert_eq!(aligned["status"], rtl["status"]);
     if rtl["status"] == "skipped" {
         assert!(!require_rtl);
         assert!(!root.join("rtl").exists());
@@ -615,6 +625,22 @@ fn public_stream_example_replays_both_designs_and_preserves_a_completed_run() {
         assert_eq!(diff["path"], "Tb.CheckedSkid.down_payload");
         assert_eq!(diff["fixed"], value["stalled_payload"]);
         assert_eq!(diff["fault"], value["overwrite_payload"]);
+        assert_eq!(aligned["fixed_equal"], true);
+        assert_eq!(aligned["stale_map_rejected"], true);
+        assert_eq!(aligned["samples"], 4);
+        for key in ["trace_overwrite", "trace_rtl_pair"] {
+            let path = value["artifacts"][key].as_str().unwrap();
+            let report: Value =
+                serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap();
+            assert_eq!(report["comparison"]["coverage"]["complete"], true);
+            let mismatch = &report["mismatch"];
+            assert_eq!(mismatch["path"], trace["signal"]);
+            assert_eq!(mismatch["time"], "3");
+            assert_eq!(mismatch["left_tick"], "7");
+            assert_eq!(mismatch["right_tick"], "7");
+            assert_eq!(mismatch["left"], diff["fixed"]);
+            assert_eq!(mismatch["right"], diff["fault"]);
+        }
         let rtl_report: Value =
             serde_json::from_slice(&fs::read(root.join("rtl/result.json")).unwrap()).unwrap();
         let stall = &rtl_report["history"][2];

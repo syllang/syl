@@ -3,8 +3,9 @@
 
 Run after cargo build -p sylc. Supply --out-dir for a stable, new result tree.
 All artifact paths in result.json are relative to that directory.
-Icarus compares both ordinary RTL builds when available. Use --require-rtl
-in CI or --no-rtl to run only the formal and native stages.
+The trace checks verify source links for both native waveforms. With Icarus
+they also compare the emitted RTL on all seven nonclock pins. Use --require-rtl
+in CI or --no-rtl to run the formal and native stages alone.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import tempfile
 from pathlib import Path
 
 from rtl_test import compare_rtl, require
+from trace_test import verify_traces
 
 ROOT = Path(__file__).resolve().parents[2]
 DESIGN = ROOT / "examples/formal/checked_skid.syl"
@@ -48,24 +50,31 @@ def verify(args: argparse.Namespace, out: Path) -> dict:
             args.sylc, command, DESIGN, "--no-std", "--std-root", std,
             "--diagnostics-format", "json", *options,
         ]
-        if command != "emit":
-            cmd.extend(["--top", TOP])
-        if status:
+        cmd.extend(["--top", TOP])
+        machine = status is not None or command in ("inspect", "trace")
+        if machine:
             cmd.append("--json")
         proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=args.timeout + 30)
         (logs / f"{name}.diagnostics.json").write_bytes(proc.stderr)
-        (logs / (name + (".json" if status else ".txt"))).write_bytes(proc.stdout)
+        if proc.stdout or not machine:
+            (logs / (name + (".json" if machine else ".txt"))).write_bytes(proc.stdout)
         problem = f"{name} did not produce the expected result, see {logs}"
         require(proc.returncode == (1 if error else 0), problem)
         diagnostics = json.loads(proc.stderr)
         require(diagnostics["schema_version"] == 1, problem)
         errors = [d for d in diagnostics["diagnostics"] if d["severity"] == "error"]
         require([d["code"] for d in errors] == ([error] if error else []), problem)
-        if not status:
+        if error in ("E_TRACE_STALE", "E_TRACE_MAP"):
+            require(not proc.stdout, "stale links must not be published")
+            return errors
+        if not machine:
             return errors
         result = json.loads(proc.stdout)
         require(result["schema_version"] == 1 and result["top"] == TOP, problem)
-        require(result["status"] == status, problem)
+        if status:
+            require(result["status"] == status, problem)
+        if command == "trace":
+            require(result["kind"] == "syl.trace", problem)
         return result
 
     common = [
@@ -141,11 +150,14 @@ def verify(args: argparse.Namespace, out: Path) -> dict:
     run("checked", "sim", "--stimulus", checked, "--strict-unique", "--fail-on-x")
 
     def emit(name: str, destination: Path) -> None:
-        run(f"emit-{name}", "emit", "--out", destination,
+        run(f"emit-{name}", "emit", "--out", destination, "--source-map",
+            destination.with_suffix(".map.json"),
             std=STD if name == "fixed" else mutant)
 
     rtl = compare_rtl(out, args.rtl, args.timeout, emit)
+    trace, trace_files = verify_traces(run, out, DESIGN, STD, mutant, TOP, steps, rtl)
     artifacts = {
+        **trace_files,
         "proof": "proof/result.json",
         "cover": "cover/result.json",
         "cover_witness": "cover/" + cover["solver_witness"],
@@ -174,7 +186,7 @@ def verify(args: argparse.Namespace, out: Path) -> dict:
         "mutant_bmc": bad["status"], "failure": failure, "replay": replay["status"],
         "witness_steps": replay["witness_steps"], "stimulus_steps": len(steps),
         "stalled_payload": first["up_payload"], "overwrite_payload": second["up_payload"],
-        "mutant_sim": "failed", "fixed_sim": "passed", "rtl": rtl,
+        "mutant_sim": "failed", "fixed_sim": "passed", "rtl": rtl, "trace": trace,
     }
 
 
@@ -204,6 +216,9 @@ def main() -> int:
             target = ROOT / "target"
             target.mkdir(exist_ok=True)
             out = Path(tempfile.mkdtemp(prefix="formal-stream-", dir=target))
+        # Source maps use the absolute output path. Use the same spelling
+        # as the analyzed source files even under symlinks or ../ prefixes.
+        out = out.resolve()
         result = verify(args, out)
         (out / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(json.dumps({**result, "out_dir": str(out)}))
