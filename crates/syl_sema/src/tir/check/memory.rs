@@ -1,8 +1,54 @@
-use super::super::{BuiltinIntrinsic, BuiltinResolver, TirType, TypePhaseChecker};
+use super::super::{BuiltinIntrinsic, BuiltinResolver, Phase, TirType, TypePhaseChecker};
 use crate::{CompileError, EirError, TirError, hir::view::HirDesignViewExt};
 use syl_hir::{HirBodyExpr, HirExprNode, HirLocalKind, HirStmt, resolution::HirResolution};
 
 impl TypePhaseChecker {
+    pub(in crate::tir) fn is_memory_reference(&self, mut expr: &HirBodyExpr) -> bool {
+        while let HirExprNode::Group(inner) = &expr.node {
+            expr = inner;
+        }
+        matches!(expr.node, HirExprNode::Ident(_))
+            && self.root_has_kind(expr, |kind| matches!(kind, HirLocalKind::Mem))
+    }
+
+    // A memory is an unpacked declaration. Only an address operation or a
+    // memory intrinsic can consume that declaration without first reading it.
+    pub(super) fn check_memory_operand(
+        &mut self,
+        mut expr: &HirBodyExpr,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        if !self.is_memory_reference(expr) {
+            return self.check_hardware_value_expr(expr, errors);
+        }
+        loop {
+            Self::record_recoverable(errors, self.record_phase(expr, Phase::Hardware));
+            let HirExprNode::Group(inner) = &expr.node else {
+                return Ok(());
+            };
+            expr = inner;
+        }
+    }
+
+    pub(super) fn check_memory_value(
+        &self,
+        expr: &HirBodyExpr,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        if let HirExprNode::Ident(name) = &expr.node
+            && self.is_memory_reference(expr)
+        {
+            errors.push(CompileError::lowering_at(
+                TirError::TypeMismatch {
+                    expected: format!("an indexed memory word such as {name}[i]"),
+                    actual: format!("unpacked memory {name}"),
+                },
+                expr.span(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn memory_builtin(&self, expr: &HirBodyExpr) -> Option<BuiltinIntrinsic> {
         let HirExprNode::Call { callee, .. } = &expr.node else {
             return None;
@@ -123,7 +169,7 @@ impl TypePhaseChecker {
             return Ok(());
         }
         let mem = &args[0].value;
-        if !self.root_has_kind(mem, |k| matches!(k, HirLocalKind::Mem)) {
+        if !self.is_memory_reference(mem) {
             errors.push(CompileError::lowering_at(
                 EirError::MemoryTargetMustBeMem {
                     name: self.expr_name(mem).unwrap_or_else(|| "<expression>".into()),
@@ -136,7 +182,8 @@ impl TypePhaseChecker {
             self.memory_builtin(expr),
             Some(BuiltinIntrinsic::MemReadSync)
         );
-        for arg in args.iter().take(if read { 4 } else { args.len() }) {
+        self.check_memory_operand(mem, errors)?;
+        for arg in args.iter().take(if read { 4 } else { args.len() }).skip(1) {
             self.check_hardware_value_expr(&arg.value, errors)?;
         }
         for (i, valid, expected) in [
