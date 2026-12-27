@@ -30,6 +30,7 @@ pub(crate) fn concretize(
         design: SimDesign::default(),
         physical,
         active: BTreeSet::new(),
+        templates: BTreeMap::new(),
         clocks: BTreeMap::new(),
         resets: BTreeMap::new(),
         paths: BTreeSet::new(),
@@ -74,7 +75,8 @@ struct Lower<'a> {
     selection: HwSelection<'a>,
     design: SimDesign,
     physical: Option<&'a mut PhysicalBindings>,
-    active: BTreeSet<(String, Bindings)>,
+    active: BTreeSet<TemplateId>,
+    templates: BTreeMap<(&'a str, Bindings), TemplateId>,
     paths: BTreeSet<String>,
     clocks: BTreeMap<SignalId, DomainId>,
     resets: BTreeMap<SignalId, ResetId>,
@@ -193,30 +195,39 @@ impl SimExpr {
 }
 
 impl<'a> Lower<'a> {
+    fn template(&mut self, module: &'a ParametricHwModule, params: &Bindings) -> TemplateId {
+        // Selection guarantees unique emitted names, including older hand-built
+        // HWIR in which more than one module can have an empty canonical path.
+        let families = &mut self.design.families;
+        *self
+            .templates
+            .entry((module.name(), params.clone()))
+            .or_insert_with(|| {
+                let template = TemplateId(families.len());
+                families.push(InstanceFamily {
+                    module: if module.canonical_path().is_empty() {
+                        vec![module.name().to_owned()]
+                    } else {
+                        module.canonical_path().to_vec()
+                    },
+                    parameters: params.clone(),
+                    members: Vec::new(),
+                });
+                template
+            })
+    }
+
     fn instance(&mut self, module: &'a ParametricHwModule, place: Placement<'_>) -> Result<()> {
         let params = specialization::bindings(module, &place.params).map_err(SimError::Invalid)?;
-        let key = (module.name().to_owned(), params.clone());
-        if !self.active.insert(key.clone()) {
+        let template = self.template(module, &params);
+        if !self.active.insert(template) {
             return invalid(format!("recursive instance {}", place.path));
         }
         if !self.paths.insert(place.path.clone()) {
             return invalid(format!("duplicate instance {}", place.path));
         }
         let id = InstanceId(self.design.instances.len());
-        let family = self
-            .design
-            .families
-            .iter()
-            .position(|f| f.module == module.canonical_path() && f.parameters == params)
-            .unwrap_or_else(|| {
-                self.design.families.push(InstanceFamily {
-                    module: module.canonical_path().to_vec(),
-                    parameters: params.clone(),
-                    members: Vec::new(),
-                });
-                self.design.families.len() - 1
-            });
-        self.design.families[family].members.push(id);
+        self.design.families[template.0].members.push(id);
         let source = SourceLocation {
             instance: id,
             path: place.path.clone(),
@@ -226,7 +237,7 @@ impl<'a> Lower<'a> {
         self.design.instances.push(SimInstance {
             source,
             parent: place.parent,
-            template: TemplateId(family),
+            template,
             ports: Vec::new(),
         });
         let mut scope = Scope {
@@ -294,7 +305,7 @@ impl<'a> Lower<'a> {
         } else {
             self.block(module.items(), &mut scope)?;
         }
-        self.active.remove(&key);
+        self.active.remove(&template);
         Ok(())
     }
 

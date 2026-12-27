@@ -95,3 +95,43 @@ fn a_stale_module_name_cannot_silently_redirect_the_selected_instance() {
         assert_selection_error(&hw, "pkg.wire");
     }
 }
+
+#[test]
+fn legacy_modules_without_canonical_paths_have_distinct_specialization_families() {
+    let bare = |name: &str, items| {
+        ParametricHwModule::new(name, vec![], vec![], items).with_origin(Some(origin()))
+    };
+    let link = |target: &str, name: &str| {
+        ParametricHwItem::core(
+            HwItem::Instance(HwInstance::new(target, vec![], name, vec![])),
+            origin(),
+        )
+    };
+    let hw = ParametricHwDesign::new(vec![
+        bare(
+            "Top",
+            vec![link("Leaf", "a"), link("Other", "b"), link("Leaf", "c")],
+        ),
+        bare("Leaf", vec![]),
+        bare("Other", vec![]),
+    ]);
+    let design = SimDesign::from_hwir(&hw, "Top", &Default::default()).unwrap();
+    let modules = design
+        .instance_families()
+        .iter()
+        .map(|f| f.module.join("."))
+        .collect::<Vec<_>>();
+    assert_eq!(modules, ["Top", "Leaf", "Other"]);
+    let ids = design
+        .instances
+        .iter()
+        .map(|i| i.template.0)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [0, 1, 2, 1]);
+
+    let recursive = ParametricHwDesign::new(vec![bare("Top", vec![link("Top", "loop")])]);
+    let failure = SimDesign::from_hwir(&recursive, "Top", &Default::default()).unwrap_err();
+    assert!(
+        matches!(failure, SimError::Invalid(message) if message.contains("recursive instance Top.loop"))
+    );
+}
