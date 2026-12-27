@@ -16,6 +16,8 @@ CONSUMER_END = "<!-- public-api-consumers:end -->"
 SIGNATURE_GUARDS = [
     "syl_emit|variant|syl_emit::CompileError::InvalidHwir|{ report: syl_hw::HwValidationReport }",
     "syl_hw|field|syl_hw::ids::ObjectId::0|usize",
+    "syl_hw|method|syl_hw::parametric::ParametricHwDesign::memory_init_files|"
+    "fn(self: &Self) -> impl Iterator<Item = &str>",
 ]
 
 
@@ -132,7 +134,23 @@ def generic_args(args):
             rendered.append(str(arg["const"]))
         elif "lifetime" in arg:
             rendered.append(arg["lifetime"])
+    # Rustdoc stores associated bindings separately from positional arguments.
+    rendered.extend(associated_constraint(item) for item in angle.get("constraints", []))
     return "<" + ", ".join(rendered) + ">" if rendered else ""
+
+
+def associated_constraint(item):
+    name = item["name"] + generic_args(item.get("args"))
+    binding = item["binding"]
+    if "constraint" in binding:
+        bounds = " + ".join(bound_name(bound) for bound in binding["constraint"])
+        return f"{name}: {bounds}"
+    term = binding.get("equality", {})
+    if "type" in term:
+        return f"{name} = {type_name(term['type'])}"
+    if "constant" in term:
+        return f"{name} = {term['constant']['expr']}"
+    raise SystemExit(f"unsupported rustdoc associated binding for {name}: {binding}")
 
 
 def bound_name(bound):
@@ -419,7 +437,7 @@ def validate_signature_guards(records, *, check_existing=True):
     missing = [record for record in SIGNATURE_GUARDS if record not in records]
     if missing:
         raise SystemExit(
-            "public API signature guard failed; expected precise payload/field records:\n"
+            "public API signature guard failed for the following records\n"
             + "\n".join(missing)
         )
     if not check_existing or not SNAPSHOT.is_file():

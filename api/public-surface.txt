@@ -912,7 +912,7 @@ syl_hw|method|syl_hw::format::FormatPiece::try_map|fn(self: &Self, expression: i
 syl_hw|method|syl_hw::ids::ObjectId::get|fn(self: Self) -> usize
 syl_hw|method|syl_hw::ids::ObjectId::new|fn(value: usize) -> Self
 syl_hw|method|syl_hw::parametric::ParametricHwDesign::debug_dump|fn(self: &Self) -> String
-syl_hw|method|syl_hw::parametric::ParametricHwDesign::memory_init_files|fn(self: &Self) -> impl Iterator
+syl_hw|method|syl_hw::parametric::ParametricHwDesign::memory_init_files|fn(self: &Self) -> impl Iterator<Item = &str>
 syl_hw|method|syl_hw::parametric::ParametricHwDesign::modules|fn(self: &Self) -> &[ParametricHwModule]
 syl_hw|method|syl_hw::parametric::ParametricHwDesign::new|fn(modules: Vec<ParametricHwModule>) -> Self
 syl_hw|method|syl_hw::parametric::ParametricHwItem::core|fn(item: HwItem, origin: HwOrigin) -> Self
@@ -1431,7 +1431,7 @@ syl_sema|method|syl_sema::contract::HardwareContract::new|fn(key: SymbolKey, has
 syl_sema|method|syl_sema::contract::SymbolKey::new|fn(module: Vec<String>, kind: SymbolKind, name: impl Into<String>, discriminator: u32) -> Self
 syl_sema|method|syl_sema::diagnostic::error::CapabilityError::code|fn(self: &Self) -> &str
 syl_sema|method|syl_sema::diagnostic::error::CompileError::diagnostic|fn(self: &Self) -> &Diagnostic
-syl_sema|method|syl_sema::diagnostic::error::CompileError::driver_error_with_related|fn(kind: impl Into<LoweringError>, span: Span, related: impl IntoIterator) -> Self
+syl_sema|method|syl_sema::diagnostic::error::CompileError::driver_error_with_related|fn(kind: impl Into<LoweringError>, span: Span, related: impl IntoIterator<Item = (Span, String)>) -> Self
 syl_sema|method|syl_sema::diagnostic::error::CompileError::driver_error|fn(kind: impl Into<LoweringError>, span: Span) -> Self
 syl_sema|method|syl_sema::diagnostic::error::CompileError::kind|fn(self: &Self) -> &LoweringError
 syl_sema|method|syl_sema::diagnostic::error::CompileError::lowering_at|fn(kind: impl Into<LoweringError>, span: Span) -> Self
@@ -1489,7 +1489,7 @@ syl_sema|method|syl_sema::facts::resolution::PackageSummary::id|fn(self: &Self) 
 syl_sema|method|syl_sema::facts::resolution::PackageSummary::package_id|fn(self: &Self) -> Option<PackageId>
 syl_sema|method|syl_sema::facts::resolution::PackageSummary::path|fn(self: &Self) -> &HirPath
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::definition_path|fn(self: &Self, def: DefId) -> Option<&DefinitionPath>
-syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::definitions|fn(self: &Self) -> impl Iterator
+syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::definitions|fn(self: &Self) -> impl Iterator<Item = &DefinitionPath>
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::definition|fn(self: &Self, def: DefId) -> Option<&DefinitionPath>
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::import_target|fn(self: &Self, id: ImportId) -> Option<DefId>
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::imports|fn(self: &Self) -> &[ImportEdge]
@@ -1500,7 +1500,7 @@ syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::package_imports|fn
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::package_modules|fn(self: &Self, package: PackageNodeId) -> &[DefId]
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::packages|fn(self: &Self) -> &[PackageSummary]
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::package|fn(self: &Self, id: PackageNodeId) -> Option<&PackageSummary>
-syl_sema|method|syl_sema::facts::resolution::ResolutionTable::entries|fn(self: &Self) -> impl Iterator + {"outlives": "'_"}
+syl_sema|method|syl_sema::facts::resolution::ResolutionTable::entries|fn(self: &Self) -> impl Iterator<Item = (HirFactId, SemanticResolution)> + {"outlives": "'_"}
 syl_sema|method|syl_sema::facts::resolution::ResolutionTable::get|fn(self: &Self, id: HirFactId) -> Option<SemanticResolution>
 syl_sema|method|syl_sema::facts::resolution::ResolutionTable::graph|fn(self: &Self) -> &ResolutionGraph
 syl_sema|method|syl_sema::facts::semantic_facts::SemanticFacts::capabilities|fn(self: &Self) -> &CapabilityTable
@@ -1663,7 +1663,7 @@ syl_sema|method|syl_sema::pipeline::input::SemanticSourceFile::new|fn(module_pat
 syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::diagnostics|fn(self: &Self) -> &[Diagnostic]
 syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::relocated|fn(self: &Self, map: &dyn Fn) -> Self
 syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::stage|fn(self: &Self) -> &HirAnalysis
-syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::with_extra_diagnostics|fn(self: Self, extra: impl IntoIterator) -> Self
+syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::with_extra_diagnostics|fn(self: Self, extra: impl IntoIterator<Item = Diagnostic>) -> Self
 syl_sema|method|syl_sema::pipeline::output::SemanticOutput::diagnostics|fn(self: &Self) -> &[Diagnostic]
 syl_sema|method|syl_sema::pipeline::output::SemanticOutput::facts|fn(self: &Self) -> Option<&SemanticFacts>
 syl_sema|method|syl_sema::pipeline::output::SemanticOutput::opaque_summaries|fn(self: &Self) -> Option<&OpaqueSummaryTable>
@@ -1805,7 +1805,7 @@ syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::merge_from
 syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::merged|fn(self: &Self, overlay: &Self) -> Self
 syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::new|fn() -> Self
 syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::register|fn(self: &mut Self, summary: OpaqueItemSummary)
-syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::summaries|fn(self: &Self) -> impl Iterator
+syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::summaries|fn(self: &Self) -> impl Iterator<Item = &OpaqueItemSummary>
 syl_sema|method|syl_sema::tir::builtin::BuiltinResolver::new|fn(hir: &HirDesign, owner: Option<DefId>) -> Self
 syl_sema|method|syl_sema::tir::builtin::BuiltinResolver::resolve_call_callee|fn(self: &Self, callee: &HirBodyExpr) -> Option<BuiltinIntrinsic>
 syl_sema|method|syl_sema::tir::checker::TypePhaseChecker::check_or_collect|fn(self: Self) -> Result<TirDesign, Vec<CompileError>>
@@ -1830,7 +1830,7 @@ syl_sema|method|syl_sema::tir::type_system::id::TypeId::get|fn(self: Self) -> us
 syl_sema|method|syl_sema::tir::type_system::id::TypeId::new|fn(value: usize) -> Self
 syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::get|fn(self: &Self, id: TypeId) -> Option<&TirType>
 syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::intern|fn(self: &mut Self, ty: TirType) -> TypeId
-syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::iter|fn(self: &Self) -> impl Iterator
+syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::iter|fn(self: &Self) -> impl Iterator<Item = (TypeId, &TirType)>
 syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::new|fn() -> Self
 syl_sema|struct|syl_sema::binding::actual_formal::ActualFormalBinder|public
 syl_sema|struct|syl_sema::contract::DeclarationContract|public
