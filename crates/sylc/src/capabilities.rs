@@ -2,7 +2,7 @@
 mod outputs;
 mod rules;
 
-use crate::{cli::SylcApp, diagnostics};
+use crate::{cli::SylcApp, diagnostics, explain};
 use clap::{Arg, ArgAction, Command, CommandFactory};
 use serde_json::{Value, json};
 use std::{any::TypeId, collections::BTreeSet, path::PathBuf};
@@ -52,6 +52,8 @@ pub(crate) fn render(options: &Options) -> String {
             "diagnostic_fields": ["severity", "code", "source", "message", "location", "related"],
             "nullable": ["code", "source", "location"],
             "severities": ["error", "warning", "information", "hint"],
+            "explainable_codes": explain::codes(),
+            "unsupported_explanation": "E_EXPLAIN",
             "related_fields": ["message", "location"],
             "related_nullable": ["location"],
             "location": {

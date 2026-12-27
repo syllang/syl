@@ -154,6 +154,16 @@ fn documented_streams_and_fields_match_actual_reports() {
         json_stdout("capabilities")["schema_version"]
     );
 
+    let guide = project.run("", &["explain", "E_SYNTAX_PARSE", "--json"]);
+    success(&guide);
+    let guide: Value = serde_json::from_slice(&guide.stdout).unwrap();
+    assert_fields(&guide, &json_stdout("explain")["fields"]);
+    assert_fields(&guide["example"], &json_stdout("explain")["example_fields"]);
+    assert_eq!(
+        guide["schema_version"],
+        json_stdout("explain")["schema_version"]
+    );
+
     let diagnostics = &data["diagnostics"];
     assert_eq!(diagnostics["stream"], "stderr");
     let args: Vec<_> = diagnostics["args"]

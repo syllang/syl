@@ -1,0 +1,159 @@
+use super::*;
+
+#[test]
+fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
+    let inventory = TestProject::new().run("", &["capabilities", "--json"]);
+    success(&inventory);
+    let inventory: Value = serde_json::from_slice(&inventory.stdout).unwrap();
+    let codes: Vec<_> = inventory["diagnostics"]["explainable_codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|code| code.as_str().unwrap())
+        .collect();
+    assert!(codes.windows(2).all(|pair| pair[0] < pair[1]));
+    for code in [
+        "E_SYNTAX_PARSE",
+        "E_MANIFEST_PARSE",
+        "E_MIDDLE_TYPE_MISMATCH",
+        "E_MIDDLE_COMBINATIONAL_CYCLE",
+        "E_MIDDLE_INVALID_MATCH",
+        "E_MIDDLE_LITERAL_OUT_OF_RANGE",
+        "E_MIDDLE_NEXT_TARGET_NOT_REG",
+        "E_MIDDLE_DUPLICATE_HARDWARE_DRIVER",
+        "E_MIDDLE_CDC_VIOLATION",
+        "E_SIM",
+        "E_TEST",
+        "W_SIM_UNIQUE",
+    ] {
+        assert!(codes.contains(&code));
+    }
+    for code in codes {
+        let project = TestProject::new();
+        let guide = project.run(
+            "",
+            &["explain", code, "--json", "--diagnostics-format=json"],
+        );
+        success(&guide);
+        assert_eq!(report(&guide)["diagnostics"], json!([]));
+        let guide: Value = serde_json::from_slice(&guide.stdout).unwrap();
+        assert_eq!(guide["schema_version"], 1);
+        assert_eq!(guide["code"], code);
+        assert!(!guide["summary"].as_str().unwrap().is_empty());
+        assert!(!guide["suggestion"].as_str().unwrap().is_empty());
+
+        let example = &guide["example"];
+        if let Some(support) = example.get("supporting_file") {
+            project.write(
+                support["file"].as_str().unwrap(),
+                support["contents"].as_str().unwrap(),
+            );
+        }
+        let mut args = vec!["--diagnostics-format=json"];
+        args.extend(
+            example["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap()),
+        );
+        let run = |source: &str| {
+            project.write(example["file"].as_str().unwrap(), source);
+            project.run("", &args)
+        };
+        let before = run(example["before"].as_str().unwrap());
+        let status = match example["severity"].as_str().unwrap() {
+            "error" => 1,
+            "warning" => 0,
+            severity => panic!("unexpected severity {severity}"),
+        };
+        assert_eq!(before.status.code(), Some(status), "{code} {example}");
+        let diagnostics = report(&before);
+        assert!(
+            diagnostics["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["severity"] == example["severity"] && d["code"] == code),
+            "expected {code}, got {diagnostics}"
+        );
+        let after = run(example["after"].as_str().unwrap());
+        success(&after);
+        assert_eq!(report(&after)["diagnostics"], json!([]), "{code}");
+    }
+}
+
+#[test]
+fn explanations_work_outside_a_valid_project_and_never_accept_legacy_emit_options() {
+    let project = TestProject::new();
+    project.write("syl.toml", "[");
+    let code = "E_MIDDLE_DUPLICATE_HARDWARE_DRIVER";
+    let human = project.run("", &["explain", code]);
+    success(&human);
+    assert!(human.stderr.is_empty());
+    let human = String::from_utf8(human.stdout).unwrap();
+    let first = project.run("", &["explain", code, "--json"]);
+    let second = project.run(
+        "",
+        &["--manifest", "absent.toml", "explain", "--json", code],
+    );
+    success(&first);
+    success(&second);
+    assert_eq!(first.stdout, second.stdout);
+    let guide: Value = serde_json::from_slice(&first.stdout).unwrap();
+    for expected in [
+        code,
+        guide["summary"].as_str().unwrap(),
+        guide["suggestion"].as_str().unwrap(),
+        guide["example"]["before"].as_str().unwrap(),
+        guide["example"]["after"].as_str().unwrap(),
+        "sylc check",
+    ] {
+        assert!(human.contains(expected), "{human}");
+    }
+
+    let conflict = project.run(
+        "",
+        &[
+            "--out",
+            "out.sv",
+            "explain",
+            code,
+            "--json",
+            "--diagnostics-format=json",
+        ],
+    );
+    failure(&conflict);
+    assert_eq!(report(&conflict)["diagnostics"][0]["code"], "E_CLI");
+    assert!(!project.0.join("out.sv").exists());
+}
+
+#[test]
+fn missing_explanations_return_a_structured_error_without_guessing() {
+    let project = TestProject::new();
+    for code in [
+        "E_MIDDLE_UNKNOWN_TO_THIS_COMPILER",
+        "e_syntax_parse",
+        "E_SYNTAX_PARSE\nhello",
+    ] {
+        let output = project.run(
+            "",
+            &["explain", code, "--json", "--diagnostics-format=json"],
+        );
+        failure(&output);
+        let report = report(&output);
+        let errors = report["diagnostics"].as_array().unwrap();
+        assert_eq!(errors.len(), 1);
+        let error = &errors[0];
+        assert_eq!(error["code"], "E_EXPLAIN");
+        assert_eq!(error["source"], "sylc");
+        assert!(error["location"].is_null());
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("capabilities --json")
+        );
+        assert!(!error["message"].as_str().unwrap().contains('\n'));
+    }
+}

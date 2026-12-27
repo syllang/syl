@@ -81,6 +81,7 @@ impl SylcApp {
             Some(SylcCommand::Capabilities(options)) => {
                 (RunMode::Capabilities(options), Vec::new())
             }
+            Some(SylcCommand::Explain(options)) => (RunMode::Explain(options), Vec::new()),
             Some(SylcCommand::Init { path } | SylcCommand::New { path }) => {
                 (RunMode::Init(path), Vec::new())
             }
