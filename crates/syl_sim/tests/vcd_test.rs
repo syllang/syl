@@ -290,3 +290,32 @@ $dumpall b10 * $end
         Some(&Value::zero(8))
     );
 }
+
+#[test]
+fn header_comments_preserve_versioned_source_digests_and_reject_injection() {
+    use syl_sim::vcd::write_source_digest;
+    let mut bytes = b"$comment $end\n".to_vec();
+    let digest = "ab01".repeat(16);
+    write_source_digest(&mut bytes, 1, &digest).unwrap();
+    bytes.extend_from_slice(HEADER.as_bytes());
+    let reader = VcdReader::new(bytes.as_slice()).unwrap();
+    assert_eq!(reader.source_digest(), Some((1, digest.as_str())));
+    assert_eq!(
+        VcdReader::new(HEADER.as_bytes()).unwrap().source_digest(),
+        None
+    );
+    for bad in ["", "short", "injected $end $scope module fake $end"] {
+        let mut bytes = Vec::new();
+        assert!(write_source_digest(&mut bytes, 1, bad).is_err());
+        assert!(bytes.is_empty());
+    }
+    let comment = format!("$comment syl.trace.source 2 {digest} $end");
+    for prefix in [
+        format!("{comment}\n{comment}"),
+        format!("$comment syl.trace.source 0 {digest} $end"),
+        "$comment syl.trace.source 1 bad $end".to_string(),
+    ] {
+        let input = format!("{prefix}\n{HEADER}");
+        assert!(VcdReader::new(input.as_bytes()).is_err());
+    }
+}

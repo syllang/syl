@@ -19,6 +19,7 @@ pub(super) struct Header {
     pub nets: HashMap<String, Net>,
     pub signals: BTreeMap<String, VcdSignal>,
     pub timescale_fs: Option<u64>,
+    pub source_digest: Option<(u32, String)>,
 }
 
 impl Header {
@@ -29,7 +30,26 @@ impl Header {
         let mut scopes = Vec::new();
         loop {
             match tokens.get(&mut buf)? {
-                "$comment" | "$date" | "$version" => tokens.skip(&mut buf)?,
+                "$date" | "$version" => tokens.skip(&mut buf)?,
+                "$comment" => match tokens.get(&mut buf)? {
+                    "$end" => {}
+                    super::DIGEST_MARKER => {
+                        if header.source_digest.is_some() {
+                            return Err(invalid("duplicate Syl source digest"));
+                        }
+                        let version = tokens
+                            .get(&mut buf)?
+                            .parse()
+                            .map_err(|_| invalid("invalid Syl source digest version"))?;
+                        let sha256 = tokens.get(&mut buf)?;
+                        if !super::valid_digest(version, sha256) {
+                            return Err(invalid("invalid Syl source digest"));
+                        }
+                        header.source_digest = Some((version, sha256.to_owned()));
+                        tokens.end(&mut buf)?;
+                    }
+                    _ => tokens.skip(&mut buf)?,
+                },
                 "$timescale" => {
                     if header.timescale_fs.is_some() {
                         return Err(invalid("duplicate $timescale"));

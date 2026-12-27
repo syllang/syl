@@ -60,6 +60,15 @@ impl<R: BufRead> VcdReader<R> {
         self.header.timescale_fs
     }
 
+    /// Optional producer-declared (schema version, SHA-256) source metadata.
+    /// Its presence does not establish that a recording matches a design.
+    pub fn source_digest(&self) -> Option<(u32, &str)> {
+        self.header
+            .source_digest
+            .as_ref()
+            .map(|(version, digest)| (*version, digest.as_str()))
+    }
+
     /// Visit timestamps without retaining the history. Include at least one
     /// alias of a code to receive its updates. Drain the stream to validate EOF.
     pub fn select(mut self, include: impl FnMut(&str, &VcdSignal) -> bool) -> VcdStream<R> {
