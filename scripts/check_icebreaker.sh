@@ -49,14 +49,14 @@ if ! command -v yosys >/dev/null; then
     exit 0
 fi
 
-cp "$board/icebreaker.pcf" "$tmp/"
+cp "$board/board.toml" "$board/icebreaker.pcf" "$tmp/"
 cd "$tmp"
 # StreamRoundRobinArbiter has a one-hot internal bus. Reduce it to a mux
 # before checking for unresolved drivers and synthesizing the board.
 yosys -Q -q -l synth.log -p '
     read_verilog -sv board.sv; hierarchy -check -top IcebreakerLogger
     proc; flatten; tribuf -logic; opt; select -assert-none t:$tribuf t:$dlatch
-    check -assert; synth_ice40 -top IcebreakerLogger -json netlist.json
+    check -assert; synth_ice40 -device u -dsp -top IcebreakerLogger -json netlist.json
     check -assert; write_verilog -noattr mapped.v'
 echo 'PASS IcebreakerLogger iCE40 synthesis'
 
@@ -79,6 +79,6 @@ if [[ -n $out ]]; then
     cmp logger.bin check.bin
     mkdir -p -- "$(dirname "$out")"
     mkdir -- "$out"
-    cp board.sv netlist.json synth.log icebreaker.pcf route.json route.log routed.asc logger.bin "$out/"
+    cp board.sv board.toml netlist.json synth.log icebreaker.pcf route.json route.log routed.asc logger.bin "$out/"
     echo "PASS IcebreakerLogger route and bitstream round trip: $out/logger.bin"
 fi
