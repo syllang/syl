@@ -3,7 +3,10 @@ mod pipeline;
 #[cfg(test)]
 mod tests;
 
-use crate::cancellation::{CancellationRegistry, CancellationSlot};
+use crate::{
+    cancellation::{CancellationRegistry, CancellationSlot},
+    snapshot::EditorSnapshot,
+};
 use std::{
     future::Future,
     sync::{Arc, Mutex as StdMutex},
@@ -15,7 +18,7 @@ use tokio::sync::Mutex;
 #[derive(Debug, Default)]
 struct GenerationState {
     generation: u64,
-    snapshot: Option<Arc<AnalysisSnapshot>>,
+    snapshot: Option<Arc<EditorSnapshot>>,
 }
 
 #[derive(Debug, Default)]
@@ -31,13 +34,17 @@ impl BackgroundDrcScheduler {
     pub(crate) fn next_generation(&self, registry: &CancellationRegistry) -> u64 {
         let mut state = self.state.lock().expect("diagnostic generation is usable");
         state.generation += 1;
-        state.snapshot = None;
+        let generation = state.generation;
+        let retired = state.snapshot.take();
         // Installation of a lane token uses the same lock. A superseded task
         // cannot install an uncancelled token after this invalidation.
         registry.cancel(CancellationSlot::Diagnostics);
         registry.cancel(CancellationSlot::BackgroundElaboration);
         registry.cancel(CancellationSlot::Hardware);
-        state.generation
+        // A specialized graph can be large. Release it outside the state lock.
+        drop(state);
+        drop(retired);
+        generation
     }
 
     pub(crate) fn generation(&self) -> u64 {
@@ -54,10 +61,13 @@ impl BackgroundDrcScheduler {
     /// Call while holding the host after a mutation. An interactive request
     /// may have cached the prior inputs between invalidation and that lock.
     pub(crate) fn inputs_changed(&self) {
-        self.state
+        let retired = self
+            .state
             .lock()
             .expect("diagnostic generation is usable")
-            .snapshot = None;
+            .snapshot
+            .take();
+        drop(retired);
     }
 
     pub(crate) fn token_for(
@@ -82,7 +92,18 @@ impl BackgroundDrcScheduler {
         if state.generation != generation {
             return None;
         }
-        state.snapshot.clone()
+        state
+            .snapshot
+            .as_ref()
+            .map(|entry| Arc::clone(&entry.analysis))
+    }
+
+    /// The host can replace its analysis within a diagnostic generation.
+    /// Only return the specialization associated with this exact snapshot.
+    pub(crate) fn published(&self, analysis: &AnalysisSnapshot) -> Option<Arc<EditorSnapshot>> {
+        let state = self.state.lock().expect("diagnostic generation is usable");
+        let entry = state.snapshot.as_ref()?;
+        std::ptr::eq(entry.analysis.as_ref(), analysis).then(|| Arc::clone(entry))
     }
 
     pub(crate) async fn snapshot(
@@ -114,7 +135,7 @@ impl BackgroundDrcScheduler {
             if token.is_cancelled() || state.generation != generation {
                 return Err(ProjectError::Cancelled);
             }
-            state.snapshot = Some(Arc::clone(&snapshot));
+            state.snapshot = Some(Arc::new(EditorSnapshot::new(Arc::clone(&snapshot))));
             Ok(snapshot)
         })
         .await

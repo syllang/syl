@@ -202,6 +202,73 @@ async fn explicit_top_parameters_determine_the_returned_width() {
 }
 
 #[tokio::test]
+async fn follow_up_requests_reuse_only_the_matching_successful_specialization() {
+    let source = "cell Gate<W: nat>(d: in UInt<W>) -> q: UInt<W> {
+                      signal mid: UInt<W> := d
+                      q := mid
+                  }
+                  cell Other(a: in Bit) -> b: Bit { b := a }";
+    let mut client = open(source).await;
+    let scheduler = Arc::clone(&client.scheduler);
+    let snapshot = scheduler
+        .snapshot(
+            Arc::clone(&client.host),
+            scheduler.generation(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let published = scheduler.published(&snapshot).unwrap();
+    let uri = DocumentUri::new(URI);
+    let bindings = Bindings::from([("W".into(), ParamValue::Nat(4))]);
+    let gate = |uri: &DocumentUri, token: &CancellationToken| {
+        published.index_for(uri, Some("Gate"), &bindings, token)
+    };
+
+    let original = gate(&uri, &CancellationToken::new()).unwrap();
+    let params = json!({"top":"Gate","parameters":{"W":"4"},"signal":"Gate.q","maxDepth":1});
+    let reply = inspect(&mut client, 2, params).await;
+    let data = &reply["result"]["inspection"];
+    assert_eq!(data["selected"], "Gate.q", "{reply}");
+    assert_eq!(data["truncated"], true);
+    let params = json!({"top":"Gate","parameters":{"W":"4"},"signal":"Gate.mid"});
+    let reply = inspect(&mut client, 3, params).await;
+    assert_eq!(reply["result"]["inspection"]["selected"], "Gate.mid");
+    assert_eq!(reply["result"]["inspection"]["truncated"], false);
+
+    // A hit must still observe cancellation. Neither a cancellation nor a
+    // failed build in another document may evict a usable index.
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    assert_eq!(
+        gate(&uri, &cancelled).unwrap_err(),
+        HardwareError::Cancelled
+    );
+    assert!(
+        gate(
+            &DocumentUri::new("untitled:Missing"),
+            &CancellationToken::new()
+        )
+        .is_err()
+    );
+    assert!(Arc::ptr_eq(
+        &original,
+        &gate(&uri, &CancellationToken::new()).unwrap()
+    ));
+
+    let params = json!({"top":"Gate","parameters":{"W":"8"},"signal":"Gate.q"});
+    let reply = inspect(&mut client, 4, params).await;
+    assert_eq!(reply["result"]["inspection"]["signals"][0]["width"], 8);
+    // Only one design is retained. Revisit W=4 and require a fresh build.
+    let rebuilt = gate(&uri, &CancellationToken::new()).unwrap();
+    assert!(!Arc::ptr_eq(&original, &rebuilt));
+    let other = inspect(&mut client, 5, json!({"top":"Other","signal":"Other.b"})).await;
+    assert_eq!(other["result"]["inspection"]["selected"], "Other.b");
+    let ambiguous = inspect(&mut client, 6, json!({})).await;
+    assert_eq!(ambiguous["result"]["kind"], "chooseTop");
+}
+
+#[tokio::test]
 async fn clock_crossing_keeps_its_evidence_and_unknown_latency() {
     let mut client = open(include_str!("../../../../examples/std/cdc.syl")).await;
     let params = json!({"top":"PulseSynchronizer","signal":"synced.sync_out"});

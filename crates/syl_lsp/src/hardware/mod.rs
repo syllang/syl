@@ -1,12 +1,15 @@
 //! Protocol adapter for the same package-scoped inspection used by the CLI.
-use crate::{SylLanguageServer, cancellation::CancellationSlot, mapping::LspMapper};
+use crate::{
+    SylLanguageServer, cancellation::CancellationSlot, mapping::LspMapper, snapshot::EditorSnapshot,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use syl_query::{DocumentSymbolKind, EditorQueries};
 use syl_session::{
     AnalysisSnapshot, CancellationToken, DocumentOrigin, DocumentUri,
-    hardware::{Bindings, HardwareError, HardwareIndex, InspectOptions, Inspection, ParamValue},
+    hardware::{Bindings, HardwareError, InspectOptions, Inspection, ParamValue},
 };
 use syl_span::Span;
 use tower_lsp::{
@@ -69,15 +72,26 @@ impl SylLanguageServer {
         if params.position.is_some() && params.signal.is_some() {
             return Err(Error::invalid_params("Pass either position or signal"));
         }
+        let scheduler = Arc::clone(&self.drc_scheduler);
         self.editor_request(CancellationSlot::Hardware, move |snapshot, token| {
-            params.run(snapshot, &token)
+            let published = scheduler
+                .published(snapshot)
+                .ok_or_else(Error::request_cancelled)?;
+            let result = params.run(&published, &token);
+            // A host mutation can retire a snapshot without advancing the
+            // diagnostic generation a second time.
+            if scheduler.published(snapshot).is_none() {
+                return Err(Error::request_cancelled());
+            }
+            result
         })
         .await
     }
 }
 
 impl InspectParams {
-    fn run(self, snapshot: &AnalysisSnapshot, token: &CancellationToken) -> Result<InspectReply> {
+    fn run(self, published: &EditorSnapshot, token: &CancellationToken) -> Result<InspectReply> {
+        let snapshot = &published.analysis;
         let uri = DocumentUri::new(self.text_document.uri.as_str());
         let file = snapshot.file_by_uri(&uri).ok_or_else(|| {
             Error::invalid_params("The requested document is outside the Syl project")
@@ -109,13 +123,7 @@ impl InspectParams {
             let binding = value.binding(&name)?;
             parameters.insert(name, binding);
         }
-        let mut index = HardwareIndex::with_parameters(
-            snapshot,
-            Some(&uri),
-            self.top.as_deref(),
-            &parameters,
-            token,
-        );
+        let mut index = published.index_for(&uri, self.top.as_deref(), &parameters, token);
         // After following a link into an imported cell, the selected top may
         // live in a parent package. Re-anchor at that declaration without
         // elaborating unrelated packages or changing the cursor document.
@@ -127,13 +135,7 @@ impl InspectParams {
                 });
             }
             if let Some(parent) = candidates.values().next() {
-                index = HardwareIndex::with_parameters(
-                    snapshot,
-                    Some(parent),
-                    Some(name),
-                    &parameters,
-                    token,
-                );
+                index = published.index_for(parent, Some(name), &parameters, token);
             }
         }
         let index = match index {

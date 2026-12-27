@@ -244,6 +244,7 @@ async fn mutation_invalidates_a_snapshot_cached_before_the_host_lock_was_acquire
         .snapshot(Arc::clone(&host), generation, CancellationToken::new())
         .await
         .unwrap();
+    let earlier_cache = scheduler.published(&earlier).unwrap();
     {
         let mut host = host.lock().await;
         host.update_document(&uri, "cell After() {}".into())
@@ -255,6 +256,9 @@ async fn mutation_invalidates_a_snapshot_cached_before_the_host_lock_was_acquire
         .await
         .unwrap();
     assert!(!Arc::ptr_eq(&earlier, &current));
+    assert!(scheduler.published(&earlier).is_none());
+    let current_cache = scheduler.published(&current).unwrap();
+    assert!(!Arc::ptr_eq(&earlier_cache, &current_cache));
     assert_eq!(
         current.file_by_uri(&uri).unwrap().version(),
         DocumentVersion::new(2)
