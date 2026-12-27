@@ -1,0 +1,27 @@
+// A synchronous enabled register with the high and low nibbles exchanged.
+cell Swap(clk: in Clock, rst: in Reset<Sync, ActiveHigh>, en: in Bit,
+    d: in [2] UInt<4>) -> q: [2] UInt<4> {
+    signal swapped: [2] UInt<4>
+    swapped[1] := d[0]
+    swapped[0] := d[1]
+
+    reg state: [2] UInt<4> reset(rst, zero<[2] UInt<4>>())
+    next state := select priority {
+        en => swapped,
+        default => state,
+    }
+    q := state
+}
+
+extern cell VendorRegister(clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    en: in Bit, d: in [2] UInt<4>, q: out [2] UInt<4>)
+
+// Keep the permutation in Syl and bind just the state element to external RTL.
+cell MixedSwap(clk: in Clock, rst: in Reset<Sync, ActiveHigh>, en: in Bit,
+    d: in [2] UInt<4>) -> q: [2] UInt<4> {
+    signal swapped: [2] UInt<4>
+    swapped[1] := d[0]
+    swapped[0] := d[1]
+
+    let ip = place VendorRegister(clk: clk, rst: rst, en: en, d: swapped, q: q)
+}
