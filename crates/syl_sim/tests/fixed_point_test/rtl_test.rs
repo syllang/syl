@@ -3,7 +3,7 @@
 use super::*;
 use std::{fmt::Write, fs, path::Path, process::Command};
 
-fn run(dir: &Path, tool: &str, args: &[&str]) -> String {
+pub(super) fn run(dir: &Path, tool: &str, args: &[&str]) -> String {
     let output = Command::new(tool)
         .current_dir(dir)
         .args(args)

@@ -208,5 +208,7 @@ fn signs_carries_and_sticky_rounding_cross_machine_words() {
     }
 }
 
+#[path = "fixed_point_test/fir_test.rs"]
+mod fir_test;
 #[path = "fixed_point_test/rtl_test.rs"]
 mod rtl_test;
