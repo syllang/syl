@@ -9,19 +9,19 @@ impl RegisterMap {
         writeln!(
             out,
             "The `bus` port is a `SimpleBus<{}, {}>.slave` with byte offsets aligned to {} bytes. \
-             Strobe bit 0 selects bits 7–0. Unstrobed bytes keep their value. \
+             Strobe bit 0 selects bits 7–0. Only strobed bytes accept writes. \
              Unmapped and misaligned accesses and writes to entirely read-only words return `err = 1`. \
              Writes and errors return zero data. Reserved bits read as zero and ignore writes.\n",
             self.address_width, self.data_width, self.data_width / 8
         ).unwrap();
         out.push_str(
             "A rising `clk` edge with `req_valid` and `req_ready` accepts a request. \
-             Read data samples the state just before that edge. The registered response \
+             A read captures the state just before that edge. The registered response \
              stays valid and stable until `rsp_ready`. The next request can transfer on \
              that same edge. Active-high synchronous `rst` suppresses handshakes and discards a pending response.\n\n\
              - **RO** reads a live input. Writes to mixed words ignore these bits.\n\
              - **RW** stores the selected write data.\n\
-             - **W1C** clears each selected one bit. A hardware set wins a simultaneous clear.\n\
+             - **W1C** stores sticky flags. Writing 1 clears a flag. A hardware set wins a simultaneous clear.\n\
              - **PULSE** outputs the selected write data for one cycle and reads as zero.\n\n",
         );
 
@@ -37,7 +37,9 @@ impl RegisterMap {
             writeln!(out, "## `{:#x}` · `{}`\n", reg.offset, reg.name).unwrap();
             description(&mut out, &reg.description);
             let digits = (self.data_width / 4) as usize;
-            writeln!(out, "Stored reset value `0x{:0digits$x}`\n", reg.reset()).unwrap();
+            if reg.fields.iter().any(|field| field.reset.is_some()) {
+                writeln!(out, "Stored reset value `0x{:0digits$x}`\n", reg.reset()).unwrap();
+            }
             out.push_str(
                 "| Bits | Field | Access | Mask | Reset | Hardware ports | Description |\n\
                           | --- | --- | --- | --- | --- | --- | --- |\n",

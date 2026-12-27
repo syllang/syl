@@ -1,5 +1,5 @@
 use crate::{Report, cli_error, output::write_outputs};
-use clap::Args;
+use clap::{ArgGroup, Args};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -8,7 +8,26 @@ use syl_csr::RegisterMap;
 use syl_session::DocumentUri;
 use syl_span::Diagnostic;
 
+const EXAMPLE: &str = r#"Use aligned byte offsets and field bit positions. Stored rw and w1c fields
+require reset. Live ro inputs and one-cycle pulse outputs omit reset.
+
+Example map
+
+schema_version = 1
+name = "LedCsr"
+address_width = 8
+data_width = 32
+
+[[registers]]
+name = "control"
+offset = 0
+fields = [{ name = "enable", lsb = 0, width = 1, access = "rw", reset = 0 }]"#;
+
 #[derive(Debug, PartialEq, Eq, Args)]
+#[command(
+    group(ArgGroup::new("operation").args(["check", "out_dir"]).required(true)),
+    after_help = EXAMPLE,
+)]
 pub(crate) struct CsrArgs {
     /// Version 1 register map in TOML.
     #[arg(value_name = "MAP.toml")]
@@ -17,12 +36,7 @@ pub(crate) struct CsrArgs {
     #[arg(long)]
     check: bool,
     /// Generate NAME.syl, NAME.h, NAME.rs and NAME.md in DIR.
-    #[arg(
-        long,
-        value_name = "DIR",
-        required_unless_present = "check",
-        conflicts_with = "check"
-    )]
+    #[arg(long, value_name = "DIR")]
     out_dir: Option<PathBuf>,
 }
 

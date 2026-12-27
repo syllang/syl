@@ -37,6 +37,19 @@ fn failed(output: Output) -> Value {
 }
 
 #[test]
+fn the_help_screen_includes_a_valid_starter_map() {
+    let work = SimulationDir::new("csr");
+    let help = run(sylc(&work).args(["csr", "--help"]), "register map help");
+    let help = String::from_utf8(help.stdout).unwrap();
+    let (_, example) = help.split_once("Example map").unwrap();
+    fs::write(work.0.join("example.toml"), example).unwrap();
+    run(
+        sylc(&work).args(["csr", "example.toml", "--check"]),
+        "check help example",
+    );
+}
+
+#[test]
 fn check_is_write_free_and_normal_generation_is_deterministic() {
     let work = SimulationDir::new("csr");
     fs::write(work.0.join("map.toml"), MAP).unwrap();
@@ -62,6 +75,10 @@ fn check_is_write_free_and_normal_generation_is_deterministic() {
         assert!(!bytes.is_empty());
         assert_eq!(bytes, fs::read(work.0.join("second").join(file)).unwrap());
     }
+    run(
+        sylc(&work).args(["fmt", "--check", "generated/Example.syl"]),
+        "verify generated formatting",
+    );
     run(
         sylc(&work).args(["check", "generated/Example.syl"]),
         "type-check generated SimpleBus slave",
