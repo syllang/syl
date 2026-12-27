@@ -1,6 +1,7 @@
 mod bounds;
 mod builtins;
 mod calls;
+mod literals;
 pub(super) use calls::SymbolicConstValue;
 
 use crate::{
@@ -243,10 +244,10 @@ where
         env: &Env,
     ) -> Result<EirExpr, CompileError> {
         let rhs = self.elab_expr(value, env);
-        // Unlike a decimal literal, a concatenation of wide literal limbs
-        // is self-sized. Give it the destination width explicitly.
+        // Large decimal literals carry a sign bit and a concatenation of wide
+        // literal limbs is self-sized. Apply the destination width explicitly.
         if let ElabExprNode::Int(n) = value.node
-            && n > u128::from(u64::MAX)
+            && n > i32::MAX as u128
             && let Some(var) = target.and_then(|name| env.var(name))
         {
             let width = self.width_expr(env.owner, &var.ty);
@@ -319,8 +320,12 @@ where
                 };
                 self.hardware_binary(
                     op,
-                    self.elab_expr(left, env),
-                    self.elab_expr(right, env),
+                    self.integer_operand(op, self.elab_expr(left, env), env, || {
+                        self.operand_type(right, env)
+                    }),
+                    self.integer_operand(op, self.elab_expr(right, env), env, || {
+                        self.operand_type(left, env)
+                    }),
                     self.is_signed_value(left, env)
                         || self.is_signed_value(right, env)
                             && !matches!(op, EirBinaryOp::Shr | EirBinaryOp::Shl),

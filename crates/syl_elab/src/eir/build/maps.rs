@@ -291,10 +291,14 @@ where
                 let Ok(op) = EirBinaryOp::try_from(*op) else {
                     return EirExpr::unsupported("unsupported map binary operator");
                 };
+                let operand_type = |expr: &MapExpr| match expr {
+                    MapExpr::Ident(local) => env.var(local.name()).map(|var| var.ty.clone()),
+                    _ => None,
+                };
                 self.hardware_binary(
                     op,
-                    self.map_expr(left, env),
-                    self.map_expr(right, env),
+                    self.integer_operand(op, self.map_expr(left, env), env, || operand_type(right)),
+                    self.integer_operand(op, self.map_expr(right, env), env, || operand_type(left)),
                     self.map_signed(left, env)
                         || (!matches!(op, EirBinaryOp::Shl | EirBinaryOp::Shr)
                             && self.map_signed(right, env)),
