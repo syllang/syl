@@ -260,3 +260,17 @@ fn a_failed_concrete_width_calculation_is_not_a_symbolic_dimension() {
         }
     }
 }
+
+#[test]
+fn defaults_must_not_leak_unevaluated_user_functions_into_rtl() {
+    let f = "fn bump(x:nat)->nat{return x+1}";
+    for expr in ["bump(N)", "min(8,bump(N)+1)", "clog2(bump(N))"] {
+        reject(
+            &format!("{f} cell Source<N:nat,W:nat={expr}>()->q:UInt<W>{{q:=0}}"),
+            "not valid in elaboration context",
+        );
+    }
+    let src = format!("{f} cell Top<W:nat=bump(3)>(x:in UInt<W>)->y:UInt<W>{{y:=x}}");
+    let rtl = simulate(&src, 15, 15);
+    assert!(!rtl.contains("bump("), "{rtl}");
+}
