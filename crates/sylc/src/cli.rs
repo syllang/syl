@@ -171,6 +171,9 @@ pub(crate) struct OutputArgs {
     /// Set the filelist path (defaults to `<out-dir>/filelist.f`).
     #[arg(long, value_name = "PATH")]
     pub filelist: Option<PathBuf>,
+    /// Write a versioned JSON map of generated identifiers and Syl source locations.
+    #[arg(long, value_name = "PATH")]
+    pub source_map: Option<PathBuf>,
     /// Include Syl source locations in the SystemVerilog.
     #[arg(long)]
     pub source_comments: bool,

@@ -1507,6 +1507,7 @@ dependencies = [
  "clap",
  "serde",
  "serde_json",
+ "sha2",
  "syl_elab",
  "syl_emit",
  "syl_hw",
@@ -1517,6 +1518,7 @@ dependencies = [
  "syl_span",
  "syl_syntax",
  "tempfile",
+ "url",
  "winapi-util",
 ]
 

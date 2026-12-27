@@ -18,6 +18,7 @@ impl OutputArgs {
             out_path: unique(self.out_path, other.out_path, "--out")?,
             out_dir: unique(self.out_dir, other.out_dir, "--out-dir")?,
             filelist: unique(self.filelist, other.filelist, "--filelist")?,
+            source_map: unique(self.source_map, other.source_map, "--source-map")?,
             source_comments: self.source_comments || other.source_comments,
         })
     }

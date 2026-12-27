@@ -7,6 +7,7 @@ mod output;
 mod project;
 mod runner;
 mod sim;
+pub mod source_map;
 mod workflow;
 
 use cli::SylcApp;
