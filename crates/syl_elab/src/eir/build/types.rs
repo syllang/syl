@@ -264,6 +264,9 @@ where
     }
 
     pub(super) fn type_value(&self, owner: Option<DefId>, ty: &MirTypeRef) -> String {
+        if let Some(expr) = ty.nat_expr() {
+            return self.dimension_bound(owner, expr, true).source().to_owned();
+        }
         if let Some(args) = ty.args() {
             if ty.type_name() == Some("bits_of")
                 && let [arg] = args
@@ -299,6 +302,9 @@ where
     }
 
     pub(super) fn type_value_expr(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
+        if let Some(expr) = ty.nat_expr() {
+            return self.dimension_bound(owner, expr, true).expr().clone();
+        }
         if let Some(args) = ty.args() {
             if ty.type_name() == Some("bits_of")
                 && let [arg] = args
@@ -394,9 +400,22 @@ where
     }
 
     pub(super) fn length_bound(&self, owner: Option<DefId>, len: &MirConstExpr) -> EirBound {
+        self.dimension_bound(owner, len, false)
+    }
+
+    // The driver checker treats an array's non-affine length as one
+    // dimension. A specialized value argument must keep its operations,
+    // since its value is recalculated from caller parameters.
+    fn dimension_bound(
+        &self,
+        owner: Option<DefId>,
+        len: &MirConstExpr,
+        value_arg: bool,
+    ) -> EirBound {
         if let Some(n) = len.eval_nat(&|name| {
-            let item = self.const_for_name(owner, name)?;
-            let def = self.program.resolve_def_id(owner?, name)?;
+            let arg = MirTypeRef::path_type(vec![name.into()], len.span());
+            let def = self.type_def_id(owner, &arg)?;
+            let item = self.program.const_by_def(def)?;
             match self
                 .elab_const_value(&item.value, &self.type_env(Some(def)))
                 .ok()?
@@ -407,12 +426,28 @@ where
         }) {
             return EirBound::new(n.to_string(), EirExpr::Int(n));
         }
+        if value_arg
+            && let Some((op, a, b)) = len.binary()
+            && let Some(binary) = self.symbolic_binary_op(op)
+        {
+            let left = self.dimension_bound(owner, a, true);
+            let right = self.dimension_bound(owner, b, true);
+            return EirBound::new(
+                format!(
+                    "({} {} {})",
+                    left.source(),
+                    <&'static str>::from(op),
+                    right.source()
+                ),
+                EirExpr::binary(binary, left.expr().clone(), right.expr().clone()),
+            );
+        }
         if let Some((name, args)) = len.builtin()
             && let Some(op) = syl_hir::math::NatBuiltin::resolve(name)
         {
             let operands = args
                 .iter()
-                .map(|a| self.length_bound(owner, a))
+                .map(|a| self.dimension_bound(owner, a, value_arg))
                 .collect::<Vec<_>>();
             let texts = operands
                 .iter()

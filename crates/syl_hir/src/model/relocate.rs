@@ -172,6 +172,7 @@ impl Relocate for MirTypeKind {
                 base.relocate(map);
                 args.relocate(map);
             }
+            Self::NatExpr(expr) => expr.relocate(map),
             Self::ViewSelect { base, .. } => base.relocate(map),
             Self::Path(_) | Self::Unsupported => {}
         }

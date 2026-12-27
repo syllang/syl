@@ -355,10 +355,17 @@ where
             ConstValue::Unknown(_) => EirExpr::ident(&physical_name),
             _ => EirExpr::unsupported("unsupported const value"),
         };
-        if let EirExpr::Int(n) = code {
+        // Inlined localparams have a physical scope prefix. Widths and
+        // explicit generic arguments must use the same name as the value.
+        let replacement = match &code {
+            EirExpr::Int(n) => Some(n.to_string()),
+            EirExpr::Ident(name) if name != request.name => Some(name.clone()),
+            _ => None,
+        };
+        if let Some(name) = replacement {
             env.type_replacements.insert(
                 request.name.into(),
-                MirTypeRef::path_type(vec![n.to_string()], request.span),
+                MirTypeRef::path_type(vec![name], request.span),
             );
         }
         env.insert_with_numbering(request.name, code, ty, numbering_value);

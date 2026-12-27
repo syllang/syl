@@ -156,7 +156,9 @@ impl TypePhaseChecker {
         } else if let Some(name) = name {
             let term = TirConstTermResolver::new(self, owner).resolve_mir_type_ref(arg);
             let value = match term {
-                TirConstTerm::NatLiteral(_) => Some(TirType::Nat),
+                TirConstTerm::NatLiteral(_)
+                | TirConstTerm::Binary { .. }
+                | TirConstTerm::Builtin { .. } => Some(TirType::Nat),
                 TirConstTerm::BoolLiteral(_) => Some(TirType::Bool),
                 TirConstTerm::Named {
                     resolution: Some(TirConstResolution::Def(def)),

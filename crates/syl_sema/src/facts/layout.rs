@@ -177,7 +177,9 @@ fn layout_const(term: &TirConstTerm) -> LayoutConst {
     match term {
         TirConstTerm::NatLiteral(value) => LayoutConst::Known(*value),
         TirConstTerm::Named { name, .. } => LayoutConst::Symbol(name.clone()),
-        TirConstTerm::Expr { label } => LayoutConst::Symbol(label.clone()),
+        term @ (TirConstTerm::Expr { .. }
+        | TirConstTerm::Binary { .. }
+        | TirConstTerm::Builtin { .. }) => LayoutConst::Symbol(term.label()),
         TirConstTerm::Unknown | TirConstTerm::BoolLiteral(_) => LayoutConst::Unknown,
     }
 }

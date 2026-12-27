@@ -135,6 +135,25 @@ impl<'a> ReturnTypeResolver<'a> {
                     && let Some(bound) = bindings.get(&previous)
                 {
                     bound.clone()
+                } else if generic.kind.as_ref().and_then(MirTypeRef::path_name) == Some("nat")
+                    && let Some(term) =
+                        super::type_system::TirConstTermResolver::new(self.checker, self.callee_def)
+                            .nat_argument(default)
+                {
+                    let term = term.substitute(&bindings);
+                    if term.invalid_dimension() {
+                        return Err(CompileError::lowering_at(
+                            TirError::TypeMismatch {
+                                expected: format!(
+                                    "representable natural default for {}",
+                                    generic.name
+                                ),
+                                actual: term.label(),
+                            },
+                            default.span(),
+                        ));
+                    }
+                    TirGenericArg::Const(term)
                 } else {
                     continue;
                 }

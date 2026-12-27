@@ -121,6 +121,29 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         env.type_replacements
     }
 
+    // Fold package constants at the declaration before replacing generic
+    // names. An argument may itself refer to a different caller-side name.
+    fn specialize_nat_default(&self, expr: &MirTypeRef, env: &Env) -> MirTypeRef {
+        let mut replacements = env.type_replacements.clone();
+        let mut nodes: Vec<_> = expr.nat_expr().into_iter().collect();
+        while let Some(node) = nodes.pop() {
+            if let Some(name) = node.ident()
+                && !replacements.contains_key(name)
+                && let EirExpr::Int(n) = self.elab_ident(name, env)
+            {
+                replacements.insert(
+                    name.to_owned(),
+                    MirTypeRef::path_type(vec![n.to_string()], node.span()),
+                );
+            } else if let Some((_, args)) = node.builtin() {
+                nodes.extend(args);
+            } else if let Some((_, left, right)) = node.binary() {
+                nodes.extend([left, right]);
+            }
+        }
+        expr.subst(&replacements)
+    }
+
     pub(in crate::eir::build) fn insert_call_generics(
         &self,
         env: &mut Env,
@@ -161,6 +184,11 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                         generic.name.clone(),
                         MirTypeRef::path_type(vec![name], default.span()),
                     );
+                } else if let Some(expr) = &generic.nat_default {
+                    // Keep the caller's symbolic operands in the type of a
+                    // returned wire. A child's parameter is out of scope there.
+                    let actual = self.specialize_nat_default(expr, env);
+                    env.type_replacements.insert(generic.name.clone(), actual);
                 }
                 value
             } else {

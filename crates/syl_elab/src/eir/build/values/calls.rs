@@ -394,7 +394,10 @@ where
         }
     }
 
-    fn symbolic_binary_op(&self, op: crate::mir::MirBinaryOp) -> Option<EirBinaryOp> {
+    pub(in crate::eir::build) fn symbolic_binary_op(
+        &self,
+        op: crate::mir::MirBinaryOp,
+    ) -> Option<EirBinaryOp> {
         match op {
             crate::mir::MirBinaryOp::OrOr => Some(EirBinaryOp::OrOr),
             crate::mir::MirBinaryOp::AndAnd => Some(EirBinaryOp::AndAnd),

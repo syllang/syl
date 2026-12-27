@@ -37,3 +37,34 @@ fn const_substitution_still_accepts_single_segment_type_paths() {
     assert_eq!(substituted, MirConstExpr::nat(8, span));
     assert_eq!(substituted.nat_value(), Some(8));
 }
+
+#[test]
+fn symbolic_nat_arguments_keep_nested_math_through_substitution() {
+    use crate::{ExprId, HirBodyExpr, HirExprNode};
+    let span = Span::new(11, 17);
+    let expr = |node| HirBodyExpr {
+        id: ExprId::new(0),
+        node,
+        span,
+    };
+    let path = |name: &str| MirTypeRef::path_type(vec![name.into()], span);
+    let plus_one = expr(HirExprNode::Binary {
+        op: syl_syntax::BinaryOp::Add,
+        left: Box::new(expr(HirExprNode::Ident("N".into()))),
+        right: Box::new(expr(HirExprNode::Int(1))),
+    });
+    let width = MirTypeRef::nat_argument(&plus_one).unwrap();
+    let deferred = width.subst(&HashMap::from([(
+        "N".into(),
+        MirTypeRef::generic_type(path("clog2"), vec![path("M")], span),
+    )]));
+    let nested = width.subst(&HashMap::from([("N".into(), deferred)]));
+    let value = nested.nat_expr().unwrap();
+    assert_eq!(value.eval_nat(&|_| None), None);
+    assert_eq!(value.eval_nat(&|name| (name == "M").then_some(9)), Some(6));
+    assert_eq!(
+        width.nat_expr().unwrap().eval_nat(&|_| Some(u64::MAX)),
+        None
+    );
+    assert!(MirTypeRef::nat_argument(&expr(HirExprNode::Bool(true))).is_none());
+}
