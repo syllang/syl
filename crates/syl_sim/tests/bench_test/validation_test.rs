@@ -205,3 +205,40 @@ fn parameters_preserve_json_types_and_full_width_without_duplicate_names() {
         assert!(TestPlan::parse(doc.as_bytes()).is_err(), "{doc}");
     }
 }
+
+#[test]
+fn plan_selection_preserves_native_top_aliases_and_ambiguity_diagnostics() {
+    use syl_hw::{ParametricHwDesign, ParametricHwModule};
+
+    let output = fixture::compile(&[("pkg", "cell wire(x:in Bit)->y:Bit { y:=x }")]);
+    for top in ["wire", "pkg.wire", "syl_wire"] {
+        let plan = parse(&json!({
+            "schema_version":1,"top":top,"steps":[{"drive":{"x":1},"expect":{"y":1}}]
+        }));
+        let design = plan.design(output.hwir().unwrap()).unwrap();
+        assert_eq!(design.instances[0].source.path, top);
+        assert!(
+            plan.compile(&design)
+                .unwrap()
+                .run(capture())
+                .unwrap()
+                .failure
+                .is_none()
+        );
+    }
+
+    // One module's emitted name is another module's canonical path.
+    let hw = ParametricHwDesign::new(vec![
+        ParametricHwModule::new("Top", vec![], vec![], vec![])
+            .with_canonical_path(vec!["pkg".into(), "Top".into()]),
+        ParametricHwModule::new("other", vec![], vec![], vec![])
+            .with_canonical_path(vec!["Top".into()]),
+    ]);
+    let plan = parse(&json!({"schema_version":1,"top":"Top","steps":[{}]}));
+    let native = SimDesign::from_hwir(&hw, "Top", &Default::default()).unwrap_err();
+    assert!(native.to_string().contains("pkg.Top"));
+    assert_eq!(
+        plan.design(&hw).unwrap_err().to_string(),
+        native.to_string()
+    );
+}

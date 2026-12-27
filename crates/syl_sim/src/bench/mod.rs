@@ -102,19 +102,7 @@ impl TestPlan {
     /// Specialize exactly one matching module. A short name is only valid
     /// when it identifies a unique module in the project.
     pub fn design(&self, hw: &syl_hw::ParametricHwDesign) -> Result<SimDesign, SimError> {
-        let top = &self.0.top;
-        if hw
-            .modules()
-            .iter()
-            .filter(|m| m.name() == top || m.canonical_path().join(".") == *top)
-            .nth(1)
-            .is_some()
-        {
-            return Err(SimError::Invalid(format!(
-                "ambiguous top {top}, use a qualified name"
-            )));
-        }
-        SimDesign::from_hwir(hw, top, &self.0.params)
+        SimDesign::from_hwir(hw, &self.0.top, &self.0.params)
     }
 
     /// Bind names, widths, ownership and execution limits for every step,
