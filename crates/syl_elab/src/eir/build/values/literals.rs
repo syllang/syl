@@ -16,6 +16,44 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             .map(|ty| ty.subst(&env.type_replacements))
     }
 
+    // Hardware lets inline their expressions. Preserve the declared layout
+    // and signedness before the new name shadows any previous binding.
+    pub(in crate::eir::build) fn let_value(
+        &self,
+        value: &ElabExpr,
+        declared: Option<&MirTypeRef>,
+        env: &Env,
+    ) -> (EirExpr, MirTypeRef) {
+        let code = self.elab_expr(value, env);
+        let ty = declared
+            .map(|ty| ty.subst(&env.type_replacements))
+            .or_else(|| self.operand_type(value, env));
+        let Some(ty) = ty else {
+            return (
+                code,
+                MirTypeRef::path_type(vec!["Bit".into()], value.span()),
+            );
+        };
+        // A literal used through a let has no assignment left to size it.
+        // A subsequent projection or sign extension needs that width.
+        let sized = matches!(code, EirExpr::Zero | EirExpr::HighZ)
+            || (ty.type_name() == Some("SInt")
+                && matches!(
+                    code,
+                    EirExpr::Int(_)
+                        | EirExpr::Unary {
+                            op: crate::eir::EirUnaryOp::Neg,
+                            ..
+                        }
+                ));
+        let code = if sized {
+            EirExpr::call("$resize", vec![self.width_expr(env.owner, &ty), code])
+        } else {
+            code
+        };
+        (code, ty)
+    }
+
     pub(in crate::eir::build) fn integer_operand(
         &self,
         op: EirBinaryOp,

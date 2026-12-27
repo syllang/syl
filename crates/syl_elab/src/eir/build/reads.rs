@@ -249,8 +249,8 @@ where
                 self.collect_eir_value_read_places(value, env, reads);
                 self.collect_eir_value_read_places(index, env, reads);
             }
-            EirExpr::Call { args, .. } => {
-                for arg in args {
+            EirExpr::Call { name, args } => {
+                for arg in EirExpr::call_data_args(name, args) {
                     self.collect_eir_value_read_places(arg, env, reads);
                 }
             }

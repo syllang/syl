@@ -478,8 +478,8 @@ impl<'a> EirReadPlaceCollector<'a> {
                 self.collect_expr_with_root_filter(value, root_filter);
                 self.collect_expr_with_root_filter(index, root_filter);
             }
-            EirExpr::Call { args, .. } => {
-                for arg in args {
+            EirExpr::Call { name, args } => {
+                for arg in EirExpr::call_data_args(name, args) {
                     self.collect_expr_with_root_filter(arg, root_filter);
                 }
             }
