@@ -1,5 +1,6 @@
 //! Validate a TOML register map once and derive matching Syl, C, Rust and Markdown.
 
+mod hardware;
 mod reference;
 mod schema;
 mod software;

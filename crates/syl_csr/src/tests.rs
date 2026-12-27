@@ -193,7 +193,7 @@ fn descriptions_are_inert_plain_text_in_the_reference_only() {
     let out = map.markdown();
     assert!(out.contains("&#60;script&#62;測試&#60;&#47;script&#62;"));
     assert!(out.contains("x&#124;y"));
-    for artifact in [out, map.c_header(), map.rust()] {
+    for artifact in [out, map.c_header(), map.rust(), map.syl()] {
         for bad in ["<script>", "x|y", "*/\n#define BAD", "[link](x)", "`test`"] {
             assert!(!artifact.contains(bad));
         }
@@ -229,4 +229,34 @@ fn generated_definitions_are_sorted_and_keep_all_64_bits() {
             .contains("SYL_WIDGET_FLAGS_W1C_BITS UINT64_C(0xf00)")
     );
     assert!(map.markdown().contains("0xfedcba9876543210"));
+}
+
+#[test]
+fn every_access_can_fill_a_complete_word_at_each_supported_bus_width() {
+    for width in [8, 16, 32, 64] {
+        for (access, reset) in [
+            ("ro", ""),
+            ("rw", ", reset = 0xAB"),
+            ("w1c", ", reset = 0x42"),
+            ("pulse", ""),
+        ] {
+            let source = format!(
+                r#"
+schema_version = 1
+name = "Peripheral"
+address_width = 32
+data_width = {width}
+[[registers]]
+name = "channel"
+offset = 0xfffffff8
+fields = [{{ name = "level", access = "{access}", lsb = 0, width = {width}{reset} }}]
+"#
+            );
+            let cell = parse(&source).unwrap().syl();
+            syl_syntax::SourceParser::new(&cell).parse_file().unwrap();
+            let dir = if access == "ro" { "in" } else { "out" };
+            assert!(cell.contains(&format!("{access}_channel_level: {dir} UInt<{width}>")));
+            assert_eq!(cell.contains("set_channel_level"), access == "w1c");
+        }
+    }
 }
