@@ -1,0 +1,20 @@
+// Packing the bus and tag into one transaction keeps both on the same
+// advancing edges. Sample the output only when valid and not stalled or flushed.
+use std.pipeline.Delay
+@layout(packed)
+bundle Word { tag: UInt<4>, data: UInt<16> }
+cell FixedDelay<LATENCY: nat = 3, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    data: in UInt<16>, tag: in UInt<4>, present: in Bit,
+    stall: in Bit, flush: in Bit,
+    out_data: out UInt<16>, out_tag: out UInt<4>, valid: out Bit,
+) {
+    let token = Word { tag: tag, data: data }
+    signal delayed: Word
+    place Delay<Word, LATENCY, D>(
+        clk: clk, rst: rst, payload: token, present: present, stall: stall,
+        flush: flush, delayed: delayed, valid: valid,
+    )
+    out_data := delayed.data
+    out_tag := delayed.tag
+}
