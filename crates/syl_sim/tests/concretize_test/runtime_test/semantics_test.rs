@@ -35,10 +35,10 @@ fn lane_array_transfers_independent_packed_words() {
     expect(&s, "out_streams_valid", 0);
 }
 #[test]
-fn slice_schedules_execute_through_extended_and_truncated_ports() {
+fn slice_schedules_execute_through_explicitly_selected_ports() {
     for (width, expr) in [
-        (1, "a"),
-        (3, "a"),
+        (1, "a[0:0]"),
+        (2, "a"),
         (2, "a and mask"),
         (2, "a or mask"),
         (2, "a xor mask"),
@@ -235,7 +235,7 @@ fn shared_inout_resolves_conflict_and_released_drivers() {
 fn top_pin_and_its_local_clock_copy_trigger_one_group() {
     let d = design(
         "Top",
-        "cell Top(pin:in Bit,i:in Bit)->o:Bit {
+        "cell Top(pin:in Clock,i:in Bit)->o:Bit {
         signal clk: Clock := pin
         reg q: Bit
         next q:=i

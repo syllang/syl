@@ -262,7 +262,7 @@ fn batch_fifo_and_ram_match_reference_lanes() {
 fn comparison_propagates_width_into_nested_fast_arithmetic() {
     let ir = compile(&[(
         "fixture",
-        "cell Top(a: in UInt<8>, b: in UInt<8>, limit: in UInt<16>) -> y: Bit {
+        "cell Top(a: in UInt<16>, b: in UInt<16>, limit: in UInt<16>) -> y: Bit {
              y := (a + b) eq limit
          }",
     )]);

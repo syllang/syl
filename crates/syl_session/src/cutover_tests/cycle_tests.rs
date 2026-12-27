@@ -85,7 +85,7 @@ fn cases() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
             "bounded function recursion",
             vec![(
                 "top.syl",
-                "fn depth(n: nat) -> nat {\n    if n == 0 {\n        return 0\n    } else {\n        return depth(0)\n    }\n}\nconst STEPS: nat = depth(1)\ncell Top(y: out UInt<STEPS>) { y := 0 }\n",
+                "fn depth(n: nat) -> nat {\n    if n == 0 {\n        return 1\n    } else {\n        return depth(0)\n    }\n}\nconst STEPS: nat = depth(1)\ncell Top(y: out UInt<STEPS>) { y := 0 }\n",
             )],
         ),
         (
@@ -176,15 +176,14 @@ hir: none
 tir: none
 semantic: none
 hwir_modules=1
-port Top y call(depth,1)
+port Top y 1
 ---
 const fn step limit
 parse: none
 hir: none
 tir: none
-semantic: none
-hwir_modules=1
-port Top y call(burn,20000)
+semantic: E_MIDDLE_CONST_STEP_LIMIT const evaluation exceeded sandbox limit of 10000 steps @0:82..87
+hwir_modules=0
 ---
 map call
 parse: none

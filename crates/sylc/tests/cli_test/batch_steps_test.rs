@@ -1,7 +1,7 @@
 use super::*;
 
 const FALSE_PASS: &str = "cell T(clk:in Clock,i:in Bit)->q:Bit{assert(not i) q:=i}";
-const DERIVED: &str = "cell T(en:in Bit,pin:in Bit,i:in Bit)->q:Bit{signal clk:Clock:=pin and en reg v:Bit next v:=i assert(not (i eq i)) q:=v}";
+const DERIVED: &str = "cell T(en:in Bit,pin:in Bit,i:in Bit)->q:Bit{signal clk:Clock:=select priority {pin and en=>not zero<Clock>(),default=>zero<Clock>()} reg v:Bit next v:=i assert(not (i eq i)) q:=v}";
 
 fn sim(p: &TestProject, args: &[&str]) -> Output {
     let mut command = vec![

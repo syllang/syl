@@ -18,7 +18,6 @@ use crate::{
     },
 };
 use std::collections::{BTreeSet, HashMap};
-use syl_hir::DefId;
 use syl_sema::binding::ActualFormalBinder;
 use syl_span::Span;
 
@@ -124,10 +123,14 @@ where
                     .array_len
                     .map(|len| {
                         EirBound::new(
-                            format!("({})*({})", self.array_len_key(len), field_width.source()),
+                            format!(
+                                "({})*({})",
+                                self.array_len_key(env.owner, len),
+                                field_width.source()
+                            ),
                             EirExpr::binary(
                                 EirBinaryOp::Mul,
-                                self.array_len_expr(len),
+                                self.array_len_expr(env.owner, len),
                                 field_width.expr().clone(),
                             ),
                         )
@@ -368,7 +371,7 @@ where
             &mut cell_env,
             request.item,
             request.callee,
-            request.caller_env.owner,
+            request.caller_env,
         );
         self.bind_cell_args(&request, &mut cell_env)?;
         if let Some(result) = &request.item.result {
@@ -393,7 +396,7 @@ where
         env: &mut Env,
         item: &ElabCallableItem,
         callee: &ElabExpr,
-        caller_owner: Option<DefId>,
+        caller_env: &Env,
     ) {
         let actuals = match &callee.node {
             ElabExprNode::GenericApp { args, .. } => args.as_slice(),
@@ -401,7 +404,10 @@ where
         };
         for (idx, generic) in item.generics.iter().enumerate() {
             if let Some(arg) = actuals.get(idx) {
-                let actual = self.canonicalize_callsite_type(caller_owner, arg);
+                let actual = self.canonicalize_callsite_type(
+                    caller_env.owner,
+                    &arg.subst(&caller_env.type_replacements),
+                );
                 env.type_replacements.insert(generic.name.clone(), actual);
             }
             let Some(kind) = &generic.kind else {
@@ -413,7 +419,9 @@ where
             }
             let value = actuals
                 .get(idx)
-                .map(|arg| self.type_arg_value(env.owner, arg))
+                .map(|arg| {
+                    self.type_arg_value(caller_env.owner, &arg.subst(&caller_env.type_replacements))
+                })
                 .or_else(|| {
                     generic
                         .default
@@ -421,6 +429,23 @@ where
                         .map(|expr| self.elab_expr(expr, env))
                 })
                 .unwrap_or_else(|| EirExpr::ident(&generic.name));
+            if let Some(default) = &generic.default
+                && idx >= actuals.len()
+            {
+                let name = match self.elab_const_value(default, env) {
+                    Ok(crate::const_eval::ConstValue::Nat(n)) => Some(n.to_string()),
+                    _ => match &value {
+                        EirExpr::Ident(name) => Some(name.clone()),
+                        _ => None,
+                    },
+                };
+                if let Some(name) = name {
+                    env.type_replacements.insert(
+                        generic.name.clone(),
+                        MirTypeRef::path_type(vec![name], default.span()),
+                    );
+                }
+            }
             env.insert(&generic.name, value, kind_ref);
         }
     }

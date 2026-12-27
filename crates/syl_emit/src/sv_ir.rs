@@ -71,6 +71,7 @@ pub(super) struct SvParam {
 pub(super) enum SvParamDefault {
     Text(String),
     ComputedNat(String),
+    String(String),
 }
 
 impl SvParam {
@@ -141,6 +142,13 @@ pub(super) struct SvMessage {
     pub(super) pieces: Vec<syl_hw::FormatPiece<SvExpr>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SvWireKind {
+    Plain,
+    Split,
+    IndexBase,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub(super) enum SvItem {
@@ -152,6 +160,7 @@ pub(super) enum SvItem {
     Wire {
         width: String,
         name: String,
+        kind: SvWireKind,
     },
     Reg {
         width: String,
@@ -297,7 +306,7 @@ impl From<SvUnaryOp> for &'static str {
     fn from(value: SvUnaryOp) -> Self {
         match value {
             SvUnaryOp::Neg => "-",
-            SvUnaryOp::Not => "!",
+            SvUnaryOp::Not => "~",
         }
     }
 }

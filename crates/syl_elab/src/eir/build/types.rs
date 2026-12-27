@@ -153,7 +153,11 @@ where
             return self.path_width(owner, ty, path);
         }
         if let Some((len, elem)) = ty.array() {
-            return format!("({})*({})", len.fact_key(), self.width(owner, elem));
+            return format!(
+                "({})*({})",
+                self.array_len_key(owner, len),
+                self.width(owner, elem)
+            );
         }
         if ty.view_select().is_some() {
             return "1".to_string();
@@ -175,7 +179,7 @@ where
         if let Some((len, elem)) = ty.array() {
             return EirExpr::binary(
                 EirBinaryOp::Mul,
-                self.const_expr_value(len),
+                self.const_expr_value(owner, len),
                 self.width_expr(owner, elem),
             );
         }
@@ -219,56 +223,55 @@ where
         })
     }
 
-    pub(super) fn generic_arg_value(&self, owner: Option<DefId>, ty: &MirTypeRef) -> String {
-        if let Some(def) =
-            owner.and_then(|id| ElabTypeDefinitionResolver::new(self.program).def_id(id, ty))
-            && let Some(item) = self.program.const_by_def(def)
-        {
-            // A named constant used as an instance argument is evaluated in
-            // its own package, independently of the instantiating cell.
-            match self.elab_const_value(&item.value, &self.type_env(Some(def))) {
-                Ok(crate::const_eval::ConstValue::Nat(n)) => return n.to_string(),
-                Ok(crate::const_eval::ConstValue::Bool(b)) => return b.to_string(),
-                _ => {}
-            }
-        }
-        self.type_value(owner, ty)
-    }
-
     pub(super) fn type_value(&self, owner: Option<DefId>, ty: &MirTypeRef) -> String {
-        if let Some(path) = ty.path() {
-            return path
-                .last()
-                .map(|name| {
-                    self.const_for_type_value(owner, ty)
-                        .map(|item| {
-                            self.elab_expr(&item.value, &self.type_env(owner))
-                                .fact_key()
-                        })
-                        .unwrap_or_else(|| name.clone())
-                })
-                .unwrap_or_else(|| "1".to_string());
+        if ty.path().is_none() {
+            return self.width(owner, ty);
         }
-        self.width(owner, ty)
+        match self.type_value_expr(owner, ty) {
+            EirExpr::Str(text) => format!("{text:?}"),
+            EirExpr::Bool(b) => b.to_string(),
+            EirExpr::Int(n) => n.to_string(),
+            EirExpr::Ident(name) => name,
+            _ => ty.path_name().unwrap_or("1").into(),
+        }
     }
 
     pub(super) fn type_value_expr(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
-        if let Some(name) = ty.path_name() {
-            if let Some(item) = self.const_for_type_value(owner, ty) {
-                return self.elab_expr(&item.value, &self.type_env(owner));
-            }
-            if let Ok(value) = name.parse::<u64>() {
-                return EirExpr::Int(value);
-            }
-            if name == "true" {
-                return EirExpr::Bool(true);
-            }
-            if name == "false" {
-                return EirExpr::Bool(false);
-            }
-            return EirExpr::ident(name);
+        let Some(name) = ty.path_name() else {
+            return self.width_expr(owner, ty);
+        };
+        if let Ok(value) = name.parse::<u64>() {
+            return EirExpr::Int(value);
         }
-        self.width_expr(owner, ty)
+        if let Ok(value) = name.parse::<bool>() {
+            return EirExpr::Bool(value);
+        }
+        if let Some(def) = self.type_def_id(owner, ty)
+            && let Some(item) = self.program.const_by_def(def)
+        {
+            // Resolve transitive references in the declaration's package.
+            let env = self.type_env(Some(def));
+            return match self.elab_const_value(&item.value, &env) {
+                Ok(crate::const_eval::ConstValue::Nat(n)) => EirExpr::Int(n),
+                Ok(crate::const_eval::ConstValue::Bool(b)) => EirExpr::Bool(b),
+                result => {
+                    // Strings are carried by the expression IR. A failed or
+                    // unresolved numeric constant must never become SV text.
+                    if let value @ EirExpr::Str(_) = self.elab_expr(&item.value, &env) {
+                        return value;
+                    }
+                    let error = result.err().unwrap_or_else(|| {
+                        crate::CompileError::lowering_at(
+                            crate::ConstEvalError::InvalidElaborationExpression,
+                            item.value.span(),
+                        )
+                    });
+                    self.constant_error.borrow_mut().get_or_insert(error);
+                    EirExpr::unsupported("unresolved type argument")
+                }
+            };
+        }
+        EirExpr::ident(name)
     }
 
     pub(super) fn const_for_name(
@@ -314,27 +317,15 @@ where
     }
 
     pub(super) fn type_arg_value(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
-        if let Some(name) = ty.path_name() {
-            if let Ok(value) = name.parse::<u64>() {
-                return EirExpr::Int(value);
-            }
-            if name == "true" {
-                return EirExpr::Bool(true);
-            }
-            if name == "false" {
-                return EirExpr::Bool(false);
-            }
-            return EirExpr::ident(name);
-        }
-        EirExpr::ident(self.type_value(owner, ty))
+        self.type_value_expr(owner, ty)
     }
 
-    pub(super) fn array_len_key(&self, len: &MirConstExpr) -> String {
-        len.fact_key()
+    pub(super) fn array_len_key(&self, owner: Option<DefId>, len: &MirConstExpr) -> String {
+        self.array_len_expr(owner, len).fact_key()
     }
 
-    pub(super) fn array_len_expr(&self, len: &MirConstExpr) -> EirExpr {
-        self.const_expr_value(len)
+    pub(super) fn array_len_expr(&self, owner: Option<DefId>, len: &MirConstExpr) -> EirExpr {
+        self.const_expr_value(owner, len)
     }
 
     fn path_width(&self, owner: Option<DefId>, ty: &MirTypeRef, path: &[String]) -> String {
@@ -395,7 +386,7 @@ where
         self.bundle_width_expr(owner, ty)
     }
 
-    fn const_expr_value(&self, expr: &MirConstExpr) -> EirExpr {
+    fn const_expr_value(&self, owner: Option<DefId>, expr: &MirConstExpr) -> EirExpr {
         if let Some(value) = expr.nat_value() {
             return EirExpr::Int(value);
         }
@@ -403,17 +394,12 @@ where
             return EirExpr::Bool(value);
         }
         if let Some(name) = expr.ident() {
-            return EirExpr::ident(name);
+            return self.type_value_expr(
+                owner,
+                &MirTypeRef::path_type(vec![name.into()], expr.span()),
+            );
         }
         EirExpr::ident(expr.fact_key())
-    }
-
-    pub(super) fn const_for_type_value(
-        &self,
-        owner: Option<DefId>,
-        ty: &MirTypeRef,
-    ) -> Option<&ElabConstItem> {
-        ElabTypeDefinitionResolver::new(self.program).const_item(owner, ty)
     }
 
     pub(super) fn type_def_id(&self, owner: Option<DefId>, ty: &MirTypeRef) -> Option<DefId> {
@@ -543,11 +529,6 @@ struct ElabTypeDefinitionResolver<'a> {
 impl<'a> ElabTypeDefinitionResolver<'a> {
     fn new(program: &'a ElabProgram) -> Self {
         Self { program }
-    }
-
-    fn const_item(&self, owner: Option<DefId>, ty: &MirTypeRef) -> Option<&'a ElabConstItem> {
-        let def = self.def_id(owner?, ty)?;
-        self.program.const_by_def(def)
     }
 
     fn enum_item(&self, owner: Option<DefId>, ty: &MirTypeRef) -> Option<&'a ElabEnumItem> {

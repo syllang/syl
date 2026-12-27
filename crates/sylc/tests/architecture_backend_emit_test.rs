@@ -170,7 +170,15 @@ fn architecture_backend_verilator_smoke_covers_example_and_integration_designs()
 
     let example_path = temp_sv_path("backend-example");
     let integration_path = temp_sv_path("backend-integration");
-    fs::write(&example_path, example_sv).expect("example smoke file must be writable");
+    assert!(!example_sv.contains("module VendorXor"));
+    fs::write(
+        &example_path,
+        format!(
+            "{example_sv}\n{}",
+            include_str!("../../../examples/vendor_xor.sv")
+        ),
+    )
+    .expect("example smoke file must be writable");
     fs::write(&integration_path, integration_sv).expect("integration smoke file must be writable");
 
     let example_result = verilator_lint(&example_path, None);

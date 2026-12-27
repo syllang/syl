@@ -113,7 +113,19 @@ impl Lower<'_> {
     }
 
     fn project(&self, value: SimExpr, selector: Selector) -> Result<SimExpr> {
-        if let SimExpr::Read(mut target) = value {
+        // Projection commutes with bitwise complement. Expose the selected
+        // interval to the scheduler instead of reading the entire vector.
+        if let SimExpr::Unary {
+            op: syl_hw::HwUnaryOp::Not,
+            expr,
+        } = &value
+            && matches!(expr.as_ref(), SimExpr::Read(_))
+        {
+            Ok(SimExpr::Unary {
+                op: syl_hw::HwUnaryOp::Not,
+                expr: Box::new(self.project((**expr).clone(), selector)?),
+            })
+        } else if let SimExpr::Read(mut target) = value {
             let width = target
                 .selectors
                 .last()

@@ -163,7 +163,7 @@ fn all_reset_combinations_inherit_type_config_and_assert_mask_polarity() {
         let mask = if polarity == "ActiveLow" {
             "rst &"
         } else {
-            "(!rst) &"
+            "$unsigned((~rst)) &"
         };
         assert!(sv.contains(mask), "{sv}");
     }
@@ -297,9 +297,9 @@ int main() {{
 #[test]
 fn cdc_attribute_edit_invalidates_cross_package_consumers() {
     let dir = Scratch::new();
-    let child = "cell Bridge(clk: in Clock, a: in Bit) -> b: Bit { reg q: Bit next q := a b := q }";
+    let child = "cell Bridge<D: Domain>(clk: in Clock<D>, a: in Bit) -> b: Bit { reg first: Bit reg q: Bit next first := a next q := first b := q }";
     let bridge = dir.write("bridge.syl", child);
-    let top = dir.write("top.syl", "use bridge.Bridge\ncell Top<A: Domain, B: Domain>(ca: in Clock<A>, ra: in Reset<A>, cb: in Clock<B>, x: in Bit) -> y: Bit { reg q: Bit reset(ra, 0) next q := x let bridge = place Bridge(clk: cb, a: q) y := bridge }");
+    let top = dir.write("top.syl", "use bridge.Bridge\ncell Top<A: Domain, B: Domain>(ca: in Clock<A>, ra: in Reset<A>, cb: in Clock<B>, x: in Bit) -> y: Bit { reg q: Bit reset(ra, 0) next q := x let bridge = place Bridge<B>(clk: cb, a: q) y := bridge }");
     let mut host =
         AnalysisHost::with_config(ProjectConfig::new().with_workspace_root(dir.0.clone()));
     host.load(&[top, bridge.clone()]).expect("load packages");
@@ -562,3 +562,6 @@ fn a_parent_fault_reports_after_child_and_parent_sample_the_edge() {
         verify(run("./obj_dir/Vbench", &[]));
     }
 }
+
+#[path = "wave3_hw_analysis_test/sv_soundness_test.rs"]
+mod sv_soundness_test;

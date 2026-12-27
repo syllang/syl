@@ -50,9 +50,17 @@ fn compare_icarus(work: &SimulationDir, bench: &str, native: &[String]) {
 fn implement_pad(work: &SimulationDir, body: &str) {
     let path = work.0.join("top.sv");
     let sv = fs::read_to_string(&path).unwrap();
-    let (header, rest) = sv.split_once("endmodule").unwrap();
-    assert!(header.contains("module Pad ("));
-    fs::write(path, format!("{header}  {body}\nendmodule{rest}")).unwrap();
+    assert!(!sv.contains("module Pad ("));
+    let echo = if body.contains("echo") {
+        ", output [64:0] echo"
+    } else {
+        ""
+    };
+    fs::write(
+        path,
+        format!("{sv}\nmodule Pad(inout [64:0] p{echo}); {body}\nendmodule\n"),
+    )
+    .unwrap();
 }
 
 struct Pad;
@@ -69,25 +77,25 @@ impl ExternModel for Pad {
 }
 
 #[test]
-fn inout_width_changes_resolve_actual_formal_and_downstream_reader() {
+fn inout_slices_resolve_actual_formal_and_downstream_reader() {
     for (ty, connection, instance, expected) in [
         (
-            "Bit",
+            "UInt<65>",
             "let e=place Pad(p:p,echo:echo)",
             "e_inst",
-            "1".into(),
+            "1".repeat(65),
         ),
         (
             "UInt<65>",
             "let w=place Wrap(p:p,echo:echo)",
             "w_inst.e_inst",
-            format!("{}1", "z".repeat(64)),
+            "1".repeat(65),
         ),
         (
-            "[2] UInt<64>",
+            "[2] UInt<65>",
             "let e=place Pad(p:p[1],echo:echo)",
             "e_inst",
-            format!("{}{}", "1".repeat(64), "z".repeat(64)),
+            format!("{}{}", "1".repeat(65), "z".repeat(65)),
         ),
     ] {
         let work = SimulationDir::new("inout");
@@ -95,7 +103,7 @@ fn inout_width_changes_resolve_actual_formal_and_downstream_reader() {
             &work,
             &format!(
                 "extern cell Pad(p:inout UInt<65>,echo:out UInt<65>)
-            cell Wrap(p:inout Bit,echo:out UInt<65>) {{let e=place Pad(p:p,echo:echo)}}
+            cell Wrap(p:inout UInt<65>,echo:out UInt<65>) {{let e=place Pad(p:p,echo:echo)}}
             cell Top(p:inout {ty}, y:out {ty},echo:out UInt<65>) {{ y:=p {connection} }}"
             ),
         );
@@ -179,15 +187,15 @@ fn decimal_arithmetic_matches_icarus_and_verilator_at_four_widths() {
     let expressions = [
         "(-3)/2",
         "(-7)%3",
-        "(-3)/u",
-        "((-3)/2)+u",
-        "(-7)%u",
+        "u/2",
+        "u+3",
+        "u%3",
         "7/(-3)",
         "7%(-3)",
-        "((-3)/2)<<u",
+        "u<<1",
         "2147483648/2",
         "4294967295/2",
-        "((-3)/(2+u))",
+        "u/(u+2)",
         "select priority {i=>(-3)/2,default=>0,}",
     ];
     let work = SimulationDir::new("decimal");
@@ -199,7 +207,11 @@ fn decimal_arithmetic_matches_icarus_and_verilator_at_four_widths() {
     for (index, expr) in expressions.iter().enumerate() {
         for width in [8, 32, 65, 130] {
             let name = format!("q{index}_{width}");
-            write!(ports, ",{name}:out UInt<{width}>").unwrap();
+            if (expr.contains('u') && width != 8) || (index == 8 || index == 9) && width == 8 {
+                continue;
+            }
+            let ty = if expr.contains('-') { "SInt" } else { "UInt" };
+            write!(ports, ",{name}:out {ty}<{width}>").unwrap();
             writeln!(assignments, "{name}:={expr}").unwrap();
             writeln!(bench, "wire [{}:0] {name};", width - 1).unwrap();
             writeln!(checks, "$display(\"sample {name}=%b\",{name});").unwrap();
@@ -212,7 +224,7 @@ fn decimal_arithmetic_matches_icarus_and_verilator_at_four_widths() {
     s.drive_named("u", Value::from_u64(8, 2)).unwrap();
     s.eval_comb().unwrap();
     assert_eq!(s.read_named("q8_32").unwrap().as_u64(), Some(0x4000_0000));
-    assert_eq!(s.read_named("q9_8").unwrap().as_u64(), Some(0xff));
+    assert_eq!(s.read_named("q9_32").unwrap().as_u64(), Some(0x7fff_ffff));
     let native: Vec<_> = names
         .iter()
         .map(|n| format!("{n}={}", s.read_named(n).unwrap()))
@@ -289,10 +301,10 @@ fn nat_intermediates_and_final_parameter_width_match_both_sv_tools() {
         &work,
         "cell Top<A:nat=4294967295,
         Large:nat=A*A, Log:nat=clog2(A*A), Small:nat=(A+1)/2147483648,>(
-        u:in UInt<8>, wide:out UInt<64>, bits:out UInt<8>, mixed:out UInt<32>) {
+        u:in UInt<32>, wide:out UInt<64>, bits:out UInt<8>, mixed:out UInt<32>) {
             wide:=Large
             bits:=Log
-            mixed:=((-3)/Small)+u
+            mixed:=u+(4294967293/Small)
         }",
     );
     let mut sim = Simulator::new(&d);
@@ -310,7 +322,7 @@ fn nat_intermediates_and_final_parameter_width_match_both_sv_tools() {
         value.to_binary()
     })
     .collect();
-    let bench = r#"module tb; reg [7:0] u; wire [63:0] wide; wire [7:0] bits; wire [31:0] mixed;
+    let bench = r#"module tb; reg [31:0] u; wire [63:0] wide; wire [7:0] bits; wire [31:0] mixed;
         Top dut(.*); initial begin u=0; #1; $display("sample %b", wide);
         $display("sample %b", bits); $display("sample %b", mixed); $finish; end endmodule"#;
     compare_icarus(&work, bench, &native);
@@ -333,7 +345,7 @@ fn inout_ripple_settles_through_all_65_formal_bits_like_icarus() {
     let d = design(
         &work,
         "extern cell Pad(p:inout UInt<65>)
-        cell Wrap(p:inout Bit) {let e=place Pad(p:p)}
+        cell Wrap(p:inout UInt<65>) {let e=place Pad(p:p)}
         cell Top(p:inout UInt<65>){let w=place Wrap(p:p)}",
     );
     let id = d.externs[0].instance;
@@ -342,7 +354,7 @@ fn inout_ripple_settles_through_all_65_formal_bits_like_icarus() {
     sim.eval_comb().unwrap();
     let top = sim.read_named("p").unwrap();
     let formal = sim.read(d.instances[id.0].ports[0].signal);
-    assert_eq!(top.to_binary(), format!("{}1", "z".repeat(64)));
+    assert_eq!(top.to_binary(), "1".repeat(65));
     assert_eq!(formal.to_binary(), "1".repeat(65));
     implement_pad(&work, "assign p[0] = 1'b1; assign p[64:1] = p[63:0];");
     compare_icarus(

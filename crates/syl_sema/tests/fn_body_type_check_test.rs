@@ -312,7 +312,7 @@ fn match_returns_require_exhaustive_patterns_and_returning_arms() {
         "fn f(x: nat) -> nat { match x { 0 => { return 1 }, other => { return 2 } } }",
         "fn f(x: bool) -> nat { match x { true => { return 1 }, false => { return 2 } } }",
         "fn f(x: bool) -> nat { ((match x { false => { return 1 }, true => { return 2 } })) }",
-        "fn f(x: bool) -> nat { match x { true => { return 1 } }; return 2 }",
+        "fn f(x: bool) -> nat { match x { true => { return 1 }, _ => {} }; return 2 }",
         "fn f(x: bool) -> nat { match x { true => 1, false => 2 } }",
     ] {
         assert_valid(source);

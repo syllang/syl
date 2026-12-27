@@ -102,11 +102,7 @@ impl Emit<'_> {
         Ok(match e {
             E::Read(t) => self.target(t)?.2,
             E::Int(n) => (65 - n.leading_zeros()).max(32),
-            E::Zero
-            | E::Bool(_)
-            | E::Unary {
-                op: HwUnaryOp::Not, ..
-            } => 1,
+            E::Zero | E::Bool(_) => 1,
             E::Concat(parts) => parts
                 .iter()
                 .try_fold(0, |w, p| self.width(p).map(|v| v + w))?,
@@ -139,7 +135,13 @@ impl Emit<'_> {
         })
     }
     fn expr(&self, e: &E, context: u32) -> Result<String, String> {
-        let width = self.width(e)?.max(context);
+        let width = match e {
+            E::Unary {
+                op: HwUnaryOp::Not,
+                expr,
+            } if !matches!(expr.as_ref(), E::Zero | E::HighZ) => self.width(expr)?,
+            _ => self.width(e)?.max(context),
+        };
         if width > 128 {
             return Err("expression exceeds 128 bits".into());
         }
@@ -170,7 +172,7 @@ impl Emit<'_> {
             E::Unary {
                 op: HwUnaryOp::Not,
                 expr,
-            } => format!("!({})", self.expr(expr, 0)?),
+            } => format!("~({})", self.expr(expr, width)?),
             E::Binary { op, left, right } => {
                 let op = match op {
                     Op::Add => "+",

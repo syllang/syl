@@ -163,13 +163,19 @@ fn callee_root(expr: &Expr) -> Option<&str> {
 /// parameters are skipped. Fields, results, variants, and directed ports do
 /// not hide a const used in a type.
 pub(super) fn signature_references(item: &Item) -> Vec<String> {
+    item_references(item).0
+}
+
+/// A generic companion can evaluate local constants during specialization.
+pub(super) fn item_references(item: &Item) -> (Vec<String>, bool) {
     let binders = signature_binders(item);
     let mut refs = Refs {
         binders: &binders,
         names: Vec::new(),
+        has_local_const: false,
     };
     refs.item(item);
-    refs.names
+    (refs.names, refs.has_local_const)
 }
 
 fn signature_binders(item: &Item) -> BTreeSet<String> {
@@ -237,6 +243,7 @@ fn bind_params(params: &[Param], binders: &mut BTreeSet<String>) {
 struct Refs<'a> {
     binders: &'a BTreeSet<String>,
     names: Vec<String>,
+    has_local_const: bool,
 }
 
 impl Refs<'_> {
@@ -360,6 +367,7 @@ impl Refs<'_> {
     fn stmt(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Const { ty, value, .. } => {
+                self.has_local_const = true;
                 self.ty_opt(ty.as_ref());
                 self.expr(value);
             }

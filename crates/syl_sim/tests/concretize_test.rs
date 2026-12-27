@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "../examples/fixtures/compile_test.rs"]
 mod fixture;
-use fixture::compile;
+use fixture::{compile, elaborate};
 use syl_sim::*;
 use syl_span::SourceId;
 
@@ -272,28 +272,26 @@ cell Cross(y: out Bit) {
 "#;
 
 #[test]
-fn tarjan_reports_a_closed_signal_chain_through_both_cells() {
-    let output = compile(&[("cross", CROSS)]);
-    SimDesign::lower(&output, "Relay", &BTreeMap::new()).unwrap();
-    let err = SimDesign::lower(&output, "Cross", &BTreeMap::new()).unwrap_err();
-    let SimError::CombinationalCycle { chain, members, .. } = err else {
-        panic!("{err}")
-    };
+fn elaboration_reports_a_closed_signal_chain_through_both_cells() {
+    let output = elaborate(&[("cross", CROSS)]);
+    assert!(output.hwir().is_none());
+    let cycle = output
+        .diagnostics()
+        .iter()
+        .find(|d| d.code.as_deref() == Some("E_MIDDLE_COMBINATIONAL_CYCLE"))
+        .unwrap();
+    let chain = cycle
+        .message
+        .split_once(": ")
+        .unwrap()
+        .1
+        .split(" -> ")
+        .collect::<Vec<_>>();
     assert_eq!(chain.first(), chain.last());
-    let expected = [
-        "Cross.left.i",
-        "Cross.left.o",
-        "Cross.a",
-        "Cross.right.i",
-        "Cross.right.o",
-        "Cross.b",
-    ];
-    for name in expected {
-        assert!(members.iter().any(|n| n == name));
-    }
-    let start = chain.iter().position(|n| n == expected[0]).unwrap();
-    for (i, path) in expected.iter().enumerate() {
-        assert_eq!(&chain[(start + i) % expected.len()], path);
+    let expected = ["left.i", "left.o", "a", "right.i", "right.o", "b"];
+    let start = chain.iter().position(|n| *n == expected[0]).unwrap();
+    for (i, path) in expected.into_iter().enumerate() {
+        assert_eq!(chain[(start + i) % expected.len()], path);
     }
 }
 
@@ -665,7 +663,7 @@ fn empty_design_has_no_top_ports() {
 
 #[test]
 fn local_clock_and_reset_drive_sequential_sampling_and_assertions() {
-    let src = "cell Top(c: in Bit,n: in Bit,i: in Bit) -> o: Bit {
+    let src = "cell Top(c: in Clock,n: in Reset<Async,ActiveLow>,i: in Bit) -> o: Bit {
         signal clk: Clock := c
         signal rst: Reset<Async,ActiveLow> := n
         reg q: Bit reset(rst,0)
@@ -676,9 +674,10 @@ fn local_clock_and_reset_drive_sequential_sampling_and_assertions() {
     let d = SimDesign::lower(&compile(&[("local", src)]), "Top", &BTreeMap::new()).unwrap();
     let r = &d.regs[0];
     let id = r.reset.as_ref().unwrap().0;
-    assert_eq!(d.signal(d.clocks[r.clock.0].signal).source.path, "Top.clk");
+    assert_eq!(d.signal(d.clocks[r.clock.0].signal).source.path, "Top.c");
     assert_eq!(d.signal(d.resets[id.0].signal).source.path, "Top.rst");
-    assert_eq!(d.assertions[0].reset_mask, Some(id));
+    let mask = d.assertions[0].reset_mask.unwrap();
+    assert_eq!(d.signal(d.resets[mask.0].signal).source.path, "Top.n");
     assert_eq!(d.assertions[0].clock, r.clock);
 }
 

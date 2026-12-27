@@ -64,6 +64,7 @@ impl Pattern {
     pub fn span(&self) -> Span {
         match self {
             Self::Wildcard(span)
+            | Self::NegativeInt(_, span)
             | Self::Ident(_, span)
             | Self::Int(_, span)
             | Self::Bool(_, span)

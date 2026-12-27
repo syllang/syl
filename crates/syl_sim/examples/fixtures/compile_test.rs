@@ -7,6 +7,12 @@ use syl_span::SourceId;
 use syl_syntax::{Item, SourceParser};
 
 pub fn compile(files: &[(&str, &str)]) -> ElaborationOutput {
+    let output = elaborate(files);
+    assert!(output.hwir().is_some(), "{:?}", output.diagnostics());
+    output
+}
+
+pub fn elaborate(files: &[(&str, &str)]) -> ElaborationOutput {
     let ast: Vec<_> = files
         .iter()
         .enumerate()
@@ -49,7 +55,5 @@ pub fn compile(files: &[(&str, &str)]) -> ElaborationOutput {
                 .unwrap()
         })
         .collect();
-    let output = compiler.output_from_modules(&modules.iter().collect::<Vec<_>>(), &|| false);
-    assert!(output.hwir().is_some(), "{:?}", output.diagnostics());
-    output
+    compiler.output_from_modules(&modules.iter().collect::<Vec<_>>(), &|| false)
 }

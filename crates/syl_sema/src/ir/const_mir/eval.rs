@@ -156,14 +156,27 @@ impl<'program> ConstEvaluator<'program> {
             (MirBinaryOp::OrOr, ConstValue::Bool(a), ConstValue::Bool(b)) => {
                 Ok(ConstValue::Bool(a || b))
             }
+            (MirBinaryOp::BitAnd, ConstValue::Nat(a), ConstValue::Nat(b)) => {
+                Ok(ConstValue::Nat(a & b))
+            }
+            (MirBinaryOp::BitOr, ConstValue::Nat(a), ConstValue::Nat(b)) => {
+                Ok(ConstValue::Nat(a | b))
+            }
+            (MirBinaryOp::BitXor, ConstValue::Nat(a), ConstValue::Nat(b)) => {
+                Ok(ConstValue::Nat(a ^ b))
+            }
             (MirBinaryOp::Add, ConstValue::Nat(a), ConstValue::Nat(b)) => {
-                Ok(ConstValue::Nat(a + b))
+                a.checked_add(b).map(ConstValue::Nat).ok_or_else(|| {
+                    self.const_error(ConstEvalError::InvalidConstBinaryExpression, span)
+                })
             }
             (MirBinaryOp::Sub, ConstValue::Nat(a), ConstValue::Nat(b)) => {
                 Ok(ConstValue::Nat(a.saturating_sub(b)))
             }
             (MirBinaryOp::Mul, ConstValue::Nat(a), ConstValue::Nat(b)) => {
-                Ok(ConstValue::Nat(a * b))
+                a.checked_mul(b).map(ConstValue::Nat).ok_or_else(|| {
+                    self.const_error(ConstEvalError::InvalidConstBinaryExpression, span)
+                })
             }
             (MirBinaryOp::Div, ConstValue::Nat(a), ConstValue::Nat(b)) if b != 0 => {
                 Ok(ConstValue::Nat(a / b))
@@ -171,9 +184,14 @@ impl<'program> ConstEvaluator<'program> {
             (MirBinaryOp::Rem, ConstValue::Nat(a), ConstValue::Nat(b)) if b != 0 => {
                 Ok(ConstValue::Nat(a % b))
             }
-            (MirBinaryOp::Shl, ConstValue::Nat(a), ConstValue::Nat(b)) => {
-                Ok(ConstValue::Nat(a << b))
-            }
+            (MirBinaryOp::Shl, ConstValue::Nat(a), ConstValue::Nat(b)) => u32::try_from(b)
+                .ok()
+                .and_then(|n| 1u64.checked_shl(n))
+                .and_then(|v| a.checked_mul(v))
+                .map(ConstValue::Nat)
+                .ok_or_else(|| {
+                    self.const_error(ConstEvalError::InvalidConstBinaryExpression, span)
+                }),
             _ => Err(self.const_error(ConstEvalError::InvalidConstBinaryExpression, span)),
         }
     }
@@ -206,6 +224,9 @@ impl<'program> ConstEvaluator<'program> {
                 Ok(ConstValue::Unknown(ConstKind::Bool))
             }
             MirBinaryOp::Add
+            | MirBinaryOp::BitAnd
+            | MirBinaryOp::BitOr
+            | MirBinaryOp::BitXor
             | MirBinaryOp::Sub
             | MirBinaryOp::Mul
             | MirBinaryOp::Div

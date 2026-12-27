@@ -1,7 +1,7 @@
 mod format;
 use super::{
     SvBinaryOp, SvExpr, SvInstance, SvItem, SvModule, SvParam, SvParamDefault, SvResetMode,
-    SvResetPolarity, SvSelectArm,
+    SvResetPolarity, SvSelectArm, SvWireKind,
 };
 
 /// Owns the output buffer while rendering backend IR.
@@ -29,11 +29,17 @@ pub(crate) fn text(modules: &[SvModule], header: bool) -> String {
 }
 
 pub(crate) fn parameter_expression(expr: &SvExpr) -> String {
+    render_expression(expr, true)
+}
+pub(crate) fn expression(expr: &SvExpr) -> String {
+    render_expression(expr, false)
+}
+fn render_expression(expr: &SvExpr, parameter_default: bool) -> String {
     let mut out = String::new();
     SvPrinter {
         out: &mut out,
         uses_hex: false,
-        parameter_default: true,
+        parameter_default,
         failure_groups: 0,
     }
     .expr(expr);
@@ -114,6 +120,12 @@ impl<'a> SvPrinter<'a> {
     fn param(&mut self, param: &SvParam, comma: &str) {
         let default = match &param.default {
             SvParamDefault::Text(text) => text.clone(),
+            SvParamDefault::String(text) => {
+                self.doc(4, param.doc.as_deref());
+                // Yosys infers the type from the string literal.
+                self.out.push_str(&format!("    `ifdef YOSYS\n    parameter {} = {text}{comma}\n    `else\n    parameter string {} = {text}{comma}\n    `endif\n",param.name,param.name));
+                return;
+            }
             SvParamDefault::ComputedNat(expr) => {
                 // Evaluate the full u64 domain with a positive sign bit. Once
                 // computed, a nat used in hardware has a signed decimal's
@@ -156,9 +168,20 @@ impl<'a> SvPrinter<'a> {
                 self.expr(value);
                 self.out.push_str(";\n");
             }
-            SvItem::Wire { width, name } => {
+            SvItem::Wire { width, name, kind } => {
+                // Even a one-bit index base needs a packed dimension in SV.
+                let range = if *kind == SvWireKind::IndexBase && width == "1" {
+                    "[0:0] ".to_owned()
+                } else {
+                    range_prefix(width)
+                };
+                let hint = if *kind == SvWireKind::Split {
+                    " /* verilator split_var */"
+                } else {
+                    ""
+                };
                 self.out
-                    .push_str(&format!("{pad}wire {}{};\n", range_prefix(width), name));
+                    .push_str(&format!("{pad}wire {range}{name}{hint};\n"));
             }
             SvItem::Reg { width, name } => {
                 self.out
@@ -281,7 +304,7 @@ impl<'a> SvPrinter<'a> {
             } => {
                 self.out.push_str(&format!("{pad}generate\n"));
                 self.out.push_str(&format!("{pad}  if ("));
-                self.expr(cond);
+                self.out.push_str(&parameter_expression(cond));
                 self.out.push_str(&format!(") begin : {label}\n"));
                 for item in then_items {
                     self.item(item, indent + 4);
@@ -338,38 +361,54 @@ impl<'a> SvPrinter<'a> {
                 }
             }
             SvExpr::Str(value) => {
-                self.out.push('"');
-                self.out.push_str(value);
-                self.out.push('"');
+                self.out.push_str(&format::quoted(value));
             }
             SvExpr::HighZ => self.out.push_str("'z"),
             SvExpr::Zero => self.out.push_str("'0"),
             SvExpr::Unary { op, expr } => {
+                // A comparison to an unsized decimal must not widen the
+                // operand before inversion. A cast gives it its own width.
+                let sized_not = !self.parameter_default
+                    && *op == super::SvUnaryOp::Not
+                    && !matches!(expr.as_ref(), SvExpr::HighZ | SvExpr::Zero);
+                if sized_not {
+                    self.out.push_str("$unsigned(");
+                }
                 self.out.push('(');
-                self.out.push_str(<&'static str>::from(*op));
+                if self.parameter_default && *op == super::SvUnaryOp::Not {
+                    self.out.push('!');
+                } else {
+                    self.out.push_str(<&'static str>::from(*op));
+                }
                 self.expr(expr);
                 self.out.push(')');
+                if sized_not {
+                    self.out.push(')');
+                }
             }
             SvExpr::Binary { op, left, right } => {
                 // Comparisons, shift distances and function arguments have
                 // self-determined operands in SV. Supply a 65-bit context at
                 // the arithmetic itself even when nested under one of them.
-                let wide = self.parameter_default
+                let wide = self.parameter_default && is_nat_arithmetic(expr);
+                // Match a widened nat on either side of a comparison. In
+                // particular, $clog2 localparams are only 32 bits wide.
+                let compare = self.parameter_default
                     && matches!(
                         op,
-                        SvBinaryOp::Add
-                            | SvBinaryOp::Sub
-                            | SvBinaryOp::Mul
-                            | SvBinaryOp::Div
-                            | SvBinaryOp::Rem
-                            | SvBinaryOp::Shl
+                        SvBinaryOp::Eq
+                            | SvBinaryOp::NotEq
+                            | SvBinaryOp::Lt
+                            | SvBinaryOp::LtEq
+                            | SvBinaryOp::Gt
+                            | SvBinaryOp::GtEq
                     );
                 self.out.push_str(if wide { "65'(" } else { "(" });
-                self.expr(left);
+                self.operand(left, compare && is_nat_arithmetic(right));
                 self.out.push(' ');
                 self.out.push_str(<&'static str>::from(*op));
                 self.out.push(' ');
-                self.expr(right);
+                self.operand(right, compare && is_nat_arithmetic(left));
                 self.out.push(')');
             }
             SvExpr::Mux {
@@ -447,6 +486,16 @@ impl<'a> SvPrinter<'a> {
         }
     }
 
+    fn operand(&mut self, expr: &SvExpr, widen: bool) {
+        if widen && !is_nat_arithmetic(expr) {
+            self.out.push_str("65'(");
+            self.expr(expr);
+            self.out.push(')');
+        } else {
+            self.expr(expr);
+        }
+    }
+
     fn select_chain(&mut self, arms: &[SvSelectArm], default: &SvExpr) {
         if let Some((arm, rest)) = arms.split_first() {
             self.out.push('(');
@@ -484,6 +533,21 @@ impl<'a> SvPrinter<'a> {
         }
         self.out.push_str(");\n");
     }
+}
+
+fn is_nat_arithmetic(expr: &SvExpr) -> bool {
+    matches!(
+        expr,
+        SvExpr::Binary {
+            op: SvBinaryOp::Add
+                | SvBinaryOp::Sub
+                | SvBinaryOp::Mul
+                | SvBinaryOp::Div
+                | SvBinaryOp::Rem
+                | SvBinaryOp::Shl,
+            ..
+        }
+    )
 }
 
 fn range_prefix(width: &str) -> String {

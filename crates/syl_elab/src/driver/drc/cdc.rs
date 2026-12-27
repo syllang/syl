@@ -1,6 +1,7 @@
 //! Conservative launch/sample analysis, composed through formal module ports.
 //! Clocked boundaries cut data dependencies; combinational edges reach a finite
 //! fixed point. Source origins travel with launches for actionable diagnostics.
+mod structure;
 use crate::{
     CompileError, DriverError,
     driver::DriverFacts,
@@ -50,7 +51,7 @@ struct ModuleCdcSummary {
     port_launch_clocks: BTreeMap<String, BTreeMap<String, ClockOrigin>>,
     port_sample_clocks: BTreeMap<String, BTreeSet<String>>,
     comb_passthrough: BTreeMap<String, BTreeSet<String>>,
-    trusted_async_inputs: BTreeMap<String, BTreeSet<String>>,
+    extern_async_inputs: BTreeMap<String, BTreeSet<String>>,
     trusted_crossing_outputs: BTreeMap<String, String>,
 }
 struct Sample {
@@ -85,7 +86,7 @@ impl<'a> CdcChecker<'a> {
         loop {
             let mut changed = false;
             for module in &ordered {
-                let summary = self.analyze(module, &summaries).0;
+                let summary = self.analyze(module, &summaries, &mut Vec::new()).0;
                 if summaries.get(module.name()) != Some(&summary) {
                     summaries.insert(module.name().to_owned(), summary);
                     changed = true;
@@ -98,7 +99,7 @@ impl<'a> CdcChecker<'a> {
         let mut errors = Vec::new();
         let mut seen = BTreeSet::new();
         for module in self.eir.modules().iter().filter(|m| !m.is_extern()) {
-            let (_, flows, samples) = self.analyze(module, &summaries);
+            let (_, flows, samples) = self.analyze(module, &summaries, &mut errors);
             for sample in samples {
                 let flow = expression_flow(&sample.reads, &flows);
                 for (source_clock, source) in flow.launches {
@@ -146,29 +147,16 @@ impl<'a> CdcChecker<'a> {
         &self,
         module: &EirModule,
         summaries: &BTreeMap<String, ModuleCdcSummary>,
+        errors: &mut Vec<CompileError>,
     ) -> (ModuleCdcSummary, BTreeMap<String, Flow>, Vec<Sample>) {
         let mut items = Vec::new();
         flatten(module.items(), &mut items);
-        let aliases = items
-            .iter()
-            .filter_map(|i| {
-                if let EirItem::Drive {
-                    lhs: crate::eir::EirPlace::Ident(name),
-                    rhs: EirExpr::Ident(source),
-                    ..
-                } = i
-                {
-                    Some((name.clone(), source.clone()))
-                } else {
-                    None
-                }
-            })
-            .collect::<BTreeMap<_, _>>();
+        let aliases = aliases_for(&items);
         let clock_key = |expr: &EirExpr| canonical_clock(&expr.fact_key(), &aliases);
         let mut summary = ModuleCdcSummary::default();
-        for crossing in self.crossings(module) {
+        for crossing in self.crossings(module).iter().filter(|_| module.is_extern()) {
             summary
-                .trusted_async_inputs
+                .extern_async_inputs
                 .entry(crossing.input_port().into())
                 .or_default()
                 .insert(canonical_clock(crossing.dst_clock(), &aliases));
@@ -180,13 +168,14 @@ impl<'a> CdcChecker<'a> {
         let mut flows = BTreeMap::<String, Flow>::new();
         let mut samples = Vec::new();
         let mut memory_reads = Vec::new();
-        let mut memory_data = Vec::new();
+
         let mut edges = Vec::<(String, Vec<EirExpr>)>::new();
         let data_inputs = module
             .ports()
             .iter()
             .filter(|p| {
-                p.direction() != EirDirection::Out && matches!(p.domain(), EirPortDomain::Data)
+                p.direction() != EirDirection::Out
+                    && !matches!(p.domain(), EirPortDomain::Clock { .. })
             })
             .map(|p| p.name().to_owned())
             .collect::<BTreeSet<_>>();
@@ -206,7 +195,7 @@ impl<'a> CdcChecker<'a> {
                 .collect::<BTreeSet<_>>();
             for input in &data_inputs {
                 let sample_clocks = summary
-                    .trusted_async_inputs
+                    .extern_async_inputs
                     .get(input)
                     .cloned()
                     .unwrap_or_else(|| clocks.clone());
@@ -226,7 +215,8 @@ impl<'a> CdcChecker<'a> {
                 }
             }
             for output in module.ports().iter().filter(|p| {
-                p.direction() != EirDirection::In && matches!(p.domain(), EirPortDomain::Data)
+                p.direction() != EirDirection::In
+                    && !matches!(p.domain(), EirPortDomain::Clock { .. })
             }) {
                 if clocks.is_empty() {
                     edges.push((
@@ -270,6 +260,12 @@ impl<'a> CdcChecker<'a> {
                             origin,
                         ));
                         let mut sample_reads = reads.clone();
+                        if let EirItem::ClockedStorage {
+                            reset: Some(reset), ..
+                        } = item
+                        {
+                            sample_reads.push(reset.condition().clone());
+                        }
                         if let EirItem::MemorySyncRead { memory, .. } = item {
                             sample_reads.push(EirExpr::ident(memory));
                             memory_reads.push((samples.len(), memory.clone(), root.to_owned()));
@@ -285,12 +281,10 @@ impl<'a> CdcChecker<'a> {
                 EirItem::MemoryWrite {
                     clock,
                     memory,
-                    data,
                     reads,
                     origin,
                     ..
                 } => {
-                    memory_data.push((memory.clone(), data.clone()));
                     flows
                         .entry(memory.clone())
                         .or_default()
@@ -333,9 +327,9 @@ impl<'a> CdcChecker<'a> {
                         .collect(),
                     origin: origin.clone(),
                 }),
-                EirItem::Drive { lhs, reads, .. } => {
+                EirItem::Drive { lhs, rhs, .. } => {
                     if let Some(root) = place_root(&lhs.to_expr()) {
-                        edges.push((root.into(), reads.clone()));
+                        edges.push((root.into(), vec![rhs.clone()]));
                     }
                 }
                 EirItem::Instance(instance) => {
@@ -377,30 +371,39 @@ impl<'a> CdcChecker<'a> {
                 break;
             }
         }
-        // A declared RAM bridge authorizes only its data path into the named
-        // destination output. Address/enable samples remain checked normally.
-        for (index, memory, target) in memory_reads {
-            let sample = &mut samples[index];
-            let trusted = self.crossings(module).iter().any(|crossing| {
-                canonical_clock(crossing.dst_clock(), &aliases) == sample.clock
-                    && combinationally_reaches(&target, crossing.output_port(), &edges)
-                    && memory_data.iter().any(|(name, data)| {
-                        name == &memory
-                            && expression_flow(std::slice::from_ref(data), &flows)
-                                .inputs
-                                .contains(crossing.input_port())
-                    })
-            });
-            if trusted {
-                sample.reads.pop(); // only the synthetic memory-content read
+        let mut protected = structure::Protection::default();
+        if !module.is_extern() {
+            let implementation = structure::Implementation {
+                design: self.eir,
+                module,
+                crossings: self.crossings(module),
+                aliases: &aliases,
+                edges: &edges,
+                flows: &flows,
+                samples: &samples,
+            };
+            for crossing in self.crossings(module) {
+                if let Err(e) = implementation.verify(crossing, &mut protected) {
+                    errors.push(e);
+                }
+            }
+        }
+        for (index, _, target) in memory_reads {
+            if protected.ram_reads.contains(&target) {
+                samples[index].reads.pop(); // remove only the synthetic memory-content read
             }
         }
         for sample in &samples {
             for input in expression_flow(&sample.reads, &flows).inputs {
                 if summary
-                    .trusted_async_inputs
+                    .extern_async_inputs
                     .get(&input)
                     .is_some_and(|clocks| clocks.contains(&sample.clock))
+                    || protected.first_stages.contains(&(
+                        input.clone(),
+                        sample.target.clone(),
+                        sample.clock.clone(),
+                    ))
                 {
                     continue;
                 }
@@ -412,7 +415,7 @@ impl<'a> CdcChecker<'a> {
             }
         }
         for port in module.ports().iter().filter(|p| {
-            p.direction() != EirDirection::In && matches!(p.domain(), EirPortDomain::Data)
+            p.direction() != EirDirection::In && !matches!(p.domain(), EirPortDomain::Clock { .. })
         }) {
             if let Some(flow) = flows.get(port.name()) {
                 summary
@@ -505,7 +508,7 @@ fn combinationally_reaches(source: &str, output: &str, edges: &[(String, Vec<Eir
     }
 }
 
-fn dependency_order(design: &EirDesign) -> Vec<&EirModule> {
+pub(super) fn dependency_order(design: &EirDesign) -> Vec<&EirModule> {
     fn visit<'a>(
         module: &'a EirModule,
         modules: &BTreeMap<&str, &'a EirModule>,
@@ -542,6 +545,24 @@ fn dependency_order(design: &EirDesign) -> Vec<&EirModule> {
         visit(module, &modules, &mut seen, &mut ordered);
     }
     ordered
+}
+
+fn aliases_for(items: &[&EirItem]) -> BTreeMap<String, String> {
+    items
+        .iter()
+        .filter_map(|i| {
+            if let EirItem::Drive {
+                lhs: crate::eir::EirPlace::Ident(name),
+                rhs: EirExpr::Ident(source),
+                ..
+            } = i
+            {
+                Some((name.clone(), source.clone()))
+            } else {
+                None
+            }
+        })
+        .collect::<BTreeMap<_, _>>()
 }
 
 fn canonical_clock(name: &str, aliases: &BTreeMap<String, String>) -> String {
@@ -619,7 +640,7 @@ fn expression_flow(exprs: &[EirExpr], flows: &BTreeMap<String, Flow>) -> Flow {
     }
     result
 }
-fn flatten<'a>(items: &'a [EirItem], out: &mut Vec<&'a EirItem>) {
+pub(super) fn flatten<'a>(items: &'a [EirItem], out: &mut Vec<&'a EirItem>) {
     for item in items {
         match item {
             EirItem::CellExpansion(e) => flatten(e.items(), out),

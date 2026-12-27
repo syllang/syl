@@ -127,7 +127,10 @@ impl<'a> PortCoverageChecker<'a> {
         let root = CoverageRoot::new(self.objects.object_id(self.module, self.port.name()));
         let Some(width) = DriverBound::from_eir_bound(self.port.width_bound()).value() else {
             return self.whole_root_guards(root).covers_unconditionally()
-                || self.symbolic_loop_coverage(root).proves_complete();
+                || self.symbolic_loop_coverage(root).proves_complete()
+                || root.object_id.is_some_and(|id| {
+                    symbolic_elements_covered(id, self.module, self.objects, self.drives)
+                });
         };
         if width == 0 {
             return false;
@@ -214,7 +217,13 @@ impl<'a> ReadCoverageChecker<'a> {
             .width(self.root.object_id())
             .and_then(|width| width.value())
         else {
-            return self.whole_root_guards(root).covers_under(self.read.guard());
+            return self.whole_root_guards(root).covers_under(self.read.guard())
+                || symbolic_elements_covered(
+                    self.root.object_id(),
+                    self.read.module(),
+                    self.objects,
+                    self.drives,
+                );
         };
         if width == 0 {
             return false;
@@ -251,6 +260,41 @@ impl<'a> ReadCoverageChecker<'a> {
         }
         guards
     }
+}
+
+/// A fixed number of symbolic-width words can be checked by index without
+/// materializing bits. Every word needs a complete set of static guards.
+pub(super) fn symbolic_elements_covered(
+    id: ObjectId,
+    module: &str,
+    objects: &DriverObjectTable,
+    drives: &[DriveFact],
+) -> bool {
+    let Some(total) = objects.width(id) else {
+        return false;
+    };
+    let mut words = std::collections::BTreeMap::new();
+    let mut count = None;
+    for drive in drives.iter().filter(|d| d.module() == module) {
+        let DriverPlace::IndexedPartSelect { base, index, width } = drive.target_place() else {
+            continue;
+        };
+        if !matches!(base.as_ref(),DriverPlace::Object(obj) if obj.id()==id) {
+            continue;
+        }
+        if let (Some(i), Some(n)) = (index.as_int(), total.element_count(width))
+            && i < n
+        {
+            if *count.get_or_insert(n) != n {
+                return false;
+            }
+            words
+                .entry(i)
+                .or_insert_with(GuardCoverage::new)
+                .add(drive.guard());
+        }
+    }
+    count == Some(words.len() as u64) && words.values().all(GuardCoverage::covers_unconditionally)
 }
 
 #[derive(Clone, Copy)]

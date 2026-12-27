@@ -1,7 +1,6 @@
 use crate::{
     eir::{EirExpansion, EirExpr, EirOrigin},
     mir::MirTypeRef,
-    program::{ElabExpr, ElabExprNode},
 };
 use std::collections::HashMap;
 use syl_hir::DefId;
@@ -36,6 +35,9 @@ pub(crate) struct VarInfo {
 pub(crate) struct Env {
     pub(crate) vars: HashMap<String, VarInfo>,
     pub(crate) type_replacements: HashMap<String, MirTypeRef>,
+    // Clones for generated branches share the enclosing module's numbering.
+    labels: std::rc::Rc<std::cell::RefCell<HashMap<String, Vec<Span>>>>,
+    pub(super) reserved: std::collections::HashSet<String>,
     control_aliases: HashMap<String, String>,
     vars_by_static_type: HashMap<String, Vec<String>>,
     pub(crate) expansion_stack: Vec<EirExpansion>,
@@ -184,9 +186,20 @@ impl Env {
                 }
             }
         }
-        label.push('_');
-        label.push_str(&span.start.to_string());
-        label
+        let mut labels = self.labels.borrow_mut();
+        let occurrences = labels.entry(label.clone()).or_default();
+        let ordinal = occurrences
+            .iter()
+            .position(|s| *s == span)
+            .unwrap_or_else(|| {
+                occurrences.push(span);
+                occurrences.len() - 1
+            });
+        (0usize..)
+            .map(|n| format!("{label}_{n}"))
+            .filter(|candidate| !self.reserved.contains(candidate))
+            .nth(ordinal)
+            .expect("finite declarations cannot exhaust generated names")
     }
 
     pub(crate) fn push_expansion(
@@ -271,22 +284,14 @@ impl Env {
         self.unique_control(kind, |_| true).ok().flatten()
     }
 
-    pub(crate) fn clock_for_elab_reset_expr<C>(
+    pub(crate) fn clock_for_reset<C>(
         &self,
-        expr: &ElabExpr,
+        reset: &VarInfo,
         emitter: &crate::eir::build::EirBuilder<'_, C>,
     ) -> Option<EirExpr>
     where
         C: crate::const_eval::ConstValueElaborator + ?Sized,
     {
-        let mut expr = expr;
-        while let ElabExprNode::Group(inner) = &expr.node {
-            expr = inner;
-        }
-        let ElabExprNode::Ident(name) = &expr.node else {
-            return None;
-        };
-        let reset = self.vars.get(name)?;
         if emitter.static_type_name(&reset.ty) != Some("Reset") {
             return None;
         }

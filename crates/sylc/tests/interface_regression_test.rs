@@ -67,8 +67,8 @@ interface Bus<T> {
 }
 
 cell Child<N: nat, W: nat>(bus: out [N] Bus<UInt<W>>.source) {
-    bus.payload := 0
-    bus.valid := 0
+    bus.payload := zero()
+    bus.valid := zero()
 }
 
 cell Top<N: nat, W: nat>(bus: out [N] Bus<UInt<W>>.source) {
@@ -135,7 +135,7 @@ interface VecIface<N: nat, T> {
 }
 
 cell Top<W: nat>(bus: out VecIface<4, UInt<W>>.source) {
-    bus.payload := 0
+    bus.payload := zero()
 }
 "#,
         )

@@ -14,8 +14,8 @@ module Twice (
     output [7:0] y
 );
   wire [7:0] first;
-  Increment #(.W(8)) first_inst (.x(x), .y(first));
   wire [7:0] second;
+  Increment #(.W(8)) first_inst (.x(x), .y(first));
   assign second = (first + 1);
   assign y = second;
 endmodule

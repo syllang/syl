@@ -69,7 +69,10 @@ where
     }
 
     fn expr_place_inst_name(&self, request: &ExprPlaceEmit<'_>, env: &Env) -> String {
-        let leaf = self.explicit_place_name(request);
+        let prefix = self
+            .callee_ident_name(request.callee)
+            .unwrap_or_else(|| "place".into());
+        let leaf = env.unique_label(&prefix, request.span);
         if let Some(prefix) = env.expr_place_prefix.as_deref() {
             return format!("{prefix}_{leaf}");
         }
@@ -78,12 +81,6 @@ where
         }
 
         leaf
-    }
-
-    fn explicit_place_name(&self, request: &ExprPlaceEmit<'_>) -> String {
-        self.callee_ident_name(request.callee)
-            .map(|name| format!("{name}_{}", request.span.start))
-            .unwrap_or_else(|| format!("place_{}", request.span.start))
     }
 
     fn callee_ident_name(&self, expr: &crate::program::ElabExpr) -> Option<String> {

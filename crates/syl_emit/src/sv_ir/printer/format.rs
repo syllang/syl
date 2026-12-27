@@ -3,7 +3,7 @@ use crate::sv_ir::SvMessage;
 use std::fmt::Write;
 use syl_hw::{FormatPiece, FormatStyle};
 
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {
@@ -27,7 +27,21 @@ impl SvPrinter<'_> {
         indent: usize,
     ) {
         let pad = " ".repeat(indent);
-        writeln!(self.out, "{pad}`ifndef SYNTHESIS").unwrap();
+        writeln!(self.out, "{pad}`ifdef FORMAL").unwrap();
+        if !assertions.is_empty() {
+            write!(self.out, "{pad}always @(posedge ").unwrap();
+            self.expr(clock);
+            self.out.push_str(") begin\n");
+            for assertion in assertions {
+                self.doc(indent + 2, assertion.source.as_deref());
+                // The HWIR trigger describes failure, including reset masking.
+                write!(self.out, "{pad}  assert (!(").unwrap();
+                self.expr(&assertion.trigger);
+                self.out.push_str("));\n");
+            }
+            writeln!(self.out, "{pad}end").unwrap();
+        }
+        writeln!(self.out, "{pad}`else\n{pad}`ifndef SYNTHESIS").unwrap();
         let id = self.failure_groups;
         let message = format!("syl$failure{id}");
         let event = format!("syl$report{id}");
@@ -67,7 +81,7 @@ impl SvPrinter<'_> {
             )
             .unwrap();
         }
-        writeln!(self.out, "{pad}end\n{pad}`endif").unwrap();
+        writeln!(self.out, "{pad}end\n{pad}`endif\n{pad}`endif").unwrap();
     }
 
     fn message(&mut self, task: &str, pieces: &[FormatPiece<SvExpr>], pad: &str) {

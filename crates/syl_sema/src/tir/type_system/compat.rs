@@ -9,6 +9,10 @@ use syl_hir::{DefId, LocalId};
 pub(in crate::tir) fn is_int_literal(expr: &HirBodyExpr) -> bool {
     match &expr.node {
         crate::hir::HirExprNode::Int(_) => true,
+        crate::hir::HirExprNode::Unary {
+            op: syl_syntax::UnaryOp::Neg,
+            expr,
+        } => is_int_literal(expr),
         crate::hir::HirExprNode::Group(inner) => is_int_literal(inner),
         crate::hir::HirExprNode::Match { arms, .. } => {
             !arms.is_empty() && arms.iter().all(|arm| is_int_literal(&arm.value))
@@ -160,20 +164,34 @@ impl TypePhaseChecker {
         let a = self.evaluated_const_term(a);
         let b = self.evaluated_const_term(b);
         a == b
-            || matches!(a, TirConstTerm::Unknown | TirConstTerm::Expr { .. })
-            || matches!(b, TirConstTerm::Unknown | TirConstTerm::Expr { .. })
     }
 
-    fn evaluated_const_term(&self, term: &TirConstTerm) -> TirConstTerm {
+    pub(in crate::tir) fn evaluated_const_term(&self, term: &TirConstTerm) -> TirConstTerm {
+        if let TirConstTerm::Named {
+            resolution: Some(TirConstResolution::Local(id)),
+            ..
+        } = term
+        {
+            if let Some(n) = self.local_nats.get(id) {
+                return TirConstTerm::NatLiteral(*n);
+            }
+            if let Some(b) = self.local_bools.get(id) {
+                return TirConstTerm::BoolLiteral(*b);
+            }
+        }
         if let TirConstTerm::Named {
             resolution: Some(TirConstResolution::Def(def)),
             ..
         } = term
             && let Some(item) = self.hir.consts().get(def)
-            && let Some(value) =
-                TirConstEnv::from_generics(*def, &[], self).const_nat_value(&item.value, self)
         {
-            return TirConstTerm::NatLiteral(value);
+            let env = TirConstEnv::from_generics(*def, &[], self);
+            if let Some(n) = env.const_nat_value(&item.value, self) {
+                return TirConstTerm::NatLiteral(n);
+            }
+            if let Some(b) = env.const_bool_value(&item.value, self) {
+                return TirConstTerm::BoolLiteral(b);
+            }
         }
         term.clone()
     }
@@ -205,7 +223,17 @@ impl TypePhaseChecker {
             return;
         };
         for (expr, actual) in &values {
-            if !self.types_compatible_for_return(
+            if !self.hir.fns().contains_key(&owner)
+                && matches!(
+                    expected,
+                    TirType::Bit
+                        | TirType::Bits { .. }
+                        | TirType::UInt { .. }
+                        | TirType::SInt { .. }
+                )
+            {
+                Self::record_recoverable(errors, self.check_hardware_type(expected, expr));
+            } else if !self.types_compatible_for_return(
                 expected,
                 actual,
                 self.is_contextual_hardware_value(owner, expr),
@@ -223,6 +251,12 @@ impl TypePhaseChecker {
 
     pub(in crate::tir) fn field_type_for(&self, base: &TirType, field: &str) -> Option<TirType> {
         use crate::hir::view::HirDesignViewExt;
+        if let TirType::Array { len, elem } = base {
+            return Some(TirType::Array {
+                len: len.clone(),
+                elem: Box::new(self.field_type_for(elem, field)?),
+            });
+        }
         let def = base.definition()?;
         let field_ty = self
             .hir

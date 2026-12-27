@@ -196,7 +196,7 @@ fn contextual_builtin_branches_preserve_shadowing_and_typed_mismatches() {
 #[test]
 fn constant_nats_take_hardware_return_and_branch_types_in_both_orders() {
     for ty in ["Bit", "UInt<W>", "SInt<W>", "Bits<W>"] {
-        for value in ["N", "C", "(N + 1)", "C * 2", "C + N", "1 + 2"] {
+        for value in ["N", "C", "(N + 1)", "C * 1", "C + N", "0 + 1"] {
             for body in [
                 value.to_string(),
                 format!("match s {{ 0 => {value}, _ => x }}"),

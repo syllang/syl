@@ -786,6 +786,7 @@ syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Unsupported|unit
 syl_hir|variant|syl_hir::model::type_ref::MirPattern::Bool|(bool, syl_span::Span)
 syl_hir|variant|syl_hir::model::type_ref::MirPattern::Ident|(String, syl_span::Span)
 syl_hir|variant|syl_hir::model::type_ref::MirPattern::Int|(u64, syl_span::Span)
+syl_hir|variant|syl_hir::model::type_ref::MirPattern::NegativeInt|(u64, syl_span::Span)
 syl_hir|variant|syl_hir::model::type_ref::MirPattern::Path|(Vec<String>, syl_span::Span)
 syl_hir|variant|syl_hir::model::type_ref::MirPattern::Unsupported|(syl_span::Span)
 syl_hir|variant|syl_hir::model::type_ref::MirPattern::Wildcard|(syl_span::Span)
@@ -2161,11 +2162,13 @@ syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::NotElaborationTime
 syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::StepLimitExceeded|{ limit: usize }
 syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::UnknownElaborationIdentifier|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::CdcViolation|{ source_domain: String, target_domain: String, signal: String, target: String }
+syl_sema|variant|syl_sema::diagnostic::error::DriverError::CombinationalCycle|{ module: String, chain: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::ContinuousDriveTargetIsReg|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::DriverPlaceOutOfBounds|{ place: String, root: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateHardwareDriver|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateMemoryWritePort|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateNextDriver|{ name: String }
+syl_sema|variant|syl_sema::diagnostic::error::DriverError::InvalidSynchronizer|{ src: String, dst: String, clock: String, reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::MissingCellSummary|{ callable: String, instance: String, status: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::NextTargetIsNotReg|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::UndrivenOut|{ name: String }
@@ -2241,6 +2244,7 @@ syl_sema|variant|syl_sema::diagnostic::error::LoweringError::Hwir|(HwirError)
 syl_sema|variant|syl_sema::diagnostic::error::LoweringError::Tir|(TirError)
 syl_sema|variant|syl_sema::diagnostic::error::TirError::AmbiguousMethod|{ receiver: String, method: String, candidates: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::BoolInHardwareValue|unit
+syl_sema|variant|syl_sema::diagnostic::error::TirError::CompileTimeFailure|{ message: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ConstCycle|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateEnumDiscriminant|{ enum_name: String, value: u64 }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ElaborationIfRequiresBool|unit
@@ -2250,7 +2254,9 @@ syl_sema|variant|syl_sema::diagnostic::error::TirError::HardwareStatementInFn|un
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ImmutableAssignment|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidCdcSyncAttribute|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidElaborationExpression|unit
+syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidMatch|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidResetQualifier|{ detail: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::LiteralOutOfRange|{ value: i128, ty: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::MatchRequiresArm|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingAggregateField|{ ty: String, field: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingReturnValue|{ name: String, expected: String }
@@ -2264,6 +2270,7 @@ syl_sema|variant|syl_sema::diagnostic::error::TirError::TypeMismatch|{ expected:
 syl_sema|variant|syl_sema::diagnostic::error::TirError::UnknownAggregateField|{ ty: String, field: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::UnknownMethod|{ receiver: String, method: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::UnknownType|{ name: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::UnsafeResetDrive|{ expected: String, actual: String }
 syl_sema|variant|syl_sema::diagnostic::model::SemanticDiagnosticStage::Driver|unit
 syl_sema|variant|syl_sema::diagnostic::model::SemanticDiagnosticStage::Lowering|unit
 syl_sema|variant|syl_sema::facts::capability::CapabilityKind::Clock|{ domain: DomainFact }
@@ -2368,6 +2375,7 @@ syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Unsupported|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Bool|(bool)
 syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Ident|(String)
 syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Int|(u64)
+syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::NegativeInt|(u64)
 syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Path|(Vec<String>)
 syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Unsupported|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Wildcard|unit
@@ -3764,6 +3772,7 @@ syl_syntax|variant|syl_syntax::ast::ParamRole::Receiver|unit
 syl_syntax|variant|syl_syntax::ast::Pattern::Bool|(bool, syl_span::Span)
 syl_syntax|variant|syl_syntax::ast::Pattern::Ident|(String, syl_span::Span)
 syl_syntax|variant|syl_syntax::ast::Pattern::Int|(u64, syl_span::Span)
+syl_syntax|variant|syl_syntax::ast::Pattern::NegativeInt|(u64, syl_span::Span)
 syl_syntax|variant|syl_syntax::ast::Pattern::Path|(Vec<String>, syl_span::Span)
 syl_syntax|variant|syl_syntax::ast::Pattern::Wildcard|(syl_span::Span)
 syl_syntax|variant|syl_syntax::ast::SelectMode::Priority|unit

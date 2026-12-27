@@ -73,6 +73,14 @@ impl HirError {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TirError {
+    #[error("compile_error: {message}")]
+    CompileTimeFailure { message: String },
+    #[error("integer literal {value} out of range for {ty}")]
+    LiteralOutOfRange { value: i128, ty: String },
+    #[error("CDC violation: cannot drive {expected} with {actual} without a reset synchronizer")]
+    UnsafeResetDrive { expected: String, actual: String },
+    #[error("invalid match: {reason}")]
+    InvalidMatch { reason: String },
     #[error("type mismatch: expected {expected}, got {actual}")]
     TypeMismatch { expected: String, actual: String },
     #[error("return type mismatch: expected {expected}, got {actual}")]
@@ -141,6 +149,7 @@ pub enum TirError {
 impl TirError {
     pub fn code(&self) -> &'static str {
         match self {
+            Self::CompileTimeFailure { .. } => "E_MIDDLE_COMPILE_ERROR",
             Self::TypeMismatch { .. } => "E_MIDDLE_TYPE_MISMATCH",
             Self::ReturnTypeMismatch { .. } => "E_MIDDLE_RETURN_TYPE_MISMATCH",
             Self::MissingReturnValue { .. } => "E_MIDDLE_MISSING_RETURN",
@@ -159,6 +168,9 @@ impl TirError {
             Self::BoolInHardwareValue => "E_MIDDLE_BOOL_IN_HARDWARE_VALUE",
             Self::SoftwareOperatorInHardware { .. } => "E_MIDDLE_SOFTWARE_OP_IN_HARDWARE",
             Self::SelectRequiresDefault => "E_MIDDLE_SELECT_REQUIRES_DEFAULT",
+            Self::InvalidMatch { .. } => "E_MIDDLE_INVALID_MATCH",
+            Self::UnsafeResetDrive { .. } => "E_MIDDLE_CDC_VIOLATION",
+            Self::LiteralOutOfRange { .. } => "E_MIDDLE_LITERAL_OUT_OF_RANGE",
             Self::MatchRequiresArm => "E_MIDDLE_MATCH_REQUIRES_ARM",
             Self::MissingAggregateField { .. } => "E_MIDDLE_MISSING_AGGREGATE_FIELD",
             Self::UnknownAggregateField { .. } => "E_MIDDLE_UNKNOWN_AGGREGATE_FIELD",
@@ -396,6 +408,15 @@ impl EirError {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DriverError {
+    #[error("combinational cycle in {module}: {chain}")]
+    CombinationalCycle { module: String, chain: String },
+    #[error("CDC violation in @cdc_sync({src}, {dst}, {clock}): {reason}")]
+    InvalidSynchronizer {
+        src: String,
+        dst: String,
+        clock: String,
+        reason: String,
+    },
     #[error("unknown hardware object {name} in module {module}")]
     UnknownHardwareObject { module: String, name: String },
     #[error("next target {name} is not a reg")]
@@ -453,6 +474,8 @@ impl DriverError {
             Self::UnsupportedHardwareValueExpression => "E_MIDDLE_UNSUPPORTED_HW_VALUE_EXPR",
             Self::UnknownParameter { .. } => "E_MIDDLE_UNKNOWN_PARAMETER",
             Self::CdcViolation { .. } => "E_MIDDLE_CDC_VIOLATION",
+            Self::CombinationalCycle { .. } => "E_MIDDLE_COMBINATIONAL_CYCLE",
+            Self::InvalidSynchronizer { .. } => "E_MIDDLE_CDC_VIOLATION",
             Self::DuplicateMemoryWritePort { .. } => "E_MIDDLE_DUPLICATE_MEM_WRITE_PORT",
         }
     }

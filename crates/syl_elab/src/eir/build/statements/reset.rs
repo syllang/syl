@@ -61,12 +61,36 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         env: &Env,
         reads: &mut Vec<EirExpr>,
     ) -> Result<(EirExpr, Option<EirReset>), CompileError> {
-        let var = reset
-            .and_then(|r| r.domain.as_ref())
-            .and_then(|r| self.reset_var(r, env));
-        let matching = reset
-            .and_then(|r| r.domain.as_ref())
-            .and_then(|r| env.clock_for_elab_reset_expr(r, self));
+        let var = reset.and_then(|r| match &r.domain {
+            Some(domain) => self.reset_var(domain, env),
+            None => {
+                let implicit = env.single_by_type("Reset")?;
+                env.vars
+                    .values()
+                    .find(|v| v.code == implicit && self.static_type_name(&v.ty) == Some("Reset"))
+            }
+        });
+        // An explicit reset synchronizer is the one place where assertion
+        // can originate in another domain. The DRC must prove its release
+        // chain before accepting any such destination-clock storage.
+        let matching = var.and_then(|v| env.clock_for_reset(v, self)).or_else(|| {
+            let source = var?;
+            if Self::reset_config(Some(&source.ty)).0 != EirResetMode::Async {
+                return None;
+            }
+            let crate::program::ElabCallable::Cell(cell) =
+                self.program.callable_by_def(env.owner?)?
+            else {
+                return None;
+            };
+            let crossing = cell.cdc_crossings.iter().find(|c| {
+                c.input_port() == source.code.fact_key()
+                    && env
+                        .var(c.output_port())
+                        .is_some_and(|o| self.static_type_name(&o.ty) == Some("Reset"))
+            })?;
+            Some(env.var(crossing.dst_clock())?.code.clone())
+        });
         let fallback = env.single_by_type("Clock");
         if matching.is_none()
             && let Some(var) = var

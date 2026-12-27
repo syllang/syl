@@ -125,6 +125,14 @@ pub(super) fn demanded_files(
     let mut resolver = DemandResolver::new(db, revision);
     resolver.seed(owner_file, owner, owner_item);
     resolver.resolve(!matches!(owner_item, Item::Use(_)));
+    // A hardware width can depend on the result of a const function. A
+    // signature alone cannot prove that two such widths are equal.
+    if matches!(
+        owner_item,
+        Item::Cell(_) | Item::Map(_) | Item::ExternCell(_)
+    ) {
+        resolver.expand_companion_bodies(owner, true);
+    }
     resolver.assemble_files(owner, owner_item)
 }
 
@@ -146,7 +154,7 @@ pub(super) fn elab_companions<'db>(
         .inplace
         .extend(super::refs::inplace_callees(owner_item));
     resolver.resolve(true);
-    resolver.expand_companion_bodies(owner);
+    resolver.expand_companion_bodies(owner, false);
     resolver.companions(owner)
 }
 
@@ -162,6 +170,7 @@ struct DemandResolver<'db> {
     walk: DemandWalk<'db>,
     inplace: BTreeSet<String>,
     scanned: HashSet<SymbolKey>,
+    reads_constants: bool,
 }
 
 impl<'db> DemandResolver<'db> {
@@ -177,6 +186,7 @@ impl<'db> DemandResolver<'db> {
             },
             inplace: BTreeSet::new(),
             scanned: HashSet::new(),
+            reads_constants: false,
         }
     }
 
@@ -202,6 +212,7 @@ impl<'db> DemandResolver<'db> {
         self.demand(self.owner_module, owner.name(self.db));
         let text = super::owner_item_text(self.db, owner_file, owner);
         for name in identifiers(text) {
+            self.reads_constants |= name == "const";
             self.demand_if_present(self.owner_module, &name);
         }
     }
@@ -276,6 +287,7 @@ impl<'db> DemandResolver<'db> {
             return;
         };
         for hit in named_hits(self.db, file, name) {
+            self.reads_constants |= hit.key.kind == SymbolKind::Const;
             let symbol = intern_symbol(self.db, &hit.key);
             let contract = declaration_contract(self.db, self.revision, symbol);
             if let Some(path) = contract.use_path.as_ref() {
@@ -299,7 +311,7 @@ impl<'db> DemandResolver<'db> {
     }
 
     /// Pull full bodies of functions, maps, and `inplace` cells the owner expands.
-    fn expand_companion_bodies(&mut self, owner: SymbolId) {
+    fn expand_companion_bodies(&mut self, owner: SymbolId, type_check: bool) {
         loop {
             let mut scanned_new = false;
             let names = self.walk.seen.iter().cloned().collect::<Vec<_>>();
@@ -309,7 +321,19 @@ impl<'db> DemandResolver<'db> {
                 };
                 for hit in named_hits(self.db, file, &name) {
                     let reads_body = match hit.key.kind {
-                        SymbolKind::Fn | SymbolKind::Map => true,
+                        SymbolKind::Fn => !type_check || self.reads_constants,
+                        SymbolKind::Cell | SymbolKind::Map if type_check => {
+                            // Body range obligations depend on actual generic arguments.
+                            let symbol = intern_symbol(self.db, &hit.key);
+                            let sig = super::symbol_signature(self.db, self.revision, file, symbol);
+                            match &sig.item {
+                                Item::Cell(c) => !c.generics.is_empty(),
+                                Item::Map(m) => !m.generics.is_empty(),
+                                _ => false,
+                            }
+                        }
+                        _ if type_check => false,
+                        SymbolKind::Map => true,
                         SymbolKind::Cell | SymbolKind::ExternCell => {
                             self.inplace.contains(&hit.key.name)
                         }
@@ -325,11 +349,17 @@ impl<'db> DemandResolver<'db> {
                     }
                     scanned_new = true;
                     let symbol = intern_symbol(self.db, &hit.key);
-                    let text = super::owner_item_text(self.db, file, symbol);
-                    for ident in identifiers(text) {
+                    let item = super::owner_item(self.db, file, symbol);
+                    let references = if type_check {
+                        let (names, has_local_const) = super::refs::item_references(&item.0);
+                        self.reads_constants |= has_local_const;
+                        names
+                    } else {
+                        identifiers(super::owner_item_text(self.db, file, symbol))
+                    };
+                    for ident in references {
                         self.demand_if_present(module, &ident);
                     }
-                    let item = super::owner_item(self.db, file, symbol);
                     for callee in super::refs::inplace_callees(&item.0) {
                         self.inplace.insert(callee.clone());
                         self.demand_if_present(module, &callee);
@@ -394,6 +424,8 @@ impl<'db> DemandResolver<'db> {
                 if module == owner_module && same_symbol(self.db, owner, &hit.key) {
                     items.push(owner_item.clone());
                     included_owner = true;
+                } else if self.scanned.contains(&hit.key) {
+                    items.push(super::owner_item(self.db, file, symbol).0.clone());
                 } else {
                     items.push(
                         super::symbol_signature(self.db, self.revision, file, symbol)

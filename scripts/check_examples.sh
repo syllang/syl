@@ -23,7 +23,7 @@ if ! command -v verilator >/dev/null; then
     exit 1
 fi
 
-verilator --lint-only --sv "$sv_tmp/minimal_features.sv"
+verilator --lint-only --sv "$sv_tmp/minimal_features.sv" examples/vendor_xor.sv
 verilator --lint-only --sv --top-module SerialLogger "$sv_tmp/soc.sv"
 for top in CombAlu32 CounterPair BufferedWordPipe LaneArray; do
     verilator --lint-only --sv --top-module "$top" "$sv_tmp/mvp.sv"

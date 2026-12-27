@@ -644,7 +644,7 @@ fn sim_samples_combinationally_derived_clock_transitions() {
     p.write(
         "top.syl",
         "cell Top(en:in Bit,pin:in Bit,i:in Bit)->y:Bit {
-      signal clk:Clock:=pin and en
+      signal clk:Clock:=select priority {pin and en=>not zero<Clock>(),default=>zero<Clock>()}
       reg q:Bit
       next q:=i
       y:=q }",

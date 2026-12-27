@@ -51,9 +51,6 @@ impl Simulator<'_> {
             // Unsized decimal literals include their positive sign bit.
             E::Int(n) => (65 - n.leading_zeros()).max(32),
             E::Bool(_) | E::HighZ | E::Zero => 1,
-            E::Unary {
-                op: HwUnaryOp::Not, ..
-            } => 1,
             E::Unary { expr, .. } => self.natural(expr)?,
             E::Binary { op, .. } if predicate(*op) => 1,
             E::Binary {
@@ -168,7 +165,16 @@ impl Simulator<'_> {
                 site,
             )?,
             E::Unary { op, expr } => match op {
-                HwUnaryOp::Not => self.eval_as(expr, 0, site, mode)?.logical_not(),
+                // Complement the operand before extending it for a surrounding
+                // comparison. Unsized fill literals inherit the target width.
+                HwUnaryOp::Not => {
+                    let width = if matches!(expr.as_ref(), E::Zero | E::HighZ) {
+                        w
+                    } else {
+                        0
+                    };
+                    self.eval_as(expr, width, site, mode)?.bit_not()
+                }
                 HwUnaryOp::Neg => Value::zero(w)
                     .binary(Op::Sub, &self.eval_typed(expr, ty, site, mode)?)
                     .map_err(RuntimeError::Invalid)?,

@@ -728,6 +728,7 @@ pub struct MatchArm {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Pattern {
+    NegativeInt(u64, Span),
     Wildcard(Span),
     Ident(String, Span),
     Int(u64, Span),

@@ -5,6 +5,7 @@ pub use files::{
 };
 mod lower;
 mod sv_ir;
+mod temporaries;
 
 use syl_hw::{HwNormalizer, ParametricHwDesign};
 use thiserror::Error;

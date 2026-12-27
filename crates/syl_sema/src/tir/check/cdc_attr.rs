@@ -7,6 +7,50 @@ use syl_hir::{
 };
 
 impl TypePhaseChecker {
+    // Only this exact sink may expose synchronized data as a reset. The
+    // elaborated path still has to pass the synchronizer structure check.
+    pub(super) fn is_synchronized_reset_output(
+        &self,
+        target: &syl_hir::HirBodyExpr,
+        expected: &crate::tir::TirType,
+        value: &syl_hir::HirBodyExpr,
+    ) -> bool {
+        use crate::tir::TirType;
+        let (HirExprNode::Ident(name), TirType::Reset { domain, .. }, Some(owner)) =
+            (&target.node, expected, self.current_owner)
+        else {
+            return false;
+        };
+        let Some(item) = self
+            .hir
+            .callables()
+            .get(&owner)
+            .and_then(|cell| cell.callable_item())
+        else {
+            return false;
+        };
+        if !matches!(self.infer_expr_type(owner, value), TirType::Bit) {
+            return false;
+        }
+        item.attrs.iter().any(|attr| {
+            let [_, dst, clk] = attr.args.as_slice() else {
+                return false;
+            };
+            let (HirExprNode::Ident(dst), HirExprNode::Ident(clk)) = (&dst.node, &clk.node) else {
+                return false;
+            };
+            if attr.name != "cdc_sync" || dst != name {
+                return false;
+            }
+            let clock = item
+                .ports
+                .iter()
+                .find(|port| port.name == *clk)
+                .and_then(|port| self.type_from_mir_type_ref(owner, &port.ty).ok());
+            matches!(clock,Some(TirType::Clock{domain:clock}) if clock==*domain)
+        })
+    }
+
     pub(super) fn check_cdc_attrs(
         &self,
         owner: DefId,

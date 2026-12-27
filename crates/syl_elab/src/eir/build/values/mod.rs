@@ -405,6 +405,9 @@ where
                 .and_then(|owner| self.program.enum_variant_value_by_name(Some(owner), name))
                 .map(EirExpr::Int)
                 .unwrap_or_else(|| EirExpr::ident(name)),
+            crate::mir::MirPattern::NegativeInt(n, _) => {
+                EirExpr::unary(EirUnaryOp::Neg, EirExpr::Int(*n))
+            }
             crate::mir::MirPattern::Int(value, _) => EirExpr::Int(*value),
             crate::mir::MirPattern::Bool(value, _) => EirExpr::Bool(*value),
             crate::mir::MirPattern::Wildcard(_) => {

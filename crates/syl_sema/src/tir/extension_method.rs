@@ -9,7 +9,7 @@ use syl_hir::DefId;
 #[derive(Clone)]
 pub(crate) struct ExtensionMethodCall<'a> {
     pub(crate) method: DefId,
-    _receiver: &'a HirBodyExpr,
+    pub(crate) receiver: &'a HirBodyExpr,
     pub(crate) inferred_args: Vec<TirGenericArg>,
 }
 
@@ -83,7 +83,7 @@ impl TypePhaseChecker {
         match resolve_extension_method(&self.hir, owner, receiver_def, method_name) {
             ExtensionMethodResolution::One(method) => Some(ExtensionMethodCall {
                 method,
-                _receiver: receiver,
+                receiver,
                 inferred_args: receiver_ty.generic_args().to_vec(),
             }),
             ExtensionMethodResolution::Missing | ExtensionMethodResolution::Ambiguous(_) => None,
@@ -112,7 +112,7 @@ impl TypePhaseChecker {
             )),
             ExtensionMethodResolution::One(method) => Ok(Some(ExtensionMethodCall {
                 method,
-                _receiver: receiver,
+                receiver,
                 inferred_args: receiver_ty.generic_args().to_vec(),
             })),
             ExtensionMethodResolution::Ambiguous(candidates) => Err(CompileError::lowering_at(
