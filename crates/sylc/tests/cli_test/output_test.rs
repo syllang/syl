@@ -298,3 +298,119 @@ fn filelist_round_trips_literal_backslashes_and_comment_delimiters() {
         lint_filelist(&project.0, "custom.f");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn inaccessible_new_bundle_members_leave_existing_and_new_files_untouched() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let project = TestProject::new();
+    project.write("top.syl", CLEAN);
+    let module = project.write("sv/Top.sv", "previous module");
+    let list = project.write("sv/filelist.f", "previous list");
+    let maps = project.0.join("maps");
+    fs::create_dir(&maps).unwrap();
+    symlink("maps/new.json", project.0.join("redirect.json")).unwrap();
+    let original = fs::metadata(&maps).unwrap().permissions();
+    fs::set_permissions(&maps, fs::Permissions::from_mode(0o555)).unwrap();
+    // Privileged processes can still create files in a mode-0555 directory.
+    let probe = maps.join("probe");
+    if fs::File::create_new(&probe).is_ok() {
+        fs::remove_file(probe).unwrap();
+        fs::set_permissions(maps, original).unwrap();
+        return;
+    }
+    let emit = |outputs: &[&str]| {
+        project.run(
+            ".",
+            &[&["--diagnostics-format=json", "emit", "top.syl"], outputs].concat(),
+        )
+    };
+    for args in [
+        &["--out-dir", "sv", "--source-map", "maps/new.json"][..],
+        &["--out-dir", "sv", "--filelist", "maps/new.f"],
+        &["--out", "sv/Top.sv", "--source-map", "redirect.json"],
+        &[
+            "--out-dir",
+            "sv",
+            "--filelist",
+            "new.f",
+            "--source-map",
+            "maps/new.json",
+        ],
+        &["--out", "new.sv", "--source-map", "maps/new.json"],
+    ] {
+        let result = emit(args);
+        failure(&result);
+        let diagnostic = &report(&result)["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "E_IO", "{args:?}");
+        assert!(
+            diagnostic["message"]
+                .as_str()
+                .unwrap()
+                .contains("maps/new."),
+            "{diagnostic}"
+        );
+        assert_eq!(fs::read_to_string(&module).unwrap(), "previous module");
+        assert_eq!(fs::read_to_string(&list).unwrap(), "previous list");
+        assert!(!project.0.join("new.f").exists());
+        assert!(!project.0.join("new.sv").exists());
+        assert!(project.0.join("redirect.json").is_symlink());
+        assert_eq!(fs::read_dir(&maps).unwrap().count(), 0);
+    }
+    fs::set_permissions(maps, original).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn writable_existing_outputs_do_not_require_create_access_to_their_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = TestProject::new();
+    project.write("top.syl", CLEAN);
+    let module = project.write("sv/Top.sv", "previous module");
+    let list = project.write("sv/filelist.f", "previous list");
+    let dir = project.0.join("sv");
+    let original = fs::metadata(&dir).unwrap().permissions();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = project.run(".", &["emit", "top.syl", "--out-dir", "sv"]);
+    fs::set_permissions(dir, original).unwrap();
+    success(&result);
+    assert!(fs::read_to_string(module).unwrap().contains("module Top"));
+    assert_eq!(fs::read_to_string(list).unwrap().trim(), "Top.sv");
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_first_write_preserves_an_existing_output_and_removes_a_new_one() {
+    let project = TestProject::new();
+    project.write("top.syl", CLEAN);
+    let old = project.write("old.sv", "previous module");
+    for path in ["old.sv", "new.sv"] {
+        // Limit generated file writes in this child only. Ignoring SIGXFSZ
+        // makes the filesystem return a normal error to the CLI.
+        let result = Command::new("sh")
+            .current_dir(&project.0)
+            .args(["-c", r#"trap '' XFSZ && ulimit -f 0 && exec "$@""#, "emit"])
+            .arg(env!("CARGO_BIN_EXE_sylc"))
+            .args([
+                "emit",
+                "--no-std",
+                "--diagnostics-format=json",
+                "top.syl",
+                "--out",
+                path,
+            ])
+            .output()
+            .unwrap();
+        failure(&result);
+        let diagnostic = &report(&result)["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "E_IO", "{diagnostic}");
+        assert!(
+            diagnostic["message"].as_str().unwrap().contains(path),
+            "{diagnostic}"
+        );
+        assert_eq!(fs::read_to_string(&old).unwrap(), "previous module");
+        assert!(!project.0.join("new.sv").exists());
+    }
+}
