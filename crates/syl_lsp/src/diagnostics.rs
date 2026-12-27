@@ -28,7 +28,7 @@ impl LspDiagnosticPublication {
         }
     }
 
-    pub(crate) fn project_error(uri: Url, error: ProjectError) -> Self {
+    pub(crate) fn project_error(uri: Url, error: &ProjectError) -> Self {
         Self::new(
             uri,
             None,
@@ -101,6 +101,10 @@ impl LspDiagnosticState {
         Self::default()
     }
 
+    pub(crate) fn invalidate_elaboration(&mut self) {
+        self.elab_by_uri.clear();
+    }
+
     pub(crate) fn record_project_error(
         &mut self,
         publication: LspDiagnosticPublication,
@@ -109,7 +113,11 @@ impl LspDiagnosticState {
         self.fast_by_uri.remove(&publication.uri_key());
         self.project_errors
             .insert(publication.uri_key(), publication.uri.clone());
-        vec![publication]
+        // A project failure can invalidate hardware in every file. Withdraw
+        // the previous elaboration results immediately, keeping syntax feedback.
+        let mut changed = self.apply_elaboration_layer(self.latest_generation, Vec::new());
+        changed.push(publication);
+        changed
     }
 
     pub(crate) fn apply_fast_layer(

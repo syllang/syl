@@ -245,6 +245,81 @@ async fn invalid_overlay_cannot_fall_back_to_the_last_valid_design() {
 }
 
 #[tokio::test]
+async fn hardware_waits_for_a_successful_workspace_reload_even_across_overlay_edits() {
+    use std::fs;
+    use tower_lsp::lsp_types::Url;
+
+    async fn diagnostics(client: &mut TestClient, uri: &Url, version: Option<i32>) -> Value {
+        loop {
+            let mut message = client.recv().await;
+            let params = &mut message["params"];
+            if params["uri"] == uri.as_str() && params["version"] == json!(version) {
+                return params["diagnostics"].take();
+            }
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let config = "[paths]\nworkspace_roots=['.']\n";
+    let text = "cell Top(d: in Bit) -> q: Bit { q := d }";
+    fs::write(root.join("syl.toml"), config).unwrap();
+    fs::write(root.join("top.syl"), text).unwrap();
+    let uri = Url::from_file_path(root.join("top.syl")).unwrap();
+    let manifest = Url::from_file_path(root.join("syl.toml")).unwrap();
+    let reload = json!({"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles",
+        "params":{"changes":[{"uri":manifest,"type":2}]}
+    });
+    let query = |version, signal: &str| json!({"textDocument":{"uri":uri,"version":version}, "top":"Top","signal":signal});
+    let mut client = TestClient::new();
+    let root_uri = Url::from_directory_path(&root).unwrap();
+    client
+        .initialize(json!({"rootUri":root_uri,"capabilities":{}}))
+        .await;
+    client
+        .send(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":uri,"version":1,"languageId":"syl","text":text}
+            }}),
+        )
+        .await;
+    assert_eq!(diagnostics(&mut client, &uri, Some(1)).await, json!([]));
+    let initial = inspect(&mut client, 2, query(1, "Top.q")).await;
+    assert_eq!(initial["result"]["kind"], "inspection", "{initial}");
+
+    fs::write(root.join("syl.toml"), "[broken").unwrap();
+    client.send(reload.clone()).await;
+    let issue = diagnostics(&mut client, &manifest, None).await;
+    assert_eq!(issue[0]["code"], "E_PROJECT", "{issue}");
+    let failed = inspect(&mut client, 3, query(1, "Top.q")).await;
+    assert_eq!(failed["error"]["code"], -32803, "{failed}");
+    assert_eq!(failed["error"]["message"], issue[0]["message"]);
+
+    let edited = "cell Top(d: in Bit) -> q: Bit { signal stage: Bit := d q := stage }";
+    client
+        .send(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":edited}]
+            }}),
+        )
+        .await;
+    assert_eq!(diagnostics(&mut client, &uri, Some(2)).await, json!([]));
+    let blocked = inspect(&mut client, 4, query(2, "Top.stage")).await;
+    assert_eq!(blocked["error"], failed["error"]);
+
+    fs::write(root.join("syl.toml"), config).unwrap();
+    client.send(reload).await;
+    assert_eq!(diagnostics(&mut client, &manifest, None).await, json!([]));
+    let latest = inspect(&mut client, 5, query(2, "Top.stage")).await;
+    assert_eq!(
+        latest["result"]["inspection"]["selected"], "Top.stage",
+        "{latest}"
+    );
+    let old = inspect(&mut client, 6, query(1, "Top.q")).await;
+    assert_eq!(old["error"]["code"], -32801, "{old}");
+}
+
+#[tokio::test]
 async fn explicit_top_follows_imports_from_the_child_overlay() {
     use std::fs;
     use tower_lsp::lsp_types::Url;

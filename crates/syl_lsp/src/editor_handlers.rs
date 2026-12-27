@@ -39,6 +39,13 @@ impl SylLanguageServer {
     {
         let token = self.cancellation_registry.replace(slot);
         let _guard = RequestGuard(token.clone());
+        // Register cancellation before reading workspace state. A concurrent
+        // reload must either fail this check or cancel the in-flight request.
+        if slot == CancellationSlot::Hardware
+            && let Some(error) = self.workspace.lock().await.configuration_error()
+        {
+            return Err(crate::hardware::request_failed(error));
+        }
         let snapshot = self
             .analysis_snapshot_with_token(&token)
             .await

@@ -43,7 +43,6 @@ pub struct SylLanguageServer {
     host: Arc<Mutex<AnalysisHost>>,
     diagnostics: Arc<Mutex<LspDiagnosticState>>,
     workspace: Arc<Mutex<WorkspaceState>>,
-    initialization_error: Arc<Mutex<Option<ProjectError>>>,
     drc_scheduler: Arc<BackgroundDrcScheduler>,
     cancellation_registry: Arc<CancellationRegistry>,
     adapter: LspAdapter,
@@ -66,7 +65,6 @@ impl SylLanguageServer {
             host: Arc::new(Mutex::new(AnalysisHost::with_config(config))),
             diagnostics: Arc::new(Mutex::new(LspDiagnosticState::new())),
             workspace: Arc::new(Mutex::new(WorkspaceState::default())),
-            initialization_error: Arc::new(Mutex::new(None)),
             drc_scheduler: Arc::new(BackgroundDrcScheduler::new()),
             cancellation_registry: Arc::new(CancellationRegistry::new()),
             adapter: LspAdapter::new(),
@@ -106,7 +104,7 @@ impl SylLanguageServer {
             .next_generation(&self.cancellation_registry)
     }
 
-    async fn publish_project_error(&self, uri: Url, error: ProjectError, generation: u64) {
+    async fn publish_project_error(&self, uri: Url, error: &ProjectError, generation: u64) {
         let publication = LspDiagnosticPublication::project_error(uri, error);
         let mut state = self.diagnostics.lock().await;
         if !self.drc_scheduler.is_current(generation) {
@@ -127,9 +125,10 @@ impl LanguageServer for SylLanguageServer {
     async fn initialize(&self, params: InitializeParams) -> LspResult<InitializeResult> {
         let mut workspace = WorkspaceState::new(&params);
         workspace.no_std = self.no_std;
-        let error = workspace.configure_host(&mut *self.host.lock().await).err();
+        // Configuration errors are retained and published after initialized,
+        // when the client can receive notifications and watch for a repair.
+        let _ = workspace.configure_host(&mut *self.host.lock().await);
         *self.workspace.lock().await = workspace;
-        *self.initialization_error.lock().await = error;
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
@@ -174,13 +173,16 @@ impl LanguageServer for SylLanguageServer {
 
     async fn initialized(&self, _params: tower_lsp::lsp_types::InitializedParams) {
         self.register_file_watchers().await;
-        let fallback_uri = self.workspace.lock().await.error_uri();
-        let generation = self.next_diagnostics_generation();
-        if let (Some(uri), Some(error)) = (
-            fallback_uri.clone(),
-            self.initialization_error.lock().await.take(),
-        ) {
-            self.publish_project_error(uri, error, generation).await;
+        let (fallback_uri, error, generation) = {
+            let workspace = self.workspace.lock().await;
+            (
+                workspace.error_uri(),
+                workspace.configuration_error().cloned(),
+                self.next_diagnostics_generation(),
+            )
+        };
+        if let (Some(uri), Some(error)) = (fallback_uri.clone(), error) {
+            self.publish_project_error(uri, &error, generation).await;
             return;
         }
         self.schedule_publish(fallback_uri, Duration::ZERO, generation);
@@ -229,7 +231,7 @@ impl LanguageServer for SylLanguageServer {
         match result {
             Ok(_) => {}
             Err(error) => {
-                self.publish_project_error(uri, error, generation).await;
+                self.publish_project_error(uri, &error, generation).await;
                 return;
             }
         }

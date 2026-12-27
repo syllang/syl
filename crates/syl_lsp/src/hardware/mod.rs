@@ -201,12 +201,16 @@ fn hardware_error(error: HardwareError) -> Error {
         HardwareError::UnknownTop { .. }
         | HardwareError::UnknownSignal { .. }
         | HardwareError::InvalidLimit { .. } => Error::invalid_params(error.to_string()),
-        _ => Error {
-            // LSP RequestFailed, e.g. the design failed elaboration.
-            code: ErrorCode::ServerError(-32803),
-            message: error.to_string().into(),
-            data: None,
-        },
+        _ => request_failed(error),
+    }
+}
+
+pub(super) fn request_failed(error: impl std::fmt::Display) -> Error {
+    Error {
+        // LSP RequestFailed, e.g. the project failed to load or elaborate.
+        code: ErrorCode::ServerError(-32803),
+        message: error.to_string().into(),
+        data: None,
     }
 }
 

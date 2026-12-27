@@ -103,7 +103,14 @@ async fn malformed_manifest_initialization_records_error_and_fix_preserves_overl
     let (service, _socket) = LspService::new(SylLanguageServer::new);
     let server = service.inner();
     server.initialize(tree.params()).await.unwrap();
-    assert!(server.initialization_error.lock().await.is_some());
+    assert!(
+        server
+            .workspace
+            .lock()
+            .await
+            .configuration_error()
+            .is_some()
+    );
     assert_eq!(
         server.workspace.lock().await.error_uri(),
         Some(tree.uri("syl.toml"))
