@@ -461,7 +461,10 @@ fn custom_filelist_quotes_module_paths_with_spaces() {
     let module = project.0.join("generated sv/Top.sv");
     assert_eq!(
         fs::read_to_string(project.0.join("custom.f")).unwrap(),
-        format!("\"{}\"\n", module.display())
+        format!(
+            "\"{}\"\n",
+            module.display().to_string().replace('\\', "\\\\")
+        )
     );
     lint_filelist(&project.0, "custom.f");
 }

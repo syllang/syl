@@ -35,16 +35,7 @@ pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Dia
         for file in bundle.files() {
             outputs.push((dir.join(file.file_name()), file.content()));
             if list_dir != directory {
-                let path = directory.join(file.file_name());
-                let entry = path.to_string_lossy();
-                if entry.contains(char::is_whitespace) {
-                    filelist.push('"');
-                    filelist.push_str(&entry);
-                    filelist.push('"');
-                } else {
-                    filelist.push_str(&entry);
-                }
-                filelist.push('\n');
+                append_filelist_path(&mut filelist, &directory.join(file.file_name()))?;
             }
         }
         outputs.push((
@@ -65,6 +56,41 @@ pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Dia
     } else {
         write_stdout(&verilog)
     }
+}
+
+/// External command files contain absolute paths. A lossy path, line break,
+/// quote or environment substitution can silently select a different source.
+fn append_filelist_path(list: &mut String, path: &Path) -> Result<(), Box<Diagnostic>> {
+    let unrepresentable = || {
+        cli_error(
+            "E_CLI",
+            format!(
+                "use a filelist inside --out-dir because an external filelist cannot represent {path:?}"
+            ),
+        )
+    };
+    let entry = path.to_str().ok_or_else(unrepresentable)?;
+    let expands_variable = entry.split('$').skip(1).any(|suffix| {
+        suffix.starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '{' | '('))
+    });
+    if entry.contains(['"', '\n', '\r']) || expands_variable {
+        return Err(unrepresentable());
+    }
+    let quote = entry.contains(char::is_whitespace);
+    if quote {
+        list.push('"');
+    }
+    for ch in entry.chars() {
+        if ch == '\\' {
+            list.push('\\');
+        }
+        list.push(ch);
+    }
+    if quote {
+        list.push('"');
+    }
+    list.push('\n');
+    Ok(())
 }
 
 struct SourceLookup<'a>(&'a SourceMap);

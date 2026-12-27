@@ -125,7 +125,7 @@ impl fmt::Display for OutputError {
 }
 
 impl OutputError {
-    fn diagnostic(self) -> Box<Diagnostic> {
+    pub(crate) fn diagnostic(self) -> Box<Diagnostic> {
         match self {
             Self::Io(error) => project_error_io(error),
             _ => cli_error("E_CLI", self.to_string()),
@@ -194,17 +194,24 @@ impl Destination {
         Inputs::collect(protected)?.resolve(path)
     }
 
-    pub(crate) fn open(self) -> Result<fs::File, OutputError> {
-        // New files require exclusive creation. For existing files, recheck the
-        // actual handle against the approved identity before any truncation.
+    fn open_untruncated(&self) -> Result<fs::File, OutputError> {
         let file = fs::File::options()
             .write(true)
             .create_new(self.existing.is_none())
             .open(&self.target)?;
-        if let Some(expected) = self.existing {
-            if file_identity(&self.target, Some(&file))? != expected {
-                return Err(OutputError::Changed(self.target));
-            }
+        if let Some(expected) = &self.existing
+            && &file_identity(&self.target, Some(&file))? != expected
+        {
+            return Err(OutputError::Changed(self.target.clone()));
+        }
+        Ok(file)
+    }
+
+    pub(crate) fn open(self) -> Result<fs::File, OutputError> {
+        // New files require exclusive creation. For existing files, recheck the
+        // actual handle against the approved identity before any truncation.
+        let file = self.open_untruncated()?;
+        if self.existing.is_some() {
             file.set_len(0)?;
         }
         Ok(file)
@@ -239,6 +246,19 @@ pub(crate) fn write_outputs<'a>(
                     path.display()
                 ),
             ));
+        }
+    }
+
+    // Probe write permissions only after ruling out all input aliases. Drop
+    // each handle immediately to keep the descriptor count bounded. The final
+    // write still checks its own handle in case the path changed meanwhile.
+    if plan.len() > 1 {
+        for destination in plan.iter().filter(|file| file.existing.is_some()) {
+            drop(
+                destination
+                    .open_untruncated()
+                    .map_err(OutputError::diagnostic)?,
+            );
         }
     }
 
