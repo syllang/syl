@@ -62,3 +62,23 @@ fn branching_defaults_respect_the_existing_const_work_limit() {
     );
     reject(&text, "const evaluation exceeded sandbox limit");
 }
+
+#[test]
+fn deeply_nested_static_expressions_stop_before_materializing_mux_trees() {
+    for mut expr in ["X".to_string(), "Y".to_string()] {
+        let sub = expr == "X";
+        for _ in 0..26 {
+            expr = if sub {
+                format!("(64-{expr})")
+            } else {
+                format!("max(1,{expr})")
+            };
+        }
+        for source in [
+            format!("cell Top<X:nat,Y:nat,W:nat={expr}>(){{}}"),
+            format!("cell Top<X:nat,Y:nat>(){{const W:nat={expr}}}"),
+        ] {
+            reject(&source, "const evaluation exceeded sandbox limit");
+        }
+    }
+}

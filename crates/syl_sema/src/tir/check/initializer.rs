@@ -75,9 +75,19 @@ impl TypePhaseChecker {
         env: &TirConstEnv,
         natural: bool,
     ) -> Result<(), CompileError> {
+        self.check_static_expansion(expr, natural)?;
+        self.check_default_path(expr, env, natural)
+    }
+
+    fn check_default_path(
+        &self,
+        expr: &HirBodyExpr,
+        env: &TirConstEnv,
+        natural: bool,
+    ) -> Result<(), CompileError> {
         use HirExprNode as E;
         use syl_hir::MirPattern;
-        let visit = |expr: &HirBodyExpr| self.check_default_arithmetic(expr, env, natural);
+        let visit = |expr: &HirBodyExpr| self.check_default_path(expr, env, natural);
         let invalid = |actual: String| {
             CompileError::lowering_at(
                 TirError::TypeMismatch {
@@ -142,7 +152,7 @@ impl TypePhaseChecker {
                         .and_then(syl_hir::math::NatBuiltin::resolve)
                         .is_some();
                 for arg in args {
-                    self.check_default_arithmetic(&arg.value, env, math)?;
+                    self.check_default_path(&arg.value, env, math)?;
                 }
             }
             E::Select { arms, .. } => {
@@ -152,7 +162,7 @@ impl TypePhaseChecker {
                         fallback = Some(&arm.value);
                         continue;
                     }
-                    self.check_default_arithmetic(&arm.pattern, env, false)?;
+                    self.check_default_path(&arm.pattern, env, false)?;
                     let selected = env.const_bool_value(&arm.pattern, self).or_else(|| {
                         env.const_nat_value(&arm.pattern, self)
                             .map(|value| value != 0)
@@ -168,7 +178,7 @@ impl TypePhaseChecker {
                 }
             }
             E::Match { expr: target, arms } => {
-                self.check_default_arithmetic(target, env, false)?;
+                self.check_default_path(target, env, false)?;
                 for arm in arms {
                     let matched = match &arm.pattern {
                         MirPattern::Int(n, _) => env.const_nat_value(target, self).map(|v| v == *n),

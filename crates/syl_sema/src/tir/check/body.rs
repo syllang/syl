@@ -134,6 +134,10 @@ impl TypePhaseChecker {
                         let inferred = self.infer_expr_type(self.current_owner()?, value);
                         self.record_decl_local_type(name, *id, *span, inferred)?;
                     }
+                    self.check_static_expansion(
+                        value,
+                        ty.as_ref().is_none_or(|t| t.path_name() == Some("nat")),
+                    )?;
                     self.check_const_initializer(value, errors)?;
                     if ty.is_some() {
                         self.check_local_value(*id, value, errors);
@@ -166,6 +170,7 @@ impl TypePhaseChecker {
                         )
                         .nat_argument(value)
                     {
+                        term.check_expanded_size(&Default::default(), value.span())?;
                         self.local_widths.insert(id, term);
                     }
                     if let Some(kind) = ty.as_ref().and_then(|ty| self.mir_type_kind(ty))

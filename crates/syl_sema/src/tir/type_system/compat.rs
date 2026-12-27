@@ -424,11 +424,11 @@ impl TirConstTerm {
     // already specialized in the caller. Check their total work before
     // cloning them into this expression. Bound arguments are visited once
     // per occurrence, never substituted again.
-    pub(in crate::tir) fn substitute_default(
+    pub(in crate::tir) fn check_expanded_size(
         &self,
         bindings: &BTreeMap<LocalId, TirGenericArg>,
         span: syl_span::Span,
-    ) -> Result<Self, CompileError> {
+    ) -> Result<(), CompileError> {
         let limit = crate::ir::const_mir::STEP_LIMIT;
         let mut pending = vec![(self, true)];
         for _ in 0..limit {
@@ -456,7 +456,7 @@ impl TirConstTerm {
                 span,
             ));
         }
-        Ok(self.substitute(bindings))
+        Ok(())
     }
 
     pub(in crate::tir) fn substitute(&self, bindings: &BTreeMap<LocalId, TirGenericArg>) -> Self {

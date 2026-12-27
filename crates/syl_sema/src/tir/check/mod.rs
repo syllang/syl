@@ -7,6 +7,7 @@ mod hardware;
 mod initializer;
 mod memory;
 mod pattern;
+mod static_expansion;
 
 use super::consts::TirConstEnv;
 use super::enum_layout;
