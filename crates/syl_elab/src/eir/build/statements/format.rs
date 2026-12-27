@@ -36,7 +36,6 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                     expr.span(),
                 )
             })?;
-        let ty = self.subst_type_vars(&ty, &env.type_replacements);
         self.format_declared((self.elab_expr(expr, env), &ty), spec, env, out)
     }
 
@@ -56,6 +55,10 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                 ty.span(),
             ));
         }
+        // Preserve the declaration's formatting shape across place/inplace.
+        // A generic payload stays packed, even for a concrete bundle actual.
+        // Only the bit widths and field offsets need call-site substitution.
+        let layout = self.subst_type_vars(ty, &env.type_replacements);
         if let Some(bundle) = self.bundle_for_type(env.owner, ty) {
             out.push(FormatPiece::Literal("{ ".into()));
             for (i, field) in bundle.fields.iter().enumerate() {
@@ -66,8 +69,18 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                 )));
                 let field_ty = self.subst_field_type(env.owner, ty, &field.ty);
                 let field_value = self
-                    .bundle_field_ref(env.owner, &value, ty, &field.name)
-                    .expect("field from this bundle");
+                    .bundle_field_ref(env.owner, &value, &layout, &field.name)
+                    .ok_or_else(|| {
+                        CompileError::lowering_at(
+                            EirError::InvalidFormat {
+                                message: format!(
+                                    "cannot resolve field {} in the formatted bundle",
+                                    field.name
+                                ),
+                            },
+                            ty.span(),
+                        )
+                    })?;
                 self.format_declared((field_value, &field_ty), spec, env, out)?;
             }
             out.push(FormatPiece::Literal(" }".into()));
@@ -95,7 +108,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         };
         out.push(FormatPiece::Value {
             expr: value,
-            width: (name != "nat").then(|| self.width(env.owner, ty)),
+            width: (name != "nat").then(|| self.width(env.owner, &layout)),
             style,
         });
         Ok(())
