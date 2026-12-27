@@ -41,25 +41,9 @@ fn wave_paths(root: &Path) -> BTreeSet<String> {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let wave = fs::read_to_string(root.join("stream.vcd")).unwrap();
-    let mut names = BTreeSet::new();
-    let mut scopes = Vec::new();
-    for line in wave.lines() {
-        let tokens = line.split_whitespace().collect::<Vec<_>>();
-        match tokens.as_slice() {
-            ["$scope", "module", name, "$end"] => scopes.push(*name),
-            ["$upscope", "$end"] => {
-                scopes.pop().unwrap();
-            }
-            ["$var", "wire", _, _, name, "$end"] => {
-                let path = format!("{}.{name}", scopes.join("."));
-                assert!(names.insert(path.clone()), "duplicate VCD path {path}");
-            }
-            ["$enddefinitions", "$end"] => break,
-            _ => {}
-        }
-    }
-    names
+    let bytes = fs::read(root.join("stream.vcd")).unwrap();
+    let wave = syl_sim::vcd::VcdReader::new(bytes.as_slice()).unwrap();
+    wave.signals().keys().cloned().collect()
 }
 
 #[test]
@@ -122,4 +106,82 @@ fn verify_paths(binding: &str) {
         index.signals_at(uri("/skid.syl"), SourcePosition::new(11, 19)),
         [local]
     );
+}
+
+#[test]
+fn trace_cross_probes_the_stream_field_and_child_register_independently() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("checked_stream.syl"), STREAM).unwrap();
+    fs::write(
+        root.join("steps.json"),
+        r#"[
+      {"drive":{"rst":1,"up_valid":0,"up_payload":0,"down_ready":0},"clocks":["clk"]},
+      {"drive":{"rst":0,"up_valid":1,"up_payload":85},"clocks":["clk"]},
+      {"drive":{"up_valid":0,"down_ready":1},"clocks":["clk"]}
+    ]"#,
+    )
+    .unwrap();
+    let run = |action: &str, extra: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_sylc"))
+            .current_dir(root)
+            .args([action, "checked_stream.syl", "--top", "Checked"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    run("sim", &["--stimulus", "steps.json", "--vcd", "stream.vcd"]);
+    run("emit", &["--out", "rtl.sv", "--source-map", "map.json"]);
+    let public = "Checked.buffered.valid";
+    let local = "Checked.buffered.$local.valid";
+    let bytes = run(
+        "trace",
+        &[
+            "--vcd",
+            "stream.vcd",
+            "--source-map",
+            "map.json",
+            "--signal",
+            public,
+            "--signal",
+            local,
+            "--changes",
+            "--json",
+        ],
+    );
+    let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(data["vcd"]["provenance"]["status"], "verified");
+    assert_eq!(data["vcd"]["unmapped"], 0);
+    let signals = data["signals"].as_array().unwrap();
+    assert_eq!(signals.len(), 2);
+    assert_ne!(signals[0]["code"], signals[1]["code"]);
+    assert_eq!(signals[0]["changes"], signals[1]["changes"]);
+    assert_eq!(
+        signals[0]["changes"][2],
+        serde_json::json!({"time":"4","value":"1"})
+    );
+    let inspected = report(&request(root, &["checked_stream.syl", "--top", "Checked"]));
+    let text = fs::read_to_string(root.join("rtl.sv")).unwrap();
+    for (id, path) in [
+        (local, "Checked.buffered_inst.valid"),
+        (public, "Checked.buffered_valid"),
+    ] {
+        let item = signals.iter().find(|s| s["path"] == id).unwrap();
+        let source = &item["source"];
+        let origin = &signal(&inspected, id)["source"];
+        for field in ["uri", "byte_start", "byte_end", "range"] {
+            assert_eq!(source[field], origin[field], "{id} {field}");
+        }
+        let rtl = &item["rtl"];
+        assert_eq!(rtl["path"], path);
+        let start = rtl["byte_start"].as_u64().unwrap() as usize;
+        let end = rtl["byte_end"].as_u64().unwrap() as usize;
+        assert_eq!(&text[start..end], path.rsplit('.').next().unwrap());
+    }
 }
