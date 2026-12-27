@@ -99,6 +99,10 @@ impl SylcApp {
                 RunMode::Formal(Box::new(formal::Command::Cover(options))),
                 files.inputs,
             ),
+            Some(SylcCommand::Replay { options, files }) => (
+                RunMode::Formal(Box::new(formal::Command::Replay(options))),
+                files.inputs,
+            ),
             Some(SylcCommand::Sim(args)) => {
                 let inputs = vec![args.input.clone()];
                 (RunMode::Sim(Box::new(args)), inputs)

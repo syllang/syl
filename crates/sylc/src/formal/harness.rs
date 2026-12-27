@@ -117,7 +117,7 @@ impl Plan {
              [script]\n\
              logger -werror tri-state\n\
              read_verilog -sv -formal -DFORMAL -DSYNTHESIS design.sv harness.sv\n\
-             prep -top SylFormalHarness\nflatten -noscopeinfo\n\
+             prep -top SylFormalHarness\nflatten -noscopeinfo -scopename\n\
              check -assert\n\
              async2sync\n\
              chformal -lower\n\

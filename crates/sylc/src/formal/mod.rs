@@ -3,8 +3,13 @@
 pub(crate) mod args;
 mod eligibility;
 mod engine;
+mod evidence;
 mod harness;
+mod native;
 mod plan;
+mod replay;
+mod schema;
+mod witness;
 
 use crate::{
     cli_error,
@@ -21,7 +26,7 @@ use std::{
 };
 use syl_emit::{EmitOptions, SystemVerilogBackend};
 use syl_sim::SimDesign;
-use syl_span::Diagnostic;
+use syl_span::{Diagnostic, Span};
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
@@ -42,6 +47,8 @@ struct Report<'a> {
     plan: &'a Plan,
     #[serde(flatten)]
     outcome: &'a engine::Outcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native_replay: Option<replay::Verification>,
 }
 
 pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
@@ -57,6 +64,7 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
             None,
         ),
         args::Command::Cover(c) => (&c.options, Mode::Cover, Some(Goal::resolve(c, design)?)),
+        args::Command::Replay(args) => return replay::run(args, design, protected),
     };
     let bundle = SystemVerilogBackend::new()
         .emit_files_with_options(hwir, &EmitOptions::new().with_source_comments(true), None)
@@ -74,17 +82,43 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
         ],
         protected.iter().copied(),
     )?;
-    let outcome = engine::run(&plan, &dir);
+    let mut outcome = engine::run(&plan, &dir);
+    let mut span = Span::default();
+    let mut native_replay = None;
+    let mut files = Vec::new();
+    if outcome.status == engine::Status::Failed {
+        native_replay = Some(match replay::capture(design, &plan, &dir, &sv) {
+            Ok(captured) => {
+                files.push((dir.join("counterexample.json"), captured.counterexample));
+                files.push((dir.join("stimulus.json"), captured.stimulus));
+                span = captured.span;
+                outcome.message = captured.message;
+                captured.verification
+            }
+            Err(err) => {
+                outcome
+                    .message
+                    .push_str(&format!(". Native replay unavailable: {}", err.message));
+                replay::Verification::Unavailable {
+                    message: err.message,
+                }
+            }
+        });
+    }
     let report = Report {
         schema_version: 1,
         engine: "smtbmc",
         initial_state: "symbolic_uninitialized_storage",
         plan: &plan,
         outcome: &outcome,
+        native_replay,
     };
-    let json = pretty_json(&report)?;
+    files.push((dir.join("result.json"), pretty_json(&report)?));
     write_outputs(
-        vec![(dir.join("result.json"), &json)],
+        files
+            .iter()
+            .map(|(path, text)| (path.clone(), text.as_str()))
+            .collect(),
         protected.into_iter(),
     )?;
 
@@ -129,9 +163,10 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
     }
     write_stdout(&stdout)?;
     if let Some(code) = outcome.status.error_code() {
-        return Err(cli_error(
-            code,
-            format!("{} ({})", outcome.message, dir.display()),
+        return Err(Box::new(
+            Diagnostic::new(span, format!("{} ({})", outcome.message, dir.display()))
+                .with_code(code)
+                .with_source("sylc"),
         ));
     }
     Ok(())

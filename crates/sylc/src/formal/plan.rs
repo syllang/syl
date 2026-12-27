@@ -42,6 +42,7 @@ pub(super) struct Reset {
 #[serde(deny_unknown_fields)]
 pub(super) struct Environment {
     pub clock: String,
+    #[serde(deserialize_with = "super::schema::optional")]
     pub synchronous_reset: Option<Reset>,
     /// List only explicitly requested upstream assumptions.
     pub hold_valid_and_payload_after_stall: Vec<String>,

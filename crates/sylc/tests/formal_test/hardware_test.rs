@@ -82,5 +82,9 @@ fn real_sby_respects_inline_memory_images_and_write_enable_lanes() {
         |source| Project::new(source).run(&["prove", "--bmc", "--top", "Top", "--depth", "3"]);
     result(&check(MASKED), "bounded", true);
     let overwrite = MASKED.replace("Bits<2>(1)", "Bits<2>(3)");
-    result(&check(&overwrite), "failed", false);
+    let failure = result(&check(&overwrite), "failed", false);
+    let replay = &failure["native_replay"];
+    assert_eq!(replay["status"], "reproduced", "{failure}");
+    assert_eq!(replay["failure"]["cycle"], 2);
+    assert_eq!(replay["failure"]["message"], "upper byte corrupted");
 }

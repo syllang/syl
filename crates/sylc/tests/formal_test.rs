@@ -305,6 +305,19 @@ fn real_sby_proves_covers_and_finds_a_stream_overwrite() {
             assert!(dir.join("run/engine_0/trace0.yw").is_file());
         } else if !success {
             assert!(dir.join("run/engine_0/trace.yw").is_file());
+            assert_eq!(value["native_replay"]["status"], "reproduced", "{value}");
+            assert_eq!(value["native_replay"]["failure"]["cycle"], 4);
+            assert_eq!(report(&out)["diagnostics"][0]["location"]["start_line"], 14);
+            let replay = p.run(&[
+                "replay",
+                "--top",
+                "CheckedSkid",
+                "--std-root",
+                "fault",
+                "--witness",
+                "failed/counterexample.json",
+            ]);
+            assert_eq!(result(&replay, "reproduced", true)["stimulus_steps"], 4);
             assert_eq!(report(&out)["diagnostics"][0]["code"], "E_FORMAL_ASSERTION");
         }
     }
@@ -355,6 +368,9 @@ fn rejects_unsupported_clock_and_reset_semantics_before_invoking_sby() {
         );
     }
 }
+
+#[path = "formal_test/replay_test.rs"]
+mod replay_test;
 
 #[test]
 fn rejects_reachable_high_impedance_before_running_the_solver() {

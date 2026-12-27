@@ -97,6 +97,13 @@ pub(crate) enum SylcCommand {
         #[command(flatten)]
         files: CheckArgs,
     },
+    /// Reproduce the expected first assertion failure on the native simulator.
+    Replay {
+        #[command(flatten)]
+        options: formal::ReplayOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
     /// Simulate a single trace or a deterministic batch.
     Sim(SimArgs),
     /// Build a dependency-ordered RTL bundle and document its top-level interface.

@@ -85,10 +85,26 @@ pub(crate) struct CoverOptions {
     pub cover_stream: Option<String>,
 }
 
+#[derive(Debug, PartialEq, Eq, Args)]
+pub(crate) struct ReplayOptions {
+    #[command(flatten)]
+    pub target: Target,
+    /// Standalone counterexample.json produced by a failed proof or bounded check.
+    #[arg(long, value_name = "PATH")]
+    pub witness: PathBuf,
+    /// Save the shortest failing prefix as a sylc sim --stimulus JSON array.
+    #[arg(long, value_name = "PATH")]
+    pub stimulus_out: Option<PathBuf>,
+    /// Write a native waveform through the failing sample.
+    #[arg(long, value_name = "PATH")]
+    pub vcd: Option<PathBuf>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     Prove(ProveOptions),
     Cover(CoverOptions),
+    Replay(ReplayOptions),
 }
 
 impl Command {
@@ -96,6 +112,7 @@ impl Command {
         match self {
             Self::Prove(p) => &p.options.target,
             Self::Cover(c) => &c.options.target,
+            Self::Replay(r) => &r.target,
         }
     }
 }
