@@ -1,5 +1,5 @@
 //! Clap declarations and the normalized commands accepted by the driver.
-use crate::build::{BuildOptions, ReportOptions};
+use crate::build::{BuildOptions, ReportOptions, SynthOptions};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
@@ -81,6 +81,13 @@ pub(crate) enum SylcCommand {
     Build {
         #[command(flatten)]
         options: BuildOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Synthesize one reachable top with Yosys and report mapped primitives.
+    Synth {
+        #[command(flatten)]
+        options: SynthOptions,
         #[command(flatten)]
         files: CheckArgs,
     },
@@ -207,6 +214,7 @@ pub(crate) enum RunMode {
     Emit(OutputArgs),
     Sim(Box<SimArgs>),
     Build(BuildOptions),
+    Synth(SynthOptions),
     Report(ReportOptions),
 }
 #[derive(Debug)]

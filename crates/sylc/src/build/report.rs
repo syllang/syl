@@ -2,6 +2,7 @@
 use super::{
     Result, identifier,
     interface::{Interface, Role},
+    synthesis::Synthesis,
     write_stdout,
 };
 use crate::cli_error;
@@ -43,6 +44,7 @@ pub(super) struct BuildReport {
     pub modules: Vec<String>,
     pub filelist: Vec<String>,
     pub interface: Interface,
+    pub synthesis: Option<Synthesis>,
 }
 
 impl BuildReport {
@@ -66,6 +68,9 @@ impl BuildReport {
                 "unsupported report schema version {}",
                 self.schema_version
             )));
+        }
+        if let Some(synthesis) = &self.synthesis {
+            synthesis.validate(&self.interface)?;
         }
         let unique: BTreeSet<_> = self.modules.iter().collect();
         if !unique.contains(&self.top)
@@ -122,7 +127,12 @@ impl BuildReport {
                 text.push('\n');
             }
         }
-        text.push_str("Synthesis and timing unavailable for an RTL-only build.\n");
+        if let Some(synthesis) = &self.synthesis {
+            synthesis.describe(&mut text)?;
+            text.push_str("Physical timing unavailable without place and route.\n");
+        } else {
+            text.push_str("Synthesis and timing unavailable for an RTL-only build.\n");
+        }
         Ok(text)
     }
 }

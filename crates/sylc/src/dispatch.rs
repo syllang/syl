@@ -41,6 +41,9 @@ pub(crate) fn run(
         RunMode::Build(options) => resolve()?.with_analysis(report, |analysis, _| {
             build::run(&analysis.snapshot, &options, analysis.protected())
         }),
+        RunMode::Synth(options) => resolve()?.with_analysis(report, |analysis, _| {
+            build::synthesize(&analysis.snapshot, &options, analysis.protected())
+        }),
         RunMode::Emit(output) => {
             resolve()?.with_analysis(report, |analysis, _| emit::run(analysis, output))
         }

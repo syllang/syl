@@ -1,6 +1,9 @@
 //! Compile one reachable design. All artifacts are preflighted together before publishing.
 mod interface;
 mod report;
+mod resources;
+mod synthesis;
+mod tool;
 
 use crate::{
     cli_error,
@@ -18,6 +21,7 @@ use std::{
 use syl_emit::SystemVerilogBackend;
 use syl_session::AnalysisSnapshot;
 use syl_span::Diagnostic;
+pub(crate) use synthesis::{SynthOptions, synthesize};
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
@@ -107,6 +111,7 @@ impl Bundle {
             .collect::<Result<_>>()?;
         let report = BuildReport {
             schema_version: 1,
+            synthesis: None,
             top: top.name().into(),
             modules: sv
                 .files()
@@ -140,6 +145,7 @@ impl Bundle {
         options: &BuildOptions,
         protected: impl Iterator<Item = &'a Path>,
     ) -> Result<()> {
+        self.report.validate()?;
         self.files
             .push(("report.json".into(), self.report.render(true)?));
         let dir = &options.out_dir;
