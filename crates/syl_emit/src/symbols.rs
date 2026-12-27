@@ -213,7 +213,7 @@ impl<'a> Declarations<'a> {
                 } => {
                     index.scopes.insert(label.clone(), Self::index(then_items));
                     if !else_items.is_empty() {
-                        let other = else_label(label);
+                        let other = generate_else_label(label);
                         index.scopes.insert(other.clone(), Self::index(else_items));
                         index.items.insert(other, item);
                     }
@@ -245,7 +245,9 @@ impl<'a> Declarations<'a> {
     }
 }
 
-pub(super) fn else_label(label: &str) -> String {
+/// The SystemVerilog scope of the false branch of a conditional generate.
+/// Pass the corresponding HWIR label, which names the true branch.
+pub fn generate_else_label(label: &str) -> String {
     format!("{label}_else")
 }
 

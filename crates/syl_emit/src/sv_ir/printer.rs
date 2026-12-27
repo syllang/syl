@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     SvSymbol,
-    symbols::{Recorder, else_label},
+    symbols::{Recorder, generate_else_label},
 };
 use names::{identifier, symbolic};
 
@@ -487,7 +487,7 @@ impl<'a> SvPrinter<'a> {
                 self.generate_body(label, then_items, pad.len() + 2);
                 if !else_items.is_empty() {
                     self.out.push_str(&format!("{pad}end else begin : "));
-                    self.generate_body(&else_label(label), else_items, pad.len() + 2);
+                    self.generate_body(&generate_else_label(label), else_items, pad.len() + 2);
                 }
                 self.out.push_str(&format!("{pad}end\n"));
             }
