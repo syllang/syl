@@ -105,6 +105,10 @@ impl<'a> DriverDrcChecker<'a> {
                 self.errors.push(error);
                 continue;
             }
+            if let Some(error) = super::inout::check_decode(self.eir, self.facts.objects(), drive) {
+                self.errors.push(error);
+                continue;
+            }
             if let Some(error) = self.check_drive_conflict(index, drive) {
                 self.errors.push(error);
                 continue;

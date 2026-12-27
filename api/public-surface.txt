@@ -2321,6 +2321,8 @@ syl_sema|variant|syl_sema::diagnostic::error::DriverError::DriverPlaceOutOfBound
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateHardwareDriver|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateMemoryWritePort|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateNextDriver|{ name: String }
+syl_sema|variant|syl_sema::diagnostic::error::DriverError::DynamicInoutConnection|{ port: String }
+syl_sema|variant|syl_sema::diagnostic::error::DriverError::InoutDecodeLimit|{ name: String, lanes: u64, limit: u64 }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::InvalidSynchronizer|{ src: String, dst: String, clock: String, reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::MissingCellSummary|{ callable: String, instance: String, status: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::NextTargetIsNotReg|{ name: String }

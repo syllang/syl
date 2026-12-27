@@ -276,6 +276,33 @@ impl<'design> EirFactCollector<'design, '_> {
     }
 
     fn record_instance_facts(&mut self, instance: &EirInstance) -> Result<(), CompileError> {
+        // A physical inout joins two nets for the life of the instance. A
+        // run-time index needs a bidirectional switch, unlike an output
+        // driver whose enable can simply be decoded for each lane.
+        if let Some(&ports) = self.index.ports.get(instance.module()) {
+            for port in ports
+                .iter()
+                .filter(|p| p.direction() == EirDirection::InOut)
+            {
+                let Some(connection) = instance
+                    .connections()
+                    .iter()
+                    .find(|c| c.formal() == port.name())
+                else {
+                    continue;
+                };
+                let mut indices = EirReadPlaceCollector::new(self.index.roots_for(self.module));
+                indices.collect_projection_indices(connection.actual());
+                if !indices.places.is_empty() {
+                    return Err(CompileError::driver_error(
+                        DriverError::DynamicInoutConnection {
+                            port: format!("{}.{}", instance.module(), port.name()),
+                        },
+                        instance.origin().span(),
+                    ));
+                }
+            }
+        }
         if let Some(summary) = self.opaque_summaries.get(instance.module()) {
             return self.record_summary_instance_facts(instance, summary);
         }
