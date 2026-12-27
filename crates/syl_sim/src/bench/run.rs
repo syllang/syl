@@ -15,12 +15,20 @@ impl TestBench<'_> {
     /// Start a fresh simulator. Only a configuration error prevents a report.
     /// A failed DUT check is returned in the report with its first location.
     pub fn run(&self, options: RunOptions) -> Result<TestReport, PlanError> {
-        if options.capture && self.capture_cost > 64 * 1024 * 1024 {
-            return Err(PlanError::new(
-                "capture",
-                "worst-case replay exceeds 64 MiB budget",
-            ));
-        }
+        self.run_inner(options, None)
+    }
+
+    /// Capture a replay. On failure only, write its VCD through the failing
+    /// sample. Times follow the same drive/rise/fall ordering as `sim --stimulus`.
+    pub fn run_with_failure_vcd(
+        &self,
+        options: RunOptions,
+        out: &mut dyn std::io::Write,
+    ) -> Result<TestReport, PlanError> {
+        self.run_inner(options, Some(out))
+    }
+
+    pub(super) fn simulator(&self) -> Result<Simulator<'_>, PlanError> {
         let mut sim = Simulator::new(self.design);
         sim.strict_unique = true;
         sim.assertions = AssertionMode::Test {
@@ -31,6 +39,22 @@ impl TestBench<'_> {
             sim.drive(clock.port.id, Value::zero(1))
                 .map_err(|e| PlanError::new(clock.port.name, e.to_string()))?;
         }
+        Ok(sim)
+    }
+
+    fn run_inner(
+        &self,
+        options: RunOptions,
+        out: Option<&mut dyn std::io::Write>,
+    ) -> Result<TestReport, PlanError> {
+        let capture = options.capture || options.minimize || out.is_some();
+        if capture && self.capture_cost > 64 * 1024 * 1024 {
+            return Err(PlanError::new(
+                "capture",
+                "worst-case replay exceeds 64 MiB budget",
+            ));
+        }
+        let sim = self.simulator()?;
         let top = &self.design.instances[0];
         let mut report = TestReport {
             schema_version: 1,
@@ -48,13 +72,14 @@ impl TestBench<'_> {
             logs: Vec::new(),
             omitted_logs: 0,
             failure: None,
+            replay: None,
             stimulus: Vec::new(),
         };
         report.initialize_observers(self);
         let mut run = Execution {
             sim,
             report,
-            capture: options.capture,
+            capture,
             log_bytes: 0,
             step: 0,
             iteration: 0,
@@ -70,6 +95,10 @@ impl TestBench<'_> {
         run.report.cycles = run.sim.cycle();
         if let AssertionMode::Test { checked, .. } = run.sim.assertions {
             run.report.assertions = checked;
+        }
+        drop(run.sim);
+        if capture {
+            self.verify_replay(&mut run.report, options.minimize, out)?;
         }
         Ok(run.report)
     }
@@ -95,6 +124,7 @@ impl Execution<'_> {
             step: self.step,
             iteration: self.iteration,
             tick: self.report.ticks - 1,
+            cycle: self.sim.cycle(),
             phase: self.phase,
             message: message.into(),
             path: None,
@@ -123,6 +153,9 @@ impl Execution<'_> {
             RuntimeError::Invalid(_) => return self.fail("E_TEST_RUNTIME", error.to_string()),
         };
         let mut failure = self.fail(code, error.to_string());
+        if let RuntimeError::Assertion(a) = &error {
+            failure.cycle = a.cycle;
+        }
         failure.path = Some(path.clone());
         failure.span = Some(span);
         failure
@@ -250,7 +283,17 @@ impl Execution<'_> {
                 self.sim.read(ready.id).truth(),
             );
             match pair {
-                (Logic::One, Logic::One) => true,
+                (Logic::One, Logic::One) => {
+                    if let Some(trace) = self.report.stimulus.last_mut() {
+                        let output = if valid.direction == crate::HwDirection::Out {
+                            valid
+                        } else {
+                            ready
+                        };
+                        trace.expect.insert(output.name.into(), "1".into());
+                    }
+                    true
+                }
                 (Logic::Zero, _) | (_, Logic::Zero) => false,
                 _ => {
                     return Err(self.fail(
@@ -316,6 +359,11 @@ impl Execution<'_> {
                         check,
                         format!("wait timed out after {} ticks", step.limit),
                     ));
+                }
+                if let Some(trace) = self.report.stimulus.last_mut() {
+                    for c in checks {
+                        trace.expect.insert(c.port.name.into(), c.value.to_binary());
+                    }
                 }
                 self.report.checks += checks.len() as u64;
             }

@@ -60,6 +60,15 @@ impl Execution<'_> {
                 continue;
             }
             let name = &observer.name;
+            if !matches!(observer.action, Action::Coverage { .. })
+                && let Some(trace) = self.report.stimulus.last_mut()
+            {
+                for c in &observer.when {
+                    if c.port.direction != crate::HwDirection::In {
+                        trace.expect.insert(c.port.name.into(), c.value.to_binary());
+                    }
+                }
+            }
             match &observer.action {
                 Action::Monitor(checks) => {
                     *self.report.monitors.get_mut(name).expect("bound monitor") += 1;

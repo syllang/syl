@@ -154,8 +154,13 @@ impl<'d> Binder<'d> {
         )?;
         // Checking a pre-edge sample in the portable format may require
         // inserting a separate settle step immediately before the pulse.
+        let guards: u64 = when
+            .iter()
+            .filter(|b| b.port.direction != HwDirection::In)
+            .map(|b| b.port.capture_cost())
+            .sum();
         self.budget.capture +=
-            count * (128 + checks.iter().map(|b| b.port.capture_cost()).sum::<u64>());
+            count * (128 + guards + checks.iter().map(|b| b.port.capture_cost()).sum::<u64>());
         Ok(Observer {
             name: name.into(),
             clock,

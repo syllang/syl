@@ -3238,7 +3238,14 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::bench::CoverageReport::min_hits|u64` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|field|syl_sim::bench::PlanError::field|String` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|field|syl_sim::bench::PlanError::message|String` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ReplayReport::attempts|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ReplayReport::budget_exhausted|bool` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ReplayReport::cycle|Option<u64>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ReplayReport::kind|&str` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ReplayReport::original_steps|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ReplayReport::steps|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|field|syl_sim::bench::RunOptions::capture|bool` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::RunOptions::minimize|bool` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|field|syl_sim::bench::RunOptions::seed|Option<u64>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|field|syl_sim::bench::ScoreboardReport::expected|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|field|syl_sim::bench::ScoreboardReport::matched|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
@@ -3247,6 +3254,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::bench::StimulusStep::drive|std::collections::BTreeMap<String, String>` - The test runner exports concrete four-state steps for the native simulator and trace tooling.
 - `syl_sim|field|syl_sim::bench::StimulusStep::expect|std::collections::BTreeMap<String, String>` - The test runner exports concrete four-state steps for the native simulator and trace tooling.
 - `syl_sim|field|syl_sim::bench::TestFailure::code|&str` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::cycle|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::bench::TestFailure::expected|Option<String>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::bench::TestFailure::iteration|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::bench::TestFailure::message|String` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
@@ -3267,6 +3275,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::bench::TestReport::monitors|std::collections::BTreeMap<String, u64>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::bench::TestReport::omitted_logs|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::bench::TestReport::params|std::collections::BTreeMap<String, crate::ParamValue>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::replay|Option<ReplayReport>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::bench::TestReport::schema_version|u32` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::bench::TestReport::scoreboards|std::collections::BTreeMap<String, ScoreboardReport>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::bench::TestReport::seed|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
@@ -3441,6 +3450,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::step_clocks|fn(self: &mut Self, events: &[ClockEvent]) -> Result<(), BatchFailure>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::tick|fn(self: &mut Self, clock: &str) -> Result<(), BatchFailure>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::with_mode|fn(design: &SimDesign, batch_size: usize, mode: StateMode) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::bench::TestBench::run_with_failure_vcd|fn(self: &Self, options: RunOptions, out: &mut dyn std::io::Write) -> Result<TestReport, PlanError>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|method|syl_sim::bench::TestBench::run|fn(self: &Self, options: RunOptions) -> Result<TestReport, PlanError>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|method|syl_sim::bench::TestPlan::compile|fn(self: &Self, design: &SimDesign) -> Result<TestBench<'d>, PlanError>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|method|syl_sim::bench::TestPlan::design|fn(self: &Self, hw: &syl_hw::ParametricHwDesign) -> Result<SimDesign, SimError>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
@@ -3532,6 +3542,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::batch_run::SingleTraceResult|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::bench::CoverageReport|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|struct|syl_sim::bench::PlanError|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|struct|syl_sim::bench::ReplayReport|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|struct|syl_sim::bench::RunOptions|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|struct|syl_sim::bench::ScoreboardReport|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|struct|syl_sim::bench::StimulusStep|public` - The test runner exports concrete four-state steps for the native simulator and trace tooling.

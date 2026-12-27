@@ -9,6 +9,17 @@
 //! handshake or clocked scoreboard cannot transfer while its domain resets.
 //! Explicit expectations and monitors can still check reset behavior.
 //!
+//! A plan names one `top`, optional `params` and `seed`, and a nonempty list
+//! of `steps`. All non-clock inputs need a driver at tick zero. Use unsigned
+//! integers that fit, booleans for one bit, or exact-width 01xz strings.
+//! Each step applies `drive` once and draws `random` values from inclusive
+//! `min` and `max` bounds on every tick (`hold: true` draws once per repeat).
+//! Choose a fixed `ticks` duration (default one), `wait` for an `until` map,
+//! or `handshake` on one `clock` with one-bit `valid` and `ready`. Both
+//! variable-duration forms require a positive `timeout`. Each `repeat`
+//! iteration checks `expect` on completion. At most a million ticks can be
+//! scheduled, counting the entire timeout for every iteration.
+//!
 //! Monitors, ordered scoreboards and coverage bins with a `clock` sample
 //! before that clock's rising edge. Without a clock they sample settled
 //! outputs after every tick. Use a `when` map for an exact conjunction, e.g.
@@ -20,6 +31,7 @@
 //! [`TestPlan::compile`]. A compiled [`TestBench`] can be run repeatedly
 //! with independent simulator state and seed overrides.
 mod compile;
+mod replay;
 mod run;
 mod schema;
 
@@ -131,6 +143,9 @@ pub struct RunOptions {
     pub seed: Option<u64>,
     /// Record the concrete prefix through the first failure.
     pub capture: bool,
+    /// Capture and try bounded deletion of irrelevant steps on a concrete
+    /// assertion or output mismatch. The original verdict is retained.
+    pub minimize: bool,
 }
 
 /// A portable `sylc sim --stimulus` step. Vectors are exact-width,
@@ -145,7 +160,7 @@ pub struct StimulusStep {
     pub expect: BTreeMap<String, String>,
 }
 
-/// Coordinates are zero-based. `phase` distinguishes a pre-edge sample from
+/// Step, iteration and tick are zero-based. `phase` distinguishes a pre-edge sample from
 /// the output after a pulse. A failing edge does not commit storage updates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TestFailure {
@@ -153,6 +168,9 @@ pub struct TestFailure {
     pub step: usize,
     pub iteration: u64,
     pub tick: u64,
+    /// One-based attempted edge for hardware assertions, otherwise the
+    /// committed rising-group count at the observation.
+    pub cycle: u64,
     pub phase: &'static str,
     pub message: String,
     pub path: Option<String>,
@@ -181,6 +199,21 @@ pub struct CoverageReport {
     pub min_hits: u64,
 }
 
+/// The concrete replay runs independently on a fresh simulator. A
+/// `plan_only` failure needs the original plan for its verdict. Other
+/// kinds (`pass`, `mismatch`, `assertion`) describe the verified trace.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ReplayReport {
+    pub kind: &'static str,
+    /// Concrete failing cycle after any reduction, absent on pass or a
+    /// plan-only failure. Uses the same convention as `TestFailure::cycle`.
+    pub cycle: Option<u64>,
+    pub original_steps: usize,
+    pub steps: usize,
+    pub attempts: usize,
+    pub budget_exhausted: bool,
+}
+
 /// Deterministic JSON report. The potentially large replay is exported
 /// separately. `ticks` counts attempted ticks and `cycles` committed groups
 /// with at least one rising edge, including generated-clock activity.
@@ -203,6 +236,7 @@ pub struct TestReport {
     pub logs: Vec<String>,
     pub omitted_logs: u64,
     pub failure: Option<Box<TestFailure>>,
+    pub replay: Option<ReplayReport>,
     #[serde(skip)]
     pub stimulus: Vec<StimulusStep>,
 }

@@ -495,6 +495,14 @@ impl<'d> Binder<'d> {
                 if range.hold { step.repeat } else { ticks } * port.capture_cost();
         }
         let expect = self.outputs(&format!("{path}.expect"), &step.expect)?;
+        self.budget.capture += step.repeat
+            * match &completion {
+                Completion::LastTick => 0,
+                Completion::Handshake { valid, ready, .. } => {
+                    128 + valid.capture_cost().max(ready.capture_cost())
+                }
+                Completion::Until(checks) => checks.iter().map(|c| c.port.capture_cost()).sum(),
+            };
         let conditions = match &completion {
             Completion::Until(bindings) => bindings
                 .iter()
