@@ -410,6 +410,34 @@ fn canonical_extern_top_needs_a_model_and_remains_ineligible_for_emit_and_inspec
     let wave = syl_sim::vcd::VcdReader::new(bytes.as_slice()).unwrap();
     assert!(wave.signals().contains_key("top.Top.y"));
 
+    let calls = log(&p, "top.Top");
+    for top in ["top.Top", "Top"] {
+        let linked = p.run(
+            "",
+            &[
+                "trace", "top.syl", "--top", top, "--vcd", "top.vcd", "--json",
+            ],
+        );
+        success(&linked);
+        let trace: Value = serde_json::from_slice(&linked.stdout).unwrap();
+        assert_eq!(trace["vcd"]["provenance"]["status"], "verified");
+        let signals = trace["signals"].as_array().unwrap();
+        assert_eq!(signals.len(), 2);
+        for (signal, port) in signals.iter().zip(["d", "y"]) {
+            assert_eq!(signal["path"], format!("{top}.{port}"));
+            assert_eq!(signal["vcd_path"], format!("top.Top.{port}"));
+            assert_eq!(signal["value"], "1");
+            assert!(signal["rtl"].is_null());
+            assert!(
+                signal["source"]["uri"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("/top.syl")
+            );
+        }
+    }
+    assert_eq!(log(&p, "top.Top"), calls);
+
     for action in ["emit", "inspect"] {
         let output = p.run(
             "",

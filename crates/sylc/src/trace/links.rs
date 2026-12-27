@@ -59,15 +59,18 @@ pub(super) struct Links<'a> {
 impl<'a> Links<'a> {
     pub fn new(snapshot: &'a AnalysisSnapshot, top: &str, options: &TraceArgs) -> Result<Self> {
         let hwir = snapshot.hwir().ok_or_else(missing_graph)?;
-        let selected = hwir.select_top(top).map_err(|err| error(err.to_string()))?;
+        // A modeled extern top has declared ports that can be linked to an
+        // existing waveform. No model is started and no internal nets are inferred.
+        let selected = hwir
+            .select_top_including_extern(top)
+            .map_err(|err| error(err.to_string()))?;
         let module = selected.top();
-        let selector = module.name();
-        let mut alternate_roots = vec![selector.to_owned(), module.canonical_path().join(".")];
+        let mut alternate_roots = vec![module.name().to_owned(), module.canonical_path().join(".")];
         alternate_roots.dedup();
         alternate_roots.retain(|name| !name.is_empty() && name != top);
         let params = sim::parameters(&options.params)?;
-        let (design, bindings) = SimDesign::from_hwir_with_bindings(hwir, selector, &params)
-            .map_err(sim::design_error)?;
+        let (design, bindings) =
+            SimDesign::from_hwir_with_bindings(hwir, top, &params).map_err(sim::design_error)?;
         let map = options
             .source_map
             .as_deref()
@@ -79,12 +82,7 @@ impl<'a> Links<'a> {
         let mut targets = BTreeMap::new();
         let mut generated = BTreeMap::new();
         for (signal, physical) in design.signals.iter().zip(&bindings.signals) {
-            let suffix = signal
-                .source
-                .path
-                .strip_prefix(selector)
-                .ok_or_else(|| error("missing simulation top in concrete signal path"))?;
-            let path = format!("{top}{suffix}");
+            let path = signal.source.path.clone();
             let rtl = index.signal(signal, physical)?;
             if rtl.path != path && generated.insert(rtl.path.clone(), path.clone()).is_some() {
                 return Err(error(format!(

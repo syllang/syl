@@ -148,8 +148,14 @@ fn stale_native_sources_specializations_and_schema_are_rejected_before_linking()
 
 #[test]
 fn external_waveforms_keep_unverified_status_and_check_selected_widths() {
+    for source in [CLEAN, "extern cell Top(y:out Bit)"] {
+        check_external_waveform(source);
+    }
+}
+
+fn check_external_waveform(source: &str) {
     let p = TestProject::new();
-    p.write("top.syl", CLEAN);
+    p.write("top.syl", source);
     let wave = "$scope module Top $end $var wire 1 ! y $end $var wire 1 % other $end $upscope $end $enddefinitions $end #0 z! x%";
     p.write("wave.vcd", wave);
     let args = [
@@ -173,6 +179,7 @@ fn external_waveforms_keep_unverified_status_and_check_selected_widths() {
     assert_eq!(data["signals"][0]["path"], "Top.y");
     assert_eq!(data["signals"][0]["value"], "z");
     assert!(data["signals"][0]["source"].is_object());
+    assert!(data["signals"][0]["rtl"].is_null());
     p.write("wave.vcd", &wave.replace("1 ! y", "2 ! y"));
     let output = p.run("", &args);
     failure(&output);
