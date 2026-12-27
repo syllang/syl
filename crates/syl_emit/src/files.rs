@@ -133,7 +133,14 @@ impl SystemVerilogBackend {
         check::SvBackendValidator::new(&design).validate()?;
         let mut files = Vec::new();
         let mut filelist = String::new();
-        for index in dependency_order(&design.modules) {
+        // A selected design is already in HWIR postorder. Re-sorting its SV
+        // edges can move a guarded recursive module behind an unrelated one.
+        let order = if top.is_some() {
+            (0..design.modules.len()).collect()
+        } else {
+            dependency_order(&design.modules)
+        };
+        for index in order {
             let module = &design.modules[index];
             let content =
                 sv_ir::printer::text(std::slice::from_ref(module), options.header_comment);

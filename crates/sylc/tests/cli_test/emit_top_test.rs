@@ -241,3 +241,43 @@ fn nested_generate_is_legal_and_keeps_both_possible_implementations() {
     );
     lint_filelist(&dir, "filelist.f");
 }
+
+#[test]
+fn selected_files_keep_the_same_order_as_combined_rtl_for_finite_recursion() {
+    let project = TestProject::new();
+    project.write(
+        "main.syl",
+        r#"
+cell A<N: nat = 2,>(x: in Bit, y: out Bit) {
+    if N > 1 {
+        const REST: nat = N - 1
+        let recurse = place A<REST>(x: x, y: y)
+    } else {
+        y := x
+    }
+}
+cell B(x: in Bit, y: out Bit) { y := x }
+cell Selected(x: in Bit, y: out Bit, z: out Bit) {
+    let first = place A<2>(x: x, y: y)
+    let last = place B(x: x, y: z)
+}
+"#,
+    );
+    let out = project.run(".", &["emit", "--top", "Selected", "main.syl"]);
+    success(&out);
+    let combined = String::from_utf8(out.stdout).unwrap();
+    success(&project.run(
+        ".",
+        &["emit", "--top", "Selected", "--out-dir", "rtl", "main.syl"],
+    ));
+    let dir = project.0.join("rtl");
+    let list = fs::read_to_string(dir.join("filelist.f")).unwrap();
+    assert_eq!(list, "A.sv\nB.sv\nSelected.sv\n");
+    let modules = combined
+        .lines()
+        .filter_map(|line| line.strip_prefix("module "))
+        .map(|line| format!("{}.sv", line.split_whitespace().next().unwrap()))
+        .collect::<Vec<_>>();
+    assert_eq!(modules, list.lines().collect::<Vec<_>>());
+    lint_filelist(&dir, "filelist.f");
+}
