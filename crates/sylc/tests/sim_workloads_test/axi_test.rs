@@ -1,3 +1,7 @@
+#[path = "dma_engine_test.rs"]
+mod engine;
+#[path = "dma_memory_test.rs"]
+mod memory;
 #[path = "dma_pipeline_test.rs"]
 mod pipeline;
 
