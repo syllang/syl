@@ -305,3 +305,39 @@ fn a_top_extern_receives_typed_parameters_and_simultaneous_clock_changes() {
 
 #[path = "reference_test.rs"]
 mod reference_test;
+
+#[test]
+fn python_peers_can_import_siblings_without_importing_from_cwd_or_pythonpath() {
+    let p = TestProject::new();
+    p.write("top.syl", IP);
+    p.write("peers/sibling_test.py", PEER);
+    p.write(
+        "peers/main_test.py",
+        r#"
+from importlib.util import find_spec
+from sibling_test import run
+if find_spec("syl_model_cwd_test") or find_spec("syl_model_injected_test"):
+    raise RuntimeError("unexpected import path")
+run("echo")
+"#,
+    );
+    p.write("syl_model_cwd_test.py", "");
+    p.write("other/syl_model_injected_test.py", "");
+    p.write("other/sitecustomize.py", "open('loaded', 'w').close()");
+    let output = Command::new(env!("CARGO_BIN_EXE_sylc"))
+        .current_dir(&p.0)
+        .env("PYTHONPATH", p.0.join("other"))
+        .args([
+            "sim",
+            "top.syl",
+            "--top",
+            "Top",
+            "--extern-model",
+            "Top.ip=peers/main_test.py",
+        ])
+        .output()
+        .unwrap();
+    success(&output);
+    assert!(!p.0.join("loaded").exists());
+    assert!(!p.0.join("peers/__pycache__").exists());
+}

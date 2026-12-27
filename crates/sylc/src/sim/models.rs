@@ -19,10 +19,10 @@ use syl_sim::{
 
 #[derive(Debug, PartialEq, Eq, clap::Args)]
 pub(crate) struct ModelOptions {
-    /// Run a trusted executable or .py file for this extern path (repeatable).
+    /// Bind a trusted JSON Lines v1 executable or Python 3 .py file to this extern (repeatable).
     #[arg(long = "extern-model", value_name = "TOP.INSTANCE=FILE")]
     externs: Vec<String>,
-    /// Compare every settled top output with a trusted executable or .py file.
+    /// Compare every settled top output with a trusted JSON Lines v1 executable or Python 3 .py file.
     #[arg(long, value_name = "FILE")]
     pub(super) reference_model: Option<PathBuf>,
     /// Deadline for each model request including shutdown (default 5000 ms).
