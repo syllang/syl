@@ -1,4 +1,5 @@
 //! Compile one reachable design. All artifacts are preflighted together before publishing.
+mod binding;
 mod interface;
 mod report;
 mod resources;
@@ -33,6 +34,9 @@ pub(crate) struct BuildOptions {
     /// Write the selected RTL, filelist.f, interface.md and report.json here.
     #[arg(long, default_value = "build", value_name = "DIR")]
     out_dir: PathBuf,
+    /// Link a checked import-sv binding. Repeat for each reachable external cell.
+    #[arg(long = "binding", value_name = "PATH")]
+    bindings: Vec<PathBuf>,
     /// Print the report as a versioned JSON document.
     #[arg(long)]
     json: bool,
@@ -63,6 +67,7 @@ fn identifier(name: &str) -> bool {
 struct Bundle {
     report: BuildReport,
     files: Vec<(String, String)>,
+    protected: Vec<PathBuf>,
 }
 
 impl Bundle {
@@ -74,12 +79,15 @@ impl Bundle {
             .select_top(&options.top)
             .map_err(|e| error(e.to_string()))?;
         let top = selection.top();
-        if let Some(external) = selection.modules().iter().find(|m| m.is_extern()) {
-            return Err(error(format!(
-                "unbound external module {}",
-                external.name()
-            )));
-        }
+        let imports = binding::Imports::resolve(
+            snapshot,
+            &options.bindings,
+            selection
+                .modules()
+                .iter()
+                .filter(|m| m.is_extern())
+                .map(|m| (m.name(), m.origin().map(|origin| origin.source()))),
+        )?;
         let sv = SystemVerilogBackend::new()
             .emit_top_files_with_options(hwir, &options.top, &Default::default(), None)
             .map_err(|e| cli_error("E_EMIT", e.to_string()))?;
@@ -109,6 +117,12 @@ impl Bundle {
                 })
             })
             .collect::<Result<_>>()?;
+        let mut files = imports.files;
+        files.extend(
+            sv.files()
+                .iter()
+                .map(|file| (file.file_name().to_owned(), file.content().to_owned())),
+        );
         let report = BuildReport {
             schema_version: 1,
             synthesis: None,
@@ -118,7 +132,8 @@ impl Bundle {
                 .iter()
                 .map(|file| file.module_name().into())
                 .collect(),
-            filelist: sv.filelist().lines().map(str::to_owned).collect(),
+            bindings: imports.bindings,
+            filelist: files.iter().map(|(name, _)| name.clone()).collect(),
             interface: Interface {
                 canonical_path: top.canonical_path().to_vec(),
                 documentation: top.doc().map(str::to_owned),
@@ -127,17 +142,16 @@ impl Bundle {
             },
         };
         report.validate()?;
-        let mut files: Vec<_> = sv
-            .files()
-            .iter()
-            .map(|file| (file.file_name().to_owned(), file.content().to_owned()))
-            .collect();
-        files.push(("filelist.f".into(), sv.filelist().to_owned()));
+        files.push(("filelist.f".into(), report.filelist.join("\n") + "\n"));
         files.push((
             "interface.md".into(),
             report.interface.markdown(&report.top),
         ));
-        Ok(Self { report, files })
+        Ok(Self {
+            report,
+            files,
+            protected: imports.protected,
+        })
     }
 
     fn publish<'a>(
@@ -166,7 +180,9 @@ impl Bundle {
             }
             outputs.push((path, text.as_str()));
         }
-        write_outputs(outputs, protected)?;
+        let mut inputs = protected.collect::<Vec<_>>();
+        inputs.extend(self.protected.iter().map(PathBuf::as_path));
+        write_outputs(outputs, inputs.into_iter())?;
         write_stdout(&self.report.render(options.json)?)
     }
 }

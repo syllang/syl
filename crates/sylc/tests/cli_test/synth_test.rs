@@ -4,7 +4,7 @@ const COUNTERS: &str = include_str!("../../../../examples/mvp/counter.syl");
 const MEM: &str = include_str!("../../../../examples/std/mem.syl");
 const LOGGER: &str = include_str!("../../../../examples/soc/serial_logger.syl");
 
-fn available(tool: &str, version: &str) -> bool {
+pub(super) fn available(tool: &str, version: &str) -> bool {
     match Command::new(tool).arg(version).output() {
         Ok(out) => {
             success(&out);

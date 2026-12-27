@@ -1,6 +1,8 @@
 //! Saved reports are data. Reading one never reloads a project, invokes tools or follows paths inside it.
 use super::{
-    Result, identifier,
+    Result,
+    binding::{self, External},
+    identifier,
     interface::{Interface, Role},
     resources::Resources,
     synthesis::{ParameterValue, Synthesis},
@@ -50,6 +52,8 @@ pub(super) struct BuildReport {
     pub top: String,
     /// Dependency order from the backend. Only the selected modules have generated SV.
     pub modules: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<External>,
     pub filelist: Vec<String>,
     pub interface: Interface,
     pub synthesis: Option<Synthesis>,
@@ -90,11 +94,7 @@ impl BuildReport {
         if !unique.contains(&self.top)
             || unique.len() != self.modules.len()
             || self.modules.iter().any(|name| !identifier(name))
-            || !self
-                .filelist
-                .iter()
-                .map(String::as_str)
-                .eq(self.modules.iter().map(|m| format!("{m}.sv")))
+            || !binding::valid_filelist(&self.bindings, &self.modules, &self.filelist)
         {
             return Err(error(
                 "inconsistent top, modules or filelist in build report",
@@ -130,6 +130,15 @@ impl BuildReport {
             self.modules.len(),
             self.interface.ports.len()
         );
+        for binding in &self.bindings {
+            writeln!(
+                text,
+                "  External {}  sources {}",
+                binding.cell,
+                binding.sources.len()
+            )
+            .unwrap();
+        }
         for port in &self.interface.ports {
             if port.role != Role::Data {
                 write!(text, "  {}  {}", port.name, port.role.label()).unwrap();
