@@ -114,6 +114,7 @@ impl TypePhaseChecker {
             && !(op == NatBuiltin::Pow2 && self.type_nat(owner, &args[0]).is_some_and(|n| n >= 64))
     }
     pub(super) fn width_term(&self, owner: DefId, ty: &MirTypeRef) -> Result<Term, CompileError> {
+        Self::check_dimension_expansion(ty)?;
         let term = TirConstTermResolver::new(self, owner).resolve_mir_type_ref(ty);
         if !self.valid_nat_arg(owner, ty)
             || self

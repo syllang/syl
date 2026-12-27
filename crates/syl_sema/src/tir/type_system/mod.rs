@@ -498,6 +498,7 @@ impl TypePhaseChecker {
             return Ok(base_ty.with_args(args));
         }
         if let Some((len, elem)) = ty.array() {
+            Self::check_dimension_expansion(ty)?;
             self.check_array_length(owner, len)?;
             return Ok(TirType::Array {
                 len: const_terms.resolve_mir_const_expr(len),

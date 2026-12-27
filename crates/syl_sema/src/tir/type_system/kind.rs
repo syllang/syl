@@ -121,6 +121,7 @@ impl TypePhaseChecker {
             .as_ref()
             .and_then(MirTypeRef::path_name)
             .unwrap_or("type");
+        Self::check_dimension_expansion(arg)?;
         self.check_kind(owner, arg, expected)?;
         if matches!(expected, "nat" | "bool" | "string" | "Str") {
             Ok(TirGenericArg::Const(

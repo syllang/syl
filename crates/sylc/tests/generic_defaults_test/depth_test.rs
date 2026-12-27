@@ -82,3 +82,19 @@ fn deeply_nested_static_expressions_stop_before_materializing_mux_trees() {
         }
     }
 }
+
+#[test]
+fn direct_dimension_arguments_share_the_static_expansion_limit() {
+    let mut expr = "N".to_string();
+    for i in 1..=24 {
+        expr = format!("max({i},{expr})");
+    }
+    for source in [
+        format!("cell Top<N:nat>(x:in UInt<{expr}>){{}}"),
+        format!("cell Top<N:nat>(x:in [{expr}]Bit){{}}"),
+        format!("cell Top<N:nat,W:nat=bits_of<UInt<{expr}>>()>(){{}}"),
+        format!("cell C<W:nat>(){{}} cell Top<N:nat>(){{place C<{expr}>()}}"),
+    ] {
+        reject(&source, "const evaluation exceeded sandbox limit");
+    }
+}
