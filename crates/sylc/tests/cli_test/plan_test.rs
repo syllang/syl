@@ -456,3 +456,57 @@ fn explicit_manifest_input_and_invalid_plan_errors_precede_output_validation() {
     assert!(project.0.join("steps.json").exists());
     assert!(!project.0.join("design/steps.json").exists());
 }
+
+#[test]
+fn neither_success_nor_failure_can_overwrite_declared_memory_images() {
+    let p = TestProject::new();
+    p.write(
+        "top.syl",
+        r#"cell Top(clk:in Clock, addr:in UInt<1>)->y:UInt<8>{
+            @mem_init_file("fw.hex") mem words:[2] UInt<8>
+            y:=mem_read_comb(words,addr)
+        }
+        cell Unselected(clk:in Clock)->q:UInt<8>{
+            @mem_init_file("other.hex") mem words:[2] UInt<8>
+            q:=mem_read_comb(words,0)
+        }"#,
+    );
+    let contents = "00\n01\n";
+    let firmware = p.write("fw.hex", contents);
+    let other = p.write("other.hex", contents);
+    let saved = p.write("previous.json", "keep");
+    fs::hard_link(&firmware, p.0.join("image.alias")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&firmware, p.0.join("image.link")).unwrap();
+    for expected in [1, 0] {
+        let doc = json!({
+            "schema_version":1, "top":"Top", "clocks":{"clk":{"period":1}},
+            "steps":[{"drive":{"addr":1},"expect":{"y":expected}}]
+        });
+        p.write("plan.json", &doc.to_string());
+        let control = test(&p, &[]);
+        assert_eq!(
+            results(&control)["status"],
+            if expected == 1 { "PASS" } else { "FAIL" }
+        );
+        for path in [
+            "fw.hex",
+            "other.hex",
+            "image.alias",
+            #[cfg(unix)]
+            "image.link",
+        ] {
+            for args in [
+                &["--replay", path][..],
+                &["--replay", "previous.json", "--failure-vcd", path],
+            ] {
+                let out = test(&p, args);
+                failure(&out);
+                assert_eq!(report(&out)["diagnostics"][0]["code"], "E_CLI");
+                assert_eq!(fs::read_to_string(&firmware).unwrap(), contents);
+                assert_eq!(fs::read_to_string(&other).unwrap(), contents);
+                assert_eq!(fs::read_to_string(&saved).unwrap(), "keep");
+            }
+        }
+    }
+}
