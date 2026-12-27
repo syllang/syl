@@ -1,0 +1,65 @@
+use std.axi.Axi4
+use std.axi.AxiLiteTarget
+use std.bus.Axi4Lite
+use plan.DmaDescriptor
+use plan.DmaFault
+use engine.DmaEngine
+use generated.DmaCsr.DmaCsr
+
+// Regenerate the control block from registers.toml with sylc csr.
+// Use a common synchronous reset for the DMA, control host and memory.
+cell AxiDma<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    ctrl: in Axi4Lite<8, 32>.slave, bus: out Axi4<32, 32>.master,
+    irq: out Bit,
+) {
+    let regs = place AxiLiteTarget<8, 32, D>(clk: clk, rst: rst, ctrl: ctrl)
+    // The command takes effect at the SimpleBus write handshake. The CSR
+    // pulse arrives one cycle later. Remember occupancy across that edge so
+    // a simultaneous final R or B cannot silently restart the descriptor.
+    signal command: Bit
+    reg was_busy: Bit reset(rst, 0)
+    signal start: Bit := command and not was_busy
+    signal src: UInt<32>
+    signal dst: UInt<32>
+    signal length: UInt<32>
+    signal gain: UInt<8>
+    signal bias: UInt<8>
+    signal enabled: Bit
+    signal busy: Bit
+    signal done: Bit
+    signal error: Bit
+    signal rejected: Bit
+    signal fault: DmaFault
+    signal completed: UInt<32>
+
+    signal job: DmaDescriptor := DmaDescriptor {
+        source: src, destination: dst, length: length,
+        gain: gain, bias: as_sint(bias),
+    }
+    place DmaEngine<D>(
+        clk: clk, rst: rst, start: start, job: job, bus: bus,
+        busy: busy, done: done, error: error, rejected: rejected,
+        fault: fault, completed: completed,
+    )
+
+    // Keep status busy until a completion has reached the sticky bits.
+    signal occupied: Bit := start or busy or done or error
+    next was_busy := occupied
+    signal done_irq: Bit
+    signal error_irq: Bit
+    signal rejected_irq: Bit
+    place DmaCsr<D>(
+        clk: clk, rst: rst, bus: regs,
+        pulse_command_start: command,
+        ro_status_busy: occupied, ro_status_code: as_uint(pack(fault.code)),
+        w1c_status_done: done_irq, set_status_done: done,
+        w1c_status_error: error_irq, set_status_error: error,
+        w1c_status_rejected: rejected_irq, set_status_rejected: rejected or (command and was_busy),
+        rw_source_address: src, rw_destination_address: dst,
+        rw_length_bytes: length, rw_transform_gain: gain,
+        rw_transform_bias: bias, rw_transform_irq_enable: enabled,
+        ro_completed_bytes: completed, ro_fault_address: fault.address,
+    )
+    irq := enabled and (done_irq or error_irq or rejected_irq)
+}

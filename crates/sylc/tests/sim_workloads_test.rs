@@ -1,5 +1,7 @@
 #[path = "sim_workloads_test/axi_test.rs"]
 mod axi;
+#[path = "../../../examples/dma/driver.rs"]
+pub mod dma_driver;
 #[path = "sim_workloads_test/rtl_test.rs"]
 mod rtl;
 #[path = "support/simulation_dir_test.rs"]

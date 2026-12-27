@@ -62,8 +62,8 @@ interface Axi4<ADDR_W: nat, DATA_W: nat> {
 // Reset the target together with this bridge to discard pending responses.
 cell AxiLiteTarget<ADDR_W: nat = 8, DATA_W: nat = 32, D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>,
-    ctrl: in Axi4Lite<ADDR_W, DATA_W>.slave, bus: out SimpleBus<ADDR_W, DATA_W>.master,
-) {
+    ctrl: in Axi4Lite<ADDR_W, DATA_W>.slave,
+) -> bus: SimpleBus<ADDR_W, DATA_W>.master {
     if DATA_W != 32 && DATA_W != 64 { compile_error("AXI4-Lite data width must be 32 or 64") }
 
     signal take_aw: Bit
