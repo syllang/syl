@@ -12,7 +12,7 @@ if ! command -v verilator >/dev/null; then
     exit 1
 fi
 
-for package in pulse skid arbiter cdc mem fifo bus uart spi; do
+for package in pulse skid arbiter cdc mem fifo bus uart spi i2c; do
     "${compiler[@]}" --std-root examples/std --out "$tmp/$package.sv" "examples/std/$package.syl"
 done
 "${compiler[@]}" --std-root examples/std --out "$tmp/soc.sv" examples/soc
@@ -23,6 +23,7 @@ if command -v iverilog >/dev/null; then
     # Elaborate all roots, including imported cells and their sequential paths.
     iverilog -g2012 -tnull "$tmp/typed.sv"
     iverilog -g2012 -tnull "$tmp/soc.sv"
+    iverilog -g2012 -tnull "$tmp/i2c.sv"
 fi
 
 # Native elaboration must reject bad parameters before the first clock edge.
@@ -58,6 +59,15 @@ reject examples/std/spi.syl SpiController 'MODE in 0..3' --param MODE=4
 for divider in 0 65537; do
     reject examples/std/spi.syl SpiController '1 <= HALF_PERIOD <= 65536' \
         --param HALF_PERIOD="$divider"
+done
+
+for divider in 1 65537; do
+    reject examples/std/i2c.syl I2cController '2 <= HALF_PERIOD <= 65536' \
+        --param HALF_PERIOD="$divider"
+done
+for limit in 63 16777217; do
+    reject examples/std/i2c.syl I2cRegisterController 'HALF_PERIOD + 4 <= WAIT_LIMIT <= 16777216' \
+        --param WAIT_LIMIT="$limit"
 done
 
 # Ordinary place preserves generic module boundaries. Inline the same
@@ -185,6 +195,15 @@ peripheral_tests() {
         simulate spi SpiController spi "-DTEST_MODE=$mode -DTEST_HALF_PERIOD=$half" \
             -GMODE="$mode" -GHALF_PERIOD="$half"
     done
+    verilator --lint-only --sv --top-module I2cPads "$tmp/i2c.sv"
+    if command -v iverilog >/dev/null && command -v vvp >/dev/null; then
+        iverilog -g2012 -s I2cPadsTest -o "$tmp/pads" "$tmp/i2c.sv" tests/sim/i2c_pads_test.sv
+        vvp "$tmp/pads"
+    fi
+    simulate i2c I2cController i2c "-DTEST_HALF_PERIOD=2 -DTEST_WAIT_LIMIT=6" \
+        -GHALF_PERIOD=2 -GWAIT_LIMIT=6
+    simulate i2c I2cRegisterController i2c "-DTEST_REGISTER -DTEST_HALF_PERIOD=60 -DTEST_WAIT_LIMIT=128" \
+        -GWAIT_LIMIT=128
 }
 
 # Run synthesis in the scratch directory so ABC history stays out of the tree.
@@ -196,6 +215,14 @@ synthesis() (
             synth_ice40 -top SpiController; check -assert"
         echo "PASS synthesis SpiController MODE=$mode"
     done
+    for top in I2cController I2cRegisterController; do
+        yosys -Q -q -p "read_verilog -sv i2c.sv; hierarchy -check -top $top;
+            proc; select -assert-none t:\$dlatch; synth_ice40 -top $top; check -assert"
+        echo "PASS synthesis $top"
+    done
+    yosys -Q -q -p 'read_verilog -sv i2c.sv; hierarchy -check -top I2cPads;
+        synth_ice40 -top I2cPads; select -assert-count 2 t:$_TBUF_; check -assert'
+    echo 'PASS synthesis I2cPads'
     for top in SinglePortRam SimpleDualPortRam DistributedRam; do
         yosys -Q -q -p "read_verilog -sv mem.sv; hierarchy -check -top $top; proc; memory; check -assert"
         echo "PASS synthesis $top"
