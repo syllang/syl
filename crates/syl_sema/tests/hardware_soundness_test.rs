@@ -20,6 +20,48 @@ fn accepts(source: &str) {
 const MISMATCH: &str = "E_MIDDLE_TYPE_MISMATCH";
 
 #[test]
+fn generic_defaults_reject_division_and_remainder_by_known_zero() {
+    const INVALID: &str = "E_MIDDLE_INVALID_CONST_BINARY";
+    let source = "cell G<N:nat=1/0,W:nat=2%0>(){}";
+    let spans = diagnostics(source)
+        .into_iter()
+        .filter(|d| d.code.as_deref() == Some(INVALID))
+        .map(|d| d.span.start)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        spans,
+        [source.find('0').unwrap(), source.rfind('0').unwrap()]
+    );
+    for source in [
+        "cell G<W:nat=pow2(7)/0>(x:in UInt<W>)->y:UInt<W>{y:=x}",
+        "cell G<W:nat=9 % (2 - 2)>(){}",
+        "cell G<W:nat=max(1,pow2(7)/(4-4))>(){}",
+        "const ZERO:nat=0 cell G<W:nat=10 / ZERO>(){}",
+        "fn f()->nat{0} cell G<W:nat=pow2(7)/f()>(){}",
+        "cell G<N:nat,W:nat=N/0>(){}",
+        "cell G<N:nat=0,W:nat=16/N>(){}",
+        "cell G<N:nat,W:nat=16/N>(){} cell Top(){place G<0>()}",
+        "cell G<N:nat=0,W:nat=match N{0=>16/N,_=>1,}>(){}",
+        "cell G<W:nat=select priority{1=>16/0,default=>1,}>(){}",
+        "cell G<W:nat=select priority{(false || ((1/0) eq 0))=>16,default=>1,}>(){}",
+    ] {
+        rejects(source, INVALID);
+    }
+    for source in [
+        "cell G<N:nat,W:nat=16/N>(){}",
+        "cell G<N:nat,W:nat=16/N>(){} cell Top(){place G<4>()}",
+        "cell G<N:nat,W:nat=16/N>(){} cell Top(){place G<0,8>()}",
+        "cell G<N:nat,W:nat=16/N>(){} cell Top<X:nat>(){place G<0,X>()}",
+        "cell G<N:nat=0,W:nat=select priority{N eq 0=>1,default=>16/N,}>(){}",
+        "cell G<N:nat=0,W:nat=match N{0=>1,_=>16/N,}>(){}",
+        "cell G<W:nat=select priority{(true || ((1/0) eq 0))=>16,default=>1,}>(){}",
+        "cell G<W:nat=select priority{(false && ((1%0) eq 0))=>16,default=>1,}>(){}",
+    ] {
+        accepts(source);
+    }
+}
+
+#[test]
 fn drivers_registers_and_callers_require_identical_types() {
     for (a, b) in [
         ("UInt<4>", "UInt<8>"),

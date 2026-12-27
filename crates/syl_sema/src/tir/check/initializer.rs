@@ -67,6 +67,89 @@ impl TypePhaseChecker {
         Ok(())
     }
 
+    // A failed constant fold may just mean a parameter is still symbolic.
+    // Diagnose zero divisors only along a selected default's evaluation path.
+    pub(in crate::tir) fn check_default_divisors(
+        &self,
+        expr: &HirBodyExpr,
+        env: &TirConstEnv,
+    ) -> Result<(), CompileError> {
+        use HirExprNode as E;
+        use syl_hir::MirPattern;
+        let visit = |expr: &HirBodyExpr| self.check_default_divisors(expr, env);
+        match &expr.node {
+            E::Binary { op, left, right } => {
+                visit(left)?;
+                // Const evaluation short-circuits boolean operators. Defer
+                // an unknown condition until its arguments have been bound.
+                if matches!(op, BinaryOp::AndAnd | BinaryOp::OrOr)
+                    && env.const_bool_value(left, self) != Some(*op == BinaryOp::AndAnd)
+                {
+                    return Ok(());
+                }
+                visit(right)?;
+                if matches!(op, BinaryOp::Div | BinaryOp::Rem)
+                    && env.const_nat_value(right, self) == Some(0)
+                {
+                    return Err(CompileError::lowering_at(
+                        crate::ConstEvalError::InvalidConstBinaryExpression,
+                        right.span(),
+                    ));
+                }
+            }
+            E::Group(inner) | E::Unary { expr: inner, .. } | E::Field { base: inner, .. } => {
+                visit(inner)?
+            }
+            E::Call { args, .. } => {
+                for arg in args {
+                    visit(&arg.value)?;
+                }
+            }
+            E::Select { arms, .. } => {
+                let mut fallback = None;
+                for arm in arms {
+                    if matches!(&arm.pattern.node, E::Ident(name) if name == "default") {
+                        fallback = Some(&arm.value);
+                        continue;
+                    }
+                    visit(&arm.pattern)?;
+                    let selected = env.const_bool_value(&arm.pattern, self).or_else(|| {
+                        env.const_nat_value(&arm.pattern, self)
+                            .map(|value| value != 0)
+                    });
+                    match selected {
+                        Some(true) => return visit(&arm.value),
+                        Some(false) => {}
+                        None => return Ok(()),
+                    }
+                }
+                if let Some(value) = fallback {
+                    visit(value)?;
+                }
+            }
+            E::Match { expr: target, arms } => {
+                visit(target)?;
+                for arm in arms {
+                    let matched = match &arm.pattern {
+                        MirPattern::Int(n, _) => env.const_nat_value(target, self).map(|v| v == *n),
+                        MirPattern::Bool(b, _) => {
+                            env.const_bool_value(target, self).map(|v| v == *b)
+                        }
+                        MirPattern::Wildcard(_) => Some(true),
+                        _ => None,
+                    };
+                    match matched {
+                        Some(true) => return visit(&arm.value),
+                        Some(false) => {}
+                        None => return Ok(()),
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(super) fn hardware_integer(
         &self,
         expr: &HirBodyExpr,
