@@ -3320,6 +3320,7 @@ syl_sim|field|syl_sim::runtime::AssertionFailure::cycle|u64
 syl_sim|field|syl_sim::runtime::AssertionFailure::message|String
 syl_sim|field|syl_sim::runtime::AssertionFailure::path|String
 syl_sim|field|syl_sim::runtime::AssertionFailure::span|syl_span::Span
+syl_sim|field|syl_sim::runtime::Simulator::fail_on_unknown_assertion|bool
 syl_sim|field|syl_sim::runtime::Simulator::log_lines|Vec<String>
 syl_sim|field|syl_sim::runtime::Simulator::strict_unique|bool
 syl_sim|field|syl_sim::runtime::Simulator::unique_violations|Vec<UniqueOverlapViolation>

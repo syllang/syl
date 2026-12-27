@@ -691,6 +691,9 @@ mod sim_backends_test;
 #[path = "cli_test/batch_steps_test.rs"]
 mod batch_steps_test;
 
+#[path = "cli_test/strict_assertion_test.rs"]
+mod strict_assertion_test;
+
 #[cfg(unix)]
 #[path = "cli_test/cuda_cache_test.rs"]
 mod cuda_cache_test;
