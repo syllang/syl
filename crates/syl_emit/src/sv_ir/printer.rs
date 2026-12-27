@@ -1,5 +1,6 @@
 mod expr;
 mod format;
+mod names;
 use super::{
     SvExpr, SvInstance, SvItem, SvModule, SvParam, SvParamDefault, SvResetMode, SvResetPolarity,
     SvWireKind,
@@ -8,6 +9,7 @@ use crate::{
     SvSymbol,
     symbols::{Recorder, else_label},
 };
+use names::{identifier, symbolic};
 
 /// Owns the output buffer while rendering backend IR.
 ///
@@ -94,10 +96,21 @@ impl<'a> SvPrinter<'a> {
         }
     }
     fn identifier(&mut self, kind: &'static str, name: &str, decorate: impl FnOnce(&mut SvSymbol)) {
+        let rendered = identifier(name);
         if let Some(recorder) = &mut self.recorder {
-            recorder.declare(kind, name, self.out.len(), decorate);
+            let start = self.out.len() + usize::from(rendered.starts_with('\\'));
+            recorder.declare(kind, name, start, decorate);
         }
-        self.out.push_str(name);
+        self.out.push_str(&rendered);
+    }
+
+    // Newlines already terminate escaped names. Keep generated files free
+    // of trailing spaces without changing any recorded identifier offsets.
+    fn end_declaration_line(&mut self) {
+        if self.out.ends_with(' ') {
+            self.out.pop();
+        }
+        self.out.push('\n');
     }
 
     fn module(&mut self, module: &SvModule) {
@@ -140,7 +153,7 @@ impl<'a> SvPrinter<'a> {
                     symbol.direction = Some(direction);
                 });
                 self.out.push_str(comma);
-                self.out.push('\n');
+                self.end_declaration_line();
             }
             self.out.push_str(");\n");
         }
@@ -156,7 +169,7 @@ impl<'a> SvPrinter<'a> {
 
     fn param(&mut self, param: &SvParam, comma: &str) {
         let default = match &param.default {
-            SvParamDefault::Text(text) => text.clone(),
+            SvParamDefault::Text(text) => symbolic(text).into_owned(),
             SvParamDefault::String(text) => {
                 self.doc(4, param.doc.as_deref());
                 // Yosys infers the type from the string literal.
@@ -204,7 +217,7 @@ impl<'a> SvPrinter<'a> {
 
     fn generate_body(&mut self, label: &str, items: &[SvItem], indent: usize) {
         self.identifier("generate", label, |_| {});
-        self.out.push('\n');
+        self.end_declaration_line();
         if let Some(recorder) = &mut self.recorder {
             recorder.scope.push(label.into());
         }
@@ -295,7 +308,7 @@ impl<'a> SvPrinter<'a> {
                     .ok()
                     .filter(|d| *d > 0)
                     .map(|d| (d - 1).to_string())
-                    .unwrap_or_else(|| format!("({depth})-1"));
+                    .unwrap_or_else(|| format!("({})-1", symbolic(depth)));
                 self.out
                     .push_str(&format!("{pad}reg {}", range_prefix(elem_width)));
                 self.identifier("memory", name, |symbol| {
@@ -303,6 +316,7 @@ impl<'a> SvPrinter<'a> {
                     symbol.depth = Some(depth.clone());
                 });
                 self.out.push_str(&format!(" [0:{last}];\n"));
+                let name = identifier(name);
                 if let Some(file) = init_file {
                     self.out
                         .push_str(&format!("{pad}initial $readmemh({file:?}, {name});\n"));
@@ -315,9 +329,9 @@ impl<'a> SvPrinter<'a> {
                         {
                             format!("{w}'h{v:x}")
                         } else {
-                            u64::try_from(*v)
-                                .map(decimal_literal)
-                                .unwrap_or_else(|_| format!("({elem_width})'(128'h{v:x})"))
+                            u64::try_from(*v).map(decimal_literal).unwrap_or_else(|_| {
+                                format!("({})'(128'h{v:x})", symbolic(elem_width))
+                            })
                         };
                         self.out
                             .push_str(&format!("{pad}  {name}[{i}] = {literal};\n"));
@@ -338,6 +352,8 @@ impl<'a> SvPrinter<'a> {
                 self.out.push_str(&format!(") begin\n{pad}  if ("));
                 self.expr(enable);
                 if let Some((mask, n, w)) = mask {
+                    let n = symbolic(n);
+                    let w = symbolic(w);
                     self.out.push_str(") begin\n");
                     // Keep concrete enables unrolled for BRAM inference. The SV
                     // elaborator expands the same pattern for a parameterized mask.
@@ -360,7 +376,7 @@ impl<'a> SvPrinter<'a> {
                             self.expr(mask);
                             self.out.push_str(&format!(" >> {lane})"));
                         }
-                        self.out.push_str(&format!(") {memory}["));
+                        self.out.push_str(&format!(") {}[", identifier(memory)));
                         self.expr(addr);
                         let select = format!("[{lane}*({w}) +: ({w})]");
                         self.out.push_str(&format!("]{select} <= "));
@@ -377,7 +393,7 @@ impl<'a> SvPrinter<'a> {
                     self.out.push_str(&format!("{pad}  end\n{pad}end\n"));
                     return;
                 }
-                self.out.push_str(&format!(") {memory}["));
+                self.out.push_str(&format!(") {}[", identifier(memory)));
                 self.expr(addr);
                 self.out.push_str("] <= ");
                 self.expr(data);
@@ -396,7 +412,7 @@ impl<'a> SvPrinter<'a> {
                 self.expr(enable);
                 self.out.push_str(") ");
                 self.expr(target);
-                self.out.push_str(&format!(" <= {memory}["));
+                self.out.push_str(&format!(" <= {}[", identifier(memory)));
                 self.expr(addr);
                 self.out.push_str(&format!("];\n{pad}end\n"));
             }
@@ -482,6 +498,7 @@ impl<'a> SvPrinter<'a> {
                 label,
                 items,
             } => {
+                let genvar = identifier(genvar);
                 self.out.push_str(&format!("{pad}for ({genvar} = "));
                 self.expr(start);
                 self.out.push_str(&format!("; {genvar} < "));
@@ -506,12 +523,13 @@ impl<'a> SvPrinter<'a> {
 
     fn instance(&mut self, instance: &SvInstance, indent: usize) {
         let pad = " ".repeat(indent);
-        self.out.push_str(&format!("{pad}{}", instance.module));
+        self.out
+            .push_str(&format!("{pad}{}", identifier(&instance.module).trim_end()));
         if !instance.params.is_empty() {
             let params = instance
                 .params
                 .iter()
-                .map(|param| format!(".{}({})", param.name, param.value))
+                .map(|param| format!(".{}({})", identifier(&param.name), symbolic(&param.value)))
                 .collect::<Vec<_>>()
                 .join(", ");
             self.out.push_str(&format!(" #({params})"));
@@ -525,7 +543,8 @@ impl<'a> SvPrinter<'a> {
             if idx > 0 {
                 self.out.push_str(", ");
             }
-            self.out.push_str(&format!(".{}(", connection.formal));
+            self.out
+                .push_str(&format!(".{}(", identifier(&connection.formal)));
             self.expr(&connection.actual);
             self.out.push(')');
         }
@@ -543,6 +562,6 @@ fn range_prefix(width: &str) -> String {
             format!("[{}:0] ", width - 1)
         }
     } else {
-        format!("[({width})-1:0] ")
+        format!("[({})-1:0] ", symbolic(width))
     }
 }

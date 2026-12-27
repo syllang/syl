@@ -334,7 +334,7 @@ fn crate_contracts() -> &'static [CrateContract] {
         CrateContract {
             name: "syl_emit",
             rank: 5,
-            dependencies: &["syl_hw"],
+            dependencies: &["syl_hw", "syl_sv_names"],
             dev_dependencies: &[],
             readme_mentions: &["syl_hw", "syl_elab", "SystemVerilog", "backend entry point"],
         },

@@ -121,6 +121,48 @@ fn combined_split_and_stdout_maps_reference_exact_output_text() {
 }
 
 #[test]
+fn escaped_identifiers_map_to_their_raw_abi_names() {
+    let project = TestProject::new();
+    let input = r#"// Unicode offset 😀
+cell module<parameter: nat = 4,>(input: in UInt<parameter>, output: out UInt<parameter>) {
+    signal wire: UInt<parameter> := input
+    output := wire
+}
+"#;
+    project.write("main.syl", input);
+    let output = project.run(
+        ".",
+        &[
+            "emit",
+            "--top",
+            "main.module",
+            "main.syl",
+            "--source-comments",
+            "--source-map",
+            "map.json",
+        ],
+    );
+    success(&output);
+    let sv = String::from_utf8(output.stdout).unwrap();
+    let map: Value =
+        serde_json::from_slice(&fs::read(project.0.join("map.json")).unwrap()).unwrap();
+    let module = &map["modules"][0];
+    assert_eq!(module["name"], "syl_module");
+    let symbols = module["symbols"].as_array().unwrap();
+    for name in ["parameter", "input", "output", "wire"] {
+        let symbol = symbols.iter().find(|s| s["name"] == name).unwrap();
+        let generated = &symbol["generated"];
+        assert_eq!(slice(&sv, generated), name);
+        let start = generated["start_byte"].as_u64().unwrap() as usize;
+        assert!(sv[..start].ends_with('\\'));
+        assert_eq!(symbol["source_name"], name);
+        if name != "parameter" {
+            assert!(slice(input, &symbol["source"]).contains(name));
+        }
+    }
+}
+
+#[test]
 fn map_and_rtl_files_share_preflight_and_never_overwrite_inputs() {
     let project = TestProject::new();
     let input = project.write("main.syl", CLEAN);

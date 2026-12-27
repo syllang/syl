@@ -1367,6 +1367,7 @@ name = "syl_emit"
 version = "0.1.0"
 dependencies = [
  "syl_hw",
+ "syl_sv_names",
  "thiserror",
 ]
 

@@ -1,4 +1,7 @@
-use super::{SvExpr, SvPrinter, decimal_literal, format};
+use super::{
+    SvExpr, SvPrinter, decimal_literal, format,
+    names::{identifier, symbolic},
+};
 use crate::sv_ir::{SvBinaryOp, SvSelectArm, SvUnaryOp};
 
 impl SvPrinter<'_> {
@@ -7,11 +10,11 @@ impl SvPrinter<'_> {
     fn projection_base(&mut self, value: &SvExpr) -> bool {
         match value {
             SvExpr::Ident(name) => {
-                self.out.push_str(name);
+                self.out.push_str(&identifier(name));
                 self.out.push('[');
             }
             SvExpr::Slice { value, low, .. } if self.projection_base(value) => {
-                self.out.push_str(&format!("({low}) + "));
+                self.out.push_str(&format!("({}) + ", symbolic(low)));
             }
             SvExpr::IndexedPartSelect {
                 value,
@@ -20,7 +23,7 @@ impl SvPrinter<'_> {
             } if self.projection_base(value) => {
                 self.out.push('(');
                 self.expr(index);
-                self.out.push_str(&format!(")*({width}) + "));
+                self.out.push_str(&format!(")*({}) + ", symbolic(width)));
             }
             _ => return false,
         }
@@ -35,7 +38,7 @@ impl SvPrinter<'_> {
 
     pub(super) fn expr(&mut self, expr: &SvExpr) {
         match expr {
-            SvExpr::Ident(name) => self.out.push_str(name),
+            SvExpr::Ident(name) => self.out.push_str(&identifier(name)),
             SvExpr::Int(value) => self.out.push_str(&decimal_literal(*value)),
             SvExpr::Bool(value) => {
                 if *value {
@@ -135,6 +138,8 @@ impl SvPrinter<'_> {
                 self.out.push('}');
             }
             SvExpr::Slice { value, high, low } => {
+                let high = symbolic(high);
+                let low = symbolic(low);
                 if matches!(value.as_ref(), SvExpr::Ident(_)) {
                     self.expr(value);
                     self.out.push_str(&format!("[{high}:{low}]"));
@@ -154,6 +159,7 @@ impl SvPrinter<'_> {
                 index,
                 width,
             } => {
+                let width = symbolic(width);
                 if self.projection_base(value) {
                     self.expr(index);
                     self.out.push_str(&format!("*({width}) +: ({width})]"));
