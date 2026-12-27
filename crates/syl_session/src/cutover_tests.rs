@@ -5,6 +5,7 @@
 mod cancel_tests;
 mod concurrency_tests;
 mod cycle_tests;
+mod dependency_tests;
 mod elab_tests;
 mod owner_tests;
 mod perf_tests;
