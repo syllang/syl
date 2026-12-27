@@ -455,6 +455,19 @@ fn real_arbitrary_initial_state_is_not_forced_into_the_native_simulator() {
 #[test]
 fn requires_named_objects_and_unique_parameter_keys_in_the_replay_schema() {
     let p = Project::stream();
+    let reject_positional = || {
+        let out = replay(&p, "fault", &[]);
+        let data = result(&out, "invalid", false);
+        let diagnostic = &report(&out)["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "E_REPLAY_INPUT");
+        assert_eq!(diagnostic["message"], data["message"]);
+        assert!(
+            data["message"]
+                .as_str()
+                .unwrap()
+                .contains("expected a JSON object")
+        );
+    };
     let mut case: Value = serde_json::from_str(CASE).unwrap();
     let positional = json!([
         case["schema_version"],
@@ -465,7 +478,7 @@ fn requires_named_objects_and_unique_parameter_keys_in_the_replay_schema() {
         case["witness"]
     ]);
     p.write(CASE_PATH, &positional.to_string());
-    result(&replay(&p, "fault", &[]), "invalid", false);
+    reject_positional();
 
     for (pointer, fields) in [
         (
@@ -511,7 +524,7 @@ fn requires_named_objects_and_unique_parameter_keys_in_the_replay_schema() {
                 .collect(),
         );
         p.write(CASE_PATH, &case.to_string());
-        result(&replay(&p, "fault", &[]), "invalid", false);
+        reject_positional();
         *case.pointer_mut(pointer).unwrap() = original;
     }
 

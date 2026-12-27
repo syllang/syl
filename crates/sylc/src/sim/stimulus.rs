@@ -1,9 +1,6 @@
 //! Resolve and check the entire trace before starting models or opening a VCD.
-use super::{
-    Result, error,
-    json::{Object, PortMap},
-    located,
-};
+use super::{Result, error, json::PortMap, located};
+use crate::strict_json::Object;
 use serde::Deserialize;
 use std::{collections::BTreeSet, fs, path::Path};
 use syl_sim::{DomainId, HwDirection, Logic, SignalId, Simulator, Value};

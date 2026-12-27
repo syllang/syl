@@ -1,41 +1,20 @@
 //! Serde's derived struct deserializer also accepts positional sequences.
 //! A versioned JSON counterexample must use named fields, including nested
 //! witness rows. Duplicate keys in the open parameter map must not be lost.
+use crate::strict_json::Object;
 use serde::{
     Deserialize, Deserializer,
-    de::{DeserializeOwned, Error, MapAccess, Visitor, value::MapAccessDeserializer},
+    de::{DeserializeOwned, Error, MapAccess, Visitor},
 };
 use serde_json::Value;
-use std::{collections::BTreeMap, fmt, io, marker::PhantomData};
-
-struct Object<T>(T);
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        object(d).map(Self)
-    }
-}
+use std::{collections::BTreeMap, fmt, io};
 
 pub(super) fn read<T: DeserializeOwned>(reader: impl io::Read) -> serde_json::Result<T> {
     serde_json::from_reader::<_, Object<T>>(io::BufReader::new(reader)).map(|v| v.0)
 }
 
 pub(super) fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<T, D::Error> {
-    struct Named<T>(PhantomData<T>);
-
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for Named<T> {
-        type Value = T;
-
-        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            f.write_str("a JSON object")
-        }
-
-        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
-            T::deserialize(MapAccessDeserializer::new(map))
-        }
-    }
-
-    d.deserialize_map(Named(PhantomData))
+    Object::deserialize(d).map(|entry| entry.0)
 }
 
 pub(super) fn optional<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
