@@ -15,10 +15,11 @@ pub mod value;
 pub mod vcd;
 
 pub use design::{
-    AssertId, ClockDomain, CombAssign, CombId, DomainId, InstanceFamily, InstanceId,
-    MemCombReadPort, MemId, MemSyncReadPort, MemWritePort, ParamValue, RegId, ResetDomain, ResetId,
-    Selector, SignalId, SimAssert, SimDesign, SimError, SimExpr, SimExternInstance, SimInstance,
-    SimLog, SimMem, SimPort, SimReg, SimSignal, SimTarget, SourceLocation, TemplateId,
+    AssertId, ClockDomain, CombAssign, CombId, DomainId, GenerateScope, InstanceFamily, InstanceId,
+    MemCombReadPort, MemId, MemSyncReadPort, MemWritePort, ParamValue, PhysicalBinding,
+    PhysicalBindings, RegId, ResetDomain, ResetId, Selector, SignalId, SimAssert, SimDesign,
+    SimError, SimExpr, SimExternInstance, SimInstance, SimLog, SimMem, SimPort, SimReg, SimSignal,
+    SimTarget, SourceLocation, TemplateId,
 };
 pub use syl_hw::{HwBinaryOp, HwDirection, HwResetMode, HwResetPolarity, HwSelectMode, HwUnaryOp};
 

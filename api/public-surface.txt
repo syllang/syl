@@ -3099,6 +3099,7 @@ syl_sim|enum|syl_sim::backend::CpuSimdMode|public
 syl_sim|enum|syl_sim::backend::GpuKernelMode|public
 syl_sim|enum|syl_sim::backend::ResolvedBackend|public
 syl_sim|enum|syl_sim::backend::SimBackendChoice|public
+syl_sim|enum|syl_sim::design::GenerateScope|public
 syl_sim|enum|syl_sim::design::Selector|public
 syl_sim|enum|syl_sim::design::SimError|public
 syl_sim|enum|syl_sim::design::SimExpr|public
@@ -3169,6 +3170,10 @@ syl_sim|field|syl_sim::design::MemWritePort::clock|DomainId
 syl_sim|field|syl_sim::design::MemWritePort::data|SimExpr
 syl_sim|field|syl_sim::design::MemWritePort::enable|SimExpr
 syl_sim|field|syl_sim::design::MemWritePort::mask|Option<(SimExpr, u32)>
+syl_sim|field|syl_sim::design::PhysicalBinding::name|String
+syl_sim|field|syl_sim::design::PhysicalBinding::scopes|Vec<GenerateScope>
+syl_sim|field|syl_sim::design::PhysicalBindings::instances|Vec<PhysicalBinding>
+syl_sim|field|syl_sim::design::PhysicalBindings::signals|Vec<PhysicalBinding>
 syl_sim|field|syl_sim::design::RegId::0|usize
 syl_sim|field|syl_sim::design::ResetDomain::mode|syl_hw::HwResetMode
 syl_sim|field|syl_sim::design::ResetDomain::name|Option<String>
@@ -3310,6 +3315,7 @@ syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::step_clocks|fn(self: &mut 
 syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::tick|fn(self: &mut Self, clock: &str) -> Result<(), BatchFailure>
 syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::with_mode|fn(design: &SimDesign, batch_size: usize, mode: StateMode) -> Self
 syl_sim|method|syl_sim::design::SimDesign::assertion|fn(self: &Self, id: AssertId) -> &SimAssert
+syl_sim|method|syl_sim::design::SimDesign::from_hwir_with_bindings|fn(hw: &syl_hw::ParametricHwDesign, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<(Self, PhysicalBindings), SimError>
 syl_sim|method|syl_sim::design::SimDesign::from_hwir|fn(hw: &syl_hw::ParametricHwDesign, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<Self, SimError>
 syl_sim|method|syl_sim::design::SimDesign::instance_families|fn(self: &Self) -> &[InstanceFamily]
 syl_sim|method|syl_sim::design::SimDesign::load_memory_hex|fn(self: &mut Self, path: &str, content: &str) -> Result<(), SimError>
@@ -3404,6 +3410,8 @@ syl_sim|struct|syl_sim::design::MemCombReadPort|public
 syl_sim|struct|syl_sim::design::MemId|public
 syl_sim|struct|syl_sim::design::MemSyncReadPort|public
 syl_sim|struct|syl_sim::design::MemWritePort|public
+syl_sim|struct|syl_sim::design::PhysicalBindings|public
+syl_sim|struct|syl_sim::design::PhysicalBinding|public
 syl_sim|struct|syl_sim::design::RegId|public
 syl_sim|struct|syl_sim::design::ResetDomain|public
 syl_sim|struct|syl_sim::design::ResetId|public
@@ -3465,6 +3473,7 @@ syl_sim|use|FastFamilyProgram|named|source=family::FastFamilyProgram
 syl_sim|use|FastFamilyProgram|named|source=fast_cpu::FastFamilyProgram
 syl_sim|use|FastProgram|named|source=fast_cpu::FastProgram
 syl_sim|use|FastTile|named|source=fast_cpu::FastTile
+syl_sim|use|GenerateScope|named|source=design::GenerateScope
 syl_sim|use|GpuKernelMode|named|source=backend::GpuKernelMode
 syl_sim|use|HwBinaryOp|named|source=syl_hw::HwBinaryOp
 syl_sim|use|HwDirection|named|source=syl_hw::HwDirection
@@ -3484,6 +3493,8 @@ syl_sim|use|MemSyncReadPort|named|source=design::MemSyncReadPort
 syl_sim|use|MemWritePort|named|source=design::MemWritePort
 syl_sim|use|ParamValue|named|source=design::ParamValue
 syl_sim|use|ParamValue|named|source=syl_elab::specialization::ParamValue
+syl_sim|use|PhysicalBindings|named|source=design::PhysicalBindings
+syl_sim|use|PhysicalBinding|named|source=design::PhysicalBinding
 syl_sim|use|RegId|named|source=design::RegId
 syl_sim|use|ResetDomain|named|source=design::ResetDomain
 syl_sim|use|ResetId|named|source=design::ResetId
@@ -3541,6 +3552,8 @@ syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuJit|unit
 syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuRef|unit
 syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuSimd|unit
 syl_sim|variant|syl_sim::backend::SimBackendChoice::GpuCuda|unit
+syl_sim|variant|syl_sim::design::GenerateScope::Conditional|{ label: String, then_branch: bool }
+syl_sim|variant|syl_sim::design::GenerateScope::Iteration|{ label: String, variable: String, index: u64 }
 syl_sim|variant|syl_sim::design::Selector::Index|{ index: Box<SimExpr>, width: u32 }
 syl_sim|variant|syl_sim::design::Selector::Slice|{ high: u32, low: u32 }
 syl_sim|variant|syl_sim::design::SimError::CombinationalCycle|{ chain: Vec<String>, span: syl_span::Span, members: Vec<String> }

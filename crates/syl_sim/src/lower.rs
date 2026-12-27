@@ -15,6 +15,7 @@ pub(crate) fn concretize(
     hw: &ParametricHwDesign,
     top: &str,
     params: &Bindings,
+    physical: Option<&mut PhysicalBindings>,
 ) -> Result<SimDesign> {
     let module = hw
         .modules()
@@ -27,11 +28,18 @@ pub(crate) fn concretize(
     let mut lower = Lower {
         hw,
         design: SimDesign::default(),
+        physical,
         active: BTreeSet::new(),
         clocks: BTreeMap::new(),
         resets: BTreeMap::new(),
         paths: BTreeSet::new(),
     };
+    if let Some(physical) = &mut lower.physical {
+        physical.instances.push(PhysicalBinding {
+            name: module.name().into(),
+            scopes: Vec::new(),
+        });
+    }
     lower.instance(
         module,
         Placement {
@@ -65,6 +73,7 @@ pub(crate) fn concretize(
 struct Lower<'a> {
     hw: &'a ParametricHwDesign,
     design: SimDesign,
+    physical: Option<&'a mut PhysicalBindings>,
     active: BTreeSet<(String, Bindings)>,
     paths: BTreeSet<String>,
     clocks: BTreeMap<SignalId, DomainId>,
@@ -86,6 +95,7 @@ struct Scope {
     path: String,
     params: Bindings,
     generates: Vec<Generate>,
+    physical_scopes: Option<Vec<GenerateScope>>,
     declarations: BTreeSet<String>,
     signals: BTreeMap<String, SimTarget>,
     memories: BTreeMap<String, MemId>,
@@ -94,11 +104,25 @@ struct Scope {
 impl Scope {
     // Inherited bindings remain visible until a local declaration shadows them.
     // A duplicate in the same generate block remains an error.
-    fn nested(&self, generate: Generate) -> Self {
+    fn nested(&self, generate: Generate, physical: impl FnOnce() -> GenerateScope) -> Self {
         let mut nested = self.clone();
         nested.generates.push(generate);
+        if let Some(scopes) = &mut nested.physical_scopes {
+            scopes.push(physical());
+        }
         nested.declarations.clear();
         nested
+    }
+
+    fn physical_binding(&self, name: &str) -> PhysicalBinding {
+        PhysicalBinding {
+            name: name.to_owned(),
+            scopes: self
+                .physical_scopes
+                .as_ref()
+                .expect("physical capture enabled")
+                .clone(),
+        }
     }
 
     fn declare(&mut self, name: &str, kind: &str) -> Result<()> {
@@ -210,6 +234,7 @@ impl<'a> Lower<'a> {
             path: place.path,
             params,
             generates: Vec::new(),
+            physical_scopes: self.physical.as_ref().map(|_| Vec::new()),
             declarations: BTreeSet::new(),
             signals: BTreeMap::new(),
             memories: BTreeMap::new(),
@@ -283,6 +308,9 @@ impl<'a> Lower<'a> {
         let id = SignalId(self.design.signals.len());
         scope.declare(physical, "signal")?;
         scope.signals.insert(physical.into(), SimTarget::whole(id));
+        if let Some(bindings) = &mut self.physical {
+            bindings.signals.push(scope.physical_binding(physical));
+        }
         self.design.signals.push(SimSignal {
             source,
             width,
@@ -362,6 +390,11 @@ impl<'a> Lower<'a> {
         let mut connections = BTreeMap::new();
         for c in instance.connections() {
             connections.insert(c.formal().into(), self.expression(c.actual(), scope)?);
+        }
+        if let Some(bindings) = &mut self.physical {
+            bindings
+                .instances
+                .push(scope.physical_binding(instance.name()));
         }
         self.instance(
             module,

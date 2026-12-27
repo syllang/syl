@@ -244,6 +244,41 @@ pub enum SimError {
     },
 }
 
+/// One unrolled lexical generate scope, independent of any HDL printer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GenerateScope {
+    Conditional {
+        label: String,
+        then_branch: bool,
+    },
+    Iteration {
+        label: String,
+        variable: String,
+        index: u64,
+    },
+}
+
+/// A physical HWIR declaration in a module, before backend name formatting.
+/// The scopes are ordered outermost first and retain concrete loop indices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PhysicalBinding {
+    pub name: String,
+    pub scopes: Vec<GenerateScope>,
+}
+
+/// Optional cross-probe metadata. These tables parallel the concrete design's
+/// instance and signal arenas. No name inference from user paths is required.
+#[derive(Default, Debug)]
+#[non_exhaustive]
+pub struct PhysicalBindings {
+    /// Instance declarations in the parent module. Entry zero names the top.
+    pub instances: Vec<PhysicalBinding>,
+    /// Port or signal declaration in its owning module.
+    pub signals: Vec<PhysicalBinding>,
+}
+
 #[derive(Default, Debug)]
 pub struct SimDesign {
     /// Instance zero is the top. IDs index these vectors directly.
@@ -272,7 +307,7 @@ impl SimDesign {
         let hw = output
             .hwir()
             .ok_or_else(|| SimError::Elaboration(format!("{:?}", output.diagnostics())))?;
-        crate::lower::concretize(hw, top, parameters)
+        crate::lower::concretize(hw, top, parameters, None)
     }
 
     pub fn from_hwir(
@@ -280,7 +315,19 @@ impl SimDesign {
         top: &str,
         parameters: &BTreeMap<String, ParamValue>,
     ) -> Result<Self, SimError> {
-        crate::lower::concretize(hw, top, parameters)
+        crate::lower::concretize(hw, top, parameters, None)
+    }
+
+    /// Specialize a design and retain the HWIR names needed to join emitted
+    /// declarations to individual loop iterations, ports and in-place signals.
+    pub fn from_hwir_with_bindings(
+        hw: &syl_hw::ParametricHwDesign,
+        top: &str,
+        parameters: &BTreeMap<String, ParamValue>,
+    ) -> Result<(Self, PhysicalBindings), SimError> {
+        let mut bindings = PhysicalBindings::default();
+        let design = crate::lower::concretize(hw, top, parameters, Some(&mut bindings))?;
+        Ok((design, bindings))
     }
 
     pub fn signal(&self, id: SignalId) -> &SimSignal {
