@@ -8,7 +8,8 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use syl_elab::specialization::{self, Generate, SourceName};
 use syl_hw::{
-    HwDirection, HwInstance, HwOrigin, HwPortDomain, ParametricHwDesign, ParametricHwModule,
+    HwDirection, HwInstance, HwOrigin, HwPortDomain, HwSelection, ParametricHwDesign,
+    ParametricHwModule,
 };
 
 pub(crate) fn concretize(
@@ -17,16 +18,15 @@ pub(crate) fn concretize(
     params: &Bindings,
     physical: Option<&mut PhysicalBindings>,
 ) -> Result<SimDesign> {
-    let module = hw
-        .modules()
-        .iter()
-        .find(|m| m.name() == top || m.canonical_path().join(".") == top)
-        .ok_or_else(|| SimError::Invalid(format!("unknown top module {top}")))?;
+    let selection = hw
+        .select_top_including_extern(top)
+        .map_err(|error| SimError::Invalid(error.to_string()))?;
+    let module = selection.top();
     let origin = module
         .origin()
         .ok_or_else(|| SimError::Invalid(format!("missing origin for {top}")))?;
     let mut lower = Lower {
-        hw,
+        selection,
         design: SimDesign::default(),
         physical,
         active: BTreeSet::new(),
@@ -71,7 +71,7 @@ pub(crate) fn concretize(
 }
 
 struct Lower<'a> {
-    hw: &'a ParametricHwDesign,
+    selection: HwSelection<'a>,
     design: SimDesign,
     physical: Option<&'a mut PhysicalBindings>,
     active: BTreeSet<(String, Bindings)>,
@@ -369,16 +369,9 @@ impl<'a> Lower<'a> {
 
     fn child(&mut self, instance: &HwInstance, origin: &HwOrigin, scope: &Scope) -> Result<()> {
         let module = self
-            .hw
-            .modules()
-            .iter()
-            .find(|m| m.canonical_path() == instance.target_canonical_path())
-            .ok_or_else(|| {
-                SimError::Invalid(format!(
-                    "unknown instance target {:?}",
-                    instance.target_canonical_path()
-                ))
-            })?;
+            .selection
+            .target(instance)
+            .map_err(|error| SimError::Invalid(error.to_string()))?;
         let source = match origin.source_field() {
             Some(binding) => scope.binding(binding, origin),
             None => scope.source(instance.source_name(), origin),

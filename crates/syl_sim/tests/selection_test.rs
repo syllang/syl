@@ -1,0 +1,97 @@
+use syl_hw::{
+    HwInstance, HwItem, HwOrigin, ParametricHwDesign, ParametricHwItem, ParametricHwModule,
+};
+use syl_sim::{SimDesign, SimError};
+
+fn origin() -> HwOrigin {
+    HwOrigin::new(Default::default(), 0, 0, vec![])
+}
+
+fn module(name: &str, path: &str, items: Vec<ParametricHwItem>) -> ParametricHwModule {
+    ParametricHwModule::new(name, vec![], vec![], items)
+        .with_origin(Some(origin()))
+        .with_canonical_path(path.split('.').map(str::to_owned).collect())
+}
+
+fn parent(child: HwInstance) -> ParametricHwModule {
+    module(
+        "syl_wire",
+        "pkg.wire",
+        vec![ParametricHwItem::core(HwItem::Instance(child), origin())],
+    )
+}
+
+fn assert_selection_error(hw: &ParametricHwDesign, query: &str) {
+    let message = hw
+        .select_top_including_extern(query)
+        .unwrap_err()
+        .to_string();
+    for err in [
+        SimDesign::from_hwir(hw, query, &Default::default()).unwrap_err(),
+        SimDesign::from_hwir_with_bindings(hw, query, &Default::default()).unwrap_err(),
+    ] {
+        assert!(matches!(err, SimError::Invalid(actual) if actual == message));
+    }
+}
+
+#[test]
+fn exact_selectors_preserve_the_requested_root_and_physical_instance_names() {
+    // A target without an optional canonical path is identified by its emitted name.
+    let child = HwInstance::new("Leaf", vec![], "u_inst", vec![]).with_source_name("child");
+    let hw = ParametricHwDesign::new(vec![parent(child), module("Leaf", "part.Leaf", vec![])]);
+    for top in ["wire", "pkg.wire", "syl_wire"] {
+        let (design, bindings) =
+            SimDesign::from_hwir_with_bindings(&hw, top, &Default::default()).unwrap();
+        assert_eq!(design.instances[0].source.path, top);
+        assert_eq!(design.instances[1].source.path, format!("{top}.child"));
+        assert_eq!(bindings.instances[0].name, "syl_wire");
+        assert_eq!(bindings.instances[1].name, "u_inst");
+        let family = design.instances[1].template;
+        assert_eq!(design.families[family.0].module, ["part", "Leaf"]);
+    }
+}
+
+#[test]
+fn ambiguous_tops_are_rejected_but_explicit_external_bindings_remain_possible() {
+    for reversed in [true, false] {
+        let mut modules = vec![
+            module("Top", "z.Top", vec![]),
+            module("a__Top", "a.Top", vec![]),
+            module("Vendor", "other.Vendor", vec![]).with_extern(true),
+        ];
+        if reversed {
+            modules.reverse();
+        }
+        let hw = ParametricHwDesign::new(modules);
+        for query in ["Top", "missing"] {
+            assert_selection_error(&hw, query);
+        }
+        for top in ["Vendor", "other.Vendor"] {
+            assert!(hw.select_top(top).is_err());
+            let design = SimDesign::from_hwir(&hw, top, &Default::default()).unwrap();
+            assert_eq!(design.externs.len(), 1);
+            assert_eq!(
+                design.instances[design.externs[0].instance.0].source.path,
+                top
+            );
+        }
+        for top in ["a.Top", "z.Top"] {
+            let design = SimDesign::from_hwir(&hw, top, &Default::default()).unwrap();
+            assert_eq!(design.families[0].module.join("."), top);
+        }
+    }
+}
+
+#[test]
+fn a_stale_module_name_cannot_silently_redirect_the_selected_instance() {
+    for emitted in ["Missing", "Other"] {
+        let child = HwInstance::new(emitted, vec![], "u", vec![])
+            .with_target_canonical_path(vec!["pkg".into(), "Leaf".into()]);
+        let hw = ParametricHwDesign::new(vec![
+            parent(child),
+            module("Leaf", "pkg.Leaf", vec![]),
+            module("Other", "pkg.Other", vec![]),
+        ]);
+        assert_selection_error(&hw, "pkg.wire");
+    }
+}
