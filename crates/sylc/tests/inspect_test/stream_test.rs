@@ -2,7 +2,7 @@ use super::{report, request, signal, workspace};
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 use syl_session::{AnalysisHost, CancellationToken, ProjectConfig, hardware::HardwareIndex};
 use syl_sim::SimDesign;
-use syl_span::SourcePosition;
+use syl_span::Span;
 use tempfile::tempdir;
 
 const STREAM: &str = r#"
@@ -49,21 +49,32 @@ fn wave_paths(root: &Path) -> BTreeSet<String> {
 #[test]
 fn returned_fields_and_internal_registers_have_distinct_native_wave_and_editor_paths() {
     for binding in ["= place", "= inplace"] {
-        verify_paths(binding);
+        verify_paths(&STREAM.replace("= place", binding), "Checked.buffered");
     }
 }
 
-fn verify_paths(binding: &str) {
+#[test]
+fn nested_views_keep_a_single_parent_prefix_in_source_paths() {
+    let wrapped = include_str!("nested_stream_test.syl");
+    for binding in ["= place", "= inplace"] {
+        verify_paths(
+            &wrapped.replace("= place", binding),
+            "Checked.wrapper.buffered",
+        );
+    }
+}
+
+fn verify_paths(source: &str, prefix: &str) {
     let dir = tempdir().unwrap();
     let root = dir.path();
     let file = root.join("checked_stream.syl");
-    fs::write(&file, STREAM.replace("= place", binding)).unwrap();
+    fs::write(&file, source).unwrap();
     let data = report(&request(root, &["checked_stream.syl", "--top", "Checked"]));
-    let public = "Checked.buffered.valid";
-    let local = "Checked.buffered.$local.valid";
-    assert_eq!(signal(&data, public)["kind"], "wire");
-    assert_eq!(signal(&data, local)["kind"], "register");
-    assert_eq!(signal(&data, "Checked.buffered.head")["kind"], "register");
+    let public = format!("{prefix}.valid");
+    let local = format!("{prefix}.$local.valid");
+    assert_eq!(signal(&data, &public)["kind"], "wire");
+    assert_eq!(signal(&data, &local)["kind"], "register");
+    assert_eq!(signal(&data, &format!("{prefix}.head"))["kind"], "register");
     let ids = data["signals"]
         .as_array()
         .unwrap()
@@ -72,7 +83,7 @@ fn verify_paths(binding: &str) {
         .collect::<BTreeSet<_>>();
     assert_eq!(ids.len(), data["signals"].as_array().unwrap().len());
     assert_eq!(wave_paths(root), ids);
-    for id in [public, local] {
+    for id in [public.as_str(), local.as_str()] {
         let selected = report(&request(
             root,
             &["checked_stream.syl", "--top", "Checked", "--signal", id],
@@ -90,22 +101,21 @@ fn verify_paths(binding: &str) {
     }
     let index =
         HardwareIndex::build(&snapshot, Some("Checked"), &CancellationToken::new()).unwrap();
-    let uri = |suffix: &str| {
-        snapshot
+    for (suffix, expr, expected) in [
+        ("/checked_stream.syl", "buffered.valid", public),
+        ("/skid.syl", "down.valid := valid", local),
+    ] {
+        let file = snapshot
             .files()
             .iter()
             .find(|f| f.uri_str().ends_with(suffix))
-            .unwrap()
-            .uri()
-    };
-    assert_eq!(
-        index.signals_at(uri("/checked_stream.syl"), SourcePosition::new(9, 28)),
-        [public]
-    );
-    assert_eq!(
-        index.signals_at(uri("/skid.syl"), SourcePosition::new(11, 19)),
-        [local]
-    );
+            .unwrap();
+        let source = snapshot.source_map().file(file.source_id()).unwrap();
+        let cursor = source.text().find(expr).unwrap() + expr.len() - 1;
+        let span = Span::new_in(file.source_id(), cursor, cursor + 1);
+        let position = source.utf16_range(span).unwrap().start;
+        assert_eq!(index.signals_at(file.uri(), position), [expected]);
+    }
 }
 
 #[test]

@@ -530,9 +530,17 @@ where
             EirExpr::ident(&physical_name),
             result_ty.clone(),
         );
+        // The expansion already identifies its parent in the source path.
+        // Preserve extra generated prefixes that distinguish unrolled copies.
+        let binding = env
+            .expansion_stack
+            .last()
+            .and_then(|frame| physical_name.strip_prefix(frame.instance()))
+            .and_then(|suffix| suffix.strip_prefix('_'))
+            .unwrap_or(&physical_name);
         let mut items = self.emit_result_signals(
             ViewSignalSpec {
-                binding: &physical_name,
+                binding,
                 physical_prefix: &physical_name,
                 ty: &result_ty,
                 span: request.value.span(),
