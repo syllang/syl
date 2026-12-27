@@ -53,16 +53,16 @@ cell PipelineProbe<D: Domain>(
     plain: out Sample, holding: out Sample, collapsing: out Sample, both: out Sample,
 ) {
     let a = place SampleStage<D, false, false>(
-        clk: clk, rst: rst, valid: valid, payload: payload, ready: ready, cancel: cancel, fault: 0,
+        clk: clk, rst: rst, valid: valid, payload: payload, ready: ready, cancel: cancel, fault: zero<UInt<3>>(),
     )
     let b = place SampleStage<D, true, false>(
-        clk: clk, rst: rst, valid: valid, payload: payload, ready: ready, cancel: cancel, fault: 0,
+        clk: clk, rst: rst, valid: valid, payload: payload, ready: ready, cancel: cancel, fault: zero<UInt<3>>(),
     )
     let c = place SampleStage<D, false, true>(
         clk: clk, rst: rst, valid: valid, payload: payload, ready: ready, cancel: cancel, fault: fault,
     )
     let d = place SampleStage<D, true, true>(
-        clk: clk, rst: rst, valid: valid, payload: payload, ready: ready, cancel: cancel, fault: 0,
+        clk: clk, rst: rst, valid: valid, payload: payload, ready: ready, cancel: cancel, fault: zero<UInt<3>>(),
     )
     plain := a
     holding := b

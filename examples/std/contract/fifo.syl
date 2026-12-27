@@ -85,7 +85,7 @@ cell SyncFifoContract<T, DEPTH: nat = 8, CNT_W: nat = 4, D: Domain>(
     wdata: in T, rdata: in T, full: in Bit, empty: in Bit, count: in UInt<CNT_W>,
 ) {
     let used = place QueueOrder<T, DEPTH, CNT_W, D>(
-        clk: clk, rst: rst, clear: 0, push: push and not full, pop: pop and not empty,
+        clk: clk, rst: rst, clear: zero<Bit>(), push: push and not full, pop: pop and not empty,
         present: not empty, wdata: wdata, rdata: rdata,
     )
     assert(count eq used, "FIFO occupancy expected {used}, got {count}")
@@ -101,7 +101,7 @@ cell StreamSyncFifoContract<T, DEPTH: nat = 8, CNT_W: nat = 4, D: Domain>(
     down_valid: in Bit, down_ready: in Bit, down_payload: in T,
 ) {
     let used = place QueueOrder<T, DEPTH, CNT_W, D>(
-        clk: clk, rst: rst, clear: 0, push: up_valid and up_ready, pop: down_valid and down_ready,
+        clk: clk, rst: rst, clear: zero<Bit>(), push: up_valid and up_ready, pop: down_valid and down_ready,
         present: down_valid, wdata: up_payload, rdata: down_payload,
     )
     assert(up_ready eq not (used eq DEPTH), "FIFO input ready mismatch (occupancy={used})")

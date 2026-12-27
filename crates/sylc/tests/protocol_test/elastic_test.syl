@@ -10,7 +10,7 @@ cell ElasticProbe<D: Domain>(
 ) {
     place ElasticDelayContract<UInt<8>, 1, D>(
         clk: clk, rst: rst, stall: stall, flush: flush,
-        up_valid: valid, up_ready: ready1, up_cancel: 0, up_payload: payload,
+        up_valid: valid, up_ready: ready1, up_cancel: zero<Bit>(), up_payload: payload,
         down_valid: valid1, down_ready: ready, down_cancel: cancel, down_payload: data1,
     )
     place ElasticDelayContract<UInt<8>, 3, D>(
@@ -20,7 +20,7 @@ cell ElasticProbe<D: Domain>(
     )
     place ElasticDelayContract<UInt<8>, 4, D>(
         clk: clk, rst: rst, stall: stall, flush: flush,
-        up_valid: valid, up_ready: ready4, up_cancel: 0, up_payload: payload,
+        up_valid: valid, up_ready: ready4, up_cancel: zero<Bit>(), up_payload: payload,
         down_valid: valid4, down_ready: ready, down_cancel: cancel, down_payload: data4,
     )
 }
