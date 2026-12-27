@@ -5,7 +5,7 @@ use crate::{
     cli::{CliInvocation, RunMode},
     emit, import_sv, inspect,
     project::{ResolvedProject, missing_graph},
-    runner, sim, workflow,
+    runner, sim, trace, workflow,
 };
 use std::path::Path;
 use syl_sim::SimDesign;
@@ -36,6 +36,7 @@ pub(crate) fn run(
             }
             workflow::format(project.require_inputs()?, check)
         }
+        RunMode::Trace(args) => trace::raw(&args, &common),
         RunMode::Check => resolve()?.with_analysis(report, |_, _| Ok(())),
         RunMode::Report(options) => build::report(&options),
         RunMode::Build(options) => resolve()?.with_analysis(report, |analysis, _| {

@@ -100,6 +100,8 @@ pub(crate) enum SylcCommand {
     },
     /// Read a saved hardware report without loading a project.
     Report(ReportOptions),
+    /// Inspect settled four-state VCD signals by hierarchy and time.
+    Trace(crate::trace::TraceArgs),
     /// Check and emit SystemVerilog to stdout or --out.
     Emit(EmitArgs),
 }
@@ -224,6 +226,7 @@ pub(crate) enum RunMode {
     Build(BuildOptions),
     Synth(SynthOptions),
     Report(ReportOptions),
+    Trace(Box<crate::trace::TraceArgs>),
 }
 #[derive(Debug)]
 pub(crate) struct CliInvocation {

@@ -1,0 +1,97 @@
+//! Inspect four-state VCD data without loading the whole waveform into memory.
+mod input;
+mod report;
+
+use crate::{cli::CommonArgs, cli_error};
+use clap::Args;
+use input::Input;
+use report::{Change, Report, Signal};
+use std::{collections::BTreeMap, path::PathBuf};
+use syl_span::Diagnostic;
+
+type Result<T> = std::result::Result<T, Box<Diagnostic>>;
+
+fn error(message: impl Into<String>) -> Box<Diagnostic> {
+    cli_error("E_TRACE", message)
+}
+
+#[derive(Debug, PartialEq, Eq, Args)]
+pub(crate) struct TraceArgs {
+    /// Four-state VCD from sylc sim or an external simulator.
+    #[arg(long, value_name = "PATH")]
+    vcd: PathBuf,
+    /// Strip this enclosing VCD scope before selecting paths (for example TOP).
+    #[arg(long, value_name = "PREFIX")]
+    scope: Option<String>,
+    /// Exact hierarchical path after stripping the scope. Repeat to select more.
+    #[arg(long = "signal", value_name = "PATH")]
+    signals: Vec<String>,
+    /// Sample at this VCD tick after settling (default last recorded tick).
+    #[arg(long, value_name = "TICK")]
+    at: Option<u64>,
+    /// Include each --signal change through the selected tick.
+    #[arg(long, requires = "signals")]
+    changes: bool,
+    /// Write a versioned JSON report with decimal string timestamps.
+    #[arg(long)]
+    json: bool,
+}
+
+pub(crate) fn raw(options: &TraceArgs, common: &CommonArgs) -> Result<()> {
+    if common.manifest.is_some()
+        || !common.std_roots.is_empty()
+        || !common.package_roots.is_empty()
+        || common.no_std
+    {
+        return Err(cli_error(
+            "E_CLI",
+            "raw VCD queries do not load a Syl project",
+        ));
+    }
+    let input = Input::open(&options.vcd, options.scope.as_deref(), &options.signals)?;
+    let report = query(input, options)?;
+    crate::output::write_stdout(&report.render(options.json))
+}
+
+fn query(mut input: Input, options: &TraceArgs) -> Result<Report> {
+    let mut values = BTreeMap::new();
+    let mut changes = BTreeMap::new();
+    while let Some(tick) = input.next()? {
+        if options.at.is_some_and(|at| tick.time > at) {
+            // Keep validating the rest of the dump, even for an early query.
+            continue;
+        }
+        for (id, value) in tick.updates {
+            if values.get(&id) == Some(&value) {
+                continue;
+            }
+            if options.changes {
+                changes.entry(id).or_insert_with(Vec::new).push(Change {
+                    time: tick.time.to_string(),
+                    value: value.to_binary(),
+                });
+            }
+            values.insert(id, value);
+        }
+    }
+    let at = options.at.unwrap_or(input.end);
+    if !(input.start..=input.end).contains(&at) {
+        return Err(error(format!(
+            "tick {at} is outside the recorded interval {}..={}",
+            input.start, input.end
+        )));
+    }
+    let signals = input
+        .bindings
+        .iter()
+        .map(|(path, binding)| {
+            let id = binding.signal.id;
+            let mut signal = Signal::new(path, binding, values.get(&id));
+            if options.changes {
+                signal.changes = Some(changes.get(&id).cloned().unwrap_or_default());
+            }
+            signal
+        })
+        .collect();
+    Ok(Report::new(input.metadata(), at, signals))
+}

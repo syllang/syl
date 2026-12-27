@@ -1,0 +1,107 @@
+use super::{Result, error, report::Recording};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::BufReader,
+    path::{Path, PathBuf},
+};
+use syl_sim::vcd::{VcdReader, VcdSignal, VcdStream, VcdTick};
+
+pub(super) struct Binding {
+    pub raw: String,
+    pub signal: VcdSignal,
+}
+
+/// Keep a single timestamp of lookahead, including empty timestamps at the
+/// start or end of a run. Values are never expanded for unrelated identifiers.
+pub(super) struct Input {
+    file: PathBuf,
+    scope: Option<String>,
+    stream: VcdStream<BufReader<File>>,
+    pending: Option<VcdTick>,
+    pub bindings: BTreeMap<String, Binding>,
+    pub timescale_fs: Option<u64>,
+    pub start: u64,
+    pub end: u64,
+}
+
+impl Input {
+    pub fn open(file: &Path, scope: Option<&str>, paths: &[String]) -> Result<Self> {
+        let fail = |err| error(format!("{}: {err}", file.display()));
+        let reader =
+            VcdReader::new(BufReader::new(File::open(file).map_err(fail)?)).map_err(fail)?;
+        let timescale_fs = reader.timescale_fs();
+        let mut bindings = BTreeMap::new();
+        let prefix = scope.map(|s| format!("{s}.")).unwrap_or_default();
+        let requested: BTreeSet<_> = paths.iter().map(String::as_str).collect();
+        let mut ids = BTreeSet::new();
+        for (raw, signal) in reader.signals() {
+            let Some(path) = raw.strip_prefix(&prefix) else {
+                continue;
+            };
+            if !requested.is_empty() && !requested.contains(path) {
+                continue;
+            }
+            ids.insert(signal.id);
+            bindings.insert(
+                path.to_string(),
+                Binding {
+                    raw: raw.clone(),
+                    signal: signal.clone(),
+                },
+            );
+        }
+        for name in requested {
+            if !bindings.contains_key(name) {
+                return Err(error(format!(
+                    "{}: signal {prefix}{name} not found",
+                    file.display()
+                )));
+            }
+        }
+        if bindings.is_empty() {
+            return Err(error(format!(
+                "{}: no signals under {prefix:?}",
+                file.display()
+            )));
+        }
+        let mut stream = reader.select(|_, signal| ids.contains(&signal.id));
+        let first = stream
+            .next_tick()
+            .map_err(fail)?
+            .ok_or_else(|| error(format!("{}: no VCD timestamps or values", file.display())))?;
+        let start = first.time;
+        Ok(Self {
+            file: file.to_owned(),
+            scope: scope.map(str::to_owned),
+            bindings,
+            timescale_fs,
+            stream,
+            pending: Some(first),
+            start,
+            end: start,
+        })
+    }
+
+    pub fn next(&mut self) -> Result<Option<VcdTick>> {
+        let Some(tick) = self.pending.take() else {
+            return Ok(None);
+        };
+        self.end = tick.time;
+        self.pending = self
+            .stream
+            .next_tick()
+            .map_err(|err| error(format!("{}: {err}", self.file.display())))?;
+        Ok(Some(tick))
+    }
+
+    pub fn metadata(&self) -> Recording {
+        Recording {
+            file: self.file.display().to_string(),
+            scope: self.scope.clone(),
+            timescale_fs: self.timescale_fs.map(|scale| scale.to_string()),
+            start: self.start.to_string(),
+            end: self.end.to_string(),
+        }
+    }
+}

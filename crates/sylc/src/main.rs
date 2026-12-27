@@ -11,6 +11,7 @@ mod project;
 mod runner;
 mod sim;
 pub mod source_map;
+mod trace;
 mod workflow;
 
 use cli::SylcApp;

@@ -673,6 +673,9 @@ fn sim_samples_combinationally_derived_clock_transitions() {
     assert!(String::from_utf8(out.stdout).unwrap().contains("cycles=2"));
 }
 
+#[path = "cli_test/trace_test.rs"]
+mod trace_test;
+
 #[path = "cli_test/vcd_inputs_test.rs"]
 mod vcd_inputs_test;
 
