@@ -1,3 +1,6 @@
+mod observe;
+pub(super) use observe::{Action, Observer};
+
 use super::{MAX_TICKS, PlanError, TestBench, schema};
 use crate::{DomainId, HwDirection, HwResetPolarity, SignalId, SimDesign, Value, runtime};
 use std::collections::BTreeMap;
@@ -179,10 +182,11 @@ pub(super) fn bind<'d>(doc: &schema::Document, design: &'d SimDesign) -> Result<
             ));
         }
     }
+    let observers = binder.observers(doc)?;
     let checks = steps
         .iter()
         .any(|s| !s.expect.is_empty() || !matches!(s.completion, Completion::LastTick));
-    if !checks && design.assertions.is_empty() {
+    if !checks && design.assertions.is_empty() && !observers.iter().any(Observer::checks_dut) {
         return Err(PlanError::new(
             "steps",
             "plan has no DUT checks or hardware assertions",
@@ -194,6 +198,7 @@ pub(super) fn bind<'d>(doc: &schema::Document, design: &'d SimDesign) -> Result<
         clocks: binder.clocks,
         resets: binder.resets,
         steps,
+        observers,
         capture_cost: binder.budget.capture,
     })
 }
@@ -347,12 +352,21 @@ impl<'d> Binder<'d> {
         path: &str,
         values: &BTreeMap<String, schema::Literal>,
     ) -> Result<Vec<Binding<'d>>> {
+        self.bindings(path, values, true)
+    }
+
+    fn bindings(
+        &mut self,
+        path: &str,
+        values: &BTreeMap<String, schema::Literal>,
+        outputs_only: bool,
+    ) -> Result<Vec<Binding<'d>>> {
         values
             .iter()
             .map(|(name, literal)| {
                 let path = format!("{path}.{name}");
                 let port = self.port(&path, name)?;
-                if port.direction == HwDirection::In {
+                if outputs_only && port.direction == HwDirection::In {
                     return Err(PlanError::new(path, "expected a DUT output or inout"));
                 }
                 Ok(Binding {

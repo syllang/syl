@@ -3150,10 +3150,15 @@ syl_sim|field|syl_sim::batch_run::FailureCoordinate::batch|usize
 syl_sim|field|syl_sim::batch_run::FailureCoordinate::cycle|u64
 syl_sim|field|syl_sim::batch_run::SingleTraceResult::failure|Option<(u64, AssertId)>
 syl_sim|field|syl_sim::batch_run::SingleTraceResult::outputs|Vec<u64>
+syl_sim|field|syl_sim::bench::CoverageReport::hits|u64
+syl_sim|field|syl_sim::bench::CoverageReport::min_hits|u64
 syl_sim|field|syl_sim::bench::PlanError::field|String
 syl_sim|field|syl_sim::bench::PlanError::message|String
 syl_sim|field|syl_sim::bench::RunOptions::capture|bool
 syl_sim|field|syl_sim::bench::RunOptions::seed|Option<u64>
+syl_sim|field|syl_sim::bench::ScoreboardReport::expected|usize
+syl_sim|field|syl_sim::bench::ScoreboardReport::matched|usize
+syl_sim|field|syl_sim::bench::ScoreboardReport::observed|usize
 syl_sim|field|syl_sim::bench::StimulusStep::clocks|Vec<String>
 syl_sim|field|syl_sim::bench::StimulusStep::drive|std::collections::BTreeMap<String, String>
 syl_sim|field|syl_sim::bench::StimulusStep::expect|std::collections::BTreeMap<String, String>
@@ -3162,19 +3167,24 @@ syl_sim|field|syl_sim::bench::TestFailure::expected|Option<String>
 syl_sim|field|syl_sim::bench::TestFailure::iteration|u64
 syl_sim|field|syl_sim::bench::TestFailure::message|String
 syl_sim|field|syl_sim::bench::TestFailure::observed|Option<String>
+syl_sim|field|syl_sim::bench::TestFailure::observer|Option<String>
 syl_sim|field|syl_sim::bench::TestFailure::path|Option<String>
 syl_sim|field|syl_sim::bench::TestFailure::phase|&str
 syl_sim|field|syl_sim::bench::TestFailure::span|Option<syl_span::Span>
 syl_sim|field|syl_sim::bench::TestFailure::step|usize
 syl_sim|field|syl_sim::bench::TestFailure::tick|u64
+syl_sim|field|syl_sim::bench::TestFailure::transaction|Option<usize>
 syl_sim|field|syl_sim::bench::TestReport::assertions|u64
 syl_sim|field|syl_sim::bench::TestReport::checks|u64
+syl_sim|field|syl_sim::bench::TestReport::coverage|std::collections::BTreeMap<String, CoverageReport>
 syl_sim|field|syl_sim::bench::TestReport::cycles|u64
 syl_sim|field|syl_sim::bench::TestReport::failure|Option<Box<TestFailure>>
 syl_sim|field|syl_sim::bench::TestReport::logs|Vec<String>
+syl_sim|field|syl_sim::bench::TestReport::monitors|std::collections::BTreeMap<String, u64>
 syl_sim|field|syl_sim::bench::TestReport::omitted_logs|u64
 syl_sim|field|syl_sim::bench::TestReport::params|std::collections::BTreeMap<String, crate::ParamValue>
 syl_sim|field|syl_sim::bench::TestReport::schema_version|u32
+syl_sim|field|syl_sim::bench::TestReport::scoreboards|std::collections::BTreeMap<String, ScoreboardReport>
 syl_sim|field|syl_sim::bench::TestReport::seed|u64
 syl_sim|field|syl_sim::bench::TestReport::status|&str
 syl_sim|field|syl_sim::bench::TestReport::stimulus|Vec<StimulusStep>
@@ -3436,8 +3446,10 @@ syl_sim|struct|syl_sim::batch_run::BatchOptions|public
 syl_sim|struct|syl_sim::batch_run::BatchResult|public
 syl_sim|struct|syl_sim::batch_run::FailureCoordinate|public
 syl_sim|struct|syl_sim::batch_run::SingleTraceResult|public
+syl_sim|struct|syl_sim::bench::CoverageReport|public
 syl_sim|struct|syl_sim::bench::PlanError|public
 syl_sim|struct|syl_sim::bench::RunOptions|public
+syl_sim|struct|syl_sim::bench::ScoreboardReport|public
 syl_sim|struct|syl_sim::bench::StimulusStep|public
 syl_sim|struct|syl_sim::bench::TestBench|public
 syl_sim|struct|syl_sim::bench::TestFailure|public

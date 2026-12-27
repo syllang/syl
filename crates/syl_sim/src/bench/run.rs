@@ -1,3 +1,6 @@
+mod observe;
+use observe::Sample;
+
 use super::{
     PlanError, RunOptions, StimulusStep, TestBench, TestFailure, TestReport,
     compile::{Binding, Completion, Port, Step},
@@ -29,7 +32,7 @@ impl TestBench<'_> {
                 .map_err(|e| PlanError::new(clock.port.name, e.to_string()))?;
         }
         let top = &self.design.instances[0];
-        let report = TestReport {
+        let mut report = TestReport {
             schema_version: 1,
             top: top.source.path.clone(),
             params: self.design.families[top.template.0].parameters.clone(),
@@ -39,11 +42,15 @@ impl TestBench<'_> {
             cycles: 0,
             checks: 0,
             assertions: 0,
+            monitors: Default::default(),
+            scoreboards: Default::default(),
+            coverage: Default::default(),
             logs: Vec::new(),
             omitted_logs: 0,
             failure: None,
             stimulus: Vec::new(),
         };
+        report.initialize_observers(self);
         let mut run = Execution {
             sim,
             report,
@@ -91,6 +98,8 @@ impl Execution<'_> {
             phase: self.phase,
             message: message.into(),
             path: None,
+            observer: None,
+            transaction: None,
             expected: None,
             observed: None,
             span: None,
@@ -149,6 +158,7 @@ impl Execution<'_> {
                 ));
             }
         }
+        self.finish_observers(bench)?;
         if self.report.checks == 0
             && matches!(self.sim.assertions, AssertionMode::Test { checked: 0, .. })
         {
@@ -206,6 +216,7 @@ impl Execution<'_> {
                 self.fired[i] = true;
             }
         }
+        self.observe(bench, Sample::Pre)?;
         let accepted = if let Completion::Handshake {
             clock,
             valid,
@@ -237,6 +248,14 @@ impl Execution<'_> {
             false
         };
         if !self.events.is_empty() {
+            if self
+                .report
+                .stimulus
+                .last()
+                .is_some_and(|s| !s.expect.is_empty())
+            {
+                self.report.stimulus.push(StimulusStep::default());
+            }
             if let Some(trace) = self.report.stimulus.last_mut() {
                 trace.clocks.extend(
                     bench
@@ -262,6 +281,7 @@ impl Execution<'_> {
                 .map_err(|e| self.runtime(e))?;
         }
         self.phase = "post";
+        self.observe(bench, Sample::Post)?;
         let last = offset + 1 == step.limit;
         match &step.completion {
             Completion::LastTick if !last => return Ok(false),

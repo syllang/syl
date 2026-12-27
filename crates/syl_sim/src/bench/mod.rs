@@ -6,6 +6,12 @@
 //! reset asserts for its first `ticks` ticks according to the port polarity.
 //! All timeouts use ticks, including ticks on which no clock fires.
 //!
+//! Monitors, ordered scoreboards and coverage bins with a `clock` sample
+//! before that clock's rising edge. Without a clock they sample settled
+//! outputs after every tick. Use a `when` map for an exact conjunction, e.g.
+//! `{"rst":false,"valid":true,"ready":true}`. A monitor must trigger, a
+//! scoreboard must drain exactly, and bins require one hit by default.
+//!
 //! [`TestPlan::parse`] accepts schema version 1 JSON. Resolve its top with
 //! [`TestPlan::design`] or supply an already specialized design to
 //! [`TestPlan::compile`]. A compiled [`TestBench`] can be run repeatedly
@@ -111,6 +117,7 @@ pub struct TestBench<'d> {
     clocks: Vec<compile::Clock<'d>>,
     resets: Vec<compile::Reset<'d>>,
     steps: Vec<compile::Step<'d>>,
+    observers: Vec<compile::Observer<'d>>,
     capture_cost: u64,
 }
 
@@ -146,11 +153,29 @@ pub struct TestFailure {
     pub phase: &'static str,
     pub message: String,
     pub path: Option<String>,
+    pub observer: Option<String>,
+    /// Zero-based index of the failing scoreboard transaction.
+    pub transaction: Option<usize>,
     pub expected: Option<String>,
     pub observed: Option<String>,
     /// Source span in the design's compilation database, when available.
     #[serde(skip)]
     pub span: Option<Span>,
+}
+
+/// An extra or incorrect value counts as observed, but cannot match.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ScoreboardReport {
+    pub expected: usize,
+    pub observed: usize,
+    pub matched: usize,
+}
+
+/// A bin with zero required hits is informational.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct CoverageReport {
+    pub hits: u64,
+    pub min_hits: u64,
 }
 
 /// Deterministic JSON report. The potentially large replay is exported
@@ -168,6 +193,10 @@ pub struct TestReport {
     pub cycles: u64,
     pub checks: u64,
     pub assertions: u64,
+    /// Number of enabled samples of each named monitor.
+    pub monitors: BTreeMap<String, u64>,
+    pub scoreboards: BTreeMap<String, ScoreboardReport>,
+    pub coverage: BTreeMap<String, CoverageReport>,
     pub logs: Vec<String>,
     pub omitted_logs: u64,
     pub failure: Option<Box<TestFailure>>,

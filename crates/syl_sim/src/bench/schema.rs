@@ -20,6 +20,12 @@ pub(super) struct Document {
     pub clocks: BTreeMap<String, Object<Clock>>,
     #[serde(default, deserialize_with = "members")]
     pub resets: BTreeMap<String, Object<Reset>>,
+    #[serde(default, deserialize_with = "members")]
+    pub monitors: BTreeMap<String, Object<Monitor>>,
+    #[serde(default, deserialize_with = "members")]
+    pub scoreboards: BTreeMap<String, Object<Scoreboard>>,
+    #[serde(default, deserialize_with = "members")]
+    pub coverage: BTreeMap<String, Object<Coverage>>,
     pub steps: Vec<Object<Step>>,
 }
 
@@ -91,6 +97,39 @@ pub(super) struct Handshake {
     pub valid: String,
     pub ready: String,
     pub timeout: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Monitor {
+    #[serde(default, deserialize_with = "present")]
+    pub clock: Option<String>,
+    #[serde(default, deserialize_with = "members")]
+    pub when: BTreeMap<String, Literal>,
+    #[serde(deserialize_with = "members")]
+    pub expect: BTreeMap<String, Literal>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Scoreboard {
+    #[serde(default, deserialize_with = "present")]
+    pub clock: Option<String>,
+    #[serde(default, deserialize_with = "members")]
+    pub when: BTreeMap<String, Literal>,
+    pub port: String,
+    pub expected: Vec<Literal>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Coverage {
+    #[serde(default, deserialize_with = "present")]
+    pub clock: Option<String>,
+    #[serde(deserialize_with = "members")]
+    pub when: BTreeMap<String, Literal>,
+    #[serde(default = "one")]
+    pub min_hits: u64,
 }
 
 fn one() -> u64 {
