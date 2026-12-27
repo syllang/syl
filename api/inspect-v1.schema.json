@@ -64,7 +64,7 @@
       "type": "object",
       "required": ["id", "instance", "name", "physical_name", "kind", "width", "depth", "source", "is_clock", "domain", "clocks", "unknown_clock", "reset", "latency", "drivers", "consumers"],
       "properties": {
-        "id": {"type": "string", "description": "Case-sensitive source path accepted by --signal. A returned field keeps its caller-visible path. Only colliding locals gain a reserved $local scope, as in Top.buffered.$local.valid."},
+        "id": {"type": "string", "description": "Case-sensitive source path accepted by --signal. A returned field keeps its caller-visible path. Only colliding locals gain a reserved $local scope, as in Top.buffered.$local.valid. Additional shadows from folded blocks use $local[1], $local[2] and so on in declaration order."},
         "instance": {"type": "string"},
         "name": {"type": "string"},
         "physical_name": {"type": "string", "description": "Local HWIR name before backend-specific escaping and optimization."},

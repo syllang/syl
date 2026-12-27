@@ -71,6 +71,9 @@ where
     ) -> Result<Vec<EirItem>, CompileError> {
         let mut updates = Updates::default();
         env.enter_scope(body);
+        if !env.expansion_stack.is_empty() {
+            self.predeclare_cell_locals(body, env);
+        }
         self.index_controls(body, env);
         let mut items = Vec::new();
         for stmt in &body.stmts {

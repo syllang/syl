@@ -206,6 +206,14 @@ impl Env {
         self.vars.get(name)
     }
 
+    // A caller-visible return field is already a physical wire in the same
+    // module as the expansion. Treat it like an enclosing declaration so that
+    // a child local with the same flattened spelling gets a fresh name.
+    pub(super) fn reserve_return_wire(&mut self, physical: &str) {
+        Rc::make_mut(&mut self.reserved).insert(physical.to_owned());
+        self.scoped_names.entry(physical.to_owned()).or_default();
+    }
+
     pub(crate) fn local_name(&self, name: &str) -> String {
         let key = self.qualified_name(name);
         match self.scoped_names.get(&key) {

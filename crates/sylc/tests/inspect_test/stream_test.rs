@@ -64,10 +64,16 @@ fn wave_paths(root: &Path) -> BTreeSet<String> {
 
 #[test]
 fn returned_fields_and_internal_registers_have_distinct_native_wave_and_editor_paths() {
+    for binding in ["= place", "= inplace"] {
+        verify_paths(binding);
+    }
+}
+
+fn verify_paths(binding: &str) {
     let dir = tempdir().unwrap();
     let root = dir.path();
     let file = root.join("checked_stream.syl");
-    fs::write(&file, STREAM).unwrap();
+    fs::write(&file, STREAM.replace("= place", binding)).unwrap();
     let data = report(&request(root, &["checked_stream.syl", "--top", "Checked"]));
     let public = "Checked.buffered.valid";
     let local = "Checked.buffered.$local.valid";
