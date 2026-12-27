@@ -4,12 +4,14 @@ use crate::angles::{self, Angle};
 use crate::lexer::{Lexeme, LexemeKind, LosslessLexer, TokenKind as K};
 
 /// Format a source document with four-space indentation. Leave unlexable
-/// documents and any layout that would change tokenization untouched.
+/// documents, mismatched closers, and token-changing layouts untouched.
 pub fn format_source(source: &str) -> String {
     let Ok(tokens) = LosslessLexer::new(source).lex_all() else {
         return source.to_owned();
     };
-    let output = layout(&tokens);
+    let Some(output) = layout(&tokens) else {
+        return source.to_owned();
+    };
     let significant = |token: &&Lexeme| token.kind != LexemeKind::Whitespace;
     if let Ok(after) = LosslessLexer::new(&output).lex_all()
         && tokens
@@ -32,6 +34,17 @@ enum Group {
     Generic,
     ArrayType,
     Index,
+}
+
+impl Group {
+    fn closed_by(self, text: &str) -> bool {
+        match self {
+            Self::Block | Self::Compact => text == "}",
+            Self::Parens => text == ")",
+            Self::ArrayType | Self::Index => text == "]",
+            Self::Generic => matches!(text, ">" | ">="),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -138,7 +151,7 @@ fn operator(text: &str) -> bool {
     )
 }
 
-fn layout(tokens: &[Lexeme]) -> String {
+fn layout(tokens: &[Lexeme]) -> Option<String> {
     let mut out = String::with_capacity(tokens.last().map_or(0, |t| t.span.end));
     // Pick the first layout newline, skipping line breaks inside strings.
     let crlf = tokens
@@ -173,10 +186,16 @@ fn layout(tokens: &[Lexeme]) -> String {
         );
         let generic = delimiters[i] != Angle::Plain;
         let closing = matches!(text, "}" | ")" | "]") || (generic && text != "<");
-        let closed = if closing { groups.pop() } else { None };
-        if let Some(frame) = closed {
+        // An editor buffer may still have open groups. A mismatched closer
+        // would corrupt later indentation and can change a compact body
+        // into a multiline body on the second formatting pass.
+        let closed = if closing {
+            let frame = groups.pop().filter(|f| f.group.closed_by(text))?;
             statement = frame.statement;
-        }
+            Some(frame)
+        } else {
+            None
+        };
         let enclosing = groups.last().map(|f| f.group);
         let closed_group = closed.map(|f| f.group);
         let infix = !generic && operator(text);
@@ -255,7 +274,7 @@ fn layout(tokens: &[Lexeme]) -> String {
     if !out.is_empty() {
         out.push_str(newline);
     }
-    out
+    Some(out)
 }
 
 #[cfg(test)]

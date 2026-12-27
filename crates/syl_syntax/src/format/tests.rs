@@ -275,6 +275,19 @@ fn crlf_comments_doc_attachment_and_final_newline_survive_layout() {
 }
 
 #[test]
+fn incomplete_overlays_with_mismatched_closers_are_unchanged() {
+    for source in [
+        "cell M(){ if enabled { log(x } }",
+        "cell M(){ y:=a[i) }",
+        "cell   M() {} }",
+    ] {
+        assert_eq!(format_source(source), source);
+    }
+    // Unfinished groups at the end of a document remain usable.
+    assert_eq!(format_source("cell M(){log(x"), "cell M() {\n    log(x\n");
+}
+
+#[test]
 fn generic_and_comparison_delimiters_are_distinct() {
     let input =
         "cell Test<N:nat>(a:in UInt<N>){assert(a<3 and a>0)\nlet b=place Other<UInt<8>>(a:a)}";
