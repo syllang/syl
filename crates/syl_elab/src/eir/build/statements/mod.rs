@@ -33,14 +33,6 @@ impl<'a, C> EirBuilder<'a, C>
 where
     C: crate::const_eval::ConstValueElaborator + ?Sized,
 {
-    pub(super) fn emit_body(
-        &self,
-        body: &ElabBlock,
-        env: &mut Env,
-    ) -> Result<Vec<EirItem>, CompileError> {
-        self.emit_body_impl(body, env, false)
-    }
-
     fn annotate(attrs: &[syl_hir::HirAttribute], mut items: Vec<EirItem>) -> Vec<EirItem> {
         for item in &mut items {
             if let EirItem::Signal { origin, .. } | EirItem::Storage { origin, .. } = item {
@@ -49,15 +41,14 @@ where
         }
         items
     }
-    fn emit_body_impl(
+    pub(super) fn emit_body(
         &self,
         body: &ElabBlock,
         env: &mut Env,
-        compile_error_as_sv: bool,
     ) -> Result<Vec<EirItem>, CompileError> {
         env.reserve_declarations(body);
         let mut outer = Updates::default();
-        let items = self.emit_block(body, env, compile_error_as_sv, &mut outer)?;
+        let items = self.emit_block(body, env, &mut outer)?;
         outer.ensure_bound()?;
         Ok(items)
     }
@@ -66,7 +57,6 @@ where
         &self,
         body: &ElabBlock,
         env: &mut Env,
-        compile_error_as_sv: bool,
         outer: &mut Updates,
     ) -> Result<Vec<EirItem>, CompileError> {
         let mut updates = Updates::default();
@@ -184,9 +174,7 @@ where
                     span,
                 } => items.extend(self.emit_drive(target, value, *span, env)?),
                 ElabStmt::Expr(expr) => {
-                    let compile_error_as_sv = compile_error_as_sv
-                        || matches!(&expr.node, ElabExprNode::CompileError { .. });
-                    items.extend(self.emit_expr_stmt(expr, env, compile_error_as_sv, true)?);
+                    items.extend(self.emit_expr_stmt(expr, env, true)?);
                 }
                 ElabStmt::ElabIf {
                     cond,
@@ -233,7 +221,7 @@ where
             }
         }
         if let Some(tail) = &body.tail {
-            items.extend(self.emit_expr_stmt(tail, env, compile_error_as_sv, false)?);
+            items.extend(self.emit_expr_stmt(tail, env, false)?);
         }
         updates.bind(body, env, &mut items, outer)?;
         Ok(items)
@@ -397,7 +385,7 @@ where
         match resolved_cond {
             Some(true) => {
                 let mut then_env = env.clone();
-                let items = self.emit_block(request.then_block, &mut then_env, false, updates)?;
+                let items = self.emit_block(request.then_block, &mut then_env, updates)?;
                 env.reserve_flattened(&then_env);
                 self.sync_visible_software_locals(&then_env, env);
                 return Ok(items);
@@ -405,7 +393,7 @@ where
             Some(false) => {
                 if let Some(block) = request.else_block {
                     let mut else_env = env.clone();
-                    let items = self.emit_block(block, &mut else_env, false, updates)?;
+                    let items = self.emit_block(block, &mut else_env, updates)?;
                     env.reserve_flattened(&else_env);
                     self.sync_visible_software_locals(&else_env, env);
                     return Ok(items);
@@ -417,10 +405,12 @@ where
         let mut then_env = env.clone();
         let mut yes = Branch::default();
         let mut no = Branch::default();
-        yes.items = self.emit_block(request.then_block, &mut then_env, true, &mut yes.updates)?;
+        then_env.deferred_guards = true;
+        yes.items = self.emit_block(request.then_block, &mut then_env, &mut yes.updates)?;
         let else_env = if let Some(block) = request.else_block {
             let mut else_env = env.clone();
-            no.items = self.emit_block(block, &mut else_env, true, &mut no.updates)?;
+            else_env.deferred_guards = true;
+            no.items = self.emit_block(block, &mut else_env, &mut no.updates)?;
             Some(else_env)
         } else {
             None
@@ -578,7 +568,6 @@ where
         &self,
         expr: &ElabExpr,
         env: &mut Env,
-        compile_error_as_sv: bool,
         allow_stmt_builtins: bool,
     ) -> Result<Vec<EirItem>, CompileError> {
         if let Some(items) = self.try_emit_memory_stmt(expr, env)? {
@@ -613,14 +602,19 @@ where
             return self.emit_runtime_error_stmt(expr, args, env);
         }
         if let ElabExprNode::CompileError { message } = &expr.node {
-            if !compile_error_as_sv {
+            let message = self.elab_expr(message, env);
+            if !env.deferred_guards {
+                let message = match message {
+                    EirExpr::Str(text) => text,
+                    _ => "static condition failed".into(),
+                };
                 return Err(CompileError::lowering_at(
-                    EirError::InvalidElaborationExpression,
+                    crate::TirError::CompileTimeFailure { message },
                     expr.span(),
                 ));
             }
             return Ok(vec![EirItem::InitialError {
-                message: self.elab_expr(message, env),
+                message,
                 origin: env.origin(expr.span()),
             }]);
         }

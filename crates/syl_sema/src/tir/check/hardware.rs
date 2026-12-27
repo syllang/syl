@@ -1,5 +1,6 @@
 use crate::tir::{
-    BindingRef, TirConstTerm, TirType, TypePhaseChecker, return_type::ReturnTypeResolver,
+    BindingRef, HardwareBlockMode, TirConstTerm, TirType, TypePhaseChecker,
+    return_type::ReturnTypeResolver,
 };
 use crate::{CompileError, TirError, binding::ActualFormalBinder, hir::view::HirDesignViewExt};
 use syl_hir::{HirBodyExpr, HirCallArg, HirExprNode, LocalId, resolution::HirResolution};
@@ -171,6 +172,15 @@ impl TypePhaseChecker {
         callee: &HirBodyExpr,
         args: &[HirCallArg],
     ) -> Result<(), CompileError> {
+        self.check_call_types_in(callee, args, HardwareBlockMode::Normal)
+    }
+
+    pub(super) fn check_call_types_in(
+        &self,
+        callee: &HirBodyExpr,
+        args: &[HirCallArg],
+        mode: HardwareBlockMode,
+    ) -> Result<(), CompileError> {
         let owner = self.current_owner()?;
         if matches!(
             crate::tir::BuiltinResolver::new(&self.hir, Some(owner)).resolve_call_callee(callee),
@@ -235,7 +245,12 @@ impl TypePhaseChecker {
             }
             self.check_hardware_type(&ty, value)?;
         }
-        self.check_specialization(def, &bindings)
+        // A generic branch must have a well-typed signature. Its body is
+        // instantiated only if the caller's static control flow selects it.
+        match mode {
+            HardwareBlockMode::Normal => self.check_specialization(def, &bindings),
+            HardwareBlockMode::Control => Ok(()),
+        }
     }
 
     // Recheck the body under concrete arguments, leaving the shared TIR

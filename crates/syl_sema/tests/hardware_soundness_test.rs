@@ -438,3 +438,32 @@ fn computed_array_lengths_follow_cell_and_map_arguments_and_results() {
         cell Top(bus:in Bus<32>.sink)->y:[4] Bit { let r=place Read<32>(bus:bus) y:=r }",
     );
 }
+
+#[test]
+fn calls_in_static_branches_only_check_the_selected_specialization() {
+    for op in ["place", "inplace"] {
+        for call in [
+            format!("{op} Guard<0>()"),
+            format!("let x={op} Guard<0>()"),
+            format!("signal x:Bit:={op} Guard<0>()"),
+        ] {
+            let decl = format!(
+                r#"
+cell Guard<W:nat>() -> bit:Bit {{
+    if W == 0 {{ compile_error("zero width") }}
+    bit:=1
+}}
+cell Outer<ACTIVE:bool=true>() {{
+    if !ACTIVE {{ }} else {{ if true {{ {call} }} }}
+}}
+"#
+            );
+            accepts(&decl);
+            accepts(&format!("{decl} cell Top(){{place Outer<false>()}}"));
+            rejects(
+                &format!("{decl} cell Top(){{place Outer()}}"),
+                "E_MIDDLE_COMPILE_ERROR",
+            );
+        }
+    }
+}

@@ -19,6 +19,7 @@ use syl_span::Span;
 struct PlaceCollectionCheck<'a> {
     id: Option<LocalId>,
     binding_name: &'a str,
+    mode: HardwareBlockMode,
     range: &'a HirBodyExpr,
     body: &'a HirBlock,
     span: Span,
@@ -215,7 +216,7 @@ impl TypePhaseChecker {
                             self.record_decl_local_type(name, *id, *span, inferred)?;
                         }
                         Self::record_recoverable(errors, self.record_phase(value, Phase::Hardware));
-                        self.check_let_binding_expr(name, value, &env, errors)?;
+                        self.check_let_binding_expr(value, &env, mode, errors)?;
                         if ty.is_some() {
                             self.check_local_value(*id, value, errors);
                         }
@@ -246,7 +247,7 @@ impl TypePhaseChecker {
                     }
                     if let Some(value) = value {
                         Self::record_recoverable(errors, self.record_phase(value, Phase::Hardware));
-                        self.check_signal_initializer_expr(value, errors)?;
+                        self.check_signal_initializer_expr(value, mode, errors)?;
                         if ty.is_none() {
                             self.record_decl_local_type(
                                 name,
@@ -375,14 +376,14 @@ impl TypePhaseChecker {
 
     fn check_let_binding_expr(
         &mut self,
-        _binding_name: &str,
         expr: &HirBodyExpr,
         env: &TirConstEnv,
+        mode: HardwareBlockMode,
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         match &expr.node {
             HirExprNode::Place { callee, args, .. } => {
-                self.check_hardware_place_expr(callee, args, errors)
+                self.check_hardware_place_expr(callee, args, mode, errors)
             }
             HirExprNode::For {
                 id,
@@ -394,6 +395,7 @@ impl TypePhaseChecker {
                 PlaceCollectionCheck {
                     id: *id,
                     binding_name: name,
+                    mode,
                     range,
                     body,
                     span: expr.span(),
@@ -429,10 +431,14 @@ impl TypePhaseChecker {
         };
         let mut body = request.body.clone();
         let tail = body.tail.take();
-        self.check_hardware_block(&body, &loop_env, HardwareBlockMode::Normal, errors)?;
+        let mode = match request.env.const_range_bounds(request.range, self) {
+            Some((start, end)) if start < end => request.mode,
+            _ => HardwareBlockMode::Control,
+        };
+        self.check_hardware_block(&body, &loop_env, mode, errors)?;
         match tail.as_deref().map(|expr| &expr.node) {
             Some(HirExprNode::Place { callee, args, .. }) => {
-                self.check_hardware_place_expr(callee, args, errors)?;
+                self.check_hardware_place_expr(callee, args, mode, errors)?;
             }
             Some(_) | None => {
                 errors.push(CompileError::lowering_at(
@@ -447,11 +453,12 @@ impl TypePhaseChecker {
     fn check_signal_initializer_expr(
         &mut self,
         expr: &HirBodyExpr,
+        mode: HardwareBlockMode,
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         match &expr.node {
             HirExprNode::Place { callee, args, .. } => {
-                self.check_hardware_place_expr(callee, args, errors)
+                self.check_hardware_place_expr(callee, args, mode, errors)
             }
             _ => self.check_hardware_value_expr(expr, errors),
         }
@@ -480,7 +487,7 @@ impl TypePhaseChecker {
             return Ok(());
         }
         if let HirExprNode::Place { callee, args, .. } = &expr.node {
-            return self.check_hardware_place_expr(callee, args, errors);
+            return self.check_hardware_place_expr(callee, args, mode, errors);
         }
         if self.memory_builtin(expr).is_some() {
             return self.check_memory_call(expr, errors);

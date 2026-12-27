@@ -84,6 +84,7 @@ where
             env.unique_label(&format!("gen_{}", request.name), request.span),
             index
         ));
+        loop_env.deferred_guards = true;
         let body_items = self.emit_for_body(&request, &mut loop_env, &index, true)?;
         self.merge_visible_software_locals_after_loop(&loop_env, env);
         Ok(vec![EirItem::SymbolicStaticFor {
@@ -117,8 +118,12 @@ where
             env.prefix = Some(env.generated_binding(candidate, request.span));
         }
         let mut filtered = request.body.clone();
-        let tail = filtered.tail.take();
-        let mut items = self.emit_body_impl(&filtered, env, symbolic)?;
+        // Only a placed result needs an indexed instance name. Ordinary
+        // tails, including compile_error, follow normal statement lowering.
+        let tail = filtered
+            .tail
+            .take_if(|expr| matches!(expr.node, ElabExprNode::Place { .. }));
+        let mut items = self.emit_body(&filtered, env)?;
         if let Some(tail) = tail
             && let ElabExprNode::Place {
                 callee,
