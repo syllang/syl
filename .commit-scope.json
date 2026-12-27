@@ -187,6 +187,12 @@
       "paths": [
         "editors"
       ]
+    },
+    "syl_sv_names": {
+      "kind": "crate",
+      "paths": [
+        "crates/syl_sv_names"
+      ]
     }
   },
   "composite_scopes": {
@@ -207,7 +213,8 @@
       "members": [
         "syl_hw",
         "syl_emit",
-        "syl_sim"
+        "syl_sim",
+        "syl_sv_names"
       ]
     },
     "ide": {
