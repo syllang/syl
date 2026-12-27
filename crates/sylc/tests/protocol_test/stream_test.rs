@@ -44,7 +44,13 @@ fn stream_and_user_contracts_cover_stalls_acceptance_and_reset() {
         Some("Stream valid dropped"),
     );
 
-    let urgent: Edge<'_> = &[("packet_valid", 1), ("packet_payload", 129)];
+    let urgent: Edge<'_> = &[
+        ("packet_valid", 1),
+        ("packet_payload", 129),
+        ("packet_ready", 0),
+        ("peer_valid", 1),
+        ("peer_payload", 129),
+    ];
     p.check(
         &[
             urgent,
@@ -52,16 +58,30 @@ fn stream_and_user_contracts_cover_stalls_acceptance_and_reset() {
             &[
                 ("packet_valid", 1),
                 ("packet_payload", 129),
+                ("peer_ready", 1),
                 ("packet_ready", 1),
+                ("peer_valid", 1),
+                ("peer_payload", 129),
             ],
             &[],
         ],
         None,
     );
-    p.check(
-        &[urgent, &[("packet_valid", 1), ("packet_payload", 1)]],
-        Some("Stream payload changed during stall (0x81 -> 0x01, ready=0)"),
-    );
+    for ready in 0..=1 {
+        p.check(
+            &[
+                urgent,
+                &[
+                    ("packet_valid", 1),
+                    ("packet_payload", 1),
+                    ("peer_ready", ready),
+                ],
+            ],
+            Some(&format!(
+                "Stream payload changed during stall (0x81 -> 0x01, ready={ready})"
+            )),
+        );
+    }
     p.check(
         &[&[("packet_valid", 1), ("packet_payload", 128)]],
         Some("Urgent packet needs a tag"),

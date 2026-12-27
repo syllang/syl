@@ -2,6 +2,7 @@ use std.contract.CheckedStream
 use std.contract.StreamContract
 use std.skid.SkidBuffer
 use std.stream.Stream
+use std.stream.stream_connect
 
 @layout(packed)
 bundle Packet {
@@ -28,7 +29,8 @@ cell FaultyLink(
 
 cell StreamProbe<D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>, up: in Stream<UInt<8>>.sink,
-    corrupt: in Bit, withdraw: in Bit, packet: in Stream<Packet>.tap,
+    corrupt: in Bit, withdraw: in Bit, packet: in Stream<Packet>.sink,
+    peer: out Stream<Packet>.source,
 ) -> down: Stream<UInt<8>>.source {
     let skid = place SkidBuffer<UInt<8>, D>(clk: clk, rst: rst, up: up)
     let link = place FaultyLink(up: skid, corrupt: corrupt, withdraw: withdraw)
@@ -36,5 +38,11 @@ cell StreamProbe<D: Domain>(
     down.valid := checked.valid
     down.payload := checked.payload
     checked.ready := down.ready
-    place PacketContract<D>(clk: clk, rst: rst, packet: packet)
+    // Neither observer drives a field on its connected endpoint.
+    place StreamContract<UInt<8>, D>(clk: clk, rst: rst, stream: skid)
+    let packets = place stream_connect<Packet>(up: packet)
+    place PacketContract<D>(clk: clk, rst: rst, packet: packets)
+    peer.valid := packets.valid
+    peer.payload := packets.payload
+    packets.ready := peer.ready
 }
