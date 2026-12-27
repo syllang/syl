@@ -1,14 +1,14 @@
 //! Version 1 uses one UTF-8 JSON object per line and exactly one outstanding
 //! request. Init and finish return empty outputs. Eval returns every output,
 //! including each inout's own drive, as MSB-first packed four-state bits.
-use super::process::Process;
+use super::{Sample, Target, process::Process};
 use serde::{
     Deserialize, Deserializer,
     de::{self, MapAccess, Visitor},
 };
 use serde_json::{Value as Json, json};
 use std::{collections::BTreeMap, fmt};
-use syl_sim::{HwDirection, ParamValue, SimDesign, SimExternInstance, Value};
+use syl_sim::{HwDirection, ParamValue, Simulator, Value};
 
 const VERSION: u32 = 1;
 
@@ -20,12 +20,13 @@ pub(super) struct Client {
 }
 
 impl Client {
-    pub fn init(
-        process: Process,
-        design: &SimDesign,
-        external: &SimExternInstance,
-    ) -> Result<Self, String> {
-        let instance = &design.instances[external.instance.0];
+    pub fn init(process: Process, sim: &Simulator<'_>, target: Target<'_>) -> Result<Self, String> {
+        let design = sim.design();
+        let instance = &design.instances[target.id().0];
+        let role = match target {
+            Target::Extern(_) => "extern",
+            Target::Reference => "reference",
+        };
         let family = &design.families[instance.template.0];
         let mut client = Self {
             process,
@@ -42,8 +43,16 @@ impl Client {
                 HwDirection::InOut => "inout",
                 _ => return Err(format!("unsupported direction for {}", port.name)),
             };
-            let clock = external.clocks.contains(&port.signal);
+            let clock = match target {
+                Target::Extern(external) => external.clocks.contains(&port.signal),
+                Target::Reference => {
+                    port.direction != HwDirection::Out && sim.clock(&port.name).is_ok()
+                }
+            };
             if clock {
+                if port.direction != HwDirection::In {
+                    return Err(format!("model clock {} must be an input", port.name));
+                }
                 client.clocks.insert(port.name.clone(), None);
             }
             if port.direction != HwDirection::In {
@@ -68,7 +77,7 @@ impl Client {
         client.exchange(
             "init",
             json!({
-                "role":"extern", "path":instance.source.path,
+                "role":role, "path":instance.source.path,
                 "module":family.module, "parameters":parameters, "ports":ports,
             }),
         )?;
@@ -78,6 +87,7 @@ impl Client {
     pub fn eval(
         &mut self,
         inputs: &BTreeMap<String, Value>,
+        sample: Option<&Sample>,
     ) -> Result<BTreeMap<String, Value>, String> {
         let inputs: BTreeMap<_, _> = inputs.iter().map(|(k, v)| (k, v.to_binary())).collect();
         // All clocks in one request transition simultaneously. The first
@@ -93,7 +103,11 @@ impl Client {
                 changes.insert(clock.clone(), json!({"from":old, "to":level}));
             }
         }
-        self.exchange("eval", json!({"inputs":inputs, "clock_changes":changes}))
+        let mut request = json!({"inputs":inputs, "clock_changes":changes});
+        if let Some(sample) = sample {
+            request["sample"] = json!(sample);
+        }
+        self.exchange("eval", request)
     }
 
     pub fn finish(&mut self) -> Result<(), String> {

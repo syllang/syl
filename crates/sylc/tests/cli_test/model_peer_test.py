@@ -22,10 +22,19 @@ def run(mode):
             output.write(line)
         if op == "eval":
             inputs = request["inputs"]
-            if mode == "flop":
+            if mode in ("flop", "broken"):
                 if request["clock_changes"].get("clk") == {"from": "0", "to": "1"}:
                     q = inputs["d"]
+                if mode == "broken" and request["sample"]["time"] == 4:
+                    q = "z"
                 reply["outputs"] = {"q": q}
+            elif mode == "pad_reference":
+                pin = inputs["pad"]
+                if inputs["en"] == "1":
+                    pin = "1" if pin in ("1", "z") else "x"
+                reply["outputs"] = {"pad": pin}
+            elif mode == "bad_pad":
+                reply["outputs"] = {"pad": inputs["pad"]}
             elif mode == "pad":
                 reply["outputs"] = {"pad": "1" if inputs["en"] == "1" else "z"}
             elif mode == "bad_seq":

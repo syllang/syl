@@ -293,3 +293,6 @@ fn a_top_extern_receives_typed_parameters_and_simultaneous_clock_changes() {
         json!({"b":{"from":"0","to":"1"}})
     );
 }
+
+#[path = "reference_test.rs"]
+mod reference_test;
