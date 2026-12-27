@@ -262,22 +262,6 @@ where
         )
     }
 
-    fn math_source(op: syl_hir::math::NatBuiltin, a: &[String]) -> String {
-        match (op, a) {
-            (syl_hir::math::NatBuiltin::Clog2, [n]) => format!("$clog2({n})"),
-            (syl_hir::math::NatBuiltin::Pow2, [n]) => format!("(1 << ({n}))"),
-            (syl_hir::math::NatBuiltin::Min | syl_hir::math::NatBuiltin::Max, [a, b]) => {
-                let cmp = if op == syl_hir::math::NatBuiltin::Min {
-                    "<"
-                } else {
-                    ">"
-                };
-                format!("(({a}) {cmp} ({b}) ? ({a}) : ({b}))")
-            }
-            _ => "0".into(),
-        }
-    }
-
     pub(super) fn type_value(&self, owner: Option<DefId>, ty: &MirTypeRef) -> String {
         if let Some(expr) = ty.nat_expr() {
             return self.dimension_bound(owner, expr, true).source().to_owned();
@@ -460,7 +444,7 @@ where
             return ty
                 .args()
                 .and_then(|args| args.first())
-                .map(|arg| self.type_value(owner, arg))
+                .map(|arg| self.width_value(owner, arg))
                 .unwrap_or_else(|| "1".to_string());
         }
         self.bundle_width(owner, ty)
@@ -514,7 +498,7 @@ where
     pub(super) fn enum_width(&self, owner: Option<DefId>, item: &ElabEnumItem) -> String {
         item.width
             .as_ref()
-            .map(|width| self.type_value(owner, width))
+            .map(|width| self.width_value(owner, width))
             .unwrap_or_else(|| self.enum_value_width(item.max_value).to_string())
     }
 

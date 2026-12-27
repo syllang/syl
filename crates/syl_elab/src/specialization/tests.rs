@@ -88,6 +88,10 @@ fn hw_dimensions_keep_shift_clog2_and_ternary_spellings() {
     let env = Bindings::from([("N".into(), ParamValue::Nat(9))]);
     for (text, expected) in [
         ("$clog2(N)", 4),
+        ("$clog2((65'(N) << 65'd34))", 38),
+        ("(65'(N) + 65'd4294967296)", 4294967305),
+        ("65'd18446744073709551615", u64::MAX),
+        ("32'((65'd4294967296 / 65'd2))", 2147483648),
         ("(N > 1 ? $clog2(N) : 1)", 4),
         ("(N < 1 ? N : 5)", 5),
         ("N >>> 2", 2),
@@ -96,6 +100,15 @@ fn hw_dimensions_keep_shift_clog2_and_ternary_spellings() {
         ("ashr(N,2)", 2),
     ] {
         assert_eq!(number(text, &env), Ok(expected), "{text}");
+    }
+    for malformed in [
+        "65'd",
+        "65'd18446744073709551616",
+        "32'(65'd4294967296)",
+        "65'(N - 10)",
+        "65'd1 << 65'd64",
+    ] {
+        assert!(number(malformed, &env).is_err(), "{malformed}");
     }
 }
 
