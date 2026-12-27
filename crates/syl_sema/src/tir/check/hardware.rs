@@ -217,9 +217,7 @@ impl TypePhaseChecker {
             .chain(args.iter().map(|arg| (arg.name.as_deref(), &arg.value)))
         {
             let formal = binder.resolve(name, label, value.span())?;
-            let ty = self
-                .type_from_mir_type_ref(def, &formal.ty)?
-                .substitute(&bindings);
+            let ty = self.instantiated_type(def, &formal.ty, &bindings)?;
             let actual = self.infer_expr_type(owner, value);
             if self.compatible_view_arguments(&ty, &actual) {
                 continue;

@@ -41,9 +41,12 @@ impl<'a> ReturnTypeResolver<'a> {
                 .ty
         };
         self.checker
-            .type_from_mir_type_ref(self.callee_def, ty)
+            .instantiated_type(
+                self.callee_def,
+                ty,
+                &self.generic_bindings().unwrap_or_default(),
+            )
             .ok()
-            .map(|ty| ty.substitute(&self.generic_bindings().unwrap_or_default()))
     }
 
     pub(super) fn generic_bindings(

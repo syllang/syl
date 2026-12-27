@@ -288,28 +288,32 @@ impl TypePhaseChecker {
         let field_ty = self
             .hir
             .member_field_type(def, base.selected_view(), field)?;
-        let ty = self.type_from_mir_type_ref(def, &field_ty).ok()?;
-        let generics = self
-            .hir
-            .structs()
-            .get(&def)
-            .map(|item| &item.generics)
-            .or_else(|| self.hir.bundles().get(&def).map(|item| &item.generics))
-            .or_else(|| self.hir.interfaces().get(&def).map(|item| &item.generics))?;
+        let generics = self.signature_generics(def);
         let bindings = generics
             .iter()
             .zip(base.generic_args())
             .filter_map(|(generic, arg)| Some((generic.id?, arg.clone())))
             .collect();
-        let mut result = ty.substitute(&bindings);
+        self.instantiated_type(def, &field_ty, &bindings).ok()
+    }
+
+    pub(in crate::tir) fn instantiated_type(
+        &self,
+        def: DefId,
+        declared: &syl_hir::MirTypeRef,
+        bindings: &BTreeMap<LocalId, TirGenericArg>,
+    ) -> Result<TirType, CompileError> {
+        let mut result = self
+            .type_from_mir_type_ref(def, declared)?
+            .substitute(bindings);
         if let TirType::Array { .. } = result {
             // A computed dimension, unlike a bare generic, is not a single
             // local id. Substitute on its original tree before comparing it.
-            let actuals = generics
+            let actuals = self
+                .signature_generics(def)
                 .iter()
-                .zip(base.generic_args())
-                .filter_map(|(formal, arg)| {
-                    let TirGenericArg::Const(term) = arg else {
+                .filter_map(|formal| {
+                    let TirGenericArg::Const(term) = bindings.get(&formal.id?)? else {
                         return None;
                     };
                     let value = self.evaluated_const_term(term);
@@ -317,7 +321,7 @@ impl TypePhaseChecker {
                     Some((formal.name.clone(), ty))
                 })
                 .collect();
-            let specialized = field_ty.subst(&actuals);
+            let specialized = declared.subst(&actuals);
             let mut source = &specialized;
             let mut output = &mut result;
             while let (Some((dimension, inner)), TirType::Array { len, elem }) =
@@ -336,7 +340,7 @@ impl TypePhaseChecker {
                 output = elem;
             }
         }
-        Some(result)
+        Ok(result)
     }
 }
 
