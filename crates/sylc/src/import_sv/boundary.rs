@@ -143,18 +143,33 @@ pub(super) struct Controls {
 }
 
 impl Controls {
-    pub fn edge(&mut self, request: &Request, name: &str, edge: &str) -> Result<()> {
-        if request.clock.as_deref() == Some(name) && edge == "POS" {
-            self.clock_edge = true;
-        } else if request.reset.as_ref().is_some_and(|r| {
-            r.name == name && r.asynchronous && edge == if r.low { "NEG" } else { "POS" }
-        }) {
-            self.reset_edge = true;
-        } else {
-            return Err(invalid(format!(
-                "SV edge '{edge}' on '{name}' requires a matching --clock or asynchronous --reset"
-            )));
+    pub fn events<'a>(
+        &mut self,
+        request: &Request,
+        edges: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Result<()> {
+        let mut clock = false;
+        let mut reset = false;
+        for (name, edge) in edges {
+            if request.clock.as_deref() == Some(name) && edge == "POS" {
+                clock = true;
+            } else if request.reset.as_ref().is_some_and(|r| {
+                r.name == name && r.asynchronous && edge == if r.low { "NEG" } else { "POS" }
+            }) {
+                reset = true;
+            } else {
+                return Err(invalid(format!(
+                    "SV edge '{edge}' on '{name}' requires a matching --clock or asynchronous --reset"
+                )));
+            }
         }
+        if reset && !clock {
+            return Err(invalid(
+                "asynchronous --reset edge needs the declared --clock edge in the same SV event list",
+            ));
+        }
+        self.clock_edge |= clock;
+        self.reset_edge |= reset;
         Ok(())
     }
 

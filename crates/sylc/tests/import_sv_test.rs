@@ -437,6 +437,32 @@ fn generated_edges_are_checked_and_a_sync_reset_cannot_be_imported_as_async() {
 }
 
 #[test]
+fn an_independent_falling_clock_cannot_be_disguised_as_an_async_reset() {
+    if !available() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    for other_process in ["", "always_ff @(posedge clk) z <= a;"] {
+        fs::write(
+            dir.join("vendor.sv"),
+            format!(
+                "module Vendor(input clk, input rst_n, input a, output logic y, z);
+                    always_ff @(negedge rst_n) y <= a;
+                    {other_process}
+                 endmodule"
+            ),
+        )
+        .unwrap();
+        failure(
+            import(dir, &["--clock", "clk", "--reset", "rst_n:async-low"]),
+            "same SV event list",
+        );
+        assert!(!dir.join("generated").exists());
+    }
+}
+
+#[test]
 fn unsupported_parameter_types_and_implicit_file_dependencies_are_rejected() {
     if !available() {
         return;

@@ -140,11 +140,15 @@ fn check_edges(request: &Request, module: Node<'_, '_>) -> Result<()> {
     let mut controls = boundary::Controls::default();
     for node in module.descendants() {
         controls.instances |= node.has_tag_name("instance");
-        if node.has_tag_name("senitem") {
-            let edge = attr(node, "edgeType")?;
-            if edge != "CHANGED" {
-                controls.edge(request, attr(child(node, "varref")?, "name")?, edge)?;
+        if node.has_tag_name("sentree") {
+            let mut edges = Vec::new();
+            for item in node.children().filter(|n| n.has_tag_name("senitem")) {
+                let edge = attr(item, "edgeType")?;
+                if edge != "CHANGED" {
+                    edges.push((attr(child(item, "varref")?, "name")?, edge));
+                }
             }
+            controls.events(request, edges)?;
         }
     }
     controls.finish(request)

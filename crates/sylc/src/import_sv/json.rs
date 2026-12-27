@@ -202,6 +202,7 @@ fn check_edges(
         let senses = tree["sensesp"]
             .as_array()
             .ok_or_else(|| invalid("unsupported SV sensitivity list"))?;
+        let mut edges = Vec::new();
         for sense in senses {
             let edge = field(sense, "edgeType")?;
             if edge == "CHANGED" {
@@ -211,8 +212,9 @@ fn check_edges(
             if signal["type"] != "VARREF" {
                 return Err(invalid("unsupported SV edge expression"));
             }
-            controls.edge(request, field(signal, "name")?, edge)?;
+            edges.push((field(signal, "name")?, edge));
         }
+        controls.events(request, edges)?;
     }
     Ok(())
 }
