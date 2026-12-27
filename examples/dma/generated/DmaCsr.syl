@@ -40,24 +40,24 @@ cell DmaCsr<D: Domain>(
     signal retain: UInt<32>
     signal uncleared: UInt<32>
     for i in 0..8 {
-        payload[i] := (bus.wstrb[0: 0] eq 1) and bus.wdata[i]
-        retain[i] := not (bus.wstrb[0: 0] eq 1)
-        uncleared[i] := not ((bus.wstrb[0: 0] eq 1) and bus.wdata[i])
+        payload[i] := (bus.wstrb[0:0] eq 1) and bus.wdata[i]
+        retain[i] := not (bus.wstrb[0:0] eq 1)
+        uncleared[i] := not ((bus.wstrb[0:0] eq 1) and bus.wdata[i])
     }
     for i in 8..16 {
-        payload[i] := (bus.wstrb[1: 1] eq 1) and bus.wdata[i]
-        retain[i] := not (bus.wstrb[1: 1] eq 1)
-        uncleared[i] := not ((bus.wstrb[1: 1] eq 1) and bus.wdata[i])
+        payload[i] := (bus.wstrb[1:1] eq 1) and bus.wdata[i]
+        retain[i] := not (bus.wstrb[1:1] eq 1)
+        uncleared[i] := not ((bus.wstrb[1:1] eq 1) and bus.wdata[i])
     }
     for i in 16..24 {
-        payload[i] := (bus.wstrb[2: 2] eq 1) and bus.wdata[i]
-        retain[i] := not (bus.wstrb[2: 2] eq 1)
-        uncleared[i] := not ((bus.wstrb[2: 2] eq 1) and bus.wdata[i])
+        payload[i] := (bus.wstrb[2:2] eq 1) and bus.wdata[i]
+        retain[i] := not (bus.wstrb[2:2] eq 1)
+        uncleared[i] := not ((bus.wstrb[2:2] eq 1) and bus.wdata[i])
     }
     for i in 24..32 {
-        payload[i] := (bus.wstrb[3: 3] eq 1) and bus.wdata[i]
-        retain[i] := not (bus.wstrb[3: 3] eq 1)
-        uncleared[i] := not ((bus.wstrb[3: 3] eq 1) and bus.wdata[i])
+        payload[i] := (bus.wstrb[3:3] eq 1) and bus.wdata[i]
+        retain[i] := not (bus.wstrb[3:3] eq 1)
+        uncleared[i] := not ((bus.wstrb[3:3] eq 1) and bus.wdata[i])
     }
 
     signal hit_command: Bit := bus.addr eq (0)
@@ -69,9 +69,7 @@ cell DmaCsr<D: Domain>(
         default => 0,
     }
     signal read_command: UInt<32>
-    for i in 0..32 {
-        read_command[i] := 0
-    }
+    for i in 0..32 { read_command[i] := 0 }
 
     signal hit_status: Bit := bus.addr eq (4)
     signal write_status: Bit := accept and bus.write and hit_status
@@ -102,16 +100,14 @@ cell DmaCsr<D: Domain>(
         const j: nat = i + 4
         read_status[j] := ro_status_code[i]
     }
-    for i in 7..32 {
-        read_status[i] := 0
-    }
+    for i in 7..32 { read_status[i] := 0 }
 
     signal hit_source: Bit := bus.addr eq (8)
     signal write_source: Bit := accept and bus.write and hit_source
     reg q_source_address: UInt<32> reset(rst, 0)
     rw_source_address := q_source_address
     next q_source_address := select priority {
-        write_source => (q_source_address and retain[31: 0]) or payload[31: 0],
+        write_source => (q_source_address and retain[31:0]) or payload[31:0],
         default => q_source_address,
     }
     signal read_source: UInt<32>
@@ -122,7 +118,7 @@ cell DmaCsr<D: Domain>(
     reg q_destination_address: UInt<32> reset(rst, 0)
     rw_destination_address := q_destination_address
     next q_destination_address := select priority {
-        write_destination => (q_destination_address and retain[31: 0]) or payload[31: 0],
+        write_destination => (q_destination_address and retain[31:0]) or payload[31:0],
         default => q_destination_address,
     }
     signal read_destination: UInt<32>
@@ -133,7 +129,7 @@ cell DmaCsr<D: Domain>(
     reg q_length_bytes: UInt<32> reset(rst, 0)
     rw_length_bytes := q_length_bytes
     next q_length_bytes := select priority {
-        write_length => (q_length_bytes and retain[31: 0]) or payload[31: 0],
+        write_length => (q_length_bytes and retain[31:0]) or payload[31:0],
         default => q_length_bytes,
     }
     signal read_length: UInt<32>
@@ -144,13 +140,13 @@ cell DmaCsr<D: Domain>(
     reg q_transform_gain: UInt<8> reset(rst, 128)
     rw_transform_gain := q_transform_gain
     next q_transform_gain := select priority {
-        write_transform => (q_transform_gain and retain[7: 0]) or payload[7: 0],
+        write_transform => (q_transform_gain and retain[7:0]) or payload[7:0],
         default => q_transform_gain,
     }
     reg q_transform_bias: UInt<8> reset(rst, 0)
     rw_transform_bias := q_transform_bias
     next q_transform_bias := select priority {
-        write_transform => (q_transform_bias and retain[15: 8]) or payload[15: 8],
+        write_transform => (q_transform_bias and retain[15:8]) or payload[15:8],
         default => q_transform_bias,
     }
     reg q_transform_irq_enable: Bit reset(rst, 0)
@@ -169,9 +165,7 @@ cell DmaCsr<D: Domain>(
         read_transform[j] := q_transform_bias[i]
     }
     read_transform[16] := q_transform_irq_enable
-    for i in 17..32 {
-        read_transform[i] := 0
-    }
+    for i in 17..32 { read_transform[i] := 0 }
 
     signal hit_completed: Bit := bus.addr eq (24)
     signal read_completed: UInt<32>
