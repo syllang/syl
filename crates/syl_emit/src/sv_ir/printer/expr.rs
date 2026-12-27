@@ -96,12 +96,16 @@ impl SvPrinter<'_> {
                             | SvBinaryOp::Gt
                             | SvBinaryOp::GtEq
                     );
-                self.out.push_str(if wide { "65'(" } else { "(" });
-                self.operand(left, compare && is_wide_nat(right));
+                // Yosys can evaluate an inner shift or product before it
+                // applies a size cast to its result. Size the operands so
+                // that every backend computes the same high bits.
+                let shift = matches!(op, SvBinaryOp::Shl | SvBinaryOp::Shr | SvBinaryOp::AShr);
+                self.out.push('(');
+                self.operand(left, wide || (compare && is_wide_nat(right)));
                 self.out.push(' ');
                 self.out.push_str(<&'static str>::from(*op));
                 self.out.push(' ');
-                self.operand(right, compare && is_wide_nat(left));
+                self.operand(right, (wide && !shift) || (compare && is_wide_nat(left)));
                 self.out.push(')');
             }
             SvExpr::Mux {

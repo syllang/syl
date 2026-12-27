@@ -451,6 +451,68 @@ fn min_max_and_clog2_defaults_keep_natural_widths_under_sv_overrides() {
 }
 
 #[test]
+fn wide_natural_operands_reach_synthesis_before_clog2() {
+    let work = SimulationDir::new("wide_natural_operands");
+    let design = design(
+        &work,
+        "cell Top<N:nat=17,W:nat=clog2((N<<34)+1)>(x:in UInt<W>, y:out UInt<W>, z:out UInt<64>){
+            const K:nat=clog2(N*1073741824+1)
+            signal v:UInt<K>:=not zero<UInt<K>>()
+            y:=x
+            z:=resize<64>(v)
+        }",
+    );
+    let mut sim = Simulator::new(&design);
+    let x = Value::from_u64(39, u64::MAX);
+    sim.drive_named("x", x.clone()).unwrap();
+    sim.eval_comb().unwrap();
+    assert_eq!(sim.read_named("y").unwrap(), &x);
+    assert_eq!(
+        sim.read_named("z").unwrap().as_u64(),
+        Some((1u64 << 35) - 1)
+    );
+    compare_icarus(
+        &work,
+        r#"module tb;
+            wire [38:0] y; wire [63:0] z;
+            Top test(.x('1),.y(y),.z(z));
+            initial begin #1; $display("sample %0d %0d", $bits(test.x), $bits(test.v)); $finish; end
+        endmodule"#,
+        &["39 35".into()],
+    );
+    if tool_available("verilator") {
+        run(
+            Command::new("verilator").current_dir(&work.0).args([
+                "--lint-only",
+                "--top-module",
+                "Top",
+                "top.sv",
+            ]),
+            "wide natural operand lint",
+        );
+    }
+    if tool_available("yosys") {
+        run(
+            Command::new("yosys").current_dir(&work.0).args([
+                "-q", "-p",
+                "read_verilog -sv top.sv; hierarchy -check -top Top; proc; check -assert; write_json top.json",
+            ]),
+            "wide natural operand synthesis",
+        );
+        let data: serde_json::Value =
+            serde_json::from_slice(&fs::read(work.0.join("top.json")).unwrap()).unwrap();
+        let nets = &data["modules"]["Top"]["netnames"];
+        for (name, width) in [("x", 39), ("y", 39), ("v", 35)] {
+            assert_eq!(
+                nets[name]["bits"].as_array().unwrap().len(),
+                width,
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn symbolic_localparams_keep_high_bits_inside_clog2() {
     let work = SimulationDir::new("wide_localparams");
     let design = design(
