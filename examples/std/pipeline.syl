@@ -35,10 +35,12 @@ cell stage_link<
 
     signal accept_up: Bit
 
+    // Cancellation clears the resident word. Do not acknowledge a
+    // replacement that would be discarded by the same edge.
     if COLLAPSE_BUBBLE {
-        accept_up := down.ready or not valid_reg
+        accept_up := not valid_reg or (down.ready and not down.cancel)
     } else {
-        accept_up := down.ready
+        accept_up := down.ready and not (down.cancel and valid_reg)
     }
 
     up.ready := accept_up

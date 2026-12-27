@@ -50,6 +50,7 @@ fn architecture_std_sources_enter_ordinary_session_pipeline() {
         "std.contract.arbiter",
         "std.contract.axi",
         "std.contract.fifo",
+        "std.contract.pipeline",
         "std.fifo",
         "std.logic",
         "std.mem",

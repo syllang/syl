@@ -14,6 +14,8 @@ mod arbiter_test;
 mod axi_test;
 #[path = "protocol_test/fifo_test.rs"]
 mod fifo_test;
+#[path = "protocol_test/pipeline_test.rs"]
+mod pipeline_test;
 #[path = "protocol_test/stream_test.rs"]
 mod stream_test;
 
