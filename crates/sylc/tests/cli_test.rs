@@ -690,3 +690,6 @@ mod format_test;
 mod memory_image_test;
 #[path = "cli_test/workflow_test.rs"]
 mod workflow_test;
+
+#[path = "cli_test/dispatch_test.rs"]
+mod dispatch_test;

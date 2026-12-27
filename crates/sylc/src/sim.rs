@@ -34,6 +34,28 @@ fn runtime(e: RuntimeError) -> Box<Diagnostic> {
         _ => error(e),
     }
 }
+/// Apply the overlays in command-line order, retaining every image as a protected input.
+pub(super) fn memory_images(
+    design: &mut SimDesign,
+    overlays: &[String],
+) -> Result<Vec<std::path::PathBuf>> {
+    use std::path::PathBuf;
+    let mut images: Vec<_> = design
+        .memories
+        .iter()
+        .filter_map(|memory| memory.init_file.as_ref().map(PathBuf::from))
+        .collect();
+    for spec in overlays {
+        let (path, file) = spec
+            .split_once('=')
+            .ok_or_else(|| error(format!("expected --mem-init MEMORY=FILE, got {spec}")))?;
+        let hex =
+            fs::read_to_string(file).map_err(|e| error(format!("cannot read {file}: {e}")))?;
+        design.load_memory_hex(path, &hex).map_err(design_error)?;
+        images.push(PathBuf::from(file));
+    }
+    Ok(images)
+}
 pub(super) fn parameters(args: &[String]) -> Result<BTreeMap<String, ParamValue>> {
     let mut out = BTreeMap::new();
     for p in args {

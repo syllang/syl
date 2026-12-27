@@ -1,0 +1,67 @@
+//! Each command chooses the least expensive project stage it needs.
+
+use crate::{
+    Report,
+    cli::{CliInvocation, RunMode},
+    emit,
+    project::{ResolvedProject, missing_graph},
+    runner, sim, workflow,
+};
+use std::path::Path;
+use syl_sim::SimDesign;
+use syl_span::Diagnostic;
+
+pub(crate) fn run(
+    invocation: CliInvocation,
+    cwd: &Path,
+    report: &mut Report,
+) -> Result<(), Box<Diagnostic>> {
+    let CliInvocation {
+        common,
+        mode,
+        inputs,
+    } = invocation;
+    let resolve = || ResolvedProject::resolve(&common, inputs, cwd);
+    match mode {
+        RunMode::Init(path) => workflow::init(&path),
+        RunMode::Fmt(check) => {
+            let mut project = resolve()?;
+            // Only fmt defaults to the current directory without a manifest.
+            if project.inputs.is_empty() && project.manifest.is_none() {
+                project.inputs.push(cwd.to_owned());
+            }
+            workflow::format(project.require_inputs()?, check)
+        }
+        RunMode::Check => resolve()?.with_analysis(report, |_, _| Ok(())),
+        RunMode::Emit(output) => {
+            resolve()?.with_analysis(report, |analysis, _| emit::run(analysis, output))
+        }
+        RunMode::Test(options) => resolve()?.with_analysis(report, |analysis, _| {
+            let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
+            runner::run(
+                &options,
+                hwir.modules()
+                    .iter()
+                    .filter(|module| !module.is_extern())
+                    .map(|module| module.name()),
+                |name| SimDesign::from_hwir(hwir, name, &Default::default()),
+            )
+        }),
+        RunMode::Sim(args) => resolve()?.with_analysis(report, |analysis, diagnostics| {
+            let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
+            let params = sim::parameters(&args.params)?;
+            let mut design =
+                SimDesign::from_hwir(hwir, &args.top, &params).map_err(sim::design_error)?;
+            let images = sim::memory_images(&mut design, &args.mem_init)?;
+            sim::run(
+                &design,
+                &args,
+                analysis
+                    .protected()
+                    .chain(args.stimulus.as_deref())
+                    .chain(images.iter().map(std::path::PathBuf::as_path)),
+                diagnostics,
+            )
+        }),
+    }
+}
