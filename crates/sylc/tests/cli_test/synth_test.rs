@@ -297,3 +297,80 @@ fn boolean_and_type_width_specializations_are_checked_against_yosys() {
     );
     assert_eq!(synth["port_widths"]["up_payload"], 9);
 }
+
+#[test]
+fn comparison_is_signed_current_minus_prior_and_requires_matching_measurements() {
+    if !available("yosys", "-V") {
+        return;
+    }
+    let project = TestProject::new();
+    project.write("counters.syl", COUNTERS);
+    let synthesize = |dir, top, width, target| {
+        summary(&project.run(
+            "",
+            &[
+                "synth",
+                "counters.syl",
+                "--top",
+                top,
+                "--param",
+                width,
+                "--target",
+                target,
+                "--out-dir",
+                dir,
+                "--json",
+            ],
+        ))
+    };
+    let first = synthesize("prior", "Counter", "W=8", "generic");
+    let second = synthesize("current", "Counter", "W=12", "generic");
+    for (a, b, ff) in [("prior", "current", -4), ("current", "prior", 4)] {
+        let comparison = summary(&project.run("", &["report", a, "--compare", b, "--json"]));
+        assert_eq!(comparison["delta"]["resources"]["ff"], ff);
+        assert_eq!(comparison["delta"]["memory_bits"], 0);
+        assert!(comparison["delta"]["resources"]["dsp"].is_null());
+        let change = comparison["delta"]["changed_cells"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(kind, _)| kind.contains("DFF"))
+            .map(|(_, n)| n.as_i64().unwrap())
+            .sum::<i64>();
+        assert_eq!(change, ff);
+    }
+    let human = project.run("", &["report", "current/report.json", "--compare", "prior"]);
+    success(&human);
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(
+        text.contains("FF +4") && text.contains("Parameter values differ"),
+        "{text}"
+    );
+    assert_eq!(
+        summary(&project.run("", &["report", "prior", "--json"])),
+        first
+    );
+    assert_eq!(
+        summary(&project.run("", &["report", "current", "--json"])),
+        second
+    );
+
+    synthesize("family", "Counter", "W=12", "ice40");
+    synthesize("other", "CounterPair", "W=12", "generic");
+    success(&project.run("", &["build", "counters.syl", "--top", "Counter"]));
+    for path in ["family", "other", "build", "missing.json"] {
+        let output = project.run(
+            "",
+            &[
+                "report",
+                "current",
+                "--compare",
+                path,
+                "--diagnostics-format",
+                "json",
+            ],
+        );
+        failure(&output);
+        assert_eq!(report(&output)["diagnostics"][0]["code"], "E_REPORT");
+    }
+}

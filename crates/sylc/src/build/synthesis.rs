@@ -278,7 +278,7 @@ impl Synthesis {
         Ok(())
     }
 
-    fn memory_bits(&self) -> Result<u64> {
+    pub fn memory_bits(&self) -> Result<u64> {
         self.memories.iter().try_fold(0u64, |total, memory| {
             memory
                 .width

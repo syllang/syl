@@ -34,6 +34,16 @@ pub(super) struct Resources<T = u64> {
 }
 
 impl Resources {
+    pub fn difference(&self, prior: &Self) -> Resources<i128> {
+        let difference = |(n, p)| i128::from(n) - i128::from(p);
+        Resources {
+            lut: difference((self.lut, prior.lut)),
+            ff: difference((self.ff, prior.ff)),
+            bram: self.bram.zip(prior.bram).map(difference),
+            dsp: self.dsp.zip(prior.dsp).map(difference),
+        }
+    }
+
     pub fn count(target: Target, cells: &BTreeMap<String, u64>) -> Result<Self> {
         let mut counts = Self {
             lut: 0,

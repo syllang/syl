@@ -2,14 +2,15 @@
 use super::{
     Result, identifier,
     interface::{Interface, Role},
-    synthesis::Synthesis,
+    resources::Resources,
+    synthesis::{ParameterValue, Synthesis},
     write_stdout,
 };
 use crate::cli_error;
 use clap::Args;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write,
     fs,
     path::{Path, PathBuf},
@@ -21,6 +22,9 @@ pub(crate) struct ReportOptions {
     /// A report.json file or the directory containing it.
     #[arg(default_value = "build/report.json", value_name = "PATH")]
     path: PathBuf,
+    /// Subtract mapped resources in a previous report for this top and target.
+    #[arg(long, value_name = "PATH")]
+    compare: Option<PathBuf>,
     /// Print a versioned JSON document to stdout.
     #[arg(long)]
     json: bool,
@@ -28,7 +32,11 @@ pub(crate) struct ReportOptions {
 
 pub(crate) fn report(options: &ReportOptions) -> Result<()> {
     let report = BuildReport::read(&options.path)?;
-    write_stdout(&report.render(options.json)?)
+    let output = match &options.compare {
+        Some(path) => report.compare(&BuildReport::read(path)?, options.json)?,
+        None => report.render(options.json)?,
+    };
+    write_stdout(&output)
 }
 
 pub(super) fn error(message: impl Into<String>) -> Box<Diagnostic> {
@@ -54,6 +62,12 @@ impl BuildReport {
         } else {
             path.to_owned()
         };
+        if !path.is_file() {
+            return Err(error(format!(
+                "expected a report file at {}",
+                path.display()
+            )));
+        }
         let bytes =
             fs::read(&path).map_err(|e| error(format!("cannot read {}: {e}", path.display())))?;
         let report: Self = serde_json::from_slice(&bytes)
@@ -108,9 +122,7 @@ impl BuildReport {
 
     pub fn render(&self, json: bool) -> Result<String> {
         if json {
-            return serde_json::to_string_pretty(self)
-                .map(|s| s + "\n")
-                .map_err(|e| error(format!("cannot serialize report: {e}")));
+            return json_text(self);
         }
         let mut text = format!(
             "{}  modules {}  ports {}\n",
@@ -132,6 +144,87 @@ impl BuildReport {
             text.push_str("Physical timing unavailable without place and route.\n");
         } else {
             text.push_str("Synthesis and timing unavailable for an RTL-only build.\n");
+        }
+        Ok(text)
+    }
+}
+
+fn json_text(value: &impl Serialize) -> Result<String> {
+    serde_json::to_string_pretty(value)
+        .map(|s| s + "\n")
+        .map_err(|e| error(format!("cannot serialize report: {e}")))
+}
+
+#[derive(Serialize)]
+struct Comparison<'a> {
+    #[serde(flatten)]
+    current: &'a BuildReport,
+    delta: Delta<'a>,
+}
+
+#[derive(Serialize)]
+struct Delta<'a> {
+    previous_yosys: &'a str,
+    previous_parameters: &'a BTreeMap<String, ParameterValue>,
+    resources: Resources<i128>,
+    memory_bits: i128,
+    changed_cells: BTreeMap<&'a str, i128>,
+}
+
+impl BuildReport {
+    fn compare(&self, previous: &Self, json: bool) -> Result<String> {
+        if self.top != previous.top
+            || self.interface.canonical_path != previous.interface.canonical_path
+        {
+            return Err(error("cannot compare reports for different hardware tops"));
+        }
+        let (Some(current), Some(prior)) = (&self.synthesis, &previous.synthesis) else {
+            return Err(error("--compare requires two synthesis reports"));
+        };
+        if current.target != prior.target {
+            return Err(error(
+                "cannot compare reports for different synthesis targets",
+            ));
+        }
+        let mut changed_cells = BTreeMap::new();
+        for kind in current.cells.keys().chain(prior.cells.keys()) {
+            let count = |s: &Synthesis| i128::from(s.cells.get(kind).copied().unwrap_or_default());
+            let difference = count(current) - count(prior);
+            if difference != 0 {
+                changed_cells.insert(kind.as_str(), difference);
+            }
+        }
+        let delta = Delta {
+            previous_yosys: &prior.yosys,
+            previous_parameters: &prior.parameters,
+            resources: current.resources.difference(&prior.resources),
+            memory_bits: i128::from(current.memory_bits()?) - i128::from(prior.memory_bits()?),
+            changed_cells,
+        };
+        if json {
+            return json_text(&Comparison {
+                current: self,
+                delta,
+            });
+        }
+        let mut text = self.render(false)?;
+        text.push_str("Resource change (current minus previous)\n");
+        let count = |n: Option<i128>| n.map(|v| format!("{v:+}")).unwrap_or_else(|| "n/a".into());
+        writeln!(
+            text,
+            "  LUT {:+}  FF {:+}  BRAM {}  DSP {}  RTL memory bits {:+}",
+            delta.resources.lut,
+            delta.resources.ff,
+            count(delta.resources.bram),
+            count(delta.resources.dsp),
+            delta.memory_bits,
+        )
+        .unwrap();
+        if current.parameters != prior.parameters {
+            text.push_str("  Parameter values differ.\n");
+        }
+        if current.yosys != prior.yosys {
+            text.push_str("  Yosys builds differ.\n");
         }
         Ok(text)
     }
