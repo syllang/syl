@@ -3,6 +3,7 @@ mod cli;
 mod diagnostics;
 mod dispatch;
 mod emit;
+mod formal;
 mod import_sv;
 mod inspect;
 mod invocation;

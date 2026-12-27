@@ -1,5 +1,6 @@
 //! Clap declarations and the normalized commands accepted by the driver.
 use crate::build::{BuildOptions, ReportOptions, SynthOptions};
+use crate::formal::args as formal;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
@@ -79,6 +80,20 @@ pub(crate) enum SylcCommand {
     Test {
         #[command(flatten)]
         options: TestOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Prove the selected top's Syl assertions by k-induction, or run bounded checks.
+    Prove {
+        #[command(flatten)]
+        options: formal::ProveOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Find a bounded witness for an explicit post-reset output or Stream goal.
+    Cover {
+        #[command(flatten)]
+        options: formal::CoverOptions,
         #[command(flatten)]
         files: CheckArgs,
     },
@@ -227,6 +242,7 @@ pub(crate) enum RunMode {
     Init(PathBuf),
     Fmt(bool),
     Test(TestOptions),
+    Formal(Box<formal::Command>),
     Check,
     Inspect(crate::inspect::Options),
     Emit(OutputArgs),
