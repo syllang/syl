@@ -165,6 +165,8 @@ fn new_and_init_are_offline_and_refuse_overwrites() {
         let p = TestProject::new();
         let cwd = args.get(1).copied().unwrap_or(".");
         success(&p.run("", args));
+        let ignores = fs::read_to_string(p.0.join(cwd).join(".gitignore")).unwrap();
+        assert!(ignores.lines().any(|line| line == "**/target/syl-formal/"));
         success(&p.run(cwd, &["check"]));
         success(&p.run(cwd, &["fmt", "--check"]));
         let test = p.run(cwd, &["test"]);
