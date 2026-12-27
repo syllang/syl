@@ -3,6 +3,7 @@ mod files;
 pub use files::{
     EmitOptions, EmittedSvBundle, EmittedSvFile, SourceLocation, SourceLocationLookup,
 };
+mod inout;
 mod lower;
 mod sv_ir;
 mod symbols;

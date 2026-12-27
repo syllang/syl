@@ -86,7 +86,7 @@ impl Lower<'_> {
             | HwItem::StorageDecl { .. }
             | HwItem::MemoryDecl { .. } => {}
             HwItem::ContinuousDrive { lhs, rhs } => {
-                let target = self.expression(lhs, scope)?.as_target()?.clone();
+                let target = self.destination(lhs, scope)?.as_target()?.clone();
                 let value = self.expression(rhs, scope)?;
                 self.design.comb.push(CombAssign {
                     target,

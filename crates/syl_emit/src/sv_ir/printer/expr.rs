@@ -38,6 +38,7 @@ impl SvPrinter<'_> {
 
     pub(super) fn expr(&mut self, expr: &SvExpr) {
         match expr {
+            SvExpr::Dimension(text) => self.out.push_str(&symbolic(text)),
             SvExpr::Ident(name) => self.out.push_str(&identifier(name)),
             SvExpr::Int(value) => self.out.push_str(&decimal_literal(*value)),
             SvExpr::Bool(value) => {
