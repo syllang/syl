@@ -705,3 +705,6 @@ mod emit_top_test;
 
 #[path = "cli_test/source_map_test.rs"]
 mod source_map_test;
+
+#[path = "cli_test/build_test.rs"]
+mod build_test;
