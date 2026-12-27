@@ -110,8 +110,11 @@ impl TirConstTerm {
                 args.iter().all(|arg| matches!(arg, Self::NatLiteral(_)))
                     || args.iter().any(Self::invalid_dimension)
             }
-            Self::Binary { left, right, .. } => {
+            Self::Binary { op, left, right } => {
                 matches!(
+                    (op, &**right),
+                    (MirBinaryOp::Div | MirBinaryOp::Rem, Self::NatLiteral(0))
+                ) || matches!(
                     (&**left, &**right),
                     (Self::NatLiteral(_), Self::NatLiteral(_))
                 ) || left.invalid_dimension()

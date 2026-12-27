@@ -304,9 +304,7 @@ impl TypePhaseChecker {
         declared: &syl_hir::MirTypeRef,
         bindings: &BTreeMap<LocalId, TirGenericArg>,
     ) -> Result<TirType, CompileError> {
-        let mut result = self
-            .type_from_mir_type_ref(def, declared)?
-            .substitute(bindings);
+        let mut result = self.decoded_type(def, declared)?.substitute(bindings);
         if let TirType::Array { .. } = result {
             // A computed dimension, unlike a bare generic, is not a single
             // local id. Substitute on its original tree before comparing it.
@@ -341,6 +339,7 @@ impl TypePhaseChecker {
                 output = elem;
             }
         }
+        self.check_dimensions(&result, declared.span())?;
         Ok(result)
     }
 }
