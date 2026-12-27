@@ -5,6 +5,9 @@
 //! Clocks pulse at `phase + n * period` starting at tick zero. A configured
 //! reset asserts for its first `ticks` ticks according to the port polarity.
 //! All timeouts use ticks, including ticks on which no clock fires.
+//! A scheduled synchronous reset must reach each associated clock. A
+//! handshake or clocked scoreboard cannot transfer while its domain resets.
+//! Explicit expectations and monitors can still check reset behavior.
 //!
 //! Monitors, ordered scoreboards and coverage bins with a `clock` sample
 //! before that clock's rising edge. Without a clock they sample settled

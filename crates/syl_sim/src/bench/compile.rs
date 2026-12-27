@@ -1,4 +1,5 @@
 mod observe;
+mod reset;
 pub(super) use observe::{Action, Observer};
 
 use super::{MAX_TICKS, PlanError, TestBench, schema};
@@ -30,6 +31,7 @@ pub(super) struct Clock<'d> {
     pub domain: DomainId,
     pub period: u64,
     pub phase: u64,
+    pub masks: Vec<(Port<'d>, crate::Logic)>,
 }
 
 #[derive(Debug)]
@@ -182,6 +184,7 @@ pub(super) fn bind<'d>(doc: &schema::Document, design: &'d SimDesign) -> Result<
             ));
         }
     }
+    binder.bind_resets(design, &sources)?;
     let observers = binder.observers(doc)?;
     let checks = steps
         .iter()
@@ -243,6 +246,7 @@ impl<'d> Binder<'d> {
                 domain: DomainId(domain),
                 period: timing.period,
                 phase: timing.phase,
+                masks: Vec::new(),
             });
         }
         for port in self.ports.values() {

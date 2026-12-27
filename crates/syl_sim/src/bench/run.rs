@@ -177,6 +177,26 @@ impl Execution<'_> {
         self.sim.drive(port.id, value).map_err(|e| self.runtime(e))
     }
 
+    fn in_reset(&self, bench: &TestBench<'_>, clock: usize) -> Verdict<bool> {
+        let mut unknown = None;
+        for (reset, active) in &bench.clocks[clock].masks {
+            let level = self.sim.read(reset.id).truth();
+            if level == *active {
+                return Ok(true);
+            }
+            if level == Logic::X {
+                unknown = Some(reset.name);
+            }
+        }
+        if let Some(name) = unknown {
+            return Err(self.fail(
+                "E_TEST_UNKNOWN",
+                format!("indeterminate reset {name} during transfer"),
+            ));
+        }
+        Ok(false)
+    }
+
     fn tick(&mut self, bench: &TestBench<'_>, step: &Step<'_>, offset: u64) -> Verdict<bool> {
         let tick = self.report.ticks;
         self.report.ticks += 1;
@@ -223,6 +243,7 @@ impl Execution<'_> {
             ready,
         } = &step.completion
             && self.due[*clock]
+            && !self.in_reset(bench, *clock)?
         {
             let pair = (
                 self.sim.read(valid.id).truth(),

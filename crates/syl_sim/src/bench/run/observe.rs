@@ -48,7 +48,11 @@ impl Execution<'_> {
     pub(super) fn observe(&mut self, bench: &TestBench<'_>, phase: Sample) -> Verdict {
         for observer in &bench.observers {
             let sample = match (observer.clock, &phase) {
-                (Some(clock), Sample::Pre) => self.due[clock],
+                (Some(clock), Sample::Pre) => {
+                    self.due[clock]
+                        && (!matches!(observer.action, Action::Scoreboard { .. })
+                            || !self.in_reset(bench, clock)?)
+                }
                 (None, Sample::Post) => true,
                 _ => false,
             };

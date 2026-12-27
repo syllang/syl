@@ -2,6 +2,8 @@
 mod fixture;
 #[path = "bench_test/observers_test.rs"]
 mod observers_test;
+#[path = "bench_test/reset_test.rs"]
+mod reset_test;
 #[path = "bench_test/validation_test.rs"]
 mod validation_test;
 
