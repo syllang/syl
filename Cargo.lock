@@ -1486,6 +1486,7 @@ dependencies = [
  "fs2",
  "libc",
  "num-bigint",
+ "serde",
  "serde_json",
  "sha2",
  "smallvec",

@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod batch_cpu;
+pub mod bench;
 mod constant;
 mod design;
 mod fast_cpu;

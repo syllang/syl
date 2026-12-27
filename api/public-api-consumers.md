@@ -3181,6 +3181,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|variant|syl_session::hardware::model::SignalKind::Output|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::model::SignalKind::Register|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::model::SignalKind::Wire|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_sim|constant|syl_sim::bench::MAX_PLAN_BYTES|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|enum|syl_sim::backend::CpuSimdMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::GpuKernelMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::ResolvedBackend|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3233,6 +3234,36 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::batch_run::FailureCoordinate::cycle|u64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::batch_run::SingleTraceResult::failure|Option<(u64, AssertId)>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::batch_run::SingleTraceResult::outputs|Vec<u64>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::bench::PlanError::field|String` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::PlanError::message|String` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::RunOptions::capture|bool` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::RunOptions::seed|Option<u64>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::StimulusStep::clocks|Vec<String>` - The test runner exports concrete four-state steps for the native simulator and trace tooling.
+- `syl_sim|field|syl_sim::bench::StimulusStep::drive|std::collections::BTreeMap<String, String>` - The test runner exports concrete four-state steps for the native simulator and trace tooling.
+- `syl_sim|field|syl_sim::bench::StimulusStep::expect|std::collections::BTreeMap<String, String>` - The test runner exports concrete four-state steps for the native simulator and trace tooling.
+- `syl_sim|field|syl_sim::bench::TestFailure::code|&str` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::expected|Option<String>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::iteration|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::message|String` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::observed|Option<String>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::path|Option<String>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::phase|&str` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::span|Option<syl_span::Span>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::step|usize` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::tick|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::assertions|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::checks|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::cycles|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::failure|Option<Box<TestFailure>>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::logs|Vec<String>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::omitted_logs|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::params|std::collections::BTreeMap<String, crate::ParamValue>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::schema_version|u32` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::seed|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::status|&str` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::stimulus|Vec<StimulusStep>` - The test runner exports concrete four-state steps for the native simulator and trace tooling.
+- `syl_sim|field|syl_sim::bench::TestReport::ticks|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::top|String` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::design::AssertId::0|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::ClockDomain::name|Option<String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::ClockDomain::signal|SignalId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3400,6 +3431,10 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::step_clocks|fn(self: &mut Self, events: &[ClockEvent]) -> Result<(), BatchFailure>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::tick|fn(self: &mut Self, clock: &str) -> Result<(), BatchFailure>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::with_mode|fn(design: &SimDesign, batch_size: usize, mode: StateMode) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::bench::TestBench::run|fn(self: &Self, options: RunOptions) -> Result<TestReport, PlanError>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|method|syl_sim::bench::TestPlan::compile|fn(self: &Self, design: &SimDesign) -> Result<TestBench<'d>, PlanError>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|method|syl_sim::bench::TestPlan::design|fn(self: &Self, hw: &syl_hw::ParametricHwDesign) -> Result<SimDesign, SimError>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|method|syl_sim::bench::TestPlan::parse|fn(bytes: &[u8]) -> Result<Self, PlanError>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|method|syl_sim::design::SimDesign::assertion|fn(self: &Self, id: AssertId) -> &SimAssert` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SimDesign::from_hwir_with_bindings|fn(hw: &syl_hw::ParametricHwDesign, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<(Self, PhysicalBindings), SimError>` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|method|syl_sim::design::SimDesign::from_hwir|fn(hw: &syl_hw::ParametricHwDesign, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<Self, SimError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3485,6 +3520,13 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::batch_run::BatchResult|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::batch_run::FailureCoordinate|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::batch_run::SingleTraceResult|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|struct|syl_sim::bench::PlanError|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|struct|syl_sim::bench::RunOptions|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|struct|syl_sim::bench::StimulusStep|public` - The test runner exports concrete four-state steps for the native simulator and trace tooling.
+- `syl_sim|struct|syl_sim::bench::TestBench|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|struct|syl_sim::bench::TestFailure|public` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|struct|syl_sim::bench::TestPlan|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|struct|syl_sim::bench::TestReport|public` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|struct|syl_sim::design::AssertId|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::ClockDomain|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::CombAssign|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
