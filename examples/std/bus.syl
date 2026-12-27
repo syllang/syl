@@ -40,6 +40,13 @@ interface Axi4Lite<ADDR_W: nat, DATA_W: nat> {
         in araddr in arprot in arvalid out arready
         out rdata out rresp out rvalid in rready
     }
+    view tap {
+        in awaddr in awprot in awvalid in awready
+        in wdata in wstrb in wvalid in wready
+        in bresp in bvalid in bready
+        in araddr in arprot in arvalid in arready
+        in rdata in rresp in rvalid in rready
+    }
 }
 
 // One response per request, including writes. Hold each valid channel and

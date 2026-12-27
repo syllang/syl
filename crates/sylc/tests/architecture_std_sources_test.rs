@@ -48,6 +48,7 @@ fn architecture_std_sources_enter_ordinary_session_pipeline() {
         "std.cdc",
         "std.contract",
         "std.contract.arbiter",
+        "std.contract.axi",
         "std.contract.fifo",
         "std.fifo",
         "std.logic",
