@@ -84,6 +84,17 @@ exported; adding or changing a surface line requires updating this section.
 <!-- public-api-consumers:start -->
 - `syl_elab|enum|syl_elab::metadata::model::HardwareCellSummaryBuilderError|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|enum|syl_elab::metadata::model::HardwareCreateKind|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|enum|syl_elab::specialization::ParamValue|public` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|field|syl_elab::specialization::path::Generate::iteration|Option<(String, u64)>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|field|syl_elab::specialization::path::Generate::label|String` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|field|syl_elab::specialization::path::SourceName::expansions|Vec<String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|field|syl_elab::specialization::path::SourceName::name|String` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|field|syl_elab::specialization::path::SourceName::path|String` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|function|syl_elab::specialization::bindings|fn(module: &syl_hw::ParametricHwModule, overrides: &Bindings) -> std::result::Result<Bindings, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|function|syl_elab::specialization::constant::dimension|fn(source: &str, env: &super::Bindings) -> std::result::Result<u32, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|function|syl_elab::specialization::constant::eval|fn(expr: &syl_hw::HwExpr, env: &super::Bindings) -> std::result::Result<u64, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|function|syl_elab::specialization::constant::number|fn(source: &str, env: &super::Bindings) -> std::result::Result<u64, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|function|syl_elab::specialization::instance_parameters|fn(module: &syl_hw::ParametricHwModule, instance: &syl_hw::HwInstance, parent: &Bindings, path: &str) -> std::result::Result<Bindings, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|method|syl_elab::metadata::model::HardwareCellSummary::builder|fn(callable: impl Into<String>, instance: impl Into<String>, origin: HwOrigin) -> HardwareCellSummaryBuilder` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::metadata::model::HardwareCellSummary::callable|fn(self: &Self) -> &str` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::metadata::model::HardwareCellSummary::creates|fn(self: &Self) -> &[String]` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
@@ -187,6 +198,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|method|syl_elab::pipeline::output::MapIrStage::resolved_local_ref_count|fn(self: &Self) -> usize` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::pipeline::output::MapIrStage::resolved_param_count|fn(self: &Self) -> usize` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::pipeline::stage::ElabStage::build_raw_eir|fn(self: &Self, const_mir: &ConstMirStage, map_ir: &MapIrStage) -> Result<EirBuildStage, CompileError>` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|method|syl_elab::specialization::path::SourceName::from_binding|fn(parent: &str, generates: &[Generate], binding: &str, origin: &HwOrigin) -> Self` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|method|syl_elab::specialization::path::SourceName::from_physical|fn(parent: &str, generates: &[Generate], physical: &str, origin: &HwOrigin) -> Self` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|struct|syl_elab::metadata::model::HardwareCellSummaryBuilder|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|struct|syl_elab::metadata::model::HardwareCellSummary|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|struct|syl_elab::metadata::model::HardwareCreateFact|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
@@ -204,6 +217,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|struct|syl_elab::pipeline::output::ElaborationOutput|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|struct|syl_elab::pipeline::output::MapIrStage|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|struct|syl_elab::pipeline::stage::ElabStage|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|struct|syl_elab::specialization::path::Generate|public` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|struct|syl_elab::specialization::path::SourceName|public` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|type_alias|syl_elab::specialization::Bindings|std::collections::BTreeMap<String, ParamValue>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|use|CompileError|named|source=syl_sema::CompileError` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|ConstMirStage|named|source=output::ConstMirStage` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|ConstMirStage|named|source=pipeline::ConstMirStage` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
@@ -223,6 +239,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|use|ElabStage|named|source=stage::ElabStage` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|ElaborationOutput|named|source=output::ElaborationOutput` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|ElaborationOutput|named|source=pipeline::ElaborationOutput` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|use|Generate|named|source=path::Generate` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|HardwareCellSummaryBuilder|named|source=metadata::HardwareCellSummaryBuilder` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|HardwareCellSummaryBuilder|named|source=model::HardwareCellSummaryBuilder` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|HardwareCellSummary|named|source=metadata::HardwareCellSummary` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
@@ -241,11 +258,17 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|use|HardwareReadFact|named|source=model::HardwareReadFact` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|MapIrStage|named|source=output::MapIrStage` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|MapIrStage|named|source=pipeline::MapIrStage` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|use|SourceName|named|source=path::SourceName` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|use|dimension|named|source=constant::dimension` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|use|eval|named|source=constant::eval` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|use|number|named|source=constant::number` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCellSummaryBuilderError::UninitializedField|(&str)` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCellSummaryBuilderError::ValidationError|(::derive_builder::export::core::string::String)` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Memory|unit` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Signal|unit` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Storage|unit` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|variant|syl_elab::specialization::ParamValue::Bool|(bool)` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|variant|syl_elab::specialization::ParamValue::Nat|(u64)` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_emit|enum|syl_emit::CompileError|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|enum|syl_emit::VerilogError|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|field|syl_emit::files::EmitOptions::header_comment|bool` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
@@ -2972,7 +2995,6 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|enum|syl_sim::backend::GpuKernelMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::ResolvedBackend|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::SimBackendChoice|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|enum|syl_sim::design::ParamValue|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::design::Selector|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::design::SimError|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::design::SimExpr|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3332,6 +3354,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|use|MemSyncReadPort|named|source=design::MemSyncReadPort` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|MemWritePort|named|source=design::MemWritePort` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|ParamValue|named|source=design::ParamValue` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|use|ParamValue|named|source=syl_elab::specialization::ParamValue` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_sim|use|RegId|named|source=design::RegId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|ResetDomain|named|source=design::ResetDomain` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|ResetId|named|source=design::ResetId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3383,8 +3406,6 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuRef|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuSimd|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::GpuCuda|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|variant|syl_sim::design::ParamValue::Bool|(bool)` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|variant|syl_sim::design::ParamValue::Nat|(u64)` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::Selector::Index|{ index: Box<SimExpr>, width: u32 }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::Selector::Slice|{ high: u32, low: u32 }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::SimError::CombinationalCycle|{ chain: Vec<String>, span: syl_span::Span, members: Vec<String> }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.

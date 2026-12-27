@@ -16,11 +16,7 @@ ids!(
     InstanceId, SignalId, RegId, MemId, AssertId, DomainId, ResetId, TemplateId, CombId
 );
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum ParamValue {
-    Nat(u64),
-    Bool(bool),
-}
+pub use syl_elab::specialization::ParamValue;
 
 #[derive(Clone, Debug)]
 pub struct SourceLocation {
