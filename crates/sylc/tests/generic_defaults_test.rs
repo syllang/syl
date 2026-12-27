@@ -217,31 +217,47 @@ fn symbolic_defaults_fold_constants_in_the_declaring_package() {
         const EXTRA:nat=2
         cell Word<N:nat,W:nat=N+EXTRA>() -> q:UInt<W> { q:=not zero<UInt<W>>() }";
     for mode in ["place", "inplace"] {
-        let top = format!(
-            "
+        for (actual, width) in [
+            ("M", "M+2"),
+            ("min(M,EXTRA)", "min(M,7)+2"),
+            ("max(1,min(M,EXTRA))", "max(1,min(M,7))+2"),
+            ("bits_of<UInt<M>>()", "M+2"),
+            ("bits_of<SInt<max(1,clog2(M))>>()", "max(1,clog2(M))+2"),
+        ] {
+            let top = format!(
+                "
             use source.Word
             const EXTRA:nat=7
             cell Top<M:nat=8>()->z:Bit {{
-                const WIDTH:nat=M+2
-                let v={mode} Word<M,_>()
+                const WIDTH:nat={width}
+                let v={mode} Word<{actual},_>()
                 signal x:UInt<WIDTH>:=v
                 z:=x eq not zero<UInt<WIDTH>>()
             }}"
-        );
-        let design = MiddleCompiler::new()
-            .compile_sources_with_paths(&[
-                (vec!["source".into()], source),
-                (vec!["user".into()], &top),
-            ])
-            .unwrap();
-        let rtl = SystemVerilogBackend::new().emit(&design).unwrap();
-        assert!(!rtl.contains("EXTRA"), "{rtl}");
-        for m in [1, 8, 12] {
-            let params = [("M".into(), ParamValue::Nat(m))].into();
-            let d = SimDesign::from_hwir(&design, "Top", &params).unwrap();
-            let mut sim = Simulator::new(&d);
-            sim.eval_comb().unwrap();
-            assert_eq!(sim.read_named("z").unwrap().as_u64(), Some(1));
+            );
+            let design = MiddleCompiler::new()
+                .compile_sources_with_paths(&[
+                    (vec!["source".into()], source),
+                    (vec!["user".into()], &top),
+                ])
+                .unwrap();
+            let rtl = SystemVerilogBackend::new().emit(&design).unwrap();
+            assert!(!rtl.contains("EXTRA"), "{rtl}");
+            let wrapper = rtl
+                .split("module Top ")
+                .nth(1)
+                .unwrap()
+                .split("endmodule")
+                .next()
+                .unwrap();
+            assert!(!wrapper.contains("(N +"), "{rtl}");
+            for m in [1, 8, 12] {
+                let params = [("M".into(), ParamValue::Nat(m))].into();
+                let d = SimDesign::from_hwir(&design, "Top", &params).unwrap();
+                let mut sim = Simulator::new(&d);
+                sim.eval_comb().unwrap();
+                assert_eq!(sim.read_named("z").unwrap().as_u64(), Some(1));
+            }
         }
     }
 }
@@ -332,6 +348,57 @@ fn natural_choices_fold_after_prior_arguments_or_require_an_explicit_override() 
                     cell Top<M:nat=8>()->z:Bit{{let v={mode} Source<M,_>() z:=v eq 0}}"
                 ),
                 "concrete or arithmetic default",
+            );
+        }
+    }
+}
+
+#[test]
+fn packing_open_scalar_widths_keeps_their_arithmetic() {
+    let src = "
+        cell Top<N:nat>(x:in UInt<max(1,clog2(N))>)
+            ->y:Bits<bits_of<UInt<max(1,clog2(N))>>()>{y:=pack(x)}";
+    let design = MiddleCompiler::new().compile_sources(&[src]).unwrap();
+    SystemVerilogBackend::new().emit(&design).unwrap();
+    for (n, width) in [(1, 1), (8, 3), (9, 4), (64, 6)] {
+        let params = [("N".into(), ParamValue::Nat(n))].into();
+        let d = SimDesign::from_hwir(&design, "Top", &params).unwrap();
+        let mut sim = Simulator::new(&d);
+        let x = Value::from_u64(width, u64::MAX);
+        sim.drive_named("x", x.clone()).unwrap();
+        sim.eval_comb().unwrap();
+        assert_eq!(sim.read_named("y").unwrap(), &x);
+    }
+}
+
+#[test]
+fn nested_inplace_arguments_are_substituted_once() {
+    for actual in ["X", "max(1,X)"] {
+        let ty = actual.replace('X', "M");
+        let src = format!(
+            "
+            cell Pass<W:nat>(x:in UInt<W>)->q:UInt<W>{{q:=not x}}
+            cell Middle<M:nat,X:nat>(x:in UInt<{actual}>)->q:UInt<{actual}>{{
+                let v=place Pass<{actual}>(x:x)
+                q:=v
+            }}
+            cell Top<M:nat=8>(x:in UInt<{ty}>)->y:UInt<{ty}>{{
+                let result=inplace Middle<3,M>(x:x)
+                y:=result
+            }}"
+        );
+        let design = MiddleCompiler::new().compile_sources(&[&src]).unwrap();
+        SystemVerilogBackend::new().emit(&design).unwrap();
+        for width in [5, 8, 12] {
+            let params = [("M".into(), ParamValue::Nat(width))].into();
+            let d = SimDesign::from_hwir(&design, "Top", &params).unwrap();
+            let mut sim = Simulator::new(&d);
+            sim.drive_named("x", Value::from_u64(width as u32, 1))
+                .unwrap();
+            sim.eval_comb().unwrap();
+            assert_eq!(
+                sim.read_named("y").unwrap().as_u64(),
+                Some((1 << width) - 2)
             );
         }
     }

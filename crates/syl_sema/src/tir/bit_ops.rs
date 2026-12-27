@@ -134,7 +134,10 @@ impl TypePhaseChecker {
         match t {
             T::UInt { width } | T::SInt { width } | T::Bits { width }
                 if width.local().is_some()
-                    || matches!(width, Term::Expr { .. })
+                    || matches!(
+                        width,
+                        Term::Expr { .. } | Term::Builtin { .. } | Term::Binary { .. }
+                    )
                     || self.term_value(width).is_some() =>
             {
                 Some(width.clone())
