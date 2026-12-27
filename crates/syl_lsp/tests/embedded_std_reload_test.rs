@@ -94,6 +94,22 @@ impl Drop for Server {
 }
 
 #[test]
+fn version_exits_without_starting_the_stdio_server() {
+    for flag in ["--version", "-V"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_syl_lsp"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            output.stdout,
+            concat!("syl_lsp ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+        );
+        assert!(output.stderr.is_empty());
+    }
+}
+
+#[test]
 fn open_embedded_declaration_stays_connected_across_manifest_reload() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -106,10 +122,14 @@ fn open_embedded_declaration_stays_connected_across_manifest_reload() {
     fs::write(root.join("syl.toml"), manifest).unwrap();
 
     let mut server = Server::start(&root);
-    server.request(
+    let init = server.request(
         1,
         "initialize",
         &json!({"rootUri":uri(""),"capabilities":{}}),
+    );
+    assert_eq!(
+        init["serverInfo"],
+        json!({"name": "syl_lsp", "version": env!("CARGO_PKG_VERSION")})
     );
     server.send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}));
     let main = uri("src/main.syl");
