@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 compiler=(cargo run --quiet -p sylc --)
 if [[ -n ${SYLC:-} ]]; then compiler=("$SYLC"); fi
 mkdir -p target
-work=$(mktemp -d "$PWD/target/rv32m.XXXXXXXX")
+work=$(TMPDIR="$PWD/target" mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 "${compiler[@]}" --out "$work/core.sv" examples/rv32/core_muldiv.syl
