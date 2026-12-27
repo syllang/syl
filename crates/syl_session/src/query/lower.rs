@@ -212,6 +212,10 @@ impl<'db> DemandResolver<'db> {
             return;
         }
         self.demand(self.owner_module, owner.name(self.db));
+        // Signature stubs omit the owner's static predicates and loop bounds.
+        if matches!(owner_item, Item::Cell(_)) {
+            self.reads_constants |= super::refs::item_references(owner_item).1;
+        }
         let text = super::owner_item_text(self.db, owner_file, owner);
         for name in identifiers(text) {
             self.reads_constants |= name == "const";

@@ -727,3 +727,42 @@ fn an_observer_cannot_hide_an_extern_behind_an_edited_transitive_body() {
     assert!(original.semantic_diagnostics().is_empty());
     assert_eq!(changed.semantic_diagnostics().len(), reports.len());
 }
+
+#[test]
+fn static_guard_tracks_imported_predicates_without_a_local_const() {
+    let lib =
+        "fn minimum() -> nat { return 3 }\nfn too_small(n: nat) -> bool { return n < minimum() }\n";
+    for app in [
+        r#"use lib.too_small
+cell Top() { if too_small(3) { compile_error("too small") } }
+"#,
+        r#"use lib.too_small
+cell Guard<N:nat>() { if too_small(N) { compile_error("too small") } }
+cell Wrap<N:nat>() { inplace Guard<N>() }
+cell Top() { place Wrap<3>() }
+"#,
+    ] {
+        let fixture = PairFixture::new(lib, app);
+        let mut host = fixture.host();
+        let good = host.snapshot().unwrap();
+        assert!(
+            good.semantic_diagnostics().is_empty(),
+            "{:?}",
+            good.semantic_diagnostics()
+        );
+        fixture.write_lib(&lib.replace("return 3", "return 4"));
+        let bad = host.snapshot().unwrap();
+        let diagnostics = bad.semantic_diagnostics();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("E_MIDDLE_COMPILE_ERROR")
+                    && d.message.contains("too small")),
+            "{diagnostics:?}"
+        );
+        fixture.write_lib(lib);
+        assert!(host.snapshot().unwrap().semantic_diagnostics().is_empty());
+        assert!(good.semantic_diagnostics().is_empty());
+        assert_eq!(bad.semantic_diagnostics(), diagnostics);
+    }
+}
