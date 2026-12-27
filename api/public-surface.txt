@@ -1,3 +1,9 @@
+syl_csr|method|syl_csr::RegisterMap::c_header|fn(self: &Self) -> String
+syl_csr|method|syl_csr::RegisterMap::markdown|fn(self: &Self) -> String
+syl_csr|method|syl_csr::RegisterMap::name|fn(self: &Self) -> &str
+syl_csr|method|syl_csr::RegisterMap::parse_toml|fn(file: &SourceFile) -> Result<Self, Vec<Diagnostic>>
+syl_csr|method|syl_csr::RegisterMap::rust|fn(self: &Self) -> String
+syl_csr|struct|syl_csr::RegisterMap|public
 syl_elab|enum|syl_elab::metadata::model::HardwareCellSummaryBuilderError|public
 syl_elab|enum|syl_elab::metadata::model::HardwareCreateKind|public
 syl_elab|enum|syl_elab::specialization::ParamValue|public

@@ -1359,6 +1359,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "syl_csr"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "syl_span",
+ "syl_syntax",
+ "toml",
+]
+
+[[package]]
 name = "syl_elab"
 version = "0.1.0"
 dependencies = [
