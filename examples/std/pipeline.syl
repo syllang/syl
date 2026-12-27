@@ -90,3 +90,46 @@ cell drop_link<T>(
     up.ready := down.ready or drop
     up.cancel := down.cancel or drop
 }
+
+// A word accepted at edge n can transfer at n + LATENCY or later. Each
+// stage has its own valid bit, so backpressure lets earlier bubbles fill.
+// Stall stops admission and internal motion. A pending output stays valid
+// until accepted or cancelled. Cancel retires that output even without ready.
+// Synchronous reset or flush masks both handshakes and discards every slot.
+cell ElasticDelay<T, LATENCY: nat = 1, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, up: in Stage<T>.sink,
+    stall: in Bit, flush: in Bit,
+) -> down: Stage<T>.source {
+    if LATENCY < 1 { compile_error("ElasticDelay requires LATENCY >= 1") }
+    if LATENCY > 1 {
+        // Splitting both halves keeps the generated hierarchy logarithmic.
+        const LEFT: nat = LATENCY / 2
+        const RIGHT: nat = LATENCY - LEFT
+        let first = place ElasticDelay<T, LEFT, D>(
+            clk: clk, rst: rst, up: up, stall: stall, flush: flush,
+        )
+        let last = place ElasticDelay<T, RIGHT, D>(
+            clk: clk, rst: rst, up: first, stall: stall, flush: flush,
+        )
+        down.valid := last.valid
+        down.payload := last.payload
+        last.ready := down.ready
+        last.cancel := down.cancel
+    } else {
+        let clear = not (rst eq zero<Reset<D>>()) or flush
+        let take = down.ready or down.cancel
+        reg full: Bit reset(rst, 0)
+        let load = not clear and not stall and (not full or take)
+        reg data: T reset(rst, zero<T>())
+
+        up.ready := load
+        up.cancel := 0
+        down.valid := not clear and full
+        down.payload := data
+        next data := select priority {
+            load and up.valid => up.payload,
+            default => data,
+        }
+        next full := not flush and ((full and not take) or (not stall and up.valid))
+    }
+}
