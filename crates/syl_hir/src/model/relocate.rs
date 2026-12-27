@@ -157,7 +157,11 @@ impl Relocate for MirConstExprKind {
                 left.relocate(map);
                 right.relocate(map);
             }
-            Self::Ident(_) | Self::Bool(_) | Self::Nat(_) | Self::Unsupported => {}
+            Self::Ident(_)
+            | Self::BoundIdent(_)
+            | Self::Bool(_)
+            | Self::Nat(_)
+            | Self::Unsupported => {}
         }
     }
 }

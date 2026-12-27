@@ -403,3 +403,44 @@ fn nested_inplace_arguments_are_substituted_once() {
         }
     }
 }
+
+#[test]
+fn a_child_package_constant_does_not_rebind_an_outer_parameter() {
+    for ty in ["UInt<W>", "[W]Bit"] {
+        let inner = ty.replace('W', "X");
+        let outer = ty.replace('W', "M");
+        let child = format!(
+            "const M:nat=2
+             cell Pass<N:nat,W:nat=N>(x:in {ty})->q:{ty}{{q:=x}}
+             cell Middle<X:nat>(x:in {inner})->q:{inner}{{
+                 const K:nat=M
+                 let v=place Pass<X,_>(x:x)
+                 q:=v
+             }}"
+        );
+        let top = format!(
+            "use child.Middle
+             cell Top<M:nat=8>(x:in {outer})->y:{outer}{{
+                 let result=inplace Middle<M>(x:x)
+                 y:=result
+             }}"
+        );
+        let design = MiddleCompiler::new()
+            .compile_sources_with_paths(&[
+                (vec!["child".into()], &child),
+                (vec!["user".into()], &top),
+            ])
+            .unwrap();
+        let rtl = SystemVerilogBackend::new().emit(&design).unwrap();
+        assert!(rtl.contains("Pass #(.N(M))"), "{rtl}");
+        for width in [5, 8, 12] {
+            let params = [("M".into(), ParamValue::Nat(width))].into();
+            let d = SimDesign::from_hwir(&design, "Top", &params).unwrap();
+            let mut sim = Simulator::new(&d);
+            let x = Value::from_u64(width as u32, u64::MAX);
+            sim.drive_named("x", x.clone()).unwrap();
+            sim.eval_comb().unwrap();
+            assert_eq!(sim.read_named("y").unwrap(), &x);
+        }
+    }
+}

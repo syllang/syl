@@ -235,6 +235,17 @@ impl MirTypeRef {
         })
     }
 
+    /// Construct a natural actual from an expression already bound in the
+    /// caller. Its identifiers must survive subsequent generic substitutions
+    /// and cannot resolve to constants of an inlined child.
+    pub fn nat_expression(mut value: MirConstExpr) -> Self {
+        value.bind_names();
+        Self {
+            span: value.span(),
+            kind: MirTypeKind::NatExpr(Box::new(value)),
+        }
+    }
+
     /// Return the deferred value of an arithmetic type argument.
     pub fn nat_expr(&self) -> Option<&MirConstExpr> {
         match &self.kind {
@@ -491,8 +502,31 @@ impl MirConstExpr {
     /// If this is an identifier constant, returns the name.
     pub fn ident(&self) -> Option<&str> {
         match &self.kind {
-            MirConstExprKind::Ident(name) => Some(name),
+            MirConstExprKind::Ident(name) | MirConstExprKind::BoundIdent(name) => Some(name),
             _ => None,
+        }
+    }
+
+    /// Return an identifier bound in the caller rather than a free name
+    /// that can be substituted or evaluated in the current scope.
+    pub fn bound_ident(&self) -> Option<&str> {
+        match &self.kind {
+            MirConstExprKind::BoundIdent(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    fn bind_names(&mut self) {
+        use MirConstExprKind::*;
+        match &mut self.kind {
+            Ident(name) => self.kind = BoundIdent(std::mem::take(name)),
+            Unary { expr, .. } => expr.bind_names(),
+            Binary { left, right, .. } => {
+                left.bind_names();
+                right.bind_names();
+            }
+            Builtin { args, .. } => args.iter_mut().for_each(Self::bind_names),
+            BoundIdent(_) | Nat(_) | Bool(_) | Unsupported => {}
         }
     }
 
@@ -516,6 +550,9 @@ impl MirConstExpr {
     pub fn eval_nat(&self, resolve: &impl Fn(&str) -> Option<u64>) -> Option<u64> {
         if let Some(n) = self.nat_value() {
             return Some(n);
+        }
+        if self.bound_ident().is_some() {
+            return None;
         }
         if let Some(name) = self.ident() {
             return resolve(name);
@@ -604,7 +641,8 @@ impl MirConstExpr {
                         .collect(),
                 },
             },
-            MirConstExprKind::Nat(_)
+            MirConstExprKind::BoundIdent(_)
+            | MirConstExprKind::Nat(_)
             | MirConstExprKind::Bool(_)
             | MirConstExprKind::Unsupported => self.clone(),
         }
@@ -713,6 +751,7 @@ mod tests;
 #[non_exhaustive]
 pub enum MirConstExprKind {
     Ident(String),
+    BoundIdent(String),
     Builtin {
         name: String,
         args: Vec<MirConstExpr>,

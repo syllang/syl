@@ -3,7 +3,7 @@ use super::{EirBuilder, Env};
 use crate::{
     const_eval::ConstValue,
     eir::{EirExpr, EirParamBind},
-    mir::MirTypeRef,
+    mir::{MirConstExpr, MirTypeRef},
     program::{ElabExpr, ElabExprNode, ElabSignatureGenericParam},
 };
 use std::collections::HashMap;
@@ -87,7 +87,9 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         .unwrap_or_else(|| self.type_arg_value(caller.owner, &actual));
         let replacement = match value {
             EirExpr::Bool(b) => Some(b.to_string()),
-            EirExpr::Ident(name) => Some(name),
+            EirExpr::Ident(name) => {
+                return MirTypeRef::nat_expression(MirConstExpr::ident_expr(name, arg.span()));
+            }
             _ => Self::eval_local_nat_expr(&value, &Env::default()).map(|n| n.to_string()),
         };
         replacement.map_or(actual, |name| MirTypeRef::path_type(vec![name], arg.span()))
@@ -227,17 +229,17 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                 } else {
                     value
                 };
-                let name = match &value {
-                    EirExpr::Int(n) => Some(n.to_string()),
-                    EirExpr::Bool(b) => Some(b.to_string()),
-                    EirExpr::Ident(name) => Some(name.clone()),
+                let literal = |s| MirTypeRef::path_type(vec![s], default.span());
+                let replacement = match &value {
+                    EirExpr::Int(n) => Some(literal(n.to_string())),
+                    EirExpr::Bool(b) => Some(literal(b.to_string())),
+                    EirExpr::Ident(name) => Some(MirTypeRef::nat_expression(
+                        MirConstExpr::ident_expr(name.clone(), default.span()),
+                    )),
                     _ => None,
                 };
-                if let Some(name) = name {
-                    env.type_replacements.insert(
-                        generic.name.clone(),
-                        MirTypeRef::path_type(vec![name], default.span()),
-                    );
+                if let Some(arg) = replacement {
+                    env.type_replacements.insert(generic.name.clone(), arg);
                 } else if let Some(expr) = &generic.nat_default {
                     // Keep the caller's symbolic operands in the type of a
                     // returned wire. A child's parameter is out of scope there.

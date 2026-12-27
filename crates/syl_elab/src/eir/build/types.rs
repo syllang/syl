@@ -1,7 +1,9 @@
+mod dimensions;
+
 use crate::{
     eir::{EirBinaryOp, EirBound, EirExpr},
     map_ir::{MapBinaryOp, MapConstExpr, MapTypeRef, MapUnaryOp},
-    mir::{MirBinaryOp, MirConstExpr, MirConstExprFacts, MirTypeRef, MirUnaryOp},
+    mir::{MirBinaryOp, MirConstExpr, MirTypeRef, MirUnaryOp},
     program::{
         ElabBundleItem, ElabConstItem, ElabDefKind, ElabEnumItem, ElabInterfaceItem, ElabProgram,
         ElabSignatureGenericParam,
@@ -399,79 +401,6 @@ where
         self.type_value_expr(owner, ty)
     }
 
-    pub(super) fn length_bound(&self, owner: Option<DefId>, len: &MirConstExpr) -> EirBound {
-        self.dimension_bound(owner, len, false)
-    }
-
-    // The driver checker treats an array's non-affine length as one
-    // dimension. A specialized value argument must keep its operations,
-    // since its value is recalculated from caller parameters.
-    fn dimension_bound(
-        &self,
-        owner: Option<DefId>,
-        len: &MirConstExpr,
-        value_arg: bool,
-    ) -> EirBound {
-        if let Some(n) = len.eval_nat(&|name| {
-            let arg = MirTypeRef::path_type(vec![name.into()], len.span());
-            let def = self.type_def_id(owner, &arg)?;
-            let item = self.program.const_by_def(def)?;
-            match self
-                .elab_const_value(&item.value, &self.type_env(Some(def)))
-                .ok()?
-            {
-                crate::const_eval::ConstValue::Nat(n) => Some(n),
-                _ => None,
-            }
-        }) {
-            return EirBound::new(n.to_string(), EirExpr::Int(n));
-        }
-        if value_arg
-            && let Some((op, a, b)) = len.binary()
-            && let Some(binary) = self.symbolic_binary_op(op)
-        {
-            let left = self.dimension_bound(owner, a, true);
-            let right = self.dimension_bound(owner, b, true);
-            return EirBound::new(
-                format!(
-                    "({} {} {})",
-                    left.source(),
-                    <&'static str>::from(op),
-                    right.source()
-                ),
-                EirExpr::binary(binary, left.expr().clone(), right.expr().clone()),
-            );
-        }
-        if let Some((name, args)) = len.builtin()
-            && let Some(op) = syl_hir::math::NatBuiltin::resolve(name)
-        {
-            let operands = args
-                .iter()
-                .map(|a| self.dimension_bound(owner, a, value_arg))
-                .collect::<Vec<_>>();
-            let texts = operands
-                .iter()
-                .map(|v| v.source().to_string())
-                .collect::<Vec<_>>();
-            let source = Self::math_source(op, &texts);
-            return EirBound::new(
-                source,
-                self.math_expr(op, operands.into_iter().map(|e| e.expr().clone()).collect()),
-            );
-        }
-        EirBound::new(
-            self.array_len_key(owner, len),
-            self.array_len_expr(owner, len),
-        )
-    }
-    pub(super) fn array_len_key(&self, owner: Option<DefId>, len: &MirConstExpr) -> String {
-        self.array_len_expr(owner, len).fact_key()
-    }
-
-    pub(super) fn array_len_expr(&self, owner: Option<DefId>, len: &MirConstExpr) -> EirExpr {
-        self.const_expr_value(owner, len)
-    }
-
     fn path_width(&self, owner: Option<DefId>, ty: &MirTypeRef, path: &[String]) -> String {
         match path.last().map(String::as_str) {
             Some("Bit" | "bool" | "Clock" | "Reset") => "1".to_string(),
@@ -528,22 +457,6 @@ where
                 .unwrap_or(EirExpr::Int(1));
         }
         self.bundle_width_expr(owner, ty)
-    }
-
-    fn const_expr_value(&self, owner: Option<DefId>, expr: &MirConstExpr) -> EirExpr {
-        if let Some(value) = expr.nat_value() {
-            return EirExpr::Int(value);
-        }
-        if let Some(value) = expr.bool_value() {
-            return EirExpr::Bool(value);
-        }
-        if let Some(name) = expr.ident() {
-            return self.type_value_expr(
-                owner,
-                &MirTypeRef::path_type(vec![name.into()], expr.span()),
-            );
-        }
-        EirExpr::ident(expr.fact_key())
     }
 
     pub(super) fn type_def_id(&self, owner: Option<DefId>, ty: &MirTypeRef) -> Option<DefId> {
