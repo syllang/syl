@@ -23,6 +23,38 @@ fn summary(out: &Output) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
+#[cfg(unix)]
+#[test]
+fn yosys_abc_handles_nontrivial_temporary_paths_and_cleans_up() {
+    if !available("yosys", "-V") {
+        return;
+    }
+    let project = TestProject::new();
+    project.write("counter.syl", COUNTERS);
+    let tmp = project.0.join("temporary root 路径 #1");
+    fs::create_dir(&tmp).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sylc"))
+        .current_dir(&project.0)
+        .env("TMPDIR", &tmp)
+        .args([
+            "synth",
+            "counter.syl",
+            "--top",
+            "CounterPair",
+            "--param",
+            "W=8",
+            "--target",
+            "generic",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let report = summary(&output);
+    assert_eq!(report["synthesis"]["resources"]["ff"], 16);
+    assert_eq!(report["synthesis"]["port_widths"]["sum"], 8);
+    assert!(fs::read_dir(tmp).unwrap().next().is_none());
+}
+
 #[test]
 fn keyword_parameters_and_ports_keep_their_raw_names_across_yosys_and_reports() {
     if !available("yosys", "-V") {

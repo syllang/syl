@@ -13,10 +13,7 @@ pub(super) struct Frontend {
 
 impl Frontend {
     pub fn new(sources: Vec<PathBuf>) -> Result<Self> {
-        let work = tempfile::Builder::new()
-            .prefix("syl-import-")
-            .tempdir()
-            .map_err(project_error_io)?;
+        let work = crate::tool_workspace::create("syl-import-").map_err(project_error_io)?;
         let mut names = Vec::new();
         for (i, source) in sources.iter().enumerate() {
             let name = format!("source_{i}.sv");

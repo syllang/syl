@@ -13,6 +13,7 @@ mod project;
 mod runner;
 mod sim;
 pub mod source_map;
+mod tool_workspace;
 mod trace;
 mod workflow;
 
