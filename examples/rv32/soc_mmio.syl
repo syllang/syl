@@ -1,4 +1,4 @@
-use examples.rv32.soc_uart.Rv32UartTx
+use std.uart.UartTx
 
 // Full byte addresses. Reads return one aligned word with wstrb=0.
 // TX and GPIO accept a low byte or full word. EXIT accepts a single
@@ -25,8 +25,8 @@ cell Rv32Mmio<CLKS_PER_BIT: nat = 16, D: Domain>(
     signal active: Bit := valid and not rst
     signal allowed: Bit := put_byte or get_ready or set_pins or get_pins or get_time or finish
     signal uart_ready: Bit
-    place Rv32UartTx<CLKS_PER_BIT, D>(
-        clk: clk, rst: rst, valid: active and put_byte, data: wdata[7:0],
+    place UartTx<CLKS_PER_BIT, D>(
+        clk: clk, rst: rst, start: active and put_byte, data: wdata[7:0],
         ready: uart_ready, tx: tx,
     )
 

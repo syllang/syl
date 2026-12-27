@@ -135,7 +135,7 @@ void check_mmio(VRv32Bus& dut) {
 }
 
 void check_uart(VRv32Bus& dut) {
-    constexpr unsigned frame = 10 * TEST_CLKS_PER_BIT;
+    constexpr unsigned frame = 10 * TEST_CLKS_PER_BIT + 1; // one idle clock after stop
     constexpr std::array<uint8_t, 6> bytes{0, 255, 0x55, 0x80, 0x31, 0x96};
     unsigned offered = 0;
     for (unsigned n = 0; n < frame * bytes.size(); ++n) {
@@ -151,7 +151,7 @@ void check_uart(VRv32Bus& dut) {
         }
         sim::tick(dut, dut.clk);
         const unsigned bit = (n % frame) / TEST_CLKS_PER_BIT;
-        const unsigned pin = bit == 0 ? 0 : bit == 9 ? 1 : (bytes[n / frame] >> (bit - 1)) & 1;
+        const unsigned pin = bit == 0 ? 0 : bit >= 9 ? 1 : (bytes[n / frame] >> (bit - 1)) & 1;
         SIM_CHECK_EQ(dut.tx, pin, "each 8N1 clock");
     }
     SIM_CHECK_EQ(offered, bytes.size(), "accepted exactly one write per frame");
