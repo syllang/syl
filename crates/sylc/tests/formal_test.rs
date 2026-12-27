@@ -235,6 +235,48 @@ fn missing_evidence_inconsistent_status_unknown_and_timeouts_fail_closed() {
     for tool in ["yosys", "yosys-smtbmc", "yices-smt2"] {
         exe(tool, "exit 1");
     }
+    // Even a successful engine summary and a post-reset goal event require
+    // a well-formed witness of the right length for the selected design.
+    for trace in [
+        json!({}),
+        json!({
+            "format":"Yosys Witness Trace","generator":"smtbmc",
+            "clocks":[{"path":["\\clk"], "edge":"posedge","offset":0}],
+            "signals":[
+                {"path":["\\clk"],"width":1,"offset":0,"init_only":false},
+                {"path":["\\a"],"width":1,"offset":0,"init_only":false}
+            ],
+            "steps":[{"bits":"10"}]
+        }),
+    ] {
+        exe(
+            "sby",
+            &format!(
+                r#"/bin/mkdir -p run/engine_0 run/model
+echo 'PASS 0 0' >run/status
+echo 'engine_0 (smtbmc --presat yices) returned pass' >run/PASS
+echo '; yosys-smt2-cover 0 test harness.sv:2' >run/model/design_smt2.smt2
+echo 'Reached cover statement in step 1 at SylFormalHarness: harness.sv:2
+Status: passed' >run/engine_0/logfile.txt
+echo '{trace}' >run/engine_0/trace0.yw"#
+            ),
+        );
+        let out = p
+            .command(&["cover", "--top", "Empty", "--goal", "y"])
+            .env("PATH", p.0.path())
+            .output()
+            .unwrap();
+        let value = result(&out, "error", false);
+        let reason = if trace.get("steps").is_some() {
+            "cover witness length"
+        } else {
+            "missing field"
+        };
+        assert!(
+            value["message"].as_str().unwrap().contains(reason),
+            "{value}"
+        );
+    }
     for (script, expected) in [
         ("exit 0", "error"),
         ("/bin/mkdir run; echo PASS 0 0 >run/status; exit 0", "error"),

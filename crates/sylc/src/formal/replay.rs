@@ -89,8 +89,7 @@ pub(super) fn mismatch(span: Span, message: impl Into<String>) -> Box<Diagnostic
 }
 
 pub(super) fn capture(design: &SimDesign, plan: &Plan, dir: &Path, sv: &str) -> Result<Capture> {
-    let trace = fs::File::open(dir.join(plan.mode.witness())).map_err(io_error)?;
-    let witness: Trace = super::schema::read(trace)
+    let witness = Trace::read(&dir.join(plan.mode.witness()))
         .map_err(|err| invalid(format!("invalid SMTBMC witness: {err}")))?;
     let mut steps = witness.decode(design, &plan.environment)?;
     let run = native::first_failure(design, &plan.environment, &steps, false)?;

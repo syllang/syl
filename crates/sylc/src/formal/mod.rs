@@ -82,7 +82,7 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
         ],
         protected.iter().copied(),
     )?;
-    let mut outcome = engine::run(&plan, &dir);
+    let mut outcome = engine::run(&plan, design, &dir);
     let mut span = Span::default();
     let mut native_replay = None;
     let mut files = Vec::new();

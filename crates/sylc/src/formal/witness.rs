@@ -2,7 +2,12 @@
 //! Yosys packs the first signal at the least-significant end of each row.
 use super::{Result, plan::Environment, replay::invalid};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io,
+    path::Path,
+};
 use syl_sim::{HwDirection, SimDesign};
 
 #[derive(Serialize, Deserialize)]
@@ -63,6 +68,10 @@ impl Signal {
 }
 
 impl Trace {
+    pub fn read(path: &Path) -> io::Result<Self> {
+        super::schema::read(File::open(path)?).map_err(io::Error::other)
+    }
+
     pub fn symbolic_internal_count(&self) -> usize {
         self.signals
             .iter()

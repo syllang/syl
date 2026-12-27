@@ -1,6 +1,9 @@
 //! SymbiYosys owns the solver process tree. Also guard the launcher itself in
 //! case a tool fails before SBY starts its timeout or writes a status file.
-use super::plan::{Mode, Plan};
+use super::{
+    plan::{Mode, Plan},
+    witness::Trace,
+};
 use serde::Serialize;
 use std::{
     env, fs,
@@ -10,6 +13,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use syl_sim::SimDesign;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -76,8 +80,8 @@ impl Outcome {
     }
 }
 
-pub(super) fn run(plan: &Plan, dir: &Path) -> Outcome {
-    execute(plan, dir).unwrap_or_else(|e| {
+pub(super) fn run(plan: &Plan, design: &SimDesign, dir: &Path) -> Outcome {
+    execute(plan, design, dir).unwrap_or_else(|e| {
         Outcome::new(
             Status::Error,
             format!("SymbiYosys job failed ({e}). See sby.log"),
@@ -85,7 +89,7 @@ pub(super) fn run(plan: &Plan, dir: &Path) -> Outcome {
     })
 }
 
-fn execute(plan: &Plan, dir: &Path) -> io::Result<Outcome> {
+fn execute(plan: &Plan, design: &SimDesign, dir: &Path) -> io::Result<Outcome> {
     let cwd = env::current_dir()?;
     let paths: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
         .map(|p| cwd.join(p))
@@ -116,7 +120,7 @@ fn execute(plan: &Plan, dir: &Path) -> io::Result<Outcome> {
     let Some(exit) = wait(&mut child, limit)? else {
         return Ok(timeout(plan));
     };
-    classify(plan, dir, exit)
+    classify(plan, design, dir, exit)
 }
 
 fn executable(path: &Path) -> bool {
@@ -172,7 +176,7 @@ fn timeout(plan: &Plan) -> Outcome {
     )
 }
 
-fn classify(plan: &Plan, dir: &Path, exit: ExitStatus) -> io::Result<Outcome> {
+fn classify(plan: &Plan, design: &SimDesign, dir: &Path, exit: ExitStatus) -> io::Result<Outcome> {
     let status = fs::read_to_string(dir.join("run/status"))?;
     let parts: Vec<_> = status.split_whitespace().collect();
     let inconsistent =
@@ -213,7 +217,7 @@ fn classify(plan: &Plan, dir: &Path, exit: ExitStatus) -> io::Result<Outcome> {
                 ))
             }
         }
-        ("PASS", 0) => verify_pass(plan, dir),
+        ("PASS", 0) => verify_pass(plan, design, dir),
         _ => Err(inconsistent()),
     }
 }
@@ -226,23 +230,44 @@ fn cover_cycle(plan: &Plan, log: &str) -> Option<u32> {
         .filter(|n| *n > plan.environment.reset_cycles() && *n <= plan.depth)
 }
 
-fn verify_pass(plan: &Plan, dir: &Path) -> io::Result<Outcome> {
+fn verify_pass(plan: &Plan, design: &SimDesign, dir: &Path) -> io::Result<Outcome> {
     let run = dir.join("run");
     let summary = fs::read_to_string(run.join("PASS"))?;
     let model = fs::File::open(run.join("model/design_smt2.smt2"))?;
     let mut assertions = 0;
     let mut covers = 0;
+    let mut assumptions = 0;
     for line in io::BufReader::new(model).lines() {
         let line = line?;
         assertions += usize::from(line.starts_with("; yosys-smt2-assert "));
         covers += usize::from(line.starts_with("; yosys-smt2-cover "));
+        // formalff also inserts a clock constraint. The Stream constraints
+        // are the only user assumptions, all of them in the harness.
+        if line.starts_with("; yosys-smt2-assume ") && line.contains(" harness.sv:") {
+            assumptions += 1;
+        }
+    }
+    if assertions != plan.assertions.len()
+        || covers != usize::from(plan.goal.is_some())
+        || assumptions != 2 * plan.environment.hold_valid_and_payload_after_stall.len()
+    {
+        return Err(io::Error::other(
+            "SMT model does not contain the expected assertions, covers and assumptions",
+        ));
     }
     let engine = format!(
         "engine_0 (smtbmc --presat {}) returned pass",
         plan.solver.name()
     );
-    if !summary.contains(&engine) {
-        return Err(io::Error::other("missing successful SMTBMC result"));
+    let engines = match plan.mode {
+        Mode::Prove => &[" for basecase", " for induction"][..],
+        Mode::Bmc | Mode::Cover => &[""][..],
+    };
+    for suffix in engines {
+        let expected = format!("{engine}{suffix}");
+        if !summary.lines().any(|l| l == expected) {
+            return Err(io::Error::other("missing successful SMTBMC result"));
+        }
     }
     let log = fs::read_to_string(dir.join(plan.mode.base_log()))?;
     if !log.trim_end().ends_with("Status: passed") || log.contains("Assert failed") {
@@ -251,18 +276,24 @@ fn verify_pass(plan: &Plan, dir: &Path) -> io::Result<Outcome> {
     if plan.mode == Mode::Cover {
         let cycle = cover_cycle(plan, &log)
             .ok_or_else(|| io::Error::other("missing post-reset cover event"))?;
-        if covers != 1 || !dir.join(plan.mode.witness()).is_file() {
-            return Err(io::Error::other("missing or contradictory cover evidence"));
+        // The registered cover becomes visible one SMT state after the
+        // sampled edge. A truncated or malformed trace cannot certify a hit.
+        let witness = Trace::read(&dir.join(plan.mode.witness()))?;
+        let steps = witness
+            .decode(design, &plan.environment)
+            .map_err(|err| io::Error::other(err.message))?;
+        if steps.len() as u64 != u64::from(cycle) + 1 {
+            return Err(io::Error::other(
+                "cover witness length disagrees with the event",
+            ));
         }
         let mut out = Outcome::new(Status::Covered, format!("goal reached at cycle {cycle}"));
         out.cover_cycle = Some(cycle);
         out.solver_witness = Some(plan.mode.witness());
         return Ok(out);
     }
-    if assertions != plan.assertions.len() || plan.assertions.is_empty() {
-        return Err(io::Error::other(
-            "SMT model does not contain the expected assertions",
-        ));
+    if plan.assertions.is_empty() {
+        return Err(io::Error::other("no safety properties in the SMT model"));
     }
     for kind in ["assumptions", "assertions"] {
         if !log.contains(&format!("Checking {kind} in step {}..", plan.depth)) {
@@ -279,16 +310,19 @@ fn verify_pass(plan: &Plan, dir: &Path) -> io::Result<Outcome> {
                 plan.depth
             ),
         ))
-    } else if summary.contains("successful proof by k-induction.")
-        && fs::read_to_string(run.join("engine_0/logfile_induction.txt"))?
-            .trim_end()
-            .ends_with("Status: passed")
-    {
+    } else {
+        let induction = fs::read_to_string(run.join("engine_0/logfile_induction.txt"))?;
+        if !summary
+            .lines()
+            .any(|l| l == "successful proof by k-induction.")
+            || !induction.contains("Temporal induction successful.")
+            || !induction.trim_end().ends_with("Status: passed")
+        {
+            return Err(io::Error::other("missing induction proof"));
+        }
         Ok(Outcome::new(
             Status::Proved,
             "assertions proved by k-induction",
         ))
-    } else {
-        Err(io::Error::other("missing induction proof"))
     }
 }
