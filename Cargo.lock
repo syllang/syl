@@ -1504,6 +1504,7 @@ dependencies = [
  "strum",
  "strum_macros",
  "syl_span",
+ "syl_sv_names",
 ]
 
 [[package]]
