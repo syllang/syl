@@ -15,6 +15,7 @@ impl TypePhaseChecker {
     ) -> Result<(), CompileError> {
         let owner = self.current_owner()?;
         match &expr.node {
+            HirExprNode::Block(block) => self.check_const_block(block, errors)?,
             HirExprNode::Match { expr: target, arms } => {
                 self.check_patterns(target, &self.infer_expr_type(owner, target), arms, errors);
                 self.check_const_initializer(target, errors)?;

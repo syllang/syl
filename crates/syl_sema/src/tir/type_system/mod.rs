@@ -413,6 +413,11 @@ impl TypePhaseChecker {
                 || self.infer_call_type(owner, callee),
                 |r| r.unwrap_or(TirType::Unknown),
             ),
+            HirExprNode::Block(block) => block
+                .tail
+                .as_deref()
+                .map(|tail| self.infer_expr_type(owner, tail))
+                .unwrap_or(TirType::Unknown),
             HirExprNode::Aggregate { ty, .. } => self
                 .type_from_mir_type_ref(owner, ty)
                 .unwrap_or(TirType::Unknown),
