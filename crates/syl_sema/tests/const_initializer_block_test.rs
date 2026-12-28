@@ -147,24 +147,35 @@ fn dependency_evaluation_preserves_source_diagnostic_order() {
 #[test]
 fn checks_long_forward_and_cyclic_alias_chains_without_recursive_traversal() {
     use std::fmt::Write;
-    use syl_sema::{HirResolver, tir::TypePhaseChecker};
+    use syl_sema::{HirFactId, ir::const_mir::ConstValue};
     let check = |source: &str| {
         let file = SourceParser::new(source).parse_file().unwrap();
-        let hir = HirResolver::new(&[file]).resolve().unwrap();
-        TypePhaseChecker::new(hir.into()).check_output()
+        SemanticSession::new(&[file])
+            .resolve_hir()
+            .unwrap()
+            .check_tir_partial()
     };
     let mut aliases = String::new();
     for i in 0..2048 {
-        writeln!(aliases, "const A{i} = A{}", i + 1).unwrap();
+        writeln!(aliases, "const A{i} = (A{})", i + 1).unwrap();
     }
     let output = check(&format!(
-        "{aliases}const A2048 = 8 fn read() -> nat {{ A0 }}"
+        "{aliases}const A2048 = 8 fn read() -> nat {{ A0 }} const W = read()"
     ));
     assert!(
         output.diagnostics().is_empty(),
         "{:?}",
         output.diagnostics()
     );
+    let analysis = output.stage().unwrap();
+    for (def, item) in analysis.design().hir().consts() {
+        assert_eq!(
+            analysis.facts().consts().value(HirFactId::Def(*def)),
+            Some(ConstValue::Nat(8)),
+            "{}",
+            item.name
+        );
+    }
     let output = check(&format!(
         "{aliases}const A2048 = A0 fn read() -> nat {{ A0 }}"
     ));

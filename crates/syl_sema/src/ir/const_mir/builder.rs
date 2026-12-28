@@ -13,12 +13,14 @@ use syl_hir::DefId;
 
 impl<'a> ConstMirBuilder<'a> {
     pub fn new(tir: &'a TirDesign) -> Self {
-        Self { ctx: tir }
+        Self::with_context(tir)
     }
 
-    #[cfg(test)]
     pub(crate) fn with_context(ctx: &'a dyn ConstMirLoweringContext) -> Self {
-        Self { ctx }
+        Self {
+            ctx,
+            aliases: Default::default(),
+        }
     }
 
     pub fn build(&self) -> Result<ConstMirProgram, CompileError> {
@@ -66,11 +68,11 @@ impl<'a> ConstMirBuilder<'a> {
     }
 
     fn lower_fn(&self, owner: DefId, item: &HirFnItem) -> ConstFunction {
-        FunctionLowerer::new(self.ctx, owner, item).lower()
+        FunctionLowerer::new(self, owner, item).lower()
     }
 
     pub fn lower_const_expr(&self, owner: DefId, expr: &HirBodyExpr) -> ConstExpr {
-        ExprLowerer::new(self.ctx, owner).lower_expr(expr)
+        ExprLowerer::new(self, owner).lower_expr(expr)
     }
 }
 
@@ -84,7 +86,7 @@ struct FunctionLowerer<'a, 'b> {
 }
 
 impl<'a, 'b> FunctionLowerer<'a, 'b> {
-    fn new(ctx: &'b dyn ConstMirLoweringContext, def: DefId, item: &'a HirFnItem) -> Self {
+    fn new(builder: &'b ConstMirBuilder<'_>, def: DefId, item: &'a HirFnItem) -> Self {
         let locals = item
             .params
             .iter()
@@ -95,7 +97,7 @@ impl<'a, 'b> FunctionLowerer<'a, 'b> {
             item,
             locals,
             blocks: Vec::new(),
-            exprs: ExprLowerer::new(ctx, def),
+            exprs: ExprLowerer::new(builder, def),
         }
     }
 

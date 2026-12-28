@@ -12,10 +12,11 @@ use std::collections::BTreeSet;
 use syl_hir::{DefId, LocalId};
 use syl_span::Span;
 
-use super::ConstMirLoweringContext;
+use super::{ConstMirBuilder, ConstMirLoweringContext};
 
 pub(super) struct ExprLowerer<'a> {
     ctx: &'a dyn ConstMirLoweringContext,
+    aliases: &'a crate::hir::const_alias::ConstAliases,
     owner: DefId,
     unsupported: bool,
     unsupported_span: Option<Span>,
@@ -31,9 +32,11 @@ struct StructAssignmentRewrite {
 }
 
 impl<'a> ExprLowerer<'a> {
-    pub(super) fn new(ctx: &'a dyn ConstMirLoweringContext, owner: DefId) -> Self {
+    pub(super) fn new(builder: &'a ConstMirBuilder<'_>, owner: DefId) -> Self {
+        let ctx = builder.ctx;
         Self {
             ctx,
+            aliases: &builder.aliases,
             owner,
             unsupported: false,
             unsupported_span: None,
@@ -80,13 +83,19 @@ impl<'a> ExprLowerer<'a> {
         match &expr.node {
             HirExprNode::Ident(name) => match self.ctx.expr_resolution(self.owner, expr) {
                 Ok(Some(HirResolution::Def(def))) => {
+                    let Some(def) = self.aliases.target(self.ctx.hir(), def) else {
+                        return self.unsupported_expr(expr.span(), expr.id());
+                    };
                     let Some(item) = self.ctx.const_by_def(def) else {
                         return self.unsupported_expr(expr.span(), expr.id());
                     };
                     if !self.const_stack.insert(def) {
                         return self.unsupported_expr(expr.span(), expr.id());
                     }
+                    let owner = self.owner;
+                    self.owner = def;
                     let lowered = self.lower_expr(&item.value).with_origin(expr.id());
+                    self.owner = owner;
                     self.const_stack.remove(&def);
                     lowered
                 }

@@ -572,6 +572,7 @@ impl TirConstEnv {
         evaluate: impl FnOnce(&Self, &'a HirConstItem) -> Option<T>,
     ) -> Option<T> {
         let def = self.def_for_expr(expr, checker)?;
+        let def = checker.const_aliases.target(checker.hir(), def)?;
         let item = checker.hir.const_by_def(def)?;
         let mut nested = self.clone();
         if !nested.visited.insert(def) {
