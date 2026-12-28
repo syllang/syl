@@ -305,3 +305,15 @@ fn identical_replica_failures_share_one_message_per_access_and_placement() {
     assert_eq!(errors.matches("q: b)").count(), 2, "{errors}");
     assert_eq!(errors, diagnostics(distinct));
 }
+
+#[test]
+fn a_forwarded_loop_index_preserves_the_childs_constant_guard_boundary() {
+    let source = "cell Leaf<K: nat = 3, M: nat = 1>(y: out Bit) {
+        signal data: [pow2(K)] Bit := zero<[pow2(K)] Bit>()
+        if M == 1024 { y := data[7] } else { y := data[0] }
+    }
+    cell Top<C: nat = 100000000>(y: out [C] Bit) {
+        for i in 0..C { place Leaf<2, i>(y: y[i]) }
+    }";
+    packed::reject(source, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+}

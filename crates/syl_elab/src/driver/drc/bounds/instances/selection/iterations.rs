@@ -2,27 +2,38 @@
 //! Only a directly forwarded index or a more complex expression requires
 //! looking at individual iterations.
 use crate::{
-    eir::{EirBinaryOp as Op, EirExpr, EirItem, EirUnaryOp},
+    eir::{EirBinaryOp as Op, EirExpr, EirItem, EirModule, EirUnaryOp},
     specialization::{Bindings, number},
 };
-use std::{collections::BTreeSet, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 // One budget for all extra replica visits in a DRC pass, including
 // nested loops. Keep ordinary wiring independent of the trip count.
-pub(in crate::driver::drc::bounds::instances) struct Budget(usize);
-
-impl Default for Budget {
-    fn default() -> Self {
-        Self(10_000)
-    }
+pub(in crate::driver::drc::bounds::instances) struct Budget<'a> {
+    remaining: usize,
+    modules: &'a BTreeMap<&'a str, &'a EirModule>,
+    forwarded: BTreeMap<(String, String), BTreeSet<u64>>,
 }
 
-impl Budget {
+impl<'a> Budget<'a> {
+    pub(in crate::driver::drc::bounds::instances) fn new(
+        modules: &'a BTreeMap<&'a str, &'a EirModule>,
+    ) -> Self {
+        Self {
+            remaining: 10_000,
+            modules,
+            forwarded: BTreeMap::new(),
+        }
+    }
+
     fn reserve(&mut self, extra: u64, cost: usize) -> bool {
-        if extra > (self.0 / cost) as u64 {
+        if extra > (self.remaining / cost) as u64 {
             return false;
         }
-        self.0 -= extra as usize * cost;
+        self.remaining -= extra as usize * cost;
         true
     }
 
@@ -37,12 +48,8 @@ impl Budget {
         if extra == 0 {
             return vec![Some(range.start)];
         }
-        let mut plan = Plan {
-            index,
-            bindings,
-            cost: 1 + bindings.len(),
-            cuts: BTreeSet::from([range.start]),
-        };
+        let mut plan = Plan::new(index, bindings);
+        plan.cuts.insert(range.start);
         if !plan.scan(items) {
             if self.reserve(extra, plan.cost) {
                 return range.map(Some).collect();
@@ -50,6 +57,23 @@ impl Budget {
             // Retain concrete witnesses at both ends and at recognized
             // guard boundaries. No inference is made for intervening values.
             plan.cuts.insert(range.end - 1);
+            // A directly forwarded index can select an arm in the child.
+            // Reuse only comparisons with constant limits, one level down.
+            for (module, param) in plan.forwarded {
+                let Some(child) = self.modules.get(module) else {
+                    continue;
+                };
+                let cuts = self
+                    .forwarded
+                    .entry((module.to_owned(), param.to_owned()))
+                    .or_insert_with(|| {
+                        let empty = Bindings::new();
+                        let mut child_plan = Plan::new(param, &empty);
+                        child_plan.scan(child.items());
+                        child_plan.cuts
+                    });
+                plan.cuts.extend(cuts.iter().copied());
+            }
         }
         plan.cuts.retain(|n| range.contains(n));
         if self.reserve((plan.cuts.len() - 1) as u64, plan.cost) {
@@ -66,15 +90,26 @@ struct Plan<'a> {
     bindings: &'a Bindings,
     cost: usize,
     cuts: BTreeSet<u64>,
+    forwarded: BTreeSet<(&'a str, &'a str)>,
 }
 
-impl Plan<'_> {
+impl<'a> Plan<'a> {
+    fn new(index: &'a str, bindings: &'a Bindings) -> Self {
+        Self {
+            index,
+            bindings,
+            cost: 1 + bindings.len(),
+            cuts: BTreeSet::new(),
+            forwarded: BTreeSet::new(),
+        }
+    }
+
     fn mentions_index(&self, text: &str) -> bool {
         text.split(|c: char| !c.is_alphanumeric() && c != '_')
             .any(|word| word == self.index)
     }
 
-    fn scan(&mut self, items: &[EirItem]) -> bool {
+    fn scan(&mut self, items: &'a [EirItem]) -> bool {
         let mut simple = true;
         self.cost += items.len();
         for item in items {
@@ -85,7 +120,12 @@ impl Plan<'_> {
                 }
                 EirItem::Instance(i) => {
                     self.cost += i.params().len();
-                    simple &= !i.params().iter().any(|b| self.mentions_index(b.value()));
+                    for bind in i.params() {
+                        if bind.value() == self.index {
+                            self.forwarded.insert((i.module(), bind.name()));
+                        }
+                        simple &= !self.mentions_index(bind.value());
+                    }
                 }
                 EirItem::SymbolicStaticIf {
                     cond,

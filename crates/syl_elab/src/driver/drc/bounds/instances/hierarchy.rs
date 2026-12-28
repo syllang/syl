@@ -62,7 +62,7 @@ pub(super) fn check(
 
     let mut pending = BTreeMap::<_, BTreeMap<Bindings, Calls>>::new();
     let mut errors = Vec::new();
-    let mut budget = selection::Budget::default();
+    let mut budget = selection::Budget::new(&modules);
     for module in ordered.into_iter().rev() {
         let name = module.name();
         let mut contexts = pending.remove(name).unwrap_or_default();

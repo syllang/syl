@@ -69,7 +69,7 @@ pub(super) fn defaults(module: &EirModule, bindings: &Bindings) -> Choices {
 pub(super) fn active<'a>(
     module: &'a EirModule,
     bindings: &Bindings,
-    budget: &mut Budget,
+    budget: &mut Budget<'_>,
     place: impl FnMut(&'a EirInstance, &Bindings),
 ) -> Selected {
     let mut walker = Walker {
@@ -81,13 +81,13 @@ pub(super) fn active<'a>(
     walker.selected
 }
 
-struct Walker<'b, F> {
+struct Walker<'b, 'm, F> {
     selected: Selected,
-    budget: Option<&'b mut Budget>,
+    budget: Option<&'b mut Budget<'m>>,
     place: F,
 }
 
-impl<'a, F: FnMut(&'a EirInstance, &Bindings)> Walker<'_, F> {
+impl<'a, F: FnMut(&'a EirInstance, &Bindings)> Walker<'_, '_, F> {
     fn visit(&mut self, items: &'a [EirItem], mut local: Bindings, path: &mut Vec<Step>) {
         if !path.is_empty() {
             self.selected.generated.insert(path.clone());
