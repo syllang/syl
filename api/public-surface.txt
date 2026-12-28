@@ -2404,6 +2404,7 @@ syl_sema|variant|syl_sema::diagnostic::error::TirError::AmbiguousMethod|{ receiv
 syl_sema|variant|syl_sema::diagnostic::error::TirError::BoolInHardwareValue|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::CompileTimeFailure|{ message: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ConstCycle|{ name: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateAggregateField|{ ty: String, field: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateEnumDiscriminant|{ enum_name: String, value: u64 }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ElaborationIfRequiresBool|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::EnumDiscriminantNotOneHot|{ enum_name: String, variant: String, value: u64 }

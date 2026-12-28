@@ -128,6 +128,8 @@ pub enum TirError {
     SelectRequiresDefault,
     #[error("match expression requires at least one arm")]
     MatchRequiresArm,
+    #[error("duplicate aggregate field {field} in {ty}")]
+    DuplicateAggregateField { ty: String, field: String },
     #[error("aggregate field {field} is missing for {ty}")]
     MissingAggregateField { ty: String, field: String },
     #[error("aggregate field {field} does not exist on {ty}")]
@@ -206,6 +208,7 @@ impl TirError {
             Self::UnsafeResetDrive { .. } => "E_MIDDLE_CDC_VIOLATION",
             Self::LiteralOutOfRange { .. } => "E_MIDDLE_LITERAL_OUT_OF_RANGE",
             Self::MatchRequiresArm => "E_MIDDLE_MATCH_REQUIRES_ARM",
+            Self::DuplicateAggregateField { .. } => "E_MIDDLE_DUPLICATE_AGGREGATE_FIELD",
             Self::MissingAggregateField { .. } => "E_MIDDLE_MISSING_AGGREGATE_FIELD",
             Self::UnknownAggregateField { .. } => "E_MIDDLE_UNKNOWN_AGGREGATE_FIELD",
             Self::UnknownMethod { .. } => "E_MIDDLE_UNKNOWN_METHOD",
