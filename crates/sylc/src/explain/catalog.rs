@@ -207,6 +207,15 @@ pub(super) static ENTRIES: &[Explanation] = &[
         ),
     },
     Explanation {
+        code: "E_MIDDLE_MISSING_ARGUMENT",
+        summary: "A function or map call leaves a parameter without an argument.",
+        suggestion: "Supply a value by position or parameter name. Method syntax supplies the `this` receiver. Pass other values explicitly, even when a caller signal has the same name.",
+        example: source(
+            "map mask(x: Bit, enabled: Bit) -> Bit = x and enabled\ncell Top(x: in Bit, enabled: in Bit) -> y: Bit { y := mask(x) }\n",
+            "map mask(x: Bit, enabled: Bit) -> Bit = x and enabled\ncell Top(x: in Bit, enabled: in Bit) -> y: Bit { y := mask(x, enabled: enabled) }\n",
+        ),
+    },
+    Explanation {
         code: "E_MIDDLE_MISSING_INPUT",
         summary: "A placed cell has an input with no connection.",
         suggestion: "Connect the named port to a value of the declared type. For an interface, check each field direction in the selected view. Even an outgoing stream may need a ready input.",

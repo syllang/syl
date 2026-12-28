@@ -1,4 +1,4 @@
-use crate::{CompileError, EirError, hir::HirSignatureParam, ir::mir::MirTypeRef};
+use crate::{CompileError, EirError, TirError, hir::HirSignatureParam, ir::mir::MirTypeRef};
 use std::collections::BTreeMap;
 use syl_span::Span;
 
@@ -120,6 +120,33 @@ impl<'a, F: FormalBinding> ActualFormalBinder<'a, F> {
             .get(name)
             .copied()
             .is_some_and(|idx| self.used[idx])
+    }
+}
+
+impl ActualFormalBinder<'_, HirSignatureParam> {
+    /// Check a function or map after binding its receiver and explicit arguments.
+    pub(crate) fn missing_arguments<'a>(
+        &'a self,
+        callable: &'a str,
+        call: Span,
+    ) -> impl Iterator<Item = CompileError> + 'a {
+        self.formals
+            .iter()
+            .zip(&self.used)
+            .filter_map(|(param, used)| (!used).then_some(param))
+            .map(move |param| {
+                CompileError::lowering_with_related(
+                    TirError::MissingArgument {
+                        callable: callable.to_owned(),
+                        name: param.name.clone(),
+                    },
+                    call,
+                    [(
+                        param.span,
+                        format!("parameter {} declared here", param.name),
+                    )],
+                )
+            })
     }
 }
 

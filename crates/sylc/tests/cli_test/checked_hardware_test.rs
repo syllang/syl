@@ -1,13 +1,13 @@
 use super::{TestProject, failure, report, success};
 
-#[test]
-fn missing_placed_input_stops_check_emission_and_simulation_at_the_call() {
+fn check_missing_binding(
+    device: &str,
+    top: &str,
+    code: &str,
+    callee: &str,
+    parameter: &str,
+) -> TestProject {
     let p = TestProject::new();
-    let device = "cell Add(a: in UInt<8>, b: in UInt<8>) -> sum: UInt<8> { sum := a + b }";
-    let top = "use device.Add\ncell Top(x: in UInt<8>) -> y: UInt<8> {
-        let value = place Add(a: x)
-        y := value
-    }";
     p.write("device.syl", device);
     p.write("top.syl", top);
     for mode in ["check", "emit", "sim"] {
@@ -21,14 +21,14 @@ fn missing_placed_input_stops_check_emission_and_simulation_at_the_call() {
         let errors = data["diagnostics"].as_array().unwrap();
         assert_eq!(errors.len(), 1, "{data}");
         let error = &errors[0];
-        assert_eq!(error["code"], "E_MIDDLE_MISSING_INPUT", "{data}");
+        assert_eq!(error["code"], code, "{data}");
         for (location, file, source, expected) in [
-            (&error["location"], "top.syl", top, "Add"),
+            (&error["location"], "top.syl", top, callee),
             (
                 &error["related"][0]["location"],
                 "device.syl",
                 device,
-                "b: in UInt<8>",
+                parameter,
             ),
         ] {
             assert!(location["file"].as_str().unwrap().ends_with(file));
@@ -37,8 +37,46 @@ fn missing_placed_input_stops_check_emission_and_simulation_at_the_call() {
             assert_eq!(&source[start..end], expected);
         }
     }
+    p
+}
+
+#[test]
+fn missing_placed_input_stops_check_emission_and_simulation_at_the_call() {
+    let device = "cell Add(a: in UInt<8>, b: in UInt<8>) -> sum: UInt<8> { sum := a + b }";
+    let top = "use device.Add\ncell Top(x: in UInt<8>) -> y: UInt<8> {
+        let value = place Add(a: x)
+        y := value
+    }";
+    let p = check_missing_binding(
+        device,
+        top,
+        "E_MIDDLE_MISSING_INPUT",
+        "Add",
+        "b: in UInt<8>",
+    );
     p.write("top.syl", &top.replace("a: x", "a: x, b: x"));
     p.write("drive.json", r#"[{"drive":{"x":7},"expect":{"y":14}}]"#);
+    success(&p.run(
+        "",
+        &["sim", "top.syl", "--top", "Top", "--stimulus", "drive.json"],
+    ));
+}
+
+#[test]
+fn an_imported_map_never_captures_the_callers_same_named_port() {
+    let device = "interface Link<T> { data:T view watch { in data } }
+        map act(this s:Link<Bit>.watch, b:Bit)->Bit = s.data and b";
+    let top = "use device.Link\nuse device.act
+        cell Top(v:in Link<Bit>.watch, x:in Bit, b:in Bit)->y:Bit { y := act(v) }";
+    let p = check_missing_binding(device, top, "E_MIDDLE_MISSING_ARGUMENT", "act", "b:Bit");
+    p.write("top.syl", &top.replace("act(v)", "act(v, b:x)"));
+    p.write(
+        "drive.json",
+        r#"[
+        {"drive":{"v_data":1,"x":1,"b":0},"expect":{"y":1}},
+        {"drive":{"v_data":1,"x":0,"b":1},"expect":{"y":0}}
+    ]"#,
+    );
     success(&p.run(
         "",
         &["sim", "top.syl", "--top", "Top", "--stimulus", "drive.json"],

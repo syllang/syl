@@ -196,12 +196,14 @@ fn rejects_hardware_statements_expressions_and_calls() {
 #[test]
 fn checks_named_positional_and_missing_call_arguments() {
     assert_valid("fn add(x: nat, y: nat) -> nat { x + y }\nfn f() -> nat { add(y: 1, x: 2) }\n");
-    for source in [
+    assert_code(
         "fn f(x: nat) {}\nfn g() { f(true) }",
+        "E_MIDDLE_TYPE_MISMATCH",
+    );
+    assert_code(
         "fn f(x: nat) {}\nfn g() { f() }",
-    ] {
-        assert_code(source, "E_MIDDLE_TYPE_MISMATCH");
-    }
+        "E_MIDDLE_MISSING_ARGUMENT",
+    );
     assert_code(
         "fn f(x: nat) {}\nfn g() { f(1, 2) }",
         "E_MIDDLE_TOO_MANY_POSITIONAL_ARGS",

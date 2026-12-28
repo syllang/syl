@@ -83,6 +83,8 @@ pub enum TirError {
     InvalidMatch { reason: String },
     #[error("type mismatch: expected {expected}, got {actual}")]
     TypeMismatch { expected: String, actual: String },
+    #[error("missing argument {name} for {callable}")]
+    MissingArgument { callable: String, name: String },
     #[error("return type mismatch: expected {expected}, got {actual}")]
     ReturnTypeMismatch { expected: String, actual: String },
     #[error("function {name} may finish without returning {expected}")]
@@ -189,6 +191,7 @@ impl TirError {
         match self {
             Self::CompileTimeFailure { .. } => "E_MIDDLE_COMPILE_ERROR",
             Self::TypeMismatch { .. } => "E_MIDDLE_TYPE_MISMATCH",
+            Self::MissingArgument { .. } => "E_MIDDLE_MISSING_ARGUMENT",
             Self::ReturnTypeMismatch { .. } => "E_MIDDLE_RETURN_TYPE_MISMATCH",
             Self::MissingReturnValue { .. } => "E_MIDDLE_MISSING_RETURN",
             Self::ImmutableAssignment { .. } => "E_MIDDLE_IMMUTABLE_ASSIGNMENT",
