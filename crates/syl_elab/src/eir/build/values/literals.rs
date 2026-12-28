@@ -7,6 +7,29 @@ use crate::{
 };
 
 impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
+    // A fixed-width constant has the same arithmetic and signedness as a
+    // hardware assignment. It is inlined, so restore the declaration width
+    // explicitly. Leave runtime reads to the constant evaluator to diagnose.
+    pub(in crate::eir::build) fn hardware_constant(
+        &self,
+        value: &ElabExpr,
+        declared: &MirTypeRef,
+        env: &Env,
+    ) -> Option<(EirExpr, MirTypeRef)> {
+        let ty = declared.subst(&env.type_replacements);
+        let cast = match ty.type_name()? {
+            "SInt" => EirUnaryOp::Signed,
+            "UInt" | "Bits" | "Bit" => EirUnaryOp::Unsigned,
+            _ => return None,
+        };
+        if ty.array().is_some() || !self.elab_read_places(value, env).is_empty() {
+            return None;
+        }
+        let width = self.width_expr(env.owner, &ty);
+        let code = EirExpr::call("$resize", vec![width, self.elab_expr(value, env)]);
+        Some((EirExpr::unary(cast, code), ty))
+    }
+
     pub(super) fn operand_type(&self, expr: &ElabExpr, env: &Env) -> Option<MirTypeRef> {
         if let Some(var) = expr.wire_name().and_then(|name| env.var(name)) {
             return Some(var.ty.clone());

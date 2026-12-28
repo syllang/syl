@@ -1,6 +1,57 @@
 use super::*;
 
 #[test]
+fn fixed_width_constants_preserve_signed_arithmetic_and_declaration_scope() {
+    let work = SimulationDir::new("typed_constant");
+    let source = "
+        const N:nat=1-3
+        const G:SInt<8> = N-2
+        const U:UInt<8> = (1-3)+4
+        const W:SInt<80> = -0x1_0000_0000_0000_0000
+        fn diff(n:nat)->nat{return n-3}
+        cell Top(global_q:out SInt<8>, local_q:out SInt<8>, ext:out SInt<16>,
+                 neg:out SInt<8>, cmp:out Bit, div_q:out SInt<8>,
+                 unsigned_q:out UInt<8>, wide:out SInt<80>, from_fn:out SInt<8>) {
+            const N:nat=8
+            const L:SInt<8> = 1-3
+            const K:SInt<8> = -128
+            const F:SInt<8> = diff(1)-2
+            global_q:=G
+            local_q:=L
+            ext:=resize<16>(G)
+            neg:=K
+            cmp:=L < SInt<8>(0)
+            div_q:=L / SInt<8>(2)
+            unsigned_q:=U
+            wide:=W
+            from_fn:=F
+        }";
+    let design = design(&work, source);
+    let mut sim = Simulator::new(&design);
+    sim.eval_comb().unwrap();
+    let mut native = Vec::new();
+    let mut bench = String::from("module tb; Top dut(); initial begin #1;\n");
+    for (port, width, value) in [
+        ("global_q", 8, 254),
+        ("local_q", 8, 254),
+        ("ext", 16, 65534),
+        ("neg", 8, 128),
+        ("cmp", 1, 1),
+        ("div_q", 8, 255),
+        ("unsigned_q", 8, 2),
+        ("wide", 80, (1u128 << 80) - (1u128 << 64)),
+        ("from_fn", 8, 254),
+    ] {
+        let bits = sim.read_named(port).unwrap().to_binary();
+        assert_eq!(bits, format!("{value:0width$b}"), "{port}");
+        native.push(bits);
+        writeln!(bench, r#"$display("sample %b", dut.{port});"#).unwrap();
+    }
+    bench.push_str("$finish; end endmodule\n");
+    compare_icarus(&work, &bench, &native);
+}
+
+#[test]
 fn natural_constants_keep_their_value_in_hardware_and_generic_defaults() {
     for mode in ["place", "inplace"] {
         let work = SimulationDir::new(&format!("nat_const_{mode}"));

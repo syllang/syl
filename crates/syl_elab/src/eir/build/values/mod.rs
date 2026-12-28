@@ -10,7 +10,10 @@ use crate::{
     CompileError,
     const_eval::{ConstEvalEnv, ConstKind, ConstValue},
     eir::{EirBinaryOp, EirExpr, EirSelectArm, EirSelectMode, EirUnaryOp},
-    program::{ElabDefKind, ElabExpr, ElabExprNode, ElabMatchArm, ElabNamedExpr, ElabSelectArm},
+    program::{
+        ElabDefKind, ElabExpr, ElabExprNode, ElabMatchArm, ElabNamedExpr, ElabResolution,
+        ElabSelectArm,
+    },
 };
 use std::collections::{BTreeSet, HashMap};
 use syl_hir::DefId;
@@ -225,10 +228,13 @@ where
         if !self.const_cycle.borrow_mut().insert(def) {
             return EirExpr::const_cycle(name);
         }
-        let value = match self.elab_const_value(&item.value, &self.type_env(Some(def))) {
-            Ok(ConstValue::Nat(n)) => EirExpr::Int(n),
-            Ok(ConstValue::Bool(b)) => EirExpr::Bool(b),
-            _ => self.elab_expr(&item.value, env),
+        let scope = self.type_env(Some(def));
+        let value = if let Some(ty) = &item.ty
+            && let Some((code, _)) = self.hardware_constant(&item.value, ty, &scope)
+        {
+            code
+        } else {
+            self.parameter_default(&item.value, &scope, false)
         };
         self.const_cycle.borrow_mut().remove(&def);
         value
@@ -385,7 +391,19 @@ where
             ElabExprNode::Index { base, index } => self.elab_index_expr(base, index, env),
             ElabExprNode::Group(expr) => self.elab_expr(expr, env),
             ElabExprNode::GenericApp { callee, .. } => self.elab_expr(callee, env),
-            ElabExprNode::Call { callee, args } => self.elab_call_expr(callee, args, env),
+            ElabExprNode::Call { callee, args } => {
+                // A function can supply a natural operand of an otherwise
+                // signed expression. Evaluate only the call in the nat domain.
+                if let Some(owner) = env.owner
+                    && let Some(ElabResolution::Def(def)) =
+                        self.program.expr_resolution(owner, callee)
+                    && self.program.def_kind(def) == Some(ElabDefKind::Fn)
+                    && let Ok(ConstValue::Nat(n)) = self.elab_const_value(expr, env)
+                {
+                    return EirExpr::Int(n);
+                }
+                self.elab_call_expr(callee, args, env)
+            }
             ElabExprNode::Place { .. } => EirExpr::unsupported("place is not a value expression"),
             ElabExprNode::For { .. } => {
                 EirExpr::unsupported("for placement is not a value expression")

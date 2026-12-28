@@ -17,6 +17,25 @@ fn reject(src: &str, message: &str) {
 }
 
 #[test]
+fn typed_constants_reject_runtime_reads_and_out_of_range_values() {
+    for expr in ["x", "x+1", "SInt<8>(x)", "(-2)+x"] {
+        reject(
+            &format!("cell T(x:in SInt<8>)->q:SInt<8>{{const K:SInt<8> = {expr} q:=K}}"),
+            "unknown elaboration identifier",
+        );
+    }
+    reject(
+        "cell T(clk:in Clock)->q:UInt<8>{reg x:UInt<8> next x:=0 const K:UInt<8> = x q:=K}",
+        "unknown elaboration identifier",
+    );
+    for (ty, expr) in [("SInt<8>", "-129"), ("UInt<8>", "1-3"), ("Bit", "(1-3)+4")] {
+        let decl = format!("const K:{ty} = {expr}");
+        reject(&format!("{decl} cell T(){{}}"), "out of range");
+        reject(&format!("cell T(){{{decl}}}"), "out of range");
+    }
+}
+
+#[test]
 fn modern_literals_and_non_generic_interface_views() {
     let rtl = emit(
         "interface Bus { x:Bit view device{ in x } view host{ out x } }

@@ -76,12 +76,14 @@ impl From<&HirSignatureResultBinding> for ElabSignatureResultBinding {
 #[derive(Clone)]
 #[non_exhaustive]
 pub(crate) struct ElabConstItem {
+    pub(crate) ty: Option<MirTypeRef>,
     pub(crate) value: ElabExpr,
 }
 
 impl From<&HirConstItem> for ElabConstItem {
     fn from(value: &HirConstItem) -> Self {
         Self {
+            ty: value.ty.clone(),
             value: ElabExpr::from(&value.value),
         }
     }
