@@ -3,8 +3,11 @@
 use super::{DriverBoundsChecker, PlaceBounds};
 use crate::{
     CompileError, DriverError,
-    driver::DriverFacts,
-    eir::{EirDesign, EirGuardFrame, EirGuardLabel, EirInstance, EirItem, EirModule, EirOrigin},
+    driver::{DriveEffect, DriverFacts},
+    eir::{
+        EirDesign, EirGuardFrame, EirGuardLabel, EirInstance, EirItem, EirModule, EirOrigin,
+        EirParamBind,
+    },
     specialization::{Bindings, ParamValue, number},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,7 +23,7 @@ impl DriverBoundsChecker<'_> {
         design: &EirDesign,
         facts: &DriverFacts,
     ) -> Vec<CompileError> {
-        let projections = Projection::for_reads(facts);
+        let projections = Projection::collect(facts);
         if projections.is_empty() {
             return vec![];
         }
@@ -33,11 +36,15 @@ impl DriverBoundsChecker<'_> {
             let (Some(checks), Some(module)) = (projections.get(name), modules.get(name)) else {
                 continue;
             };
-            let bindings = concrete_parameters(module, instance);
+            let bindings = concrete_parameters(module, instance.params());
             if !seen.insert((name, bindings.clone())) {
                 continue;
             }
-            let choices = selected_branches(module, &bindings);
+            let choices = if instance.params().is_empty() {
+                default_branches(module)
+            } else {
+                selected_branches(module, &bindings)
+            };
             errors.extend(
                 checks
                     .iter()
@@ -57,7 +64,7 @@ fn direct_instances(design: &EirDesign) -> Vec<&EirInstance> {
         for item in items {
             match item {
                 EirItem::CellExpansion(e) => pending.push(e.items()),
-                EirItem::Instance(i) if !i.params().is_empty() => instances.push(i),
+                EirItem::Instance(i) => instances.push(i),
                 _ => {}
             }
         }
@@ -66,28 +73,39 @@ fn direct_instances(design: &EirDesign) -> Vec<&EirInstance> {
 }
 
 impl<'a> Projection<'a> {
-    fn for_reads(facts: &'a DriverFacts) -> BTreeMap<&'a str, Vec<Self>> {
+    fn collect(facts: &'a DriverFacts) -> BTreeMap<&'a str, Vec<Self>> {
         let mut projections = BTreeMap::<_, Vec<_>>::new();
-        for read in facts.reads() {
-            let bounds = PlaceBounds::new(read.source_place(), read.guard(), facts.objects());
+        let reads = facts.reads().iter().map(|read| {
+            (
+                read.module(),
+                read.source_place(),
+                read.guard(),
+                read.origin(),
+            )
+        });
+        let writes = facts.drives().iter().map(|drive| {
+            let target = match drive.effect() {
+                DriveEffect::Continuous => drive.target_place(),
+                DriveEffect::Next { storage_target } => storage_target,
+            };
+            (drive.module(), target, drive.guard(), drive.origin())
+        });
+        for (module, place, guard, origin) in reads.chain(writes) {
+            let bounds = PlaceBounds::new(place, guard, facts.objects());
             if bounds.is_unprojected_place(bounds.place) {
                 continue;
             }
             let Some(width) = bounds.root_width() else {
                 continue;
             };
-            if let Some(default) = width.default_width()
-                && bounds.fits_width(default)
-                && !bounds.symbolic_projection_is_proven()
-            {
-                projections
-                    .entry(read.module())
-                    .or_default()
-                    .push(Projection {
-                        width: width.source(),
-                        origin: read.origin(),
-                        bounds,
-                    });
+            // An access inactive in the default configuration can become
+            // active on an override, even when it exceeds the default width.
+            if width.default_width().is_some() && !bounds.symbolic_projection_is_proven() {
+                projections.entry(module).or_default().push(Projection {
+                    width: width.source(),
+                    origin,
+                    bounds,
+                });
             }
         }
         projections
@@ -96,10 +114,10 @@ impl<'a> Projection<'a> {
 
 // Evaluate explicit arguments outside the child scope. A symbolic override
 // cannot be replaced with the default or another parameter of the child.
-fn concrete_parameters(module: &EirModule, instance: &EirInstance) -> Bindings {
+fn concrete_parameters(module: &EirModule, params: &[EirParamBind]) -> Bindings {
     let mut bindings = Bindings::new();
     for param in module.params() {
-        let explicit = instance.params().iter().find(|b| b.name() == param.name());
+        let explicit = params.iter().find(|b| b.name() == param.name());
         let value = if let Some(bind) = explicit {
             number(bind.value(), &Bindings::new()).ok()
         } else if param.default_expr.is_some() {
@@ -120,6 +138,10 @@ fn concrete_parameters(module: &EirModule, instance: &EirInstance) -> Bindings {
 }
 
 type Choices = BTreeMap<EirGuardLabel, bool>;
+
+pub(super) fn default_branches(module: &EirModule) -> Choices {
+    selected_branches(module, &concrete_parameters(module, &[]))
+}
 
 fn selected_branches(module: &EirModule, bindings: &Bindings) -> Choices {
     let mut choices = Choices::new();
