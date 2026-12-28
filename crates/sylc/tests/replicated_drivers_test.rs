@@ -145,3 +145,25 @@ fn each_replicated_local_array_needs_its_own_driver() {
         packed::reject(&bad, "E_MIDDLE_UNDRIVEN_READ");
     }
 }
+
+#[test]
+fn loop_bounds_cannot_cancel_distinct_products() {
+    let source = r#"
+        cell Product<N: nat = 4, A: nat = 1, B: nat = 2, En: bool = true>(
+            x: in [N] Bit, y: out [N] Bit,
+        ) {
+            if En {
+                for i in 0..BOUND {
+                    y[i] := x[i]
+                }
+            } else {
+                y := x
+            }
+        }
+    "#;
+    for bound in ["N+(A+B*B)*A-(A+B)*B*A", "N+(A+B)*B*A-(A+B*B)*A"] {
+        let bad = source.replace("BOUND", bound);
+        packed::reject(&bad, "E_MIDDLE_UNDRIVEN_OUT");
+        packed::reject(&bad, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+    }
+}
