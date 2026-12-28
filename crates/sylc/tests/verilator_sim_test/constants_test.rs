@@ -141,3 +141,43 @@ fn natural_constants_keep_their_value_in_hardware_and_generic_defaults() {
         );
     }
 }
+
+#[test]
+fn following_a_global_alias_never_captures_a_caller_local() {
+    let work = SimulationDir::new("global_const_scope");
+    let source = "
+        fn count(x:nat)->nat{x}
+        const A:nat=1-3
+        const G=A
+        const J:nat=(G)
+        const H:nat=A+1
+        cell Top(a:out UInt<8>, b:out UInt<8>, c:out UInt<8>, d:out UInt<8>, e:out UInt<8>) {
+            const A:nat=8
+            const B:nat=G
+            const C:nat=count(J)
+            const D:nat=H
+            a:=G b:=B c:=C d:=D e:=A
+        }";
+    let design = design(&work, source);
+    let mut sim = Simulator::new(&design);
+    sim.eval_comb().unwrap();
+    let native = ["a", "b", "c", "d", "e"].map(|p| sim.read_named(p).unwrap().to_binary());
+    assert_eq!(
+        native,
+        ["00000000", "00000000", "00000000", "00000001", "00001000"]
+    );
+    compare_icarus(
+        &work,
+        r#"module tb; Top dut();
+            initial begin #1;
+                $display("sample %b", dut.a);
+                $display("sample %b", dut.b);
+                $display("sample %b", dut.c);
+                $display("sample %b", dut.d);
+                $display("sample %b", dut.e);
+                $finish;
+            end
+        endmodule"#,
+        &native,
+    );
+}

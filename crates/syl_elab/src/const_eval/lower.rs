@@ -162,14 +162,16 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
         let mut scope = Self { ..*self };
         let mut value = expr;
         let mut local = name;
-        // Follow aliases iteratively, preserving the declaring scope and the
-        // existing environment lookup at every step. TIR has rejected cycles.
+        // Only the original owner can see the caller's locals. Once a
+        // global alias is followed, its initializer uses its own scope.
         for _ in 0..=self.program.consts.len() {
-            if let Some(value) = scope.materialized_struct_local(value, local) {
-                return Ok(value);
-            }
-            if self.env.value(local).is_some() {
-                return Ok(ConstExpr::named_local(local, value.span()));
+            if scope.owner == self.env.owner() {
+                if let Some(value) = scope.materialized_struct_local(value, local) {
+                    return Ok(value);
+                }
+                if self.env.value(local).is_some() {
+                    return Ok(ConstExpr::named_local(local, value.span()));
+                }
             }
             let Some((def, item)) = scope.resolved_const(value) else {
                 return Err(CompileError::lowering_at(
