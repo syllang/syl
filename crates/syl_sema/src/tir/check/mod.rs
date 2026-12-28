@@ -33,12 +33,12 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.record_def_binding(owner, BindingKind::Const);
-        self.check_const_initializer(&item.value, errors)?;
+        let valid = self.check_const_initializer(&item.value, errors)?;
         let natural = match &item.ty {
             Some(ty) => ty.path_name() == Some("nat"),
             None => self.infer_expr_type(owner, &item.value) == super::TirType::Nat,
         };
-        if natural {
+        if valid && natural {
             let env = TirConstEnv::from_generics(owner, &[], self);
             // A global that folds in const MIR never builds a selector tree.
             // Bound only expressions that could actually be emitted.
@@ -53,7 +53,9 @@ impl TypePhaseChecker {
             && let Some(ty) =
                 Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, ty))
         {
-            Self::record_recoverable(errors, self.check_hardware_type(&ty, &item.value));
+            if valid {
+                Self::record_recoverable(errors, self.check_hardware_type(&ty, &item.value));
+            }
             self.record_binding_type(BindingRef::Def(owner), ty);
         } else if item.ty.is_none() {
             let inferred = self.infer_expr_type(owner, &item.value);
@@ -208,9 +210,9 @@ impl TypePhaseChecker {
                     Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, kind))
             {
                 if let Some(default) = &generic.default {
-                    self.check_const_initializer(default, errors)?;
+                    let valid = self.check_const_initializer(default, errors)?;
                     // A specialized call checks only the defaults it actually uses.
-                    if self.pending_specializations.is_none() {
+                    if valid && self.pending_specializations.is_none() {
                         let env = TirConstEnv::from_generics(owner, &[], self);
                         Self::record_recoverable(
                             errors,

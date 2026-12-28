@@ -128,9 +128,11 @@ impl TypePhaseChecker {
                         );
                         Self::record_recoverable(errors, self.record_expr_type(value, explicit_ty));
                     }
-                    self.check_const_initializer(value, errors)?;
+                    let valid = self.check_const_initializer(value, errors)?;
                     let natural = if let Some(ty) = ty {
-                        self.check_local_value(*id, value, errors);
+                        if valid {
+                            self.check_local_value(*id, value, errors);
+                        }
                         ty.path_name() == Some("nat")
                     } else {
                         let inferred = self.infer_expr_type(self.current_owner()?, value);
@@ -139,7 +141,7 @@ impl TypePhaseChecker {
                         natural
                     };
                     self.check_static_expansion(value, natural)?;
-                    if natural {
+                    if valid && natural {
                         Self::record_recoverable(errors, self.check_natural_value(value, &env));
                     }
                     Self::record_recoverable(errors, self.record_phase(value, Phase::Const));

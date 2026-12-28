@@ -8,12 +8,15 @@ use syl_syntax::{BinaryOp, UnaryOp};
 
 impl TypePhaseChecker {
     // Visit every alternative, even when elaboration can select one immediately.
+    // Callers can still record a declaration's type after an error, but should
+    // not try to evaluate a value whose arguments failed validation.
     pub(super) fn check_const_initializer(
         &mut self,
         expr: &HirBodyExpr,
         errors: &mut Vec<CompileError>,
-    ) -> Result<(), CompileError> {
+    ) -> Result<bool, CompileError> {
         let owner = self.current_owner()?;
+        let before = errors.len();
         match &expr.node {
             HirExprNode::Block(block) => self.check_const_block(block, errors)?,
             // A hardware generator may initialize a let, never a constant.
@@ -45,7 +48,9 @@ impl TypePhaseChecker {
             HirExprNode::CompileError { message: inner }
             | HirExprNode::GenericApp { callee: inner, .. }
             | HirExprNode::Unary { expr: inner, .. }
-            | HirExprNode::Group(inner) => self.check_const_initializer(inner, errors)?,
+            | HirExprNode::Group(inner) => {
+                self.check_const_initializer(inner, errors)?;
+            }
             HirExprNode::Binary { left, right, .. }
             | HirExprNode::Range {
                 start: left,
@@ -79,7 +84,6 @@ impl TypePhaseChecker {
             HirExprNode::Call { callee, args } => {
                 // An argument block may declare locals used by its tail value.
                 // Check it first, then validate the complete call signature.
-                let before = errors.len();
                 // In a.b.method(), only a.b is a value projection.
                 if let Some((receiver, _)) = method_callee(callee) {
                     self.check_const_initializer(receiver, errors)?;
@@ -111,7 +115,7 @@ impl TypePhaseChecker {
             }
             _ => {}
         }
-        Ok(())
+        Ok(errors.len() == before)
     }
 
     pub(in crate::tir) fn check_default_arithmetic(

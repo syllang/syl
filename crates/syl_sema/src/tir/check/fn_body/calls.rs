@@ -34,8 +34,9 @@ impl TypePhaseChecker {
         let root = root(callee);
         let mut actuals = Vec::new();
         let def = if let HirExprNode::Field { base, .. } = &root.node {
+            let before = errors.len();
             let ty = self.check_fn_expr(base, env, errors)?;
-            actuals.push((None, base.as_ref(), ty));
+            actuals.push((None, base.as_ref(), ty, errors.len() == before));
             Self::record_recoverable(errors, self.checked_extension_method_call(owner, callee))
                 .flatten()
                 .map(|call| call.method)
@@ -46,13 +47,14 @@ impl TypePhaseChecker {
             }
         };
         for arg in args {
+            let before = errors.len();
             let ty = self.check_fn_expr(&arg.value, env, errors)?;
-            actuals.push((arg.name.as_deref(), &arg.value, ty));
+            actuals.push((arg.name.as_deref(), &arg.value, ty, errors.len() == before));
         }
         let ty = if let Some(def) = def {
             if let Some(item) = self.hir.fns().get(&def) {
                 let mut binder = ActualFormalBinder::new(&item.params);
-                for (name, expr, actual) in &actuals {
+                for (name, expr, actual, valid) in &actuals {
                     if let Some(param) = Self::record_recoverable(
                         errors,
                         binder.resolve(&item.name, *name, expr.span()),
@@ -60,7 +62,7 @@ impl TypePhaseChecker {
                         errors,
                         self.type_from_mir_type_ref(def, &param.ty),
                     ) {
-                        if expected == TirType::Nat && *actual == TirType::Nat {
+                        if *valid && expected == TirType::Nat && *actual == TirType::Nat {
                             Self::record_recoverable(errors, self.check_natural_argument(expr));
                         }
                         self.check_fn_type(&expected, actual, expr, errors);
@@ -91,7 +93,7 @@ impl TypePhaseChecker {
                 .flatten()
                 .is_none()
         {
-            if actuals.len() != op.arity() || actuals.iter().any(|(name, _, _)| name.is_some()) {
+            if actuals.len() != op.arity() || actuals.iter().any(|(name, ..)| name.is_some()) {
                 errors.push(CompileError::lowering_at(
                     TirError::TypeMismatch {
                         expected: format!("{} positional nat arguments", op.arity()),
@@ -100,7 +102,7 @@ impl TypePhaseChecker {
                     callee.span(),
                 ));
             }
-            for (_, expr, actual) in &actuals {
+            for (_, expr, actual, _) in &actuals {
                 self.check_fn_type(&TirType::Nat, actual, expr, errors);
             }
             if op == syl_hir::math::NatBuiltin::IsPow2 {
