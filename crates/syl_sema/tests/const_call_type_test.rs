@@ -116,3 +116,20 @@ fn distinguishes_scalar_and_hardware_types_including_generic_arguments() {
         "fn take(n: nat, b: bool) -> nat { n } const W = take(C, B) const C = X const X = 4 const B = true cell Get<N: nat, F: bool>() { const K = take(N, F) const J = take(N, N == 1) }",
     );
 }
+
+#[test]
+fn constants_use_formal_order_for_width_evaluation() {
+    for args in ["3, true", "n: 3, b: true", "b: true, n: 3", "b: true, 3"] {
+        accepts(&format!(
+            "fn f(n: nat, b: bool) -> nat {{ n }} const W: nat = f({args})
+             cell Get(x: in UInt<W>, y: out UInt<3>) {{ y := x }}"
+        ));
+    }
+    accepts(
+        "struct S { x: nat }
+         fn get(this s: S, n: nat, b: bool) -> nat { s.x + n }
+         fn run(s: S) -> nat { s.get(b: true, n: 3) }
+         const W: nat = run(S { x: 2 })
+         cell Get(x: in UInt<W>, y: out UInt<5>) { y := x }",
+    );
+}
