@@ -12,6 +12,8 @@ cell Increment(x: in UInt<8>, y: out UInt<8>) {
 }
 ```
 
+Visit the [Syl documentation](https://syllang.com) for the language guide and use the examples in this checkout with the matching compiler.
+
 ## Quick start
 
 Install Rust with `rustup`. The minimum supported version is 1.88. These commands use a Unix shell, the repository root and Cargo's default target directory. They run entirely on the native simulator.
