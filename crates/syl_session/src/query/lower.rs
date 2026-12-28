@@ -1,11 +1,10 @@
 //! HIR assembly and contract reads for the tracked queries in the parent module.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::Arc;
 
 use syl_sema::{
     ContractProvider, DeclarationContract, HardwareContract, HirAnalysisOutput, SemanticSourceFile,
-    StageOutput, SymbolKey, SymbolKind, TirAnalysis,
+    SymbolKey, SymbolKind,
 };
 use syl_syntax::{AstFile, Item};
 
@@ -30,66 +29,6 @@ pub(super) fn diagnostics_from(
     elaboration
         .map(|output| output.diagnostics().to_vec())
         .unwrap_or_default()
-}
-
-/// One owner returns that owner's HIR. Several owners are remapped by `SymbolKey`
-/// into the aggregate arena; the package façade does not lower the files again.
-pub(super) fn analysis_for_symbols<'db>(
-    db: &'db dyn SylDb,
-    revision: RevisionInput,
-    symbols: &[SymbolId<'db>],
-) -> Arc<HirAnalysisOutput> {
-    let extra = duplicate_module_diagnostics(db, revision).clone();
-    if let [symbol] = symbols {
-        let hir = Arc::clone(super::anchors::located_hir(db, revision, *symbol));
-        if extra.is_empty() {
-            return hir;
-        }
-        return Arc::new(
-            syl_sema::aggregate_owner_hir(&[(key_from_symbol(db, *symbol), hir.as_ref())])
-                .with_extra_diagnostics(extra),
-        );
-    }
-    let owners = symbols
-        .iter()
-        .copied()
-        .map(|symbol| {
-            (
-                key_from_symbol(db, symbol),
-                Arc::clone(super::anchors::located_hir(db, revision, symbol)),
-            )
-        })
-        .collect::<Vec<_>>();
-    let refs = owners
-        .iter()
-        .map(|(key, hir)| (key.clone(), hir.as_ref()))
-        .collect::<Vec<_>>();
-    Arc::new(syl_sema::aggregate_owner_hir(&refs).with_extra_diagnostics(extra))
-}
-
-pub(super) fn tir_for_symbols<'db>(
-    db: &'db dyn SylDb,
-    revision: RevisionInput,
-    symbols: &[SymbolId<'db>],
-) -> Arc<StageOutput<TirAnalysis>> {
-    if let [symbol] = symbols {
-        return Arc::clone(super::anchors::located_tir(db, revision, *symbol));
-    }
-    let owners = symbols
-        .iter()
-        .copied()
-        .map(|symbol| {
-            (
-                key_from_symbol(db, symbol),
-                Arc::clone(super::anchors::located_tir(db, revision, symbol)),
-            )
-        })
-        .collect::<Vec<_>>();
-    let refs = owners
-        .iter()
-        .map(|(key, tir)| (key.clone(), tir.as_ref()))
-        .collect::<Vec<_>>();
-    Arc::new(syl_sema::aggregate_owner_tir(&refs))
 }
 
 pub(super) fn hir_from_sources(
@@ -705,7 +644,10 @@ fn modules(db: &dyn SylDb, revision: RevisionInput) -> BTreeMap<Vec<String>, Vec
 }
 
 #[salsa::tracked(returns(ref))]
-fn duplicate_module_diagnostics(db: &dyn SylDb, revision: RevisionInput) -> Vec<Diagnostic> {
+pub(super) fn duplicate_module_diagnostics(
+    db: &dyn SylDb,
+    revision: RevisionInput,
+) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for (path, files) in modules(db, revision)
         .iter()

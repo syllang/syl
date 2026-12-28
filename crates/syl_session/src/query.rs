@@ -22,6 +22,7 @@ use syl_span::{Diagnostic, SourceId};
 use syl_syntax::parser::SourceParser;
 use syl_syntax::{AstFile, AstNodeIndex, ErrorItem, Item};
 
+mod aggregate;
 mod anchors;
 #[cfg(test)]
 mod cycle_probe;
@@ -454,7 +455,7 @@ fn ide_unit_hir<'db>(
 ) -> Arc<HirAnalysisOutput> {
     observe_cancel(db);
     let symbols = lower::local_symbols(db, revision, unit);
-    lower::analysis_for_symbols(db, revision, &symbols)
+    aggregate::analysis_for_symbols(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -465,7 +466,7 @@ fn ide_unit_tir<'db>(
 ) -> Arc<StageOutput<TirAnalysis>> {
     observe_cancel(db);
     let symbols = lower::local_symbols(db, revision, unit);
-    lower::tir_for_symbols(db, revision, &symbols)
+    aggregate::tir_for_symbols(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -473,7 +474,7 @@ fn workspace_hir(db: &dyn SylDb, revision: RevisionInput) -> Arc<HirAnalysisOutp
     observe_cancel(db);
     let files = revision.files(db);
     let symbols = lower::symbols_in_files(db, files);
-    lower::analysis_for_symbols(db, revision, &symbols)
+    aggregate::analysis_for_symbols(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -481,7 +482,7 @@ fn workspace_tir(db: &dyn SylDb, revision: RevisionInput) -> Arc<StageOutput<Tir
     observe_cancel(db);
     let files = revision.files(db);
     let symbols = lower::symbols_in_files(db, files);
-    lower::tir_for_symbols(db, revision, &symbols)
+    aggregate::tir_for_symbols(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -493,7 +494,7 @@ fn unit_hir<'db>(
     observe_cancel(db);
     let files = lower::files_for_uris(db, revision, unit.closure_uris(db));
     let symbols = lower::symbols_in_files(db, &files);
-    lower::analysis_for_symbols(db, revision, &symbols)
+    aggregate::analysis_for_symbols(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -505,7 +506,7 @@ fn unit_tir<'db>(
     observe_cancel(db);
     let files = lower::files_for_uris(db, revision, unit.closure_uris(db));
     let symbols = lower::symbols_in_files(db, &files);
-    lower::tir_for_symbols(db, revision, &symbols)
+    aggregate::tir_for_symbols(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
