@@ -185,6 +185,7 @@ def smoke(root, sandbox, project, env, version):
         [sys.executable, "-I", "-B", "-O", root / "examples/agent/diagnose.py"],
         cwd=project,
         env=env,
+        check=False,
         capture_output=True,
         timeout=60,
     )
