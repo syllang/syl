@@ -8,7 +8,7 @@ use crate::{
         mir::{MirBinaryOp, MirTypeRef, MirUnaryOp},
     },
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use syl_hir::{DefId, LocalId};
 use syl_span::Span;
 
@@ -188,35 +188,26 @@ impl<'a> ExprLowerer<'a> {
         receiver: Option<&HirBodyExpr>,
         args: &[HirCallArg],
     ) -> ConstExpr {
+        let Some(item) = self.ctx.hir().fns().get(&def) else {
+            return self.unsupported_expr(expr.span(), expr.id());
+        };
+        // Const MIR calls are positional, so resolve names before dropping them.
         let actuals = receiver
             .into_iter()
-            .map(|value| (None, value))
-            .chain(args.iter().map(|arg| (arg.name.as_deref(), &arg.value)));
-        // Const MIR calls are positional, so resolve names before dropping them.
-        let values = if args.iter().all(|arg| arg.name.is_none()) {
-            actuals.map(|(_, value)| self.lower_expr(value)).collect()
-        } else {
-            let Some(item) = self.ctx.hir().fns().get(&def) else {
-                return self.unsupported_expr(expr.span(), expr.id());
-            };
-            let mut binder = ActualFormalBinder::new(&item.params);
-            let mut by_name = BTreeMap::new();
-            for (label, value) in actuals {
-                let Ok(formal) = binder.resolve(&item.name, label, value.span()) else {
-                    return self.unsupported_expr(expr.span(), expr.id());
-                };
-                by_name.insert(&formal.name, self.lower_expr(value));
-            }
-            let Some(values) = item
-                .params
-                .iter()
-                .map(|param| by_name.remove(&param.name))
-                .collect::<Option<Vec<_>>>()
-            else {
-                return self.unsupported_expr(expr.span(), expr.id());
-            };
-            values
+            .map(|value| (None, value.span(), value))
+            .chain(
+                args.iter()
+                    .map(|arg| (arg.name.as_deref(), arg.value.span(), &arg.value)),
+            );
+        let Ok(Some(ordered)) =
+            ActualFormalBinder::new(&item.params).bind_in_order(&item.name, actuals)
+        else {
+            return self.unsupported_expr(expr.span(), expr.id());
         };
+        let values = ordered
+            .into_iter()
+            .map(|value| self.lower_expr(value))
+            .collect();
         ConstExpr::call(def, values, expr.span()).with_origin(expr.id())
     }
 
