@@ -7,11 +7,36 @@ use crate::{
     eir::{EirDesign, EirInstance, EirItem},
 };
 use std::collections::{BTreeMap, BTreeSet};
+use syl_span::Span;
 
-#[derive(Clone, Copy)]
-pub(super) struct Site<'a> {
-    pub(super) instance: &'a EirInstance,
-    pub(super) first: &'a EirInstance,
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Site {
+    pub(super) instance: Span,
+    pub(super) first: Span,
+}
+
+#[derive(Default)]
+struct Calls {
+    explicit: bool,
+    sites: BTreeSet<Site>,
+}
+
+impl Calls {
+    fn add(&mut self, parent: &Self, child: &EirInstance) {
+        self.explicit |= !child.params().is_empty();
+        let instance = child.origin().span();
+        if parent.sites.is_empty() {
+            self.sites.insert(Site {
+                instance,
+                first: instance,
+            });
+        } else {
+            self.sites.extend(parent.sites.iter().map(|site| Site {
+                instance,
+                first: site.first,
+            }));
+        }
+    }
 }
 
 pub(super) fn check(
@@ -35,7 +60,7 @@ pub(super) fn check(
         }
     }
 
-    let mut pending = BTreeMap::<_, BTreeMap<Bindings, Option<Site<'_>>>>::new();
+    let mut pending = BTreeMap::<_, BTreeMap<Bindings, Calls>>::new();
     let mut errors = Vec::new();
     let mut budget = selection::Budget::default();
     for module in ordered.into_iter().rev() {
@@ -45,12 +70,11 @@ pub(super) fn check(
         // replace a child's default or leave an explicit override unknown.
         if !referenced.contains(name) && parents.contains(name) {
             let defaults = concrete_parameters(module, &[], &Bindings::new());
-            contexts.insert(defaults, None);
+            contexts.entry(defaults).or_default();
         }
-        for (bindings, site) in contexts {
-            let choices = if !parents.contains(name)
-                && site.is_some_and(|s| s.instance.params().is_empty())
-            {
+        let mut reported = BTreeSet::new();
+        for (bindings, calls) in contexts {
+            let choices = if !parents.contains(name) && !calls.explicit {
                 selection::Selected::from_defaults(default_branches(module))
             } else {
                 selection::active(module, &bindings, &mut budget, |instance, local| {
@@ -62,20 +86,27 @@ pub(super) fn check(
                         return;
                     };
                     let params = concrete_parameters(callee, instance.params(), local);
-                    let first = site.map_or(instance, |s| s.first);
                     pending
                         .entry(child)
                         .or_default()
                         .entry(params)
-                        .or_insert(Some(Site { instance, first }));
+                        .or_default()
+                        .add(&calls, instance);
                 })
             };
-            if let (Some(site), Some(checks)) = (site, projections.get(name)) {
-                errors.extend(
-                    checks
-                        .iter()
-                        .filter_map(|p| p.check(site, &bindings, &choices)),
-                );
+            if let Some(checks) = projections.get(name) {
+                for (index, check) in checks.iter().enumerate() {
+                    let Some(width) = check.invalid_width(&bindings, &choices) else {
+                        continue;
+                    };
+                    // One diagnostic per source access and placement, even
+                    // when thousands of different bindings fail at this site.
+                    for &site in &calls.sites {
+                        if reported.insert((site, index)) {
+                            errors.push(check.error(site, name, width));
+                        }
+                    }
+                }
             }
         }
     }

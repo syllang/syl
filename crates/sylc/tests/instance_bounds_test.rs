@@ -263,3 +263,45 @@ fn empty_loops_and_out_of_range_iterations_produce_no_access() {
         endmodule"#,
     );
 }
+
+#[test]
+fn identical_replica_failures_share_one_message_per_access_and_placement() {
+    use packed::simulation_dir::SimulationDir;
+    use std::{fs, process::Command};
+
+    let work = SimulationDir::new("instance_diagnostics");
+    let diagnostics = |source: &str| {
+        fs::write(work.0.join("bounds_test.syl"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_sylc"))
+            .current_dir(&work.0)
+            .args(["check", "bounds_test.syl"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let code = "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS";
+    let repeated = "cell Leaf<K: nat = 3, M: nat = 1>(y: out Bit) {
+        signal data: [pow2(K)] Bit := zero<[pow2(K)] Bit>()
+        if M > 0 { y := data[7] } else { y := data[0] }
+    }
+    cell Top<C: nat = 64>(y: out [C] Bit) {
+        for i in 0..C { place Leaf<2, i>(y: y[i]) }
+    }";
+    let errors = diagnostics(repeated);
+    assert_eq!(errors.matches(code).count(), 1, "{errors}");
+    let distinct = "cell Drive<K: nat = 3>(x: in [pow2(K)] Bit, q: inout [pow2(K)] Bit) {
+        q[7] := x[7]
+    }
+    cell Top(x: in [4] Bit, a: inout [4] Bit, b: inout [4] Bit) {
+        place Drive<2>(x: x, q: a)
+        place Drive<2>(x: x, q: b)
+    }";
+    let errors = diagnostics(distinct);
+    assert_eq!(errors.matches(code).count(), 4, "{errors}");
+    assert_eq!(errors.matches("idx(x,7)").count(), 2, "{errors}");
+    assert_eq!(errors.matches("idx(q,7)").count(), 2, "{errors}");
+    assert_eq!(errors.matches("q: a)").count(), 2, "{errors}");
+    assert_eq!(errors.matches("q: b)").count(), 2, "{errors}");
+    assert_eq!(errors, diagnostics(distinct));
+}

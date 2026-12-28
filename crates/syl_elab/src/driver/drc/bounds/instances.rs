@@ -102,43 +102,31 @@ pub(super) fn default_branches(module: &EirModule) -> BTreeMap<EirGuardLabel, bo
 }
 
 impl Projection<'_> {
-    fn check(
-        &self,
-        site: hierarchy::Site<'_>,
-        bindings: &Bindings,
-        selected: &selection::Selected,
-    ) -> Option<CompileError> {
+    fn invalid_width(&self, bindings: &Bindings, selected: &selection::Selected) -> Option<u64> {
         // Never specialize a projection from a branch or replica that
         // might be absent for these arguments.
         if !selected.contains(self.bounds.guard) {
             return None;
         }
         let width = number(self.width, bindings).ok()?;
-        if self.bounds.fits_width(width) {
-            return None;
-        }
+        (!self.bounds.fits_width(width)).then_some(width)
+    }
+
+    fn error(&self, site: hierarchy::Site, module: &str, width: u64) -> CompileError {
         let mut related = vec![(
             self.origin.span(),
             "projection in the instantiated cell".into(),
         )];
-        if site.first.origin().span() != site.instance.origin().span() {
-            related.push((
-                site.first.origin().span(),
-                "parameters supplied by this placement".into(),
-            ));
+        if site.first != site.instance {
+            related.push((site.first, "parameters supplied by this placement".into()));
         }
-        Some(CompileError::driver_error_with_related(
+        CompileError::driver_error_with_related(
             DriverError::DriverPlaceOutOfBounds {
                 place: self.bounds.place.display(),
-                root: format!(
-                    "{} in {} ({} bits)",
-                    self.bounds.root_name(),
-                    site.instance.module(),
-                    width
-                ),
+                root: format!("{} in {} ({} bits)", self.bounds.root_name(), module, width),
             },
-            site.instance.origin().span(),
+            site.instance,
             related,
-        ))
+        )
     }
 }
