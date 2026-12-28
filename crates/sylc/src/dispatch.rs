@@ -4,7 +4,7 @@ use crate::{
     Report, build,
     cli::{CliInvocation, RunMode},
     csr, deps, emit, formal, import_sv, inspect, plan,
-    project::{ResolvedProject, missing_graph},
+    project::{InputKind, ResolvedProject, missing_graph},
     runner, sim, trace, workflow,
 };
 use std::path::Path;
@@ -21,7 +21,11 @@ pub(crate) fn run(
         mode,
         inputs,
     } = invocation;
-    let resolve = || ResolvedProject::resolve(&common, inputs, cwd);
+    let kind = match mode {
+        RunMode::Csr(_) | RunMode::ImportSv(_) => InputKind::Ip,
+        _ => InputKind::Syl,
+    };
+    let resolve = || ResolvedProject::resolve(&common, inputs, cwd, kind);
     match mode {
         RunMode::Csr(args) => csr::run(&args, report, resolve()?.protected()),
         // Explicit acquisition must also work when the lock is absent or stale.
