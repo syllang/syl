@@ -544,10 +544,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|field|syl_hir::model::item::HirStructItem::name|String` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirStructItem::span|syl_span::Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewDecl::fields|Vec<HirViewField>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|field|syl_hir::model::item::HirViewDecl::name_span|syl_span::Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewDecl::name|String` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewDecl::span|syl_span::Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewField::direction|HirViewDirection` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewField::doc|Option<String>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|field|syl_hir::model::item::HirViewField::name_span|syl_span::Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewField::name|String` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewField::span|syl_span::Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|function|syl_hir::math::is_bit_builtin|fn(name: &str) -> bool` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -4140,10 +4142,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|field|syl_syntax::ast::UseItem::path|Vec<String>` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::UseItem::span|syl_span::Span` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewDecl::fields|Vec<ViewField>` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|field|syl_syntax::ast::ViewDecl::name_span|syl_span::Span` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewDecl::name|String` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewDecl::span|syl_span::Span` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewField::dir|ViewDirection` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewField::doc|Option<String>` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|field|syl_syntax::ast::ViewField::name_span|syl_span::Span` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewField::name|String` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewField::span|syl_span::Span` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::lexer::lossless::Lexeme::kind|LexemeKind` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
