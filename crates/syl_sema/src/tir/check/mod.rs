@@ -34,16 +34,13 @@ impl TypePhaseChecker {
     ) -> Result<(), CompileError> {
         self.record_def_binding(owner, BindingKind::Const);
         self.check_const_initializer(&item.value, errors)?;
-        if let syl_hir::HirExprNode::Int(n) = item.value.node
-            && n > u128::from(u64::MAX)
-        {
-            errors.push(CompileError::lowering_at(
-                crate::TirError::TypeMismatch {
-                    expected: "a 64-bit nat".into(),
-                    actual: n.to_string(),
-                },
-                item.value.span(),
-            ));
+        let natural = match &item.ty {
+            Some(ty) => ty.path_name() == Some("nat"),
+            None => self.infer_expr_type(owner, &item.value) == super::TirType::Nat,
+        };
+        if natural {
+            let env = TirConstEnv::from_generics(owner, &[], self);
+            Self::record_recoverable(errors, self.check_natural_value(&item.value, &env));
         }
         if let Some(ty) = &item.ty
             && let Some(ty) =

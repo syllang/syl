@@ -414,6 +414,55 @@ fn natural_constants_saturate_each_subtraction_before_hardware_range_checks() {
 }
 
 #[test]
+fn invalid_natural_initializers_are_rejected_before_conversion_to_hardware() {
+    for init in [
+        "-1",
+        "-(1+1)",
+        "(18446744073709551616)",
+        "(18446744073709551615+1)-1",
+        "9223372036854775808*2",
+        "1<<64",
+        "2<<63",
+        "min(8,18446744073709551615+1)",
+    ] {
+        for source in [
+            format!("const N:nat={init} cell T(){{}}"),
+            format!("const N={init} cell T(){{}}"),
+            format!("cell T(){{const N:nat={init}}}"),
+            format!("cell T(){{const N={init}}}"),
+        ] {
+            let errors = diagnostics(&source);
+            assert!(
+                errors.iter().any(
+                    |d| d.code.as_deref() == Some(MISMATCH) && d.message.contains("64-bit nat")
+                ),
+                "{source}\n{errors:?}"
+            );
+        }
+    }
+    for op in ["/", "%"] {
+        rejects(
+            &format!("const N:nat=1{op}(1-3) cell T(){{}}"),
+            "E_MIDDLE_INVALID_CONST_BINARY",
+        );
+    }
+    accepts("const A:nat=-(1-3) cell T()->q:UInt<64>{const B:nat=18446744073709551615 q:=B+A}");
+    accepts("const A:nat=select{true=>7,default=>1/0} cell T()->q:UInt<3>{q:=A}");
+    accepts("cell T()->q:SInt<8>{q:=(-3)+1}");
+    for mode in ["place", "inplace"] {
+        let cell = |n| {
+            format!(
+                "cell T<N:nat=0>(){{if N>0 {{const D:nat=1/N const K:nat=18446744073709551614+N}}}}
+                 cell Top(){{{mode} T<{n}>()}}"
+            )
+        };
+        accepts(&cell(0));
+        accepts(&cell(1));
+        rejects(&cell(2), MISMATCH);
+    }
+}
+
+#[test]
 fn dependent_defaults_resolve_in_the_instantiated_scope() {
     for op in ["place", "inplace"] {
         let source = format!(

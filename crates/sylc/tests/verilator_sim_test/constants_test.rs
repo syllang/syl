@@ -10,7 +10,8 @@ fn natural_constants_keep_their_value_in_hardware_and_generic_defaults() {
             const M:nat=diff(1)
             cell Pick<W:nat,K:nat=N+255>(x:in UInt<W>)->q:UInt<W>{{
                 const L:nat=1-3
-                if N==0 {{q:=x + K + N + L + M}} else {{q:=0}}
+                const Z:nat=-(1-3)
+                if N==0 {{q:=x + K + N + L + M + Z}} else {{q:=0}}
             }}
             cell Top(x:in UInt<8>, a:out UInt<8>, b:out UInt<8>, c:out UInt<8>, d:out SInt<8>){{
                 let v={mode} Pick<8,_>(x:x)

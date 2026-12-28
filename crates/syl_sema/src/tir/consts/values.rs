@@ -154,6 +154,10 @@ impl TirConstEnv {
     fn const_nat_value_inner(&self, expr: &HirBodyExpr, checker: &TypePhaseChecker) -> Option<u64> {
         match &expr.node {
             HirExprNode::Int(value) => u64::try_from(*value).ok(),
+            HirExprNode::Unary {
+                op: syl_syntax::UnaryOp::Neg,
+                expr,
+            } => self.const_nat_value(expr, checker)?.checked_neg(),
             HirExprNode::Ident(_) => self
                 .local_binding(expr, checker)
                 .and_then(|binding| match &binding.value {

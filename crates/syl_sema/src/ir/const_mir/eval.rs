@@ -380,6 +380,7 @@ impl<'program> ConstEvaluator<'program> {
             ConstExprKind::Unary { op, expr: inner } => {
                 let value = self.mir_expr_value(inner, env)?;
                 match (*op, value) {
+                    (MirUnaryOp::Neg, ConstValue::Nat(0)) => Ok(ConstValue::Nat(0)),
                     (MirUnaryOp::Not | MirUnaryOp::NotWord, ConstValue::Bool(value)) => {
                         Ok(ConstValue::Bool(!value))
                     }

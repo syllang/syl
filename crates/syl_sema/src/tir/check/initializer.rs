@@ -114,8 +114,6 @@ impl TypePhaseChecker {
         Ok(())
     }
 
-    // A failed constant fold may just mean a parameter is still symbolic.
-    // Reject unrepresentable operations only on a selected default's path.
     pub(in crate::tir) fn check_default_arithmetic(
         &self,
         expr: &HirBodyExpr,
@@ -123,22 +121,33 @@ impl TypePhaseChecker {
         natural: bool,
     ) -> Result<(), CompileError> {
         self.check_static_expansion(expr, natural)?;
-        self.check_default_path(expr, env, natural)
+        self.check_static_path(expr, env, natural, "representable natural default")
     }
 
-    fn check_default_path(
+    pub(in crate::tir) fn check_natural_value(
+        &self,
+        expr: &HirBodyExpr,
+        env: &TirConstEnv,
+    ) -> Result<(), CompileError> {
+        self.check_static_path(expr, env, true, "a 64-bit nat")
+    }
+
+    // A failed constant fold may just mean a parameter is still symbolic.
+    // Reject unrepresentable operations only on the selected path.
+    fn check_static_path(
         &self,
         expr: &HirBodyExpr,
         env: &TirConstEnv,
         natural: bool,
+        expected: &'static str,
     ) -> Result<(), CompileError> {
         use HirExprNode as E;
         use syl_hir::MirPattern;
-        let visit = |expr: &HirBodyExpr| self.check_default_path(expr, env, natural);
+        let visit = |expr: &HirBodyExpr| self.check_static_path(expr, env, natural, expected);
         let invalid = |actual: String| {
             CompileError::lowering_at(
                 TirError::TypeMismatch {
-                    expected: "representable natural default".into(),
+                    expected: expected.into(),
                     actual,
                 },
                 expr.span(),
@@ -199,7 +208,7 @@ impl TypePhaseChecker {
                         .and_then(syl_hir::math::NatBuiltin::resolve)
                         .is_some();
                 for arg in args {
-                    self.check_default_path(&arg.value, env, math)?;
+                    self.check_static_path(&arg.value, env, math, expected)?;
                 }
             }
             E::Select { arms, .. } => {
@@ -209,7 +218,7 @@ impl TypePhaseChecker {
                         fallback = Some(&arm.value);
                         continue;
                     }
-                    self.check_default_path(&arm.pattern, env, false)?;
+                    self.check_static_path(&arm.pattern, env, false, expected)?;
                     let selected = env.const_bool_value(&arm.pattern, self).or_else(|| {
                         env.const_nat_value(&arm.pattern, self)
                             .map(|value| value != 0)
@@ -225,7 +234,7 @@ impl TypePhaseChecker {
                 }
             }
             E::Match { expr: target, arms } => {
-                self.check_default_path(target, env, false)?;
+                self.check_static_path(target, env, false, expected)?;
                 for arm in arms {
                     let matched = match &arm.pattern {
                         MirPattern::Int(n, _) => env.const_nat_value(target, self).map(|v| v == *n),
@@ -251,20 +260,15 @@ impl TypePhaseChecker {
         &self,
         expr: &HirBodyExpr,
     ) -> Result<Option<i128>, CompileError> {
-        self.fold_integer(self.current_owner()?, expr, 0)
+        self.fold_integer(self.current_owner()?, expr)
     }
 
     // None represents a symbolic operand. Overflow and invalid arithmetic
     // on known operands are errors, never deferred integer conversions.
-    fn fold_integer(
-        &self,
-        owner: DefId,
-        expr: &HirBodyExpr,
-        depth: usize,
-    ) -> Result<Option<i128>, CompileError> {
+    fn fold_integer(&self, owner: DefId, expr: &HirBodyExpr) -> Result<Option<i128>, CompileError> {
         let invalid =
             || CompileError::lowering_at(TirError::InvalidElaborationExpression, expr.span());
-        let eval = |e: &HirBodyExpr| self.fold_integer(owner, e, depth);
+        let eval = |e: &HirBodyExpr| self.fold_integer(owner, e);
         let n = match &expr.node {
             HirExprNode::Int(n) => i128::try_from(*n).map_err(|_| invalid())?,
             HirExprNode::Group(inner) => return eval(inner),
@@ -276,22 +280,17 @@ impl TypePhaseChecker {
                     let Some(item) = self.hir.consts().get(&id) else {
                         return Ok(None);
                     };
-                    if depth >= self.hir.consts().len() {
-                        return Ok(None);
-                    }
-                    // A named natural has already crossed the constant boundary.
-                    // Evaluate its initializer in that domain (including each
-                    // saturating subtraction), then resume signed literal folding
-                    // in the surrounding hardware expression.
+                    // A declaration checks its initializer in the natural
+                    // domain. Only the surrounding hardware expression uses
+                    // signed literal folding.
                     if item
                         .ty
                         .as_ref()
-                        .is_none_or(|ty| ty.path_name() == Some("nat"))
-                        && let Some(value) = self.nat_value(id, &item.value)
+                        .is_some_and(|ty| ty.path_name() != Some("nat"))
                     {
-                        return Ok(Some(i128::from(value)));
+                        return Ok(None);
                     }
-                    return self.fold_integer(id, &item.value, depth + 1);
+                    return Ok(self.nat_value(id, &item.value).map(i128::from));
                 }
                 _ => return Ok(None),
             },
@@ -329,11 +328,7 @@ impl TypePhaseChecker {
                 }
                 .ok_or_else(invalid)?
             }
-            _ => {
-                return Ok(TirConstEnv::from_generics(owner, &[], self)
-                    .const_nat_value(expr, self)
-                    .map(i128::from));
-            }
+            _ => return Ok(self.nat_value(owner, expr).map(i128::from)),
         };
         Ok(Some(n))
     }
