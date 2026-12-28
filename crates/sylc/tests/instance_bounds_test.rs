@@ -174,3 +174,92 @@ fn selected_bindings_override_unused_parent_defaults_and_keep_siblings_distinct(
         endmodule"#,
     );
 }
+
+#[test]
+fn generated_accesses_and_child_bindings_follow_the_selected_iteration() {
+    for access in [
+        "y[i] := x[7]",
+        "place Local<2>(y: y[i])",
+        "place Local<i>(y: y[i])",
+    ] {
+        let source = format!(
+            "cell Local<K: nat = 3>(y: out Bit) {{
+                signal data: [pow2(K)] Bit := zero<[pow2(K)] Bit>()
+                y := data[7]
+            }}
+            cell Wrap<K: nat = 3, C: nat = 3>(x: in [pow2(K)] Bit, y: out [C] Bit) {{
+                for i in 0..C {{
+                    if i == 1 {{ {access} }} else {{ y[i] := x[0] }}
+                }}
+            }}
+            cell Top(x: in [4] Bit, y: out [3] Bit) {{ place Wrap<2, 3>(x: x, y: y) }}"
+        );
+        packed::reject(&source, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+    }
+}
+
+#[test]
+fn large_loop_checks_cover_nonempty_bodies_and_comparison_boundaries() {
+    for body in [
+        "q[7] := d",
+        "if i == 1500 { q[7] := d }",
+        "if i > 1500 && i < 1502 { q[7] := d }",
+        "if i < 1500 || i > 1500 { q[0] := d } else { q[7] := d }",
+    ] {
+        let source = format!(
+            "cell Drive<K: nat = 3, C: nat = 2>(q: inout [pow2(K)] Bit, d: in Bit) {{
+                for i in 0..C {{ {body} }}
+            }}
+            cell Top(q: inout [4] Bit, d: in Bit) {{ place Drive<2, 100000000>(q: q, d: d) }}"
+        );
+        packed::reject(&source, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+    }
+}
+
+#[test]
+fn empty_loops_and_out_of_range_iterations_produce_no_access() {
+    let source = "cell Drive<K: nat = 3, C: nat = 2>(q: inout [pow2(K)] Bit, d: in Bit) {
+        for i in 0..C { q[7] := d }
+        q[0] := d
+    }
+    cell Wrap<K: nat = 3, C: nat = 3>(x: in [pow2(K)] Bit, y: out [C] Bit) {
+        for i in 0..C {
+            if i == C { y[i] := x[7] } else { y[i] := x[0] }
+        }
+    }
+    cell Top(q: inout [4] Bit, d: in Bit, tap: out Bit, x: in [4] Bit, y: out [2] Bit) {
+        place Drive<2, 0>(q: q, d: d)
+        place Wrap<2, 2>(x: x, y: y)
+        tap := q[0]
+    }";
+    let stimulus: Vec<_> = (0..4)
+        .map(|x| {
+            serde_json::json!({
+                "drive": {"x": x, "d": x >> 1},
+                "expect": {"tap": x >> 1, "y": 3 * (x & 1)}
+            })
+        })
+        .collect();
+    packed::verify(
+        source,
+        &stimulus,
+        r#"module bench;
+            wire [3:0] q;
+            reg d;
+            wire tap;
+            reg [3:0] x;
+            wire [1:0] y;
+            Top dut(.*);
+            initial begin
+                for (int i = 0; i < 4; ++i) begin
+                    x = i;
+                    d = i[1];
+                    #1;
+                    if (tap !== d || y !== {2{x[0]}}) $fatal(1, "bad outputs at %d", i);
+                    if (q !== {3'bzzz,d}) $fatal(1, "unexpected drive %b", q);
+                end
+                $finish;
+            end
+        endmodule"#,
+    );
+}

@@ -1,15 +1,13 @@
 //! A projection checked against the declared default also has to fit
 //! each placement that supplies a concrete width.
 mod hierarchy;
+mod selection;
 
 use super::{DriverBoundsChecker, PlaceBounds};
 use crate::{
     CompileError, DriverError,
     driver::{DriveEffect, DriverFacts},
-    eir::{
-        EirBinaryOp, EirDesign, EirExpr, EirGuardFrame, EirGuardLabel, EirInstance, EirItem,
-        EirModule, EirOrigin, EirParamBind, EirUnaryOp,
-    },
+    eir::{EirDesign, EirGuardLabel, EirModule, EirOrigin, EirParamBind},
     specialization::{Bindings, ParamValue, number},
 };
 use std::collections::BTreeMap;
@@ -98,87 +96,9 @@ fn concrete_parameters(module: &EirModule, params: &[EirParamBind], parent: &Bin
     bindings
 }
 
-type Choices = BTreeMap<EirGuardLabel, bool>;
-
-pub(super) fn default_branches(module: &EirModule) -> Choices {
+pub(super) fn default_branches(module: &EirModule) -> BTreeMap<EirGuardLabel, bool> {
     let defaults = concrete_parameters(module, &[], &Bindings::new());
-    selected_items(module, &defaults, true, |_, _| {})
-}
-
-// Each selected block inherits the parent's static bindings. A declaration
-// inside a branch or an inline cell must not leak into a sibling scope.
-fn selected_items<'a>(
-    module: &'a EirModule,
-    bindings: &Bindings,
-    visit_unknown_arms: bool,
-    mut place: impl FnMut(&'a EirInstance, &Bindings),
-) -> Choices {
-    let mut choices = Choices::new();
-    let mut pending = vec![(module.items(), bindings.clone())];
-    while let Some((items, mut local)) = pending.pop() {
-        for item in items {
-            match item {
-                EirItem::CellExpansion(e) => pending.push((e.items(), local.clone())),
-                EirItem::StaticParam { name, value, .. } => {
-                    if let Ok(n) = number(&value.fact_key(), &local) {
-                        local.insert(name.clone(), ParamValue::Nat(n));
-                    } else {
-                        local.remove(name);
-                    }
-                }
-                EirItem::Instance(instance) => place(instance, &local),
-                EirItem::SymbolicStaticIf {
-                    cond,
-                    label,
-                    then_items,
-                    else_items,
-                    origin,
-                } => {
-                    if let Some(selected) = condition(cond, &local) {
-                        choices.insert(EirGuardLabel::new(label, origin.span()), selected);
-                        let branch = if selected { then_items } else { else_items };
-                        pending.push((branch, local.clone()));
-                    } else if visit_unknown_arms {
-                        // Default-width analysis can still prove a nested
-                        // arm inactive while its enclosing guard is unknown.
-                        pending.push((then_items, local.clone()));
-                        pending.push((else_items, local.clone()));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    choices
-}
-
-// A single decisive operand is sufficient even when a required
-// parameter in the other operand has no binding yet.
-fn condition(expr: &EirExpr, bindings: &Bindings) -> Option<bool> {
-    match expr {
-        EirExpr::Unary {
-            op: EirUnaryOp::Not,
-            expr,
-        } => Some(!condition(expr, bindings)?),
-        EirExpr::Binary {
-            op: op @ (EirBinaryOp::AndAnd | EirBinaryOp::OrOr),
-            left,
-            right,
-        } => {
-            let decisive = *op == EirBinaryOp::OrOr;
-            let lhs = condition(left, bindings);
-            if lhs == Some(decisive) {
-                return lhs;
-            }
-            let rhs = condition(right, bindings);
-            if rhs == Some(decisive) {
-                rhs
-            } else {
-                lhs.and(rhs)
-            }
-        }
-        _ => number(&expr.fact_key(), bindings).ok().map(|n| n != 0),
-    }
+    selection::defaults(module, &defaults)
 }
 
 impl Projection<'_> {
@@ -186,15 +106,11 @@ impl Projection<'_> {
         &self,
         site: hierarchy::Site<'_>,
         bindings: &Bindings,
-        choices: &Choices,
+        selected: &selection::Selected,
     ) -> Option<CompileError> {
         // Never specialize a projection from a branch or replica that
         // might be absent for these arguments.
-        if !self.bounds.guard.frames().iter().all(|frame| match frame {
-            EirGuardFrame::IfThen { label } => choices.get(label) == Some(&true),
-            EirGuardFrame::IfElse { label } => choices.get(label) == Some(&false),
-            EirGuardFrame::Loop { .. } => false,
-        }) {
+        if !selected.contains(self.bounds.guard) {
             return None;
         }
         let width = number(self.width, bindings).ok()?;

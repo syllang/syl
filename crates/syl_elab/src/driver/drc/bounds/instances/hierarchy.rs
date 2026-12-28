@@ -1,6 +1,6 @@
 //! Propagate bindings parent first. Sharing one context per (module,
 //! bindings) keeps repeated instances independent of the number of paths.
-use super::{Bindings, Projection, concrete_parameters, default_branches, selected_items};
+use super::{Bindings, Projection, concrete_parameters, default_branches, selection};
 use crate::{
     CompileError,
     driver::drc::cdc::{dependency_order, flatten},
@@ -37,6 +37,7 @@ pub(super) fn check(
 
     let mut pending = BTreeMap::<_, BTreeMap<Bindings, Option<Site<'_>>>>::new();
     let mut errors = Vec::new();
+    let mut budget = selection::Budget::default();
     for module in ordered.into_iter().rev() {
         let name = module.name();
         let mut contexts = pending.remove(name).unwrap_or_default();
@@ -50,9 +51,9 @@ pub(super) fn check(
             let choices = if !parents.contains(name)
                 && site.is_some_and(|s| s.instance.params().is_empty())
             {
-                default_branches(module)
+                selection::Selected::from_defaults(default_branches(module))
             } else {
-                selected_items(module, &bindings, false, |instance, local| {
+                selection::active(module, &bindings, &mut budget, |instance, local| {
                     let child = instance.module();
                     if !projections.contains_key(child) && !parents.contains(child) {
                         return;
