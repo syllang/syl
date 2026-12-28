@@ -47,7 +47,10 @@ pub(crate) struct SylcApp {
     pub legacy: EmitArgs,
 }
 
+// Build arguments only for the requested command. The capabilities inventory
+// explicitly builds the complete tree before inspecting its arguments.
 #[derive(Debug, Subcommand)]
+#[command(defer = true)]
 pub(crate) enum SylcCommand {
     /// Validate a TOML register map or generate a SimpleBus cell, C, Rust and Markdown.
     Csr(crate::csr::CsrArgs),

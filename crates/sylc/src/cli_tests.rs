@@ -64,6 +64,41 @@ fn legacy_and_subcommand_invocations_share_global_options() {
 }
 
 #[test]
+fn deferred_commands_enforce_required_arguments_across_global_options() {
+    let args = [
+        "sylc",
+        "--manifest",
+        "check",
+        "--std-root",
+        "before",
+        "sim",
+        "--std-root",
+        "after",
+        "--diagnostics-format=json",
+        "counter.syl",
+    ];
+    let missing = SylcApp::try_parse_from(args).unwrap_err();
+    assert_eq!(
+        missing.kind(),
+        clap::error::ErrorKind::MissingRequiredArgument
+    );
+    assert!(missing.to_string().contains("--top <TOP>"));
+
+    let invocation = parse(&[&args[..], &["--top", "emit"]].concat()).unwrap();
+    assert_eq!(invocation.common.manifest, Some("check".into()));
+    assert_eq!(
+        invocation.common.std_roots,
+        [PathBuf::from("before"), PathBuf::from("after")]
+    );
+    assert_eq!(
+        invocation.common.diagnostics_format,
+        DiagnosticsFormat::Json
+    );
+    assert_eq!(invocation.inputs, [PathBuf::from("counter.syl")]);
+    assert!(matches!(invocation.mode, RunMode::Sim(args) if args.top == "emit"));
+}
+
+#[test]
 fn invalid_output_and_positional_combinations_are_rejected() {
     for args in [
         vec!["sylc", "check", "--out", "o.sv"],
