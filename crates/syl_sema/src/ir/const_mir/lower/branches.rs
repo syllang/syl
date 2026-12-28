@@ -1,4 +1,5 @@
 use super::{ConstExpr, ConstValue, ExprLowerer, HirBodyExpr, HirExprNode};
+use crate::tir::ScalarDomain;
 use syl_hir::{MirPattern, MirSelectMode};
 
 impl ExprLowerer<'_> {
@@ -14,6 +15,10 @@ impl ExprLowerer<'_> {
                     let matched = match (&arm.pattern, &target) {
                         (MirPattern::Bool(b, _), ConstValue::Bool(value)) => b == value,
                         (MirPattern::Int(n, _), ConstValue::Nat(value)) => n == value,
+                        (MirPattern::NegativeInt(n, _), ConstValue::Nat(value)) => {
+                            let ty = self.ctx.expr_type(self.owner, expr)?;
+                            ScalarDomain::negative_pattern(ty, *n)? == *value
+                        }
                         (MirPattern::Wildcard(_), _) => true,
                         _ => return None,
                     };

@@ -51,7 +51,11 @@ impl TypePhaseChecker {
             }
             HirExprNode::Match { expr: target, arms } => {
                 self.check_const_initializer(target, errors)?;
-                self.check_patterns(target, &self.infer_expr_type(owner, target), arms, errors);
+                let key_ty = self.infer_expr_type(owner, target);
+                if crate::tir::ScalarDomain::of(&key_ty).is_some() {
+                    self.record_const_type(target, &key_ty)?;
+                }
+                self.check_patterns(target, &key_ty, arms, errors);
                 for arm in arms {
                     self.check_const_initializer(&arm.value, errors)?;
                 }

@@ -11,6 +11,16 @@ pub(crate) enum ScalarDomain {
 }
 
 impl ScalarDomain {
+    pub(crate) fn negative_pattern(ty: &TirType, magnitude: u64) -> Option<u64> {
+        let TirType::SInt {
+            width: TirConstTerm::NatLiteral(width @ 1..=64),
+        } = ty
+        else {
+            return None;
+        };
+        Some(magnitude.wrapping_neg() & (u64::MAX >> (64 - width)))
+    }
+
     pub(in crate::tir) fn of(ty: &TirType) -> Option<Self> {
         let width = match ty {
             TirType::Bit => Some(1),

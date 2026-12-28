@@ -30,6 +30,10 @@ impl TirConstEnv {
         for arm in arms {
             let matched = match &arm.pattern {
                 MirPattern::Int(n, _) => self.condition_number(target, checker)? == *n,
+                MirPattern::NegativeInt(n, _) => {
+                    let ty = checker.infer_expr_type(self.owner, target);
+                    self.word_bits(target, checker)? == ScalarDomain::negative_pattern(&ty, *n)?
+                }
                 MirPattern::Bool(b, _) => self.const_bool_value(target, checker)? == *b,
                 MirPattern::Wildcard(_) => true,
                 _ => return None,

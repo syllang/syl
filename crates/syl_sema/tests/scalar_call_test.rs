@@ -237,3 +237,50 @@ fn static_checks_match_signed_keys_and_leave_unique_overlap_in_hardware() {
             .is_err()
     );
 }
+
+#[test]
+fn negative_patterns_use_the_declared_signed_width() {
+    for width in [1, 2, 8, 16, 32, 64] {
+        let magnitude = 1_u64 << (width - 1);
+        let source = format!(
+            "fn keep(x:SInt<8>)->SInt<8>{{x}} \
+             const K:SInt<{width}>=0-{magnitude} \
+             const X:SInt<8>=match (K){{0=>7,-{magnitude}=>1-3,_=>4}} \
+             const Y=keep(X) \
+             const Z:nat=match K{{-{magnitude}=>7,_=>1/0}}"
+        );
+        let file = SourceParser::new(&source).parse_file().unwrap();
+        let files = [file];
+        let session = SemanticSession::new(&files);
+        let checked = session.check();
+        assert!(
+            checked.diagnostics().is_empty(),
+            "{source} {:?}",
+            checked.diagnostics()
+        );
+        let tir = checked.tir().unwrap().design();
+        let builder = ConstMirBuilder::new(tir);
+        let program = builder.build().unwrap();
+        let mut evaluator = program.evaluator();
+        for (&def, item) in tir.hir().consts() {
+            let expected = match item.name.as_str() {
+                "K" => magnitude,
+                "Z" => 7,
+                _ => 254,
+            };
+            let lowered = builder.lower_const_expr(def, &item.value);
+            let mut env = ConstEvalEnv::with_owner(Some(def));
+            let actual = evaluator.expr_value(&lowered, &mut env).unwrap();
+            assert_eq!(actual, ConstValue::Nat(expected), "{width} {}", item.name);
+        }
+    }
+    for ty in ["SInt<8>", "UInt<8>"] {
+        let source = format!("const K:{ty}=1 const X=match K{{-129=>7,_=>0}}");
+        let file = SourceParser::new(&source).parse_file().unwrap();
+        let diagnostics = SemanticSession::new(&[file]).diagnostics();
+        let [error] = diagnostics.as_slice() else {
+            panic!("{diagnostics:?}")
+        };
+        assert_eq!(&source[error.span.start..error.span.end], "-129");
+    }
+}
