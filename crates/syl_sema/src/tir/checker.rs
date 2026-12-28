@@ -276,13 +276,7 @@ impl TypePhaseChecker {
     pub(super) fn collect_errors(&mut self) -> Vec<CompileError> {
         let hir = self.hir.clone();
         let mut errors = Vec::new();
-        for (owner, item) in hir.consts() {
-            self.current_owner = Some(*owner);
-            self.current_owner_span = hir.defs().get(owner.get()).map(|def| def.span);
-            if let Err(error) = self.check_const(*owner, item, &mut errors) {
-                errors.push(error);
-            }
-        }
+        self.check_constants(&mut errors);
         for (owner, item) in hir.fns() {
             self.current_owner = Some(*owner);
             self.current_owner_span = hir.defs().get(owner.get()).map(|def| def.span);

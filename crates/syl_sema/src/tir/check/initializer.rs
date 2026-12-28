@@ -24,8 +24,8 @@ impl TypePhaseChecker {
                 ));
             }
             HirExprNode::Match { expr: target, arms } => {
-                self.check_patterns(target, &self.infer_expr_type(owner, target), arms, errors);
                 self.check_const_initializer(target, errors)?;
+                self.check_patterns(target, &self.infer_expr_type(owner, target), arms, errors);
                 for arm in arms {
                     self.check_const_initializer(&arm.value, errors)?;
                 }
@@ -61,6 +61,7 @@ impl TypePhaseChecker {
                 let declared =
                     Self::check_aggregate_literal(&hir, &base, fields, expr.span(), errors);
                 for field in fields {
+                    self.check_const_initializer(&field.value, errors)?;
                     if let Some(ty) = declared
                         .get(field.name.as_str())
                         .and_then(|ty| self.field_type_from_decl(&base, ty))
@@ -70,7 +71,6 @@ impl TypePhaseChecker {
                             self.check_hardware_type(&ty, &field.value),
                         );
                     }
-                    self.check_const_initializer(&field.value, errors)?;
                 }
             }
             HirExprNode::Call { callee, args } => {

@@ -33,7 +33,7 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.record_def_binding(owner, BindingKind::Const);
-        self.check_const_cycle(owner, item, errors);
+        self.check_const_initializer(&item.value, errors)?;
         if let syl_hir::HirExprNode::Int(n) = item.value.node
             && n > u128::from(u64::MAX)
         {
@@ -51,8 +51,10 @@ impl TypePhaseChecker {
         {
             Self::record_recoverable(errors, self.check_hardware_type(&ty, &item.value));
             self.record_binding_type(BindingRef::Def(owner), ty);
+        } else if item.ty.is_none() {
+            let inferred = self.infer_expr_type(owner, &item.value);
+            self.record_binding_type(BindingRef::Def(owner), inferred);
         }
-        self.check_const_initializer(&item.value, errors)?;
         Self::record_recoverable(errors, self.record_phase(&item.value, Phase::Const));
         Ok(())
     }

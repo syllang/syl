@@ -104,3 +104,75 @@ fn visits_nested_initializers_in_unselected_compile_error_messages() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn checks_block_bindings_before_their_enclosing_value_type() {
+    for declaration in ["let b", "const b", "var b"] {
+        let value = format!("{{ {declaration} = false b }}");
+        for source in [
+            format!("const V: nat = {value}"),
+            format!("struct C {{ n: nat }} const K: C = C {{ n: {value} }}"),
+            format!("fn count(n: nat) -> nat {{ 1 }} const V = count(B) const B = {value}"),
+            format!(
+                "fn count(n: nat) -> nat {{ 1 }} cell Top() {{ const B = {value} const V = count(B) }}"
+            ),
+        ] {
+            let errors = diagnostics(&source);
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.message.contains("expected nat, got bool")),
+                "{source}\n{errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dependency_evaluation_preserves_source_diagnostic_order() {
+    let source = "fn count(n: nat) -> nat { 1 }
+         const FIRST = count(LAST)
+         const SECOND = count(false)
+         const THIRD = THIRD
+         const LAST = { let b = true b }";
+    let errors = diagnostics(source);
+    let spans: Vec<_> = errors
+        .iter()
+        .map(|error| &source[error.span.start..error.span.end])
+        .collect();
+    assert_eq!(spans, ["LAST", "false", "THIRD"]);
+    assert_eq!(errors[2].code.as_deref(), Some("E_MIDDLE_CONST_CYCLE"));
+}
+
+#[test]
+fn checks_long_forward_and_cyclic_alias_chains_without_recursive_traversal() {
+    use std::fmt::Write;
+    use syl_sema::{HirResolver, tir::TypePhaseChecker};
+    let check = |source: &str| {
+        let file = SourceParser::new(source).parse_file().unwrap();
+        let hir = HirResolver::new(&[file]).resolve().unwrap();
+        TypePhaseChecker::new(hir.into()).check_output()
+    };
+    let mut aliases = String::new();
+    for i in 0..2048 {
+        writeln!(aliases, "const A{i} = A{}", i + 1).unwrap();
+    }
+    let output = check(&format!(
+        "{aliases}const A2048 = 8 fn read() -> nat {{ A0 }}"
+    ));
+    assert!(
+        output.diagnostics().is_empty(),
+        "{:?}",
+        output.diagnostics()
+    );
+    let output = check(&format!(
+        "{aliases}const A2048 = A0 fn read() -> nat {{ A0 }}"
+    ));
+    let errors = output.diagnostics();
+    assert_eq!(errors.len(), 2049);
+    assert!(
+        errors
+            .iter()
+            .all(|error| error.code.as_deref() == Some("E_MIDDLE_CONST_CYCLE"))
+    );
+}
