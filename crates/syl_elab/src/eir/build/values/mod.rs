@@ -215,13 +215,7 @@ where
         if let Some(var) = env.vars.get(name) {
             return var.code.clone();
         }
-        let Some(owner) = env.owner else {
-            return EirExpr::ident(name);
-        };
-        let Some(item) = self.const_for_name(Some(owner), name) else {
-            return EirExpr::ident(name);
-        };
-        let Some(def) = self.program.resolve_def_id(owner, name) else {
+        let Some((def, item)) = self.const_for_name(env.owner, name) else {
             return EirExpr::ident(name);
         };
         // Same recovery as const MIR: a const that reaches itself is not a value.

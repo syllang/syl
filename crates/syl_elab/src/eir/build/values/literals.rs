@@ -27,6 +27,13 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         if ty.array().is_some() || !self.elab_read_places(value, env).is_empty() {
             return None;
         }
+        // A local constant alias already carries its checked hardware type.
+        if let Some(source) = value.wire_name().and_then(|name| env.var(name))
+            && source.ty.type_name() == ty.type_name()
+            && matches!(source.code, EirExpr::Unary { op, .. } if op == cast)
+        {
+            return Some((source.code.clone(), ty));
+        }
         let width = self.width_expr(env.owner, &ty);
         let code = EirExpr::call("$resize", vec![width, self.elab_expr(value, env)]);
         Some((EirExpr::unary(cast, code), ty))

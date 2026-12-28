@@ -17,6 +17,26 @@ fn reject(src: &str, message: &str) {
 }
 
 #[test]
+fn hardware_constant_aliases_keep_one_width_conversion_per_declaration_boundary() {
+    use std::fmt::Write;
+    let emit_chain = |depth: usize| {
+        let mut source = String::from("const N:nat=127 const G0:SInt<8> = N\n");
+        for i in 0..depth {
+            let ty = if i % 2 == 0 { ":SInt<8>" } else { "" };
+            writeln!(source, "const G{}{ty} = (G{i})", i + 1).unwrap();
+        }
+        writeln!(source, "cell T()->q:SInt<16>{{const L0 = G{depth}").unwrap();
+        for i in 0..depth {
+            let ty = if i % 2 == 0 { "" } else { ":SInt<8>" };
+            writeln!(source, "const L{}{ty} = (L{i})", i + 1).unwrap();
+        }
+        writeln!(source, "q:=resize<16>(L{depth}+1)}}").unwrap();
+        emit(&source)
+    };
+    assert_eq!(emit_chain(512), emit_chain(0));
+}
+
+#[test]
 fn typed_constants_reject_runtime_reads_and_out_of_range_values() {
     reject(
         "cell T(x:in SInt<8>)->q:SInt<8>{const K=x q:=K}",
