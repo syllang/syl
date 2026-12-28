@@ -283,7 +283,7 @@ impl TirConstEnv {
                         }
                         Some(lhs.checked_shr(rhs.min(64) as u32).unwrap_or(0))
                     }
-                    BinaryOp::Shl => lhs.checked_shl(rhs.try_into().ok()?),
+                    BinaryOp::Shl => syl_hir::MirBinaryOp::Shl.eval_nat(lhs, rhs),
                     _ => None,
                 }
             }

@@ -381,6 +381,39 @@ fn hardware_constants_fold_references_negation_and_bitwise_operators() {
 }
 
 #[test]
+fn natural_constants_saturate_each_subtraction_before_hardware_range_checks() {
+    for init in ["1-3", "diff(1)"] {
+        for annotation in [":nat", ""] {
+            let header = format!(
+                "fn diff(n:nat)->nat{{return n-3}} const A{annotation}={init} const B:nat=A+1"
+            );
+            let cell = |expr, ty| format!("{header} cell T()->q:{ty}{{q:={expr}}}");
+            accepts(&cell("A", "UInt<8>"));
+            accepts(&cell("B", "Bit"));
+            accepts(&cell("B-3", "SInt<8>"));
+            rejects(&cell("B-3", "UInt<8>"), RANGE);
+            rejects(&cell("-B", "UInt<8>"), RANGE);
+            rejects(&cell("B+255", "UInt<8>"), RANGE);
+        }
+    }
+    for (ty, limit) in [
+        ("Bit", 2),
+        ("Bits<3>", 8),
+        ("UInt<8>", 256),
+        ("SInt<8>", 128),
+    ] {
+        let cell = |n| format!("const A:nat=(1-3)+{n} cell T()->q:{ty}{{q:=A}}");
+        accepts(&cell(limit - 1));
+        let errors = diagnostics(&cell(limit));
+        assert!(
+            errors.iter().any(|d| d.code.as_deref() == Some(RANGE)
+                && d.message.contains(&format!("literal {limit} out of range"))),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn dependent_defaults_resolve_in_the_instantiated_scope() {
     for op in ["place", "inplace"] {
         let source = format!(

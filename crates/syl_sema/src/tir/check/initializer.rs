@@ -279,6 +279,18 @@ impl TypePhaseChecker {
                     if depth >= self.hir.consts().len() {
                         return Ok(None);
                     }
+                    // A named natural has already crossed the constant boundary.
+                    // Evaluate its initializer in that domain (including each
+                    // saturating subtraction), then resume signed literal folding
+                    // in the surrounding hardware expression.
+                    if item
+                        .ty
+                        .as_ref()
+                        .is_none_or(|ty| ty.path_name() == Some("nat"))
+                        && let Some(value) = self.nat_value(id, &item.value)
+                    {
+                        return Ok(Some(i128::from(value)));
+                    }
                     return self.fold_integer(id, &item.value, depth + 1);
                 }
                 _ => return Ok(None),
