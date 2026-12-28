@@ -1,4 +1,4 @@
-use super::{CoverageRoot, SymbolicLoopCoverage};
+use super::{CoverageRoot, SymbolicCoverage};
 use crate::{
     driver::place::{DriverBound, DriverExpr, DriverPlace},
     eir::{EirBinaryOp, EirBound, EirExpr, EirGuard, EirGuardFrame},
@@ -11,7 +11,8 @@ fn symbolic_loop_coverage_requires_branch_residual_coverage() {
         "N * 8",
         EirExpr::binary(EirBinaryOp::Mul, EirExpr::ident("N"), EirExpr::Int(8)),
     );
-    let mut coverage = SymbolicLoopCoverage::new("out", &port_width, CoverageRoot::new(None));
+    let port_width = DriverBound::from_eir_bound(&port_width);
+    let mut coverage = SymbolicCoverage::new("out", &port_width, CoverageRoot::new(None));
     let place = DriverPlace::IndexedPartSelect {
         base: Box::new(DriverPlace::test_object(0, "out")),
         index: DriverExpr::Ident("i".to_string()),
@@ -28,8 +29,8 @@ fn symbolic_loop_coverage_requires_branch_residual_coverage() {
     ]);
 
     coverage.add_drive(&place, &then_guard);
-    assert!(!coverage.proves_complete());
+    assert!(!coverage.proves_complete_under(&EirGuard::root()));
 
     coverage.add_drive(&place, &else_guard);
-    assert!(coverage.proves_complete());
+    assert!(coverage.proves_complete_under(&EirGuard::root()));
 }

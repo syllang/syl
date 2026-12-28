@@ -1,0 +1,120 @@
+#[path = "support/packed_test.rs"]
+mod packed;
+
+const MASK_BANK: &str = r#"
+    cell Gate(x: in Bit, mask: in Bit, y: out Bit) {
+        y := x and mask
+    }
+    cell MaskBank<N: nat = 4, Masked: bool = true>(
+        x: in [N] Bit, mask: in [N] Bit, y: out [N] Bit,
+    ) {
+        if Masked {
+            let lanes = for i in 0..N {
+                place Gate(x: x[i], mask: mask[i], y: y[i])
+            }
+        } else {
+            y := x
+        }
+    }
+"#;
+
+#[test]
+fn whole_vector_and_replicated_gates_cover_opposite_branches() {
+    let source = format!(
+        "{MASK_BANK} {}",
+        r#"
+        cell Top(x: in [5] Bit, mask: in [5] Bit, enabled: out [5] Bit, bypass: out [5] Bit) {
+            place MaskBank<5, true>(x: x, mask: mask, y: enabled)
+            place MaskBank<5, false>(x: x, mask: mask, y: bypass)
+        }
+        "#
+    );
+    let stimulus: Vec<_> = (0..32)
+        .map(|x| {
+            let mask = (11 * x + 7) & 31;
+            serde_json::json!({
+                "drive":{"x": x, "mask": mask},
+                "expect":{"enabled": x & mask, "bypass": x}
+            })
+        })
+        .collect();
+    packed::verify(
+        &source,
+        &stimulus,
+        r#"module bench;
+            reg [4:0] x, mask;
+            wire [4:0] enabled, bypass;
+            Top dut(.*);
+            initial begin
+                for (int i = 0; i < 1024; i++) begin
+                    {x, mask} = i[9:0];
+                    #1;
+                    if (enabled !== (x & mask) || bypass !== x)
+                        $fatal(1, "wrong branch for x=%b mask=%b", x, mask);
+                end
+                $finish;
+            end
+        endmodule"#,
+    );
+}
+
+#[test]
+fn every_guard_and_every_lane_still_needs_a_unique_driver() {
+    let undriven = "E_MIDDLE_UNDRIVEN_OUT";
+    packed::reject(&MASK_BANK.replace("y := x\n", ""), undriven);
+    let gate = "place Gate(x: x[i], mask: mask[i], y: y[i])";
+    let nested = MASK_BANK
+        .replace("Masked: bool", "Inner: bool, Masked: bool")
+        .replace("let lanes = for", "for")
+        .replace(gate, "if Inner { y[i] := x[i] }");
+    packed::reject(&nested, undriven);
+    let mismatch = MASK_BANK
+        .replace("N: nat", "M: nat = 4, N: nat")
+        .replace("0..N", "0..M");
+    packed::reject(&mismatch, undriven);
+    packed::reject(&mismatch, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+    for invalid in [
+        MASK_BANK.replace(gate, &format!("{gate} {gate}")),
+        MASK_BANK.replace("if Masked {", "if Masked { y := x"),
+    ] {
+        packed::reject(&invalid, "E_MIDDLE_DUPLICATE_HARDWARE_DRIVER");
+    }
+}
+
+#[test]
+fn guarded_local_words_keep_their_own_width_and_declaration() {
+    let source = r#"
+        cell Local<W: nat = 3, A: bool = false>(x: in [2] UInt<W>, y: out [2] UInt<W>) {
+            signal lanes: [2] UInt<W>
+            if A {
+                lanes := x
+            } else {
+                lanes[0] := x[1]
+                lanes[1] := x[0]
+            }
+            y := lanes
+        }
+        cell Top(x: in [2] UInt<4>, swapped: out [2] UInt<4>, intact: out [2] UInt<4>) {
+            place Local<4, false>(x: x, y: swapped)
+            place Local<4, true>(x: x, y: intact)
+        }
+    "#;
+    packed::verify(
+        source,
+        &[serde_json::json!({"drive": {"x": 0xa6}, "expect": {"swapped": 0x6a, "intact": 0xa6}})],
+        r#"module bench;
+            reg [7:0] x;
+            wire [7:0] swapped, intact;
+            Top dut(.*);
+            initial begin
+                x = 8'ha6;
+                #1;
+                if (swapped !== 8'h6a || intact !== 8'ha6) $fatal(1, "wrong word width");
+                $finish;
+            end
+        endmodule"#,
+    );
+    let missing = source.replace("lanes[1] := x[0]", "signal lanes: [2] UInt<W> := x");
+    packed::reject(&missing, "E_MIDDLE_UNDRIVEN_SIGNAL");
+    packed::reject(&missing, "E_MIDDLE_UNDRIVEN_READ");
+}
