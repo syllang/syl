@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "synth_guards_test.rs"]
+mod guards;
+
 const COUNTERS: &str = include_str!("../../../../examples/mvp/counter.syl");
 const MEM: &str = include_str!("../../../../examples/std/mem.syl");
 const LOGGER: &str = include_str!("../../../../examples/soc/serial_logger.syl");
@@ -145,7 +148,7 @@ fn serial_logger_synthesizes_from_a_portable_filelist_with_measured_rtl_evidence
     assert_eq!(
         script
             .lines()
-            .filter_map(|s| s.strip_prefix("read_verilog -sv "))
+            .filter_map(|s| s.strip_prefix("read_verilog -sv -defer "))
             .collect::<Vec<_>>(),
         listing.lines().collect::<Vec<_>>()
     );

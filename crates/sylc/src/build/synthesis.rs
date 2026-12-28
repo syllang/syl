@@ -200,8 +200,10 @@ fn build_script(
 ) -> String {
     let top = &report.top;
     let mut script = String::new();
+    // A module's defaults can trip a guard even when all its instances are valid.
+    // Parse every file, then elaborate the selected hierarchy with its actual parameters.
     for file in &report.filelist {
-        writeln!(script, "read_verilog -sv {file}").unwrap();
+        writeln!(script, "read_verilog -sv -defer {file}").unwrap();
     }
     if !params.is_empty() {
         script.push_str("chparam");
