@@ -56,6 +56,8 @@ pub(crate) struct DriverObjectTable {
     objects: BTreeMap<(String, String), Vec<(EirGuard, ObjectId)>>,
     bounds: Vec<(String, DriverBound)>,
     memories: BTreeSet<ObjectId>,
+    parameters: BTreeSet<(String, String)>,
+    symbolic_arrays: BTreeMap<ObjectId, (DriverBound, DriverBound)>,
 }
 
 impl DriverObjectTable {
@@ -64,6 +66,8 @@ impl DriverObjectTable {
             objects: BTreeMap::new(),
             bounds: Vec::new(),
             memories: BTreeSet::new(),
+            parameters: BTreeSet::new(),
+            symbolic_arrays: BTreeMap::new(),
         }
     }
 
@@ -82,6 +86,21 @@ impl DriverObjectTable {
             return *id;
         }
         let id = ObjectId::new(self.bounds.len());
+        // Preserve the separate length and stride for e.g. [N+1] UInt<W>.
+        // A comparison in elements avoids expanding (N+1)*W into a sum.
+        if let EirExpr::Binary {
+            op: EirBinaryOp::Mul,
+            left,
+            right,
+        } = width.expr()
+            && !matches!(right.as_ref(), EirExpr::Int(_))
+        {
+            let stride = DriverBound::from_eir_expr(right);
+            if stride.value().is_none() {
+                self.symbolic_arrays
+                    .insert(id, (DriverBound::from_eir_expr(left), stride));
+            }
+        }
         self.bounds
             .push((module.to_owned(), DriverBound::from_eir_bound(width)));
         declarations.push((scope.clone(), id));
@@ -90,6 +109,26 @@ impl DriverObjectTable {
 
     pub(crate) fn width(&self, id: ObjectId) -> Option<&DriverBound> {
         self.bounds.get(id.get()).map(|(_, width)| width)
+    }
+
+    pub(crate) fn array_length(
+        &self,
+        root: ObjectId,
+        stride: &DriverBound,
+    ) -> Option<&DriverBound> {
+        let (length, width) = self.symbolic_arrays.get(&root)?;
+        width.has_same_formula(stride).then_some(length)
+    }
+
+    pub(crate) fn mark_parameter(&mut self, module: &str, name: &str) {
+        self.parameters.insert((module.to_owned(), name.to_owned()));
+    }
+
+    pub(crate) fn is_parameter(&self, root: ObjectId, name: &str, scope: &EirGuard) -> bool {
+        self.bounds.get(root.get()).is_some_and(|(module, _)| {
+            self.parameters.contains(&(module.clone(), name.to_owned()))
+                && self.sibling_id(root, name, scope).is_none()
+        })
     }
 
     pub(crate) fn mark_memory(&mut self, id: ObjectId) {
@@ -379,6 +418,40 @@ impl DriverExpr {
             Self::Call { args, .. } => args.iter().any(|expr| expr.references_root(root)),
             Self::Int(_) | Self::Bool(_) | Self::Str(_) | Self::Zero => false,
         }
+    }
+
+    // Unrolling a generate loop substitutes its index but preserves the
+    // enclosing additions. Collect at most one name and a checked offset.
+    fn index_sum(&self) -> Option<(Option<&str>, u64)> {
+        match self {
+            Self::Int(value) => Some((None, *value)),
+            Self::Ident(name) => Some((Some(name), 0)),
+            Self::Binary {
+                op: EirBinaryOp::Add,
+                left,
+                right,
+            } => {
+                let (a, x) = left.index_sum()?;
+                let (b, y) = right.index_sum()?;
+                if a.is_some() && b.is_some() {
+                    return None;
+                }
+                Some((a.or(b), x.checked_add(y)?))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn constant_index(&self) -> Option<u64> {
+        let (name, offset) = self.index_sum()?;
+        name.is_none().then_some(offset)
+    }
+
+    // The caller must establish that the name is a static parameter or the
+    // current generate index. Runtime arithmetic could wrap.
+    pub(crate) fn index_with_offset(&self) -> Option<(&str, u64)> {
+        let (name, offset) = self.index_sum()?;
+        Some((name?, offset))
     }
 
     pub(crate) fn as_int(&self) -> Option<u64> {

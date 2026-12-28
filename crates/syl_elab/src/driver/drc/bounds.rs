@@ -1,10 +1,10 @@
 use crate::{
     CompileError, DriverError,
     driver::place::{DriverBound, DriverObjectTable, DriverPlace, DriverStaticRange},
-    eir::{EirGuard, EirOrigin},
+    eir::{EirExpr, EirGuard, EirOrigin},
 };
 
-use super::loop_bounds::{DriverLoopBounds, DriverLoopGuard};
+use super::loop_bounds::{DriverLoopBounds, DriverLoopGuard, PackedElement};
 
 #[non_exhaustive]
 pub(super) struct DriverBoundsChecker<'a> {
@@ -296,15 +296,37 @@ impl<'a> SymbolicProjectionProof<'a> {
     }
 
     fn is_proven(&self) -> bool {
-        if let DriverPlace::IndexedPartSelect { base, index, width } = self.place
-            && let DriverPlace::Object(object) = base.as_ref()
-            && let Some(i) = index.as_int()
-            && let Some(n) = self
-                .objects
-                .width(object.id())
-                .and_then(|total| total.element_count(width))
+        if let Some(element) = PackedElement::new(self.place)
+            && let DriverPlace::Object(object) = element.base
+            && let Some(total) = self.objects.width(object.id())
         {
-            return i < n;
+            let (total, word) = match element
+                .word
+                .and_then(|width| self.objects.array_length(object.id(), width))
+            {
+                Some(length) => (length, None),
+                None => (total, element.word),
+            };
+            if let Some(i) = element.index.constant_index() {
+                if let Some(n) = word.and_then(|width| total.element_count(width)) {
+                    return i < n;
+                }
+                let index = DriverBound::from_eir_expr(&EirExpr::Int(i));
+                return total.fits_elements(&index, 1, word);
+            }
+            if let Some(bounds) = DriverLoopGuard::new(self.guard).single_loop_bounds()
+                && let Some(offset) = bounds.offset(element.index)
+            {
+                return total.fits_elements(bounds.end(), offset, word);
+            }
+            if let Some((name, offset)) = element.index.index_with_offset()
+                && self.objects.is_parameter(object.id(), name, self.guard)
+                && let Some(after) = offset.checked_add(1)
+            {
+                let index = DriverBound::from_eir_expr(&EirExpr::ident(name));
+                return total.fits_elements(&index, after, word);
+            }
+            return false;
         }
         let Some(loop_bounds) = DriverLoopGuard::new(self.guard).single_loop_bounds() else {
             return false;

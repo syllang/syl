@@ -3,6 +3,7 @@ use super::{
     bounds::DriverBoundsChecker,
     coverage::{DriverCompletenessChecker, DriverReadCompletenessChecker, SignalProofs},
     guard::DriverGuardSet,
+    loop_bounds::separated_by_loop,
     tristate::DriveConflict,
 };
 use crate::{
@@ -193,6 +194,7 @@ impl<'a> DriverDrcChecker<'a> {
             claim.module() == drive.module()
                 && claim.target_place().overlaps(drive.target_place())
                 && !DriverGuardSet::new(claim.guard(), drive.guard()).is_mutually_exclusive()
+                && !separated_by_loop(claim, drive)
                 && DriveConflict::new(claim, drive).can_conflict()
         })?;
         Some(CompileError::driver_error_with_related(

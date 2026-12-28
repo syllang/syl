@@ -38,7 +38,6 @@ impl DriverBound {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn from_eir_expr(expr: &EirExpr) -> Self {
         let source = expr.fact_key();
         match DriverBoundFormula::from_eir_expr(expr) {
@@ -123,6 +122,43 @@ impl DriverBound {
         };
         let count = u64::try_from(a.checked_div(b)?).ok()?;
         (word.scale(i128::from(count))? == *total).then_some(count)
+    }
+
+    // Compare the exclusive end of a run of packed elements against the
+    // full object width. Equality is needed for coverage. Bounds alone
+    // allow slack when every coefficient of the difference is nonnegative.
+    fn remaining_bits(
+        &self,
+        end: &Self,
+        offset: u64,
+        element: Option<&Self>,
+    ) -> Option<DriverBoundFormula> {
+        let count = end
+            .formula
+            .as_ref()?
+            .add(&DriverBoundFormula::from_constant(offset))?;
+        let bits = match element {
+            Some(width) => count.multiply(width.formula.as_ref()?)?,
+            None => count,
+        };
+        self.formula.as_ref()?.subtract(&bits)
+    }
+
+    pub(crate) fn fits_elements(&self, end: &Self, offset: u64, element: Option<&Self>) -> bool {
+        self.remaining_bits(end, offset, element)
+            .is_some_and(|rest| {
+                rest.is_zero()
+                    || (rest.is_nonnegative()
+                        && end
+                            .formula
+                            .as_ref()
+                            .is_some_and(DriverBoundFormula::is_nonnegative))
+            })
+    }
+
+    pub(crate) fn ends_at(&self, end: &Self, offset: u64, element: Option<&Self>) -> bool {
+        self.remaining_bits(end, offset, element)
+            .is_some_and(|rest| rest.is_zero())
     }
 
     pub(crate) fn has_product_formula(&self, extent: &Self, width: &Self) -> bool {
@@ -227,7 +263,7 @@ impl DriverStaticRange {
     }
 
     pub(crate) fn from_indexed_part(index: &DriverExpr, width: &DriverBound) -> Option<Self> {
-        Self::element_at(index.as_int()?, width.value()?)
+        Self::element_at(index.constant_index()?, width.value()?)
     }
 
     pub(crate) fn element_at(index: u64, width: u64) -> Option<Self> {

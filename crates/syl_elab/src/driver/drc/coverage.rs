@@ -1,4 +1,7 @@
-use super::{guard_coverage::GuardCoverage, loop_bounds::DriverLoopGuard};
+use super::{
+    guard_coverage::GuardCoverage,
+    loop_bounds::{DriverLoopGuard, PackedElement},
+};
 use crate::{
     CompileError, DriverError,
     driver::place::{DriverBound, DriverExpr, DriverObjectTable, DriverPlace, DriverStaticRange},
@@ -333,11 +336,16 @@ impl<'a> ReadRoot<'a> {
     }
 }
 
-type WordGuards<'a> = BTreeMap<u64, Vec<&'a EirGuard>>;
+#[derive(Default)]
+#[non_exhaustive]
+struct LaneGuards {
+    fixed: BTreeMap<u64, Vec<EirGuard>>,
+    suffixes: BTreeMap<u64, Vec<EirGuard>>,
+}
 
 /// A symbolic root can be driven whole on one branch and by generated
-/// lanes on another. Only erase a loop frame after proving that its
-/// induction variable visits every lane. All branch frames must remain.
+/// lanes on another. A shifted loop covers a suffix only if it reaches
+/// the exact end of the array. Its leading lanes need separate drivers.
 #[non_exhaustive]
 struct SymbolicCoverage<'a> {
     root_name: &'a str,
@@ -345,9 +353,9 @@ struct SymbolicCoverage<'a> {
     root: CoverageRoot,
     scope: &'a EirGuard,
     full_guards: Vec<EirGuard>,
-    // Fixed lane count with a symbolic element width, grouped by count
-    // so that different partitions of one object cannot fill each other's gaps.
-    words: BTreeMap<u64, WordGuards<'a>>,
+    // Group by element width so different partitions of an object
+    // cannot fill each other's gaps.
+    words: BTreeMap<Option<&'a DriverBound>, LaneGuards>,
 }
 
 impl<'a> SymbolicCoverage<'a> {
@@ -379,54 +387,66 @@ impl<'a> SymbolicCoverage<'a> {
             self.full_guards.push(guard.clone());
             return;
         }
-        let (index, word) = match place {
-            DriverPlace::IndexedPartSelect { base, index, width }
-                if self.root.matches(base, self.root_name) =>
-            {
-                (index, Some(width))
-            }
-            DriverPlace::Index { base, index } if self.root.matches(base, self.root_name) => {
-                (index, None)
-            }
-            _ => return,
+        let Some(element) = PackedElement::new(place) else {
+            return;
         };
-        if let (Some(i), Some(width)) = (index.as_int(), word)
-            && let Some(n) = self.width.element_count(width)
-            && i < n
-        {
+        if !self.root.matches(element.base, self.root_name) {
+            return;
+        }
+        if let Some(i) = element.index.constant_index() {
             self.words
-                .entry(n)
+                .entry(element.word)
                 .or_default()
+                .fixed
                 .entry(i)
                 .or_default()
-                .push(guard);
+                .push(guard.clone());
             return;
         }
         let Some(loop_context) = DriverLoopGuard::new(guard).single_loop_after(self.scope) else {
             return;
         };
         let bounds = loop_context.bounds();
-        if bounds.index_matches(index)
-            && match word {
-                Some(width) => bounds.covers_part_array(self.width, width),
-                None => bounds.covers_bit_array(self.width),
-            }
+        if let Some(offset) = bounds.offset(element.index)
+            && self.width.ends_at(bounds.end(), offset, element.word)
         {
-            self.full_guards.push(loop_context.into_residual_guard());
+            let guard = loop_context.into_residual_guard();
+            if offset == 0 {
+                self.full_guards.push(guard);
+            } else {
+                self.words
+                    .entry(element.word)
+                    .or_default()
+                    .suffixes
+                    .entry(offset)
+                    .or_default()
+                    .push(guard);
+            }
         }
     }
 
     fn proves_complete_under(&self, context: &EirGuard) -> bool {
-        let covers = |extra: &[&EirGuard]| {
+        let covers = |extra: &[EirGuard]| {
             let mut guards = GuardCoverage::new();
-            for guard in self.full_guards.iter().chain(extra.iter().copied()) {
+            for guard in self.full_guards.iter().chain(extra) {
                 guards.add(guard);
             }
             guards.covers_under(context)
         };
         covers(&[])
-            || self.words.iter().any(|(&count, words)| {
-                count == words.len() as u64 && words.values().all(|guards| covers(guards))
+            || self.words.iter().any(|(word, lanes)| {
+                // Never iterate over a parameter value or an unbounded range.
+                let prefix = |count| {
+                    count <= lanes.fixed.len() as u64
+                        && (0..count)
+                            .all(|i| lanes.fixed.get(&i).is_some_and(|guards| covers(guards)))
+                };
+                word.and_then(|width| self.width.element_count(width))
+                    .is_some_and(prefix)
+                    || lanes
+                        .suffixes
+                        .iter()
+                        .any(|(&offset, guards)| covers(guards) && prefix(offset))
             })
     }
 }
@@ -476,7 +496,7 @@ impl<'a> CoverageExtractor<'a> {
     }
 
     fn index_range(&self, index: &DriverExpr) -> Option<DriverStaticRange> {
-        let index = index.as_int()?;
+        let index = index.constant_index()?;
         Some(DriverStaticRange::new(index, index))
     }
 
