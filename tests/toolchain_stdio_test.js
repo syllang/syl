@@ -32,7 +32,7 @@ async function navigation(load, client, token, uri, text) {
     assert.equal(data.selected, 'Increment.' + port)
     const targets = navigationTargets(data, relation)
     assert.equal(targets.length, 1, relation)
-    assert.equal(targets[0].uri, uri)
+    assert.equal(fileURLToPath(targets[0].uri), fileURLToPath(uri))
     assert.equal(targets[0].range.start.line, position(text, 'y :=').line)
   }
 
@@ -70,7 +70,10 @@ test('installed VSIX follows std, signal and RTL links', { timeout: 20000 }, asy
   const uri = pathToFileURL(file).href
   const opened = new Promise(resolve => {
     connection.onNotification('textDocument/publishDiagnostics', params => {
-      if (params.uri === uri && params.version === 1) resolve(params.diagnostics)
+      // The language server may leave brackets literal where Node escapes them.
+      if (params.version === 1 && params.uri.startsWith('file:') && fileURLToPath(params.uri) === file) {
+        resolve(params.diagnostics)
+      }
     })
   })
   await connection.sendNotification('textDocument/didOpen', {

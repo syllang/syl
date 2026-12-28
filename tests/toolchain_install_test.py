@@ -289,7 +289,7 @@ def main():
         "--code", type=Path, help="also launch a Linux VS Code binary, e.g. /usr/share/code/code"
     )
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="syl install ") as tmp:
+    with tempfile.TemporaryDirectory(prefix="syl install [test] ") as tmp:
         sandbox = Path(tmp).resolve()
         for ancestor in sandbox.parents:
             for name in ["examples/std", "share/syl/std", "syl.toml"]:
