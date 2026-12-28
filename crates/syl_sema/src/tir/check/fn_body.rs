@@ -356,48 +356,32 @@ impl TypePhaseChecker {
         span: Span,
         errors: &mut Vec<CompileError>,
     ) {
-        let compatible = match (expected, &actual) {
-            (Some(expected), Some((expr, _))) => self.fn_return_expr_compatible(expected, expr),
-            (None, None) => true,
-            _ => false,
-        };
-        if !compatible {
-            errors.push(CompileError::lowering_at(
-                TirError::ReturnTypeMismatch {
-                    expected: expected.map_or_else(|| "void".to_string(), TirType::label),
-                    actual: actual.as_ref().map_or_else(
-                        || "void".to_string(),
-                        |(expr, ty)| {
-                            if self.fn_expr_is_void(expr) {
-                                "void".to_string()
-                            } else {
-                                ty.label()
-                            }
-                        },
-                    ),
-                },
-                actual.map_or(span, |(expr, _)| expr.span()),
-            ));
-        }
-    }
-
-    fn fn_return_expr_compatible(&self, expected: &TirType, expr: &HirBodyExpr) -> bool {
-        if self.fn_expr_is_void(expr) {
-            return false;
-        }
-        match &expr.node {
-            HirExprNode::Group(inner) => self.fn_return_expr_compatible(expected, inner),
-            HirExprNode::Match { arms, .. } => arms
-                .iter()
-                .all(|arm| self.fn_return_expr_compatible(expected, &arm.value)),
-            HirExprNode::Block(block) if block.tail.is_some() => {
-                self.fn_return_expr_compatible(expected, block.tail.as_ref().unwrap())
+        match (expected, actual) {
+            (Some(expected), Some((expr, actual))) => {
+                if let Some(invalid) = super::returns::first_mismatch(expr, &|value| {
+                    !self.fn_expr_is_void(value)
+                        && self.types_compatible_for_return(
+                            expected,
+                            &self.fn_expr_type(value),
+                            is_int_literal(value),
+                        )
+                }) {
+                    let ty = (!self.fn_expr_is_void(invalid)).then(|| self.fn_expr_type(invalid));
+                    self.report_return_mismatch(expected, (expr, actual), (invalid, ty), errors);
+                }
             }
-            _ => self.types_compatible_for_return(
-                expected,
-                &self.fn_expr_type(expr),
-                is_int_literal(expr),
-            ),
+            (None, None) => {}
+            (Some(expected), None) => {
+                errors.push(self.return_type_error(expected.label(), "void".into(), span));
+            }
+            (None, Some((expr, actual))) => {
+                let (expected, actual) = if self.fn_expr_is_void(expr) {
+                    ("a bare return".into(), "a void expression".into())
+                } else {
+                    ("void".into(), actual.label())
+                };
+                errors.push(self.return_type_error(expected, actual, expr.span()));
+            }
         }
     }
 

@@ -8,6 +8,7 @@ mod hardware;
 mod initializer;
 mod memory;
 mod pattern;
+mod returns;
 mod static_expansion;
 mod views;
 
@@ -294,6 +295,7 @@ impl TypePhaseChecker {
         {
             self.record_binding_type(BindingRef::Def(owner), ty);
         }
+        let before_body = errors.len();
         self.check_map_expr(&map.body, errors)?;
         if map.body.span().start != map.body.span().end
             && let Some(expected) = self
@@ -301,17 +303,20 @@ impl TypePhaseChecker {
                 .get(&BindingRef::Def(owner))
                 .and_then(|id| self.type_table.get(*id))
         {
-            let actual = self.infer_expr_type(owner, &map.body);
-            if self.expr_compatible_for_return(expected, &map.body) {
-                Self::record_recoverable(errors, self.check_hardware_type(expected, &map.body));
-            } else {
-                errors.push(CompileError::lowering_at(
-                    crate::TirError::ReturnTypeMismatch {
-                        expected: expected.label(),
-                        actual: actual.label(),
-                    },
-                    map.body.span(),
-                ));
+            if let Some(invalid) = returns::first_mismatch(&map.body, &|expr| {
+                let actual = self.infer_expr_type(owner, expr);
+                self.hardware_value_compatible(owner, expected, &actual, expr)
+            }) {
+                self.report_return_mismatch(
+                    expected,
+                    (&map.body, self.infer_expr_type(owner, &map.body)),
+                    (invalid, Some(self.infer_expr_type(owner, invalid))),
+                    errors,
+                );
+            } else if let Err(error) = self.check_hardware_type(expected, &map.body)
+                && !errors[before_body..].contains(&error)
+            {
+                errors.push(error);
             }
         }
         Ok(())
