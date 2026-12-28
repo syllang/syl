@@ -60,55 +60,65 @@ pub(super) fn check(
         }
     }
 
-    let mut pending = BTreeMap::<_, BTreeMap<Bindings, Calls>>::new();
-    let mut errors = Vec::new();
-    let mut budget = selection::Budget::new(&modules);
-    for module in ordered.into_iter().rev() {
-        let name = module.name();
-        let mut contexts = pending.remove(name).unwrap_or_default();
-        // Only entry modules start with their own defaults. A parent can
-        // replace a child's default or leave an explicit override unknown.
-        if !referenced.contains(name) && parents.contains(name) {
-            let defaults = concrete_parameters(module, &[], &Bindings::new());
-            contexts.entry(defaults).or_default();
-        }
-        let mut reported = BTreeSet::new();
-        for (bindings, calls) in contexts {
-            let choices = if !parents.contains(name) && !calls.explicit {
-                selection::Selected::from_defaults(default_branches(module))
-            } else {
-                selection::active(module, &bindings, &mut budget, |instance, local| {
-                    let child = instance.module();
-                    if !projections.contains_key(child) && !parents.contains(child) {
-                        return;
-                    }
-                    let Some(callee) = modules.get(child) else {
-                        return;
-                    };
-                    let params = concrete_parameters(callee, instance.params(), local);
-                    pending
-                        .entry(child)
-                        .or_default()
-                        .entry(params)
-                        .or_default()
-                        .add(&calls, instance);
-                })
-            };
-            if let Some(checks) = projections.get(name) {
-                for (index, check) in checks.iter().enumerate() {
-                    let Some(width) = check.invalid_width(&bindings, &choices) else {
-                        continue;
-                    };
-                    // One diagnostic per source access and placement, even
-                    // when thousands of different bindings fail at this site.
-                    for &site in &calls.sites {
-                        if reported.insert((site, index)) {
-                            errors.push(check.error(site, name, width));
+    let check_contexts = |budget: &mut selection::Budget<'_>| {
+        let mut pending = BTreeMap::<_, BTreeMap<Bindings, Calls>>::new();
+        let mut errors = Vec::new();
+        for &module in ordered.iter().rev() {
+            let name = module.name();
+            let mut contexts = pending.remove(name).unwrap_or_default();
+            // Only entry modules start with their own defaults. A parent can
+            // replace a child's default or leave an explicit override unknown.
+            if !referenced.contains(name) && parents.contains(name) {
+                let defaults = concrete_parameters(module, &[], &Bindings::new());
+                contexts.entry(defaults).or_default();
+            }
+            let mut reported = BTreeSet::new();
+            for (bindings, calls) in contexts {
+                let choices = if !parents.contains(name) && !calls.explicit {
+                    selection::Selected::from_defaults(default_branches(module))
+                } else {
+                    selection::active(module, &bindings, budget, |instance, local| {
+                        let child = instance.module();
+                        if !projections.contains_key(child) && !parents.contains(child) {
+                            return;
+                        }
+                        let Some(callee) = modules.get(child) else {
+                            return;
+                        };
+                        let params = concrete_parameters(callee, instance.params(), local);
+                        pending
+                            .entry(child)
+                            .or_default()
+                            .entry(params)
+                            .or_default()
+                            .add(&calls, instance);
+                    })
+                };
+                if let Some(checks) = projections.get(name) {
+                    for (index, check) in checks.iter().enumerate() {
+                        let Some(width) = check.invalid_width(&bindings, &choices) else {
+                            continue;
+                        };
+                        // One diagnostic per source access and placement, even
+                        // when thousands of different bindings fail at this site.
+                        for &site in &calls.sites {
+                            if reported.insert((site, index)) {
+                                errors.push(check.error(site, name, width));
+                            }
                         }
                     }
                 }
             }
         }
+        errors
+    };
+
+    let mut budget = selection::Budget::new(&modules);
+    let errors = check_contexts(&mut budget);
+    if errors.is_empty()
+        && let Some(mut direct) = budget.direct_fallback()
+    {
+        return check_contexts(&mut direct);
     }
     errors
 }

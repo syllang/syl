@@ -11,10 +11,19 @@ use std::{
     ops::Range,
 };
 
-// One budget for all extra replica visits in a DRC pass, including
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Offsets {
+    Disabled,
+    Enabled,
+    Used,
+}
+
+// One budget for all extra replica visits in each traversal, including
 // nested loops. Keep ordinary wiring independent of the trip count.
 pub(in crate::driver::drc::bounds::instances) struct Budget<'a> {
     remaining: usize,
+    limited: bool,
+    offsets: Offsets,
     modules: &'a BTreeMap<&'a str, &'a EirModule>,
     forwarded: BTreeMap<(String, String), BTreeSet<u64>>,
 }
@@ -25,13 +34,26 @@ impl<'a> Budget<'a> {
     ) -> Self {
         Self {
             remaining: 10_000,
+            limited: false,
+            offsets: Offsets::Enabled,
             modules,
             forwarded: BTreeMap::new(),
         }
     }
 
+    // Extra cut points can exhaust the shared budget, or leave enough
+    // room for an earlier loop to expand at the expense of a later one.
+    // Keep an independent allowance for direct comparisons in either case.
+    pub(in crate::driver::drc::bounds::instances) fn direct_fallback(&self) -> Option<Self> {
+        (self.limited && self.offsets == Offsets::Used).then(|| Self {
+            offsets: Offsets::Disabled,
+            ..Self::new(self.modules)
+        })
+    }
+
     fn reserve(&mut self, extra: u64, cost: usize) -> bool {
         if extra > (self.remaining / cost) as u64 {
+            self.limited = true;
             return false;
         }
         self.remaining -= extra as usize * cost;
@@ -49,9 +71,11 @@ impl<'a> Budget<'a> {
         if extra == 0 {
             return vec![Some(range.start)];
         }
-        let mut plan = Plan::new(index, bindings);
+        let mut plan = Plan::new(index, bindings, self.offsets);
         plan.cuts.insert(range.start);
-        if !plan.scan(items) {
+        let simple = plan.scan(items);
+        self.offsets = plan.offsets;
+        if !simple {
             if self.reserve(extra, plan.cost) {
                 return range.map(Some).collect();
             }
@@ -69,8 +93,9 @@ impl<'a> Budget<'a> {
                     .entry((module.to_owned(), param.to_owned()))
                     .or_insert_with(|| {
                         let empty = Bindings::new();
-                        let mut child_plan = Plan::new(param, &empty);
+                        let mut child_plan = Plan::new(param, &empty, self.offsets);
                         child_plan.scan(child.items());
+                        self.offsets = child_plan.offsets;
                         child_plan.cuts
                     });
                 plan.cuts.extend(cuts.iter().copied());
@@ -87,6 +112,7 @@ impl<'a> Budget<'a> {
 }
 
 struct Plan<'a> {
+    offsets: Offsets,
     index: &'a str,
     bindings: &'a Bindings,
     cost: usize,
@@ -95,8 +121,9 @@ struct Plan<'a> {
 }
 
 impl<'a> Plan<'a> {
-    fn new(index: &'a str, bindings: &'a Bindings) -> Self {
+    fn new(index: &'a str, bindings: &'a Bindings, offsets: Offsets) -> Self {
         Self {
+            offsets,
             index,
             bindings,
             cost: 1 + bindings.len(),
@@ -154,12 +181,14 @@ impl<'a> Plan<'a> {
     fn index_offset(&self, expr: &EirExpr) -> Option<u64> {
         match expr {
             EirExpr::Ident(name) if name == self.index => Some(0),
-            EirExpr::Binary { op: Op::Add, .. } => DriverExpr::from_eir_expr(expr)
-                .ok()?
-                .static_index_offset(self.index, |name| match self.bindings.get(name) {
-                    Some(ParamValue::Nat(value)) => Some(*value),
-                    _ => None,
-                }),
+            EirExpr::Binary { op: Op::Add, .. } if self.offsets != Offsets::Disabled => {
+                DriverExpr::from_eir_expr(expr)
+                    .ok()?
+                    .static_index_offset(self.index, |name| match self.bindings.get(name) {
+                        Some(ParamValue::Nat(value)) => Some(*value),
+                        _ => None,
+                    })
+            }
             _ => None,
         }
     }
@@ -184,6 +213,9 @@ impl<'a> Plan<'a> {
                     if let Some(offset) = self.index_offset(index)
                         && let Ok(limit) = number(&limit.fact_key(), self.bindings)
                     {
+                        if !matches!(index.as_ref(), EirExpr::Ident(_)) {
+                            self.offsets = Offsets::Used;
+                        }
                         // i + offset can only reach or cross this limit at
                         // these iterations. A negative boundary is unreachable.
                         if let Some(n) = limit.checked_sub(offset) {

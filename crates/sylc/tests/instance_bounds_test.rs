@@ -357,3 +357,68 @@ fn a_forwarded_loop_index_preserves_the_childs_constant_guard_boundary() {
     }";
     packed::reject(source, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
 }
+
+#[test]
+fn shifted_guard_boundaries_preserve_direct_and_endpoint_checks_when_work_is_limited() {
+    let guards: String = (2..=41)
+        .map(|n| format!("if i + D == {} {{ signal tap: Bit := d }}\n", n * 2))
+        .collect();
+    for condition in ["i == 80", "i + D == 84"] {
+        let source = format!(
+            "cell Drive<K: nat = 3, C: nat = 2, D: nat = 1>(q: inout [pow2(K)] Bit, d: in Bit) {{
+                for i in 0..C {{
+                    {guards}
+                    if {condition} {{ q[7] := d }}
+                }}
+            }}
+            cell Top(q: inout [4] Bit, d: in Bit) {{ place Drive<2, 81, 4>(q: q, d: d) }}"
+        );
+        check_limited_loop(&source);
+    }
+}
+
+#[test]
+fn shifted_inner_boundaries_cannot_hide_the_last_outer_iteration() {
+    check_limited_loop(
+        "cell Drive<K: nat = 3, C: nat = 2, M: nat = 2>(q: inout [pow2(K)] Bit, d: in Bit) {
+            for i in 0..C {
+                for j in 0..M {
+                    if i + j == 480 && i == 480 { q[7] := d }
+                }
+            }
+        }
+        cell Top(q: inout [4] Bit, d: in Bit) { place Drive<2, 481, 1024>(q: q, d: d) }",
+    );
+}
+
+#[test]
+fn expanding_a_forwarded_index_preserves_checks_in_a_later_sibling() {
+    check_limited_loop(
+        "cell Tap<W: nat = 0>(d: in Bit) { signal tap: Bit := d }
+        cell Drive<K: nat = 3, C: nat = 2, M: nat = 2, P: nat = 1>(q: inout [pow2(K)] Bit, d: in Bit) {
+            for i in 0..C { if i + 1 == 4 { signal tap: Bit := d } }
+            for j in 0..M { place Tap<j>(d: d) }
+            for k in 0..P { if k == 7 { q[7] := d } }
+        }
+        cell Top(q: inout [4] Bit, d: in Bit) { place Drive<2, 100, 1427, 16>(q: q, d: d) }",
+    );
+}
+
+fn check_limited_loop(source: &str) {
+    use packed::simulation_dir::{SimulationDir, run};
+    use std::{fs, process::Command};
+
+    packed::reject(source, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+    let work = SimulationDir::new("valid_replica");
+    fs::write(
+        work.0.join("replica_test.syl"),
+        source.replace("q[7]", "q[3]"),
+    )
+    .unwrap();
+    run(
+        Command::new(env!("CARGO_BIN_EXE_sylc"))
+            .current_dir(&work.0)
+            .args(["emit", "replica_test.syl", "--out", "replica_test.sv"]),
+        "emit a valid generated drive within the selected width",
+    );
+}
