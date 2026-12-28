@@ -1,7 +1,7 @@
 use crate::hir::view::HirDesignViewExt;
 use crate::{
     CompileError, TirError,
-    tir::{TypePhaseChecker, consts::TirConstEnv},
+    tir::{TypePhaseChecker, consts::TirConstEnv, extension_method::method_callee},
 };
 use syl_hir::{DefId, HirBodyExpr, HirExprNode, resolution::HirResolution};
 use syl_syntax::{BinaryOp, UnaryOp};
@@ -38,8 +38,11 @@ impl TypePhaseChecker {
                 }
                 self.check_branch_types(arms.iter().map(|a| &a.value), errors);
             }
-            HirExprNode::Field { base: inner, .. }
-            | HirExprNode::CompileError { message: inner }
+            HirExprNode::Field { base, .. } => {
+                self.check_const_initializer(base, errors)?;
+                self.check_field_projection(expr, errors)?;
+            }
+            HirExprNode::CompileError { message: inner }
             | HirExprNode::GenericApp { callee: inner, .. }
             | HirExprNode::Unary { expr: inner, .. }
             | HirExprNode::Group(inner) => self.check_const_initializer(inner, errors)?,
@@ -77,7 +80,16 @@ impl TypePhaseChecker {
                 // An argument block may declare locals used by its tail value.
                 // Check it first, then validate the complete call signature.
                 let before = errors.len();
-                self.check_const_initializer(callee, errors)?;
+                // In a.b.method(), only a.b is a value projection.
+                if let Some((receiver, _)) = method_callee(callee) {
+                    self.check_const_initializer(receiver, errors)?;
+                    Self::record_recoverable(
+                        errors,
+                        self.checked_extension_method_call(owner, callee),
+                    );
+                } else {
+                    self.check_const_initializer(callee, errors)?;
+                }
                 for arg in args {
                     self.check_const_initializer(&arg.value, errors)?;
                 }

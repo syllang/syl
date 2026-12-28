@@ -104,7 +104,7 @@ impl TypePhaseChecker {
         }
     }
 
-    fn check_field_projection(
+    pub(super) fn check_field_projection(
         &self,
         expr: &HirBodyExpr,
         errors: &mut Vec<CompileError>,
