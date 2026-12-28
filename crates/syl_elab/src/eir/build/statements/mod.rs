@@ -329,8 +329,10 @@ where
         request: ConstEmit<'_>,
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
-        if let Some((code, ty)) = self.hardware_constant(request.value, request.ty.as_ref(), env) {
-            env.insert(request.name, code, ty);
+        if let Some((code, ty, word)) =
+            self.hardware_constant(request.value, request.ty.as_ref(), env)
+        {
+            env.insert_hardware_constant(request.name, code, ty, word);
             return Ok(Vec::new());
         }
         let ty = request

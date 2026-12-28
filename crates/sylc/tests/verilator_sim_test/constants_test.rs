@@ -1,35 +1,138 @@
 use super::*;
 
+fn compare_constant_outputs(name: &str, source: &str, expected: &[(&str, usize, u128)]) {
+    let work = SimulationDir::new(name);
+    let design = design(&work, source);
+    let mut sim = Simulator::new(&design);
+    sim.eval_comb().unwrap();
+    let mut native = Vec::new();
+    let mut bench = String::from("module tb; Top dut(); initial begin #1;\n");
+    for &(port, width, value) in expected {
+        let bits = sim.read_named(port).unwrap().to_binary();
+        assert_eq!(bits, format!("{value:0width$b}"), "{port}");
+        native.push(bits);
+        writeln!(bench, r#"$display("sample %b", dut.{port});"#).unwrap();
+    }
+    bench.push_str("$finish; end endmodule\n");
+    compare_icarus(&work, &bench, &native);
+}
+
 #[test]
 fn conditional_natural_constants_saturate_in_the_selected_arm() {
-    let work = SimulationDir::new("conditional_natural");
     let source = "
         const A:nat=match true{true=>1-3,false=>7}
         const B:nat=match 1{0=>7,_=>(1-3)+2}
         const C:nat=select priority{false=>7,default=>(1-3)+3}
         cell Top(a:out UInt<8>, b:out UInt<8>, c:out UInt<8>){a:=A b:=B c:=C}";
-    let design = design(&work, source);
-    let mut sim = Simulator::new(&design);
-    sim.eval_comb().unwrap();
-    let native = ["a", "b", "c"].map(|p| sim.read_named(p).unwrap().to_binary());
-    assert_eq!(native, ["00000000", "00000010", "00000011"]);
-    compare_icarus(
-        &work,
-        r#"module tb; Top dut();
-            initial begin #1;
-                $display("sample %b", dut.a);
-                $display("sample %b", dut.b);
-                $display("sample %b", dut.c);
-                $finish;
-            end
-        endmodule"#,
-        &native,
+    compare_constant_outputs(
+        "conditional_natural",
+        source,
+        &[("a", 8, 0), ("b", 8, 2), ("c", 8, 3)],
+    );
+}
+
+#[test]
+fn local_vector_constants_can_supply_function_arguments() {
+    let source = "
+        fn pass(a:SInt<8>)->SInt<8>{return a}
+        fn count(a:SInt<8>)->nat{return 3}
+        fn bits(a:UInt<8>)->UInt<8>{return a}
+        cell Top(p:out SInt<8>, n:out SInt<8>, h:out SInt<8>, w:out UInt<8>, u:out UInt<8>) {
+            const P:SInt<8> = 8
+            const M:SInt<8> = -2
+            const G:SInt<8> = 1-3
+            const A=G
+            const U:UInt<8> = (1-3)+4
+            const R=pass(P)
+            const N:SInt<8> = pass(a:M)
+            const H:SInt<8> = pass(pass(A))
+            const W:nat=count(P)
+            const B=bits(U)
+            p:=R n:=N h:=H w:=W u:=B
+        }";
+    compare_constant_outputs(
+        "local_vector_call",
+        source,
+        &[
+            ("p", 8, 8),
+            ("n", 8, 254),
+            ("h", 8, 254),
+            ("w", 8, 3),
+            ("u", 8, 2),
+        ],
+    );
+}
+
+#[test]
+fn operands_keep_their_width_before_the_result_is_passed_to_a_function() {
+    let source = "
+        fn pass_u(x:UInt<8>)->UInt<8>{x}
+        fn pass_s(x:SInt<8>)->SInt<8>{x}
+        cell Top(u:out UInt<8>, v:out UInt<8>, s:out SInt<8>, t:out SInt<8>,
+                 n:out UInt<8>, m:out UInt<8>) {
+            const A:UInt<8> = 255
+            const B:UInt<8> = 1
+            const C:UInt<8> = 2
+            const P:SInt<8> = 127
+            const Q:SInt<8> = 1
+            const R:SInt<8> = 2
+            const U:UInt<8> = (A+B)/C
+            const S:SInt<8> = (P+Q)/R
+            const N:UInt<8> = (255+1)/2
+            const X=pass_u(U)
+            const Y=pass_s(S)
+            const Z=pass_u(N)
+            u:=U v:=X s:=S t:=Y n:=N m:=Z
+        }";
+    // The sums of typed operands wrap before division. The last sum
+    // consists of unsized literals, so the assignment is the first resize.
+    compare_constant_outputs(
+        "intermediate_width",
+        source,
+        &[
+            ("u", 8, 0),
+            ("v", 8, 0),
+            ("s", 8, 192),
+            ("t", 8, 192),
+            ("n", 8, 128),
+            ("m", 8, 128),
+        ],
+    );
+}
+
+#[test]
+fn unsized_operands_and_unused_arms_do_not_widen_typed_intermediates() {
+    let source = "
+        fn pass(x:UInt<8>)->UInt<8>{x}
+        const A:UInt<8> = 255
+        const B:UInt<8> = 1
+        const C:UInt<8> = 2
+        const X:UInt<8> = (A+1)/2
+        const Y=pass(X)
+        const Z=select priority{false=>7,default=>(A+B)/C}
+        cell Top(x:out UInt<8>, y:out UInt<8>, z:out UInt<8>, n:out UInt<8>,
+                 m:out UInt<8>, r:out UInt<8>) {
+            const N:UInt<8> = (255+B)/C
+            const M:UInt<8> = (A+B)/2
+            const R:UInt<8> = match true{true=>(A+B)/C,false=>7}
+            x:=X y:=Y z:=Z n:=N m:=M r:=R
+        }";
+    compare_constant_outputs(
+        "unsized_operand",
+        source,
+        &[
+            ("x", 8, 0),
+            ("y", 8, 0),
+            ("z", 8, 0),
+            ("n", 8, 0),
+            ("m", 8, 0),
+            ("r", 8, 0),
+        ],
     );
 }
 
 #[test]
 fn fixed_width_constants_preserve_signed_arithmetic_and_declaration_scope() {
-    let work = SimulationDir::new("typed_constant");
     let source = "
         const N:nat=1-3
         const G:SInt<8> = N-2
@@ -68,33 +171,25 @@ fn fixed_width_constants_preserve_signed_arithmetic_and_declaration_scope() {
             converted:=C
             wrapped:=resize<16>(E+1)
         }";
-    let design = design(&work, source);
-    let mut sim = Simulator::new(&design);
-    sim.eval_comb().unwrap();
-    let mut native = Vec::new();
-    let mut bench = String::from("module tb; Top dut(); initial begin #1;\n");
-    for (port, width, value) in [
-        ("global_q", 8, 254),
-        ("local_q", 8, 254),
-        ("ext", 16, 65534),
-        ("neg", 8, 128),
-        ("cmp", 1, 1),
-        ("div_q", 8, 255),
-        ("unsigned_q", 8, 2),
-        ("wide", 80, (1u128 << 80) - (1u128 << 64)),
-        ("from_fn", 8, 254),
-        ("from_global_fn", 8, 254),
-        ("inferred", 8, 253),
-        ("converted", 8, 254),
-        ("wrapped", 16, 65408),
-    ] {
-        let bits = sim.read_named(port).unwrap().to_binary();
-        assert_eq!(bits, format!("{value:0width$b}"), "{port}");
-        native.push(bits);
-        writeln!(bench, r#"$display("sample %b", dut.{port});"#).unwrap();
-    }
-    bench.push_str("$finish; end endmodule\n");
-    compare_icarus(&work, &bench, &native);
+    compare_constant_outputs(
+        "typed_constant",
+        source,
+        &[
+            ("global_q", 8, 254),
+            ("local_q", 8, 254),
+            ("ext", 16, 65534),
+            ("neg", 8, 128),
+            ("cmp", 1, 1),
+            ("div_q", 8, 255),
+            ("unsigned_q", 8, 2),
+            ("wide", 80, (1u128 << 80) - (1u128 << 64)),
+            ("from_fn", 8, 254),
+            ("from_global_fn", 8, 254),
+            ("inferred", 8, 253),
+            ("converted", 8, 254),
+            ("wrapped", 16, 65408),
+        ],
+    );
 }
 
 #[test]
@@ -144,7 +239,6 @@ fn natural_constants_keep_their_value_in_hardware_and_generic_defaults() {
 
 #[test]
 fn following_a_global_alias_never_captures_a_caller_local() {
-    let work = SimulationDir::new("global_const_scope");
     let source = "
         fn count(x:nat)->nat{x}
         const A:nat=1-3
@@ -158,26 +252,15 @@ fn following_a_global_alias_never_captures_a_caller_local() {
             const D:nat=H
             a:=G b:=B c:=C d:=D e:=A
         }";
-    let design = design(&work, source);
-    let mut sim = Simulator::new(&design);
-    sim.eval_comb().unwrap();
-    let native = ["a", "b", "c", "d", "e"].map(|p| sim.read_named(p).unwrap().to_binary());
-    assert_eq!(
-        native,
-        ["00000000", "00000000", "00000000", "00000001", "00001000"]
-    );
-    compare_icarus(
-        &work,
-        r#"module tb; Top dut();
-            initial begin #1;
-                $display("sample %b", dut.a);
-                $display("sample %b", dut.b);
-                $display("sample %b", dut.c);
-                $display("sample %b", dut.d);
-                $display("sample %b", dut.e);
-                $finish;
-            end
-        endmodule"#,
-        &native,
+    compare_constant_outputs(
+        "global_const_scope",
+        source,
+        &[
+            ("a", 8, 0),
+            ("b", 8, 0),
+            ("c", 8, 0),
+            ("d", 8, 1),
+            ("e", 8, 8),
+        ],
     );
 }

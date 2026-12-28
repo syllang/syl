@@ -1,5 +1,5 @@
 //! Preserve integer widths when an expression loses its assignment context.
-use super::{EirBuilder, Env};
+use super::{ConstValue, EirBuilder, ElabExprNode, Env};
 use crate::{
     eir::{EirBinaryOp, EirExpr, EirUnaryOp},
     mir::MirTypeRef,
@@ -15,7 +15,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         value: &ElabExpr,
         declared: Option<&MirTypeRef>,
         env: &Env,
-    ) -> Option<(EirExpr, MirTypeRef)> {
+    ) -> Option<(EirExpr, MirTypeRef, Option<u64>)> {
         let ty = declared
             .map(|ty| ty.subst(&env.type_replacements))
             .or_else(|| self.operand_type(value, env))?;
@@ -32,11 +32,44 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             && source.ty.type_name() == ty.type_name()
             && matches!(source.code, EirExpr::Unary { op, .. } if op == cast)
         {
-            return Some((source.code.clone(), ty));
+            return Some((source.code.clone(), ty, source.constant_word));
         }
         let width = self.width_expr(env.owner, &ty);
-        let code = EirExpr::call("$resize", vec![width, self.elab_expr(value, env)]);
-        Some((EirExpr::unary(cast, code), ty))
+        // Const MIR keeps each operation's operand width. Use its packed
+        // value for both the wire and later calls. Expressions that cannot
+        // be represented in a scalar keep their hardware representation.
+        let word = match self.elab_const_value(value, env) {
+            Ok(ConstValue::Nat(word)) => Some(word),
+            _ => None,
+        };
+        let raw = match word {
+            Some(word) => EirExpr::Int(word),
+            None => self.hardware_initializer(value, &width, env),
+        };
+        let code = EirExpr::call("$resize", vec![width, raw]);
+        Some((EirExpr::unary(cast, code), ty, word))
+    }
+
+    fn hardware_initializer(&self, value: &ElabExpr, width: &EirExpr, env: &Env) -> EirExpr {
+        // In SV an unsized fallback can widen the arithmetic in a different
+        // arm. Give each arm the declared width before combining the values.
+        let arm = |v: &ElabExpr| {
+            let raw = if let Some(ty) = self.operand_type(v, env)
+                && matches!(ty.type_name(), Some("SInt" | "UInt" | "Bits" | "Bit"))
+                && let Ok(ConstValue::Nat(word)) = self.elab_const_value(v, env)
+            {
+                EirExpr::Int(word)
+            } else {
+                self.hardware_initializer(v, width, env)
+            };
+            EirExpr::call("$resize", vec![width.clone(), raw])
+        };
+        match &value.node {
+            ElabExprNode::Group(inner) => self.hardware_initializer(inner, width, env),
+            ElabExprNode::Match { expr, arms } => self.elab_match_expr(expr, arms, env, arm),
+            ElabExprNode::Select { mode, arms } => self.elab_select_expr(*mode, arms, env, arm),
+            _ => self.elab_expr(value, env),
+        }
     }
 
     pub(super) fn operand_type(&self, expr: &ElabExpr, env: &Env) -> Option<MirTypeRef> {

@@ -39,6 +39,11 @@ fn hardware_constant_aliases_keep_one_width_conversion_per_declaration_boundary(
 #[test]
 fn typed_constants_reject_runtime_reads_and_out_of_range_values() {
     reject(
+        "fn pass(a:SInt<8>)->SInt<8>{a}
+         cell T(x:in SInt<8>)->q:SInt<8>{const K=pass(x) q:=K}",
+        "unknown elaboration identifier x",
+    );
+    reject(
         "cell T(x:in SInt<8>)->q:SInt<8>{const K=x q:=K}",
         "unknown elaboration identifier",
     );
