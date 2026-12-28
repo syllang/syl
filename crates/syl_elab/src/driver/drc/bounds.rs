@@ -1,3 +1,5 @@
+mod instances;
+
 use crate::{
     CompileError, DriverError,
     driver::place::{DriverBound, DriverObjectTable, DriverPlace, DriverStaticRange},
@@ -70,7 +72,7 @@ impl<'a> PlaceBounds<'a> {
         }
     }
 
-    fn root_width(&self) -> Option<&DriverBound> {
+    fn root_width(&self) -> Option<&'a DriverBound> {
         let DriverPlace::Object(root) = self.root_place(self.place)? else {
             return None;
         };

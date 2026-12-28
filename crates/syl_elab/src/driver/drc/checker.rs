@@ -126,6 +126,8 @@ impl<'a> DriverDrcChecker<'a> {
                 self.errors.push(error);
             }
         }
+        self.errors
+            .extend(DriverBoundsChecker::check_instances(self.eir, self.facts));
     }
 
     fn check_next_target(

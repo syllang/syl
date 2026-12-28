@@ -53,7 +53,7 @@ pub(crate) struct EirGuardLabel {
 }
 
 impl EirGuardLabel {
-    fn new(display: impl Into<String>, span: Span) -> Self {
+    pub(crate) fn new(display: impl Into<String>, span: Span) -> Self {
         Self {
             display: display.into(),
             span,
