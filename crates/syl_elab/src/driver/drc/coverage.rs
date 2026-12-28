@@ -132,8 +132,9 @@ impl<'a> PortCoverageChecker<'a> {
                 .drives
                 .iter()
                 .filter(|drive| drive.module() == self.module);
-            return SymbolicCoverage::new(self.port.name(), &bound, root)
-                .covers(drives, &EirGuard::root());
+            let scope = EirGuard::root();
+            return SymbolicCoverage::new(self.port.name(), &bound, root, &scope)
+                .covers(drives, &scope);
         };
         if width == 0 {
             return false;
@@ -200,7 +201,7 @@ impl<'a> SignalCoverage<'a> {
             return false;
         };
         let Some(width) = bound.value() else {
-            return SymbolicCoverage::new(self.root.name(), bound, root)
+            return SymbolicCoverage::new(self.root.name(), bound, root, self.root.guard())
                 .covers(self.drivers(), context);
         };
         let Some(high) = width.checked_sub(1) else {
@@ -291,6 +292,7 @@ struct SymbolicCoverage<'a> {
     root_name: &'a str,
     width: &'a DriverBound,
     root: CoverageRoot,
+    scope: &'a EirGuard,
     full_guards: Vec<EirGuard>,
     // Fixed lane count with a symbolic element width, grouped by count
     // so that different partitions of one object cannot fill each other's gaps.
@@ -298,11 +300,17 @@ struct SymbolicCoverage<'a> {
 }
 
 impl<'a> SymbolicCoverage<'a> {
-    fn new(root_name: &'a str, width: &'a DriverBound, root: CoverageRoot) -> Self {
+    fn new(
+        root_name: &'a str,
+        width: &'a DriverBound,
+        root: CoverageRoot,
+        scope: &'a EirGuard,
+    ) -> Self {
         Self {
             root_name,
             width,
             root,
+            scope,
             full_guards: Vec::new(),
             words: BTreeMap::new(),
         }
@@ -343,7 +351,7 @@ impl<'a> SymbolicCoverage<'a> {
                 .push(guard);
             return;
         }
-        let Some(loop_context) = DriverLoopGuard::new(guard).single_loop_context() else {
+        let Some(loop_context) = DriverLoopGuard::new(guard).single_loop_after(self.scope) else {
             return;
         };
         let bounds = loop_context.bounds();

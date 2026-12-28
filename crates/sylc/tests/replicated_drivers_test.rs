@@ -118,3 +118,30 @@ fn guarded_local_words_keep_their_own_width_and_declaration() {
     packed::reject(&missing, "E_MIDDLE_UNDRIVEN_SIGNAL");
     packed::reject(&missing, "E_MIDDLE_UNDRIVEN_READ");
 }
+
+#[test]
+fn each_replicated_local_array_needs_its_own_driver() {
+    let partial = r#"
+        cell Bad<N: nat = 4>(x: in [N] Bit, y: out [N] [N] Bit) {
+            for i in 0..N {
+                signal lane: [N] Bit
+                lane[i] := x[i]
+                y[i] := lane
+            }
+        }
+    "#;
+    for bad in [
+        partial.to_owned(),
+        partial.replace("<N: nat = 4>", "").replace('N', "4"),
+        partial
+            .replace("N: nat", "W: nat = 3, N: nat")
+            .replace("Bit", "UInt<W>"),
+        partial
+            .replace("N: nat", "A: bool = true, N: nat")
+            .replace("signal lane:", "if A { signal lane:")
+            .replace("y[i] := lane", "y[i] := lane } else { y[i] := x }"),
+    ] {
+        packed::reject(&bad, "E_MIDDLE_UNDRIVEN_SIGNAL");
+        packed::reject(&bad, "E_MIDDLE_UNDRIVEN_READ");
+    }
+}

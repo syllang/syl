@@ -12,7 +12,8 @@ fn symbolic_loop_coverage_requires_branch_residual_coverage() {
         EirExpr::binary(EirBinaryOp::Mul, EirExpr::ident("N"), EirExpr::Int(8)),
     );
     let port_width = DriverBound::from_eir_bound(&port_width);
-    let mut coverage = SymbolicCoverage::new("out", &port_width, CoverageRoot::new(None));
+    let scope = EirGuard::root();
+    let mut coverage = SymbolicCoverage::new("out", &port_width, CoverageRoot::new(None), &scope);
     let place = DriverPlace::IndexedPartSelect {
         base: Box::new(DriverPlace::test_object(0, "out")),
         index: DriverExpr::Ident("i".to_string()),
