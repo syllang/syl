@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 pub(crate) struct DriverBound {
     source: String,
     value: Option<u64>,
+    default_width: Option<u64>,
     formula: Option<DriverBoundFormula>,
 }
 
@@ -28,14 +29,14 @@ impl DriverBound {
     }
 
     pub(crate) fn from_eir_bound(bound: &EirBound) -> Self {
-        match DriverBoundFormula::from_eir_expr(bound.expr()) {
+        let mut width = match DriverBoundFormula::from_eir_expr(bound.expr()) {
             Some(formula) => Self::from_formula(bound.source(), formula),
-            None => Self {
-                source: bound.source().into(),
-                formula: None,
-                value: bound.default_value,
-            },
+            None => Self::from_parts(bound.source().to_owned(), None),
+        };
+        if width.value.is_none() {
+            width.default_width = bound.default_value;
         }
+        width
     }
 
     pub(crate) fn from_eir_expr(expr: &EirExpr) -> Self {
@@ -53,6 +54,7 @@ impl DriverBound {
         Self {
             source,
             value,
+            default_width: None,
             formula,
         }
     }
@@ -61,8 +63,14 @@ impl DriverBound {
         &self.source
     }
 
+    /// Only a parameter-independent bound can prove full driver coverage.
     pub(crate) fn value(&self) -> Option<u64> {
         self.value
+    }
+
+    /// A concrete check of a projection with the declared parameter defaults.
+    pub(crate) fn default_width(&self) -> Option<u64> {
+        self.default_width
     }
 
     pub(crate) fn is_strictly_greater_than(&self, other: &Self) -> bool {
@@ -321,6 +329,30 @@ impl DriverBoundFormula {
                 | EirUnaryOp::Unsigned
                 | EirUnaryOp::BitNot => None,
             },
+            // The same intrinsic may appear in an array length and in a
+            // generate loop bound. Preserve its identity without substituting
+            // a parameter's default or assuming an affine expansion.
+            EirExpr::Call { name, args } if name == "$clog2" && args.len() == 1 => {
+                Some(Self::from_symbol(expr.fact_key()))
+            }
+            EirExpr::Binary {
+                op: EirBinaryOp::Shl,
+                left,
+                ..
+            } if matches!(left.as_ref(), EirExpr::Int(1)) => {
+                Some(Self::from_symbol(expr.fact_key()))
+            }
+            EirExpr::Mux {
+                cond,
+                then_value,
+                else_value,
+            } if matches!(cond.as_ref(),
+                EirExpr::Binary { op: EirBinaryOp::Lt | EirBinaryOp::Gt, left, right }
+                    if left == then_value && right == else_value
+            ) =>
+            {
+                Some(Self::from_symbol(expr.fact_key()))
+            }
             EirExpr::Binary { op, left, right } => {
                 let left = Self::from_eir_expr(left)?;
                 let right = Self::from_eir_expr(right)?;

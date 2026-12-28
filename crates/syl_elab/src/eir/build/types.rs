@@ -178,8 +178,8 @@ where
 
     pub(super) fn width_bound(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirBound {
         let mut bound = EirBound::new(self.width(owner, ty), self.width_expr(owner, ty));
-        // Keep the parametric expression for simulation and RTL. Only DRC
-        // uses this fallback for non-affine dimensions with known defaults.
+        // A projection can be validated at the default parameter values.
+        // Coverage must still be proved for the parametric width.
         if let Some((len, _)) = ty.array()
             && len.builtin().is_some()
             && let Some(owner) = owner

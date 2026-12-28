@@ -150,9 +150,11 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         if let Some((name, args)) = len.builtin()
             && let Some(op) = syl_hir::math::NatBuiltin::resolve(name)
         {
+            // Keep the operands structured so a matching generate loop
+            // and array dimension share the same expression tree.
             let operands = args
                 .iter()
-                .map(|a| self.dimension_bound(owner, a, value_arg))
+                .map(|a| self.dimension_bound(owner, a, true))
                 .collect::<Vec<_>>();
             let texts = operands
                 .iter()

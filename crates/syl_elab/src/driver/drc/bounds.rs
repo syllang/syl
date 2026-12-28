@@ -41,6 +41,7 @@ struct PlaceBounds<'a> {
     place: &'a DriverPlace,
     guard: &'a EirGuard,
     objects: &'a DriverObjectTable,
+    concrete_width: Option<u64>,
 }
 
 impl<'a> PlaceBounds<'a> {
@@ -49,6 +50,7 @@ impl<'a> PlaceBounds<'a> {
             place,
             guard,
             objects,
+            concrete_width: None,
         }
     }
 
@@ -56,12 +58,31 @@ impl<'a> PlaceBounds<'a> {
         match self.range_for(self.place) {
             BoundsResult::Valid(_) => true,
             BoundsResult::Unknown => {
-                self.is_unprojected_place(self.place)
-                    || self.is_symbolic_slice_projection(self.place)
-                    || self.symbolic_projection_is_proven()
+                if self.is_unprojected_place(self.place) || self.symbolic_projection_is_proven() {
+                    return true;
+                }
+                if let Some(width) = self.root_width().and_then(DriverBound::default_width) {
+                    return self.fits_width(width);
+                }
+                self.is_symbolic_slice_projection(self.place)
             }
             BoundsResult::Invalid => false,
         }
+    }
+
+    fn root_width(&self) -> Option<&DriverBound> {
+        let DriverPlace::Object(root) = self.root_place(self.place)? else {
+            return None;
+        };
+        self.objects.width(root.id())
+    }
+
+    fn fits_width(&self, width: u64) -> bool {
+        let concrete = Self {
+            concrete_width: Some(width),
+            ..*self
+        };
+        matches!(concrete.range_for(self.place), BoundsResult::Valid(_))
     }
 
     fn root_name(&self) -> String {
@@ -203,7 +224,10 @@ impl<'a> PlaceBounds<'a> {
     }
 
     fn object_range(&self, id: syl_hw::ObjectId) -> BoundsResult {
-        let Some(width) = self.objects.width(id).and_then(|width| width.value()) else {
+        let Some(width) = self
+            .concrete_width
+            .or_else(|| self.objects.width(id)?.value())
+        else {
             return BoundsResult::Unknown;
         };
         if width == 0 {
