@@ -16,6 +16,13 @@ impl TypePhaseChecker {
         let owner = self.current_owner()?;
         match &expr.node {
             HirExprNode::Block(block) => self.check_const_block(block, errors)?,
+            // A hardware generator may initialize a let, never a constant.
+            HirExprNode::Place { .. } | HirExprNode::For { .. } => {
+                errors.push(CompileError::lowering_at(
+                    TirError::InvalidElaborationExpression,
+                    expr.span(),
+                ));
+            }
             HirExprNode::Match { expr: target, arms } => {
                 self.check_patterns(target, &self.infer_expr_type(owner, target), arms, errors);
                 self.check_const_initializer(target, errors)?;
@@ -32,6 +39,7 @@ impl TypePhaseChecker {
                 self.check_branch_types(arms.iter().map(|a| &a.value), errors);
             }
             HirExprNode::Field { base: inner, .. }
+            | HirExprNode::CompileError { message: inner }
             | HirExprNode::GenericApp { callee: inner, .. }
             | HirExprNode::Unary { expr: inner, .. }
             | HirExprNode::Group(inner) => self.check_const_initializer(inner, errors)?,

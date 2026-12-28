@@ -59,3 +59,48 @@ fn checks_hardware_literal_range_at_the_block_tail() {
         Some("E_MIDDLE_LITERAL_OUT_OF_RANGE")
     );
 }
+
+#[test]
+fn rejects_hardware_generators_only_in_constant_value_positions() {
+    for value in [
+        "place Child()",
+        "inplace Child()",
+        "for i in 0..1 { 1 }",
+        "match true { true => 1, false => inplace Child() }",
+        "select { true => 1, default => for i in 0..1 { 1 } }",
+    ] {
+        let source = format!("cell Child() -> y: Bit {{ y := 1 }} const K = {value}");
+        let errors = diagnostics(&source);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.code.as_deref() == Some("E_MIDDLE_INVALID_ELAB_EXPR")),
+            "{source}\n{errors:?}"
+        );
+    }
+    let errors = diagnostics(
+        "cell Child() -> y: Bit { y := 1 }
+         cell Top() {
+             let single = inplace Child()
+             let copies = for i in 0..2 { inplace Child() }
+             var n: nat = 0
+             for i in 0..2 { n = n + i }
+             if false { compile_error(\"unreachable\") }
+         }",
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn visits_nested_initializers_in_unselected_compile_error_messages() {
+    let errors = diagnostics(
+        "struct C { n: nat } fn read(c: C) -> nat { c.n }
+         const V = match true { true => 1, false => compile_error(read(C { n: false })) }",
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("expected nat, got bool")),
+        "{errors:?}"
+    );
+}
