@@ -1,10 +1,10 @@
 use crate::{
     CompileError, DriverError,
     driver::place::{DriverBound, DriverObjectTable, DriverPlace, DriverStaticRange},
-    eir::{EirGuard, EirOrigin},
+    eir::{EirExpr, EirGuard, EirOrigin},
 };
 
-use super::loop_bounds::{DriverLoopBounds, DriverLoopGuard};
+use super::loop_bounds::{DriverLoopBounds, DriverLoopGuard, PackedElement};
 
 #[non_exhaustive]
 pub(super) struct DriverBoundsChecker<'a> {
@@ -41,6 +41,7 @@ struct PlaceBounds<'a> {
     place: &'a DriverPlace,
     guard: &'a EirGuard,
     objects: &'a DriverObjectTable,
+    concrete_width: Option<u64>,
 }
 
 impl<'a> PlaceBounds<'a> {
@@ -49,6 +50,7 @@ impl<'a> PlaceBounds<'a> {
             place,
             guard,
             objects,
+            concrete_width: None,
         }
     }
 
@@ -56,12 +58,31 @@ impl<'a> PlaceBounds<'a> {
         match self.range_for(self.place) {
             BoundsResult::Valid(_) => true,
             BoundsResult::Unknown => {
-                self.is_unprojected_place(self.place)
-                    || self.is_symbolic_slice_projection(self.place)
-                    || self.symbolic_projection_is_proven()
+                if self.is_unprojected_place(self.place) || self.symbolic_projection_is_proven() {
+                    return true;
+                }
+                if let Some(width) = self.root_width().and_then(DriverBound::default_width) {
+                    return self.fits_width(width);
+                }
+                self.is_symbolic_slice_projection(self.place)
             }
             BoundsResult::Invalid => false,
         }
+    }
+
+    fn root_width(&self) -> Option<&DriverBound> {
+        let DriverPlace::Object(root) = self.root_place(self.place)? else {
+            return None;
+        };
+        self.objects.width(root.id())
+    }
+
+    fn fits_width(&self, width: u64) -> bool {
+        let concrete = Self {
+            concrete_width: Some(width),
+            ..*self
+        };
+        matches!(concrete.range_for(self.place), BoundsResult::Valid(_))
     }
 
     fn root_name(&self) -> String {
@@ -203,7 +224,10 @@ impl<'a> PlaceBounds<'a> {
     }
 
     fn object_range(&self, id: syl_hw::ObjectId) -> BoundsResult {
-        let Some(width) = self.objects.width(id).and_then(|width| width.value()) else {
+        let Some(width) = self
+            .concrete_width
+            .or_else(|| self.objects.width(id)?.value())
+        else {
             return BoundsResult::Unknown;
         };
         if width == 0 {
@@ -296,15 +320,37 @@ impl<'a> SymbolicProjectionProof<'a> {
     }
 
     fn is_proven(&self) -> bool {
-        if let DriverPlace::IndexedPartSelect { base, index, width } = self.place
-            && let DriverPlace::Object(object) = base.as_ref()
-            && let Some(i) = index.as_int()
-            && let Some(n) = self
-                .objects
-                .width(object.id())
-                .and_then(|total| total.element_count(width))
+        if let Some(element) = PackedElement::new(self.place)
+            && let DriverPlace::Object(object) = element.base
+            && let Some(total) = self.objects.width(object.id())
         {
-            return i < n;
+            let (total, word) = match element
+                .word
+                .and_then(|width| self.objects.array_length(object.id(), width))
+            {
+                Some(length) => (length, None),
+                None => (total, element.word),
+            };
+            if let Some(i) = element.index.constant_index() {
+                if let Some(n) = word.and_then(|width| total.element_count(width)) {
+                    return i < n;
+                }
+                let index = DriverBound::from_eir_expr(&EirExpr::Int(i));
+                return total.fits_elements(&index, 1, word);
+            }
+            if let Some(bounds) = DriverLoopGuard::new(self.guard).single_loop_bounds()
+                && let Some(offset) = bounds.offset(element.index)
+            {
+                return total.fits_elements(bounds.end(), offset, word);
+            }
+            if let Some((name, offset)) = element.index.index_with_offset()
+                && self.objects.is_parameter(object.id(), name, self.guard)
+                && let Some(after) = offset.checked_add(1)
+            {
+                let index = DriverBound::from_eir_expr(&EirExpr::ident(name));
+                return total.fits_elements(&index, after, word);
+            }
+            return false;
         }
         let Some(loop_bounds) = DriverLoopGuard::new(self.guard).single_loop_bounds() else {
             return false;
