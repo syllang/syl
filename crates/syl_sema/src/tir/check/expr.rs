@@ -62,10 +62,8 @@ impl TypePhaseChecker {
                 self.check_map_call(callee, args, errors)
             }
             HirExprNode::Aggregate { ty, fields } => {
-                Self::record_recoverable(
-                    errors,
-                    self.check_aggregate_fields(ty, fields, expr.span()),
-                );
+                let result = self.check_hardware_aggregate(ty, fields, expr.span(), errors);
+                Self::record_recoverable(errors, result);
                 for field in fields {
                     self.check_map_expr(&field.value, errors)?;
                 }
@@ -260,10 +258,8 @@ impl TypePhaseChecker {
                 Ok(())
             }
             HirExprNode::Aggregate { ty, fields } => {
-                Self::record_recoverable(
-                    errors,
-                    self.check_aggregate_fields(ty, fields, expr.span()),
-                );
+                let result = self.check_hardware_aggregate(ty, fields, expr.span(), errors);
+                Self::record_recoverable(errors, result);
                 for field in fields {
                     self.check_hardware_value_expr(&field.value, errors)?;
                 }
@@ -581,49 +577,27 @@ impl TypePhaseChecker {
         ))
     }
 
-    fn check_aggregate_fields(
+    fn check_hardware_aggregate(
         &self,
         ty: &MirTypeRef,
         fields: &[HirNamedExpr],
         span: Span,
+        errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
-        let owner = self.current_owner()?;
-        let aggregate_ty = self.type_from_mir_type_ref(owner, ty)?;
-        let Some(bundle_def) = aggregate_ty.definition() else {
+        let base = self.type_from_mir_type_ref(self.current_owner()?, ty)?;
+        if !base
+            .definition()
+            .is_some_and(|def| self.hir.bundles().contains_key(&def))
+        {
             return Err(CompileError::lowering_at(
                 EirError::UnsupportedHardwareValueExpression,
                 span,
             ));
-        };
-        let Some(bundle) = self.hir.bundles().get(&bundle_def) else {
-            return Err(CompileError::lowering_at(
-                EirError::UnsupportedHardwareValueExpression,
-                span,
-            ));
-        };
-        for field in fields {
-            if let Some(ty) = self.field_type_for(&aggregate_ty, &field.name) {
-                self.check_hardware_type(&ty, &field.value)?;
-            }
-            if !bundle.fields.iter().any(|decl| decl.name == field.name) {
-                return Err(CompileError::lowering_at(
-                    TirError::UnknownAggregateField {
-                        ty: aggregate_ty.label(),
-                        field: field.name.clone(),
-                    },
-                    field.value.span(),
-                ));
-            }
         }
-        for field in &bundle.fields {
-            if !fields.iter().any(|provided| provided.name == field.name) {
-                return Err(CompileError::lowering_at(
-                    TirError::MissingAggregateField {
-                        ty: aggregate_ty.label(),
-                        field: field.name.clone(),
-                    },
-                    span,
-                ));
+        self.check_aggregate_literal(&base, fields, span, errors);
+        for field in fields {
+            if let Some(ty) = self.field_type_for(&base, &field.name) {
+                Self::record_recoverable(errors, self.check_hardware_type(&ty, &field.value));
             }
         }
         Ok(())

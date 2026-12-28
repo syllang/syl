@@ -649,6 +649,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|method|syl_hir::model::body::HirCallArg::span|fn(self: &Self) -> Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::body::HirExpr::id|fn(self: &Self) -> ExprId` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::body::HirExpr::span|fn(self: &Self) -> Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::body::HirNamedExpr::span|fn(self: &Self) -> Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::body::HirStmt::span|fn(self: &Self) -> Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::callable::HirCallable::callable_item|fn(self: &Self) -> Option<&HirCallableItem>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::callable::HirCallable::params|fn(self: &Self) -> &[HirSignatureParam]` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.

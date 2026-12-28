@@ -1,6 +1,10 @@
 use super::TypePhaseChecker;
-use crate::{CompileError, TirError, hir::HirFieldDecl};
-use std::collections::{BTreeMap, btree_map::Entry};
+use crate::{
+    CompileError, TirError,
+    hir::{HirFieldDecl, HirNamedExpr},
+    tir::TirType,
+};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use syl_hir::DefId;
 use syl_span::Span;
 
@@ -19,6 +23,64 @@ impl TypePhaseChecker {
         );
         for field in fields {
             Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, &field.ty));
+        }
+    }
+
+    // Only the field names are common to hardware and elaboration literals.
+    // Each caller still checks field values under its own typing rules.
+    pub(super) fn check_aggregate_literal(
+        &self,
+        ty: &TirType,
+        fields: &[HirNamedExpr],
+        span: Span,
+        errors: &mut Vec<CompileError>,
+    ) {
+        let Some(declarations) = ty.definition().and_then(|def| {
+            self.hir
+                .bundles()
+                .get(&def)
+                .map(|item| &item.fields)
+                .or_else(|| self.hir.structs().get(&def).map(|item| &item.fields))
+        }) else {
+            if !matches!(ty, TirType::Unknown) {
+                errors.push(CompileError::lowering_at(
+                    TirError::InvalidElaborationExpression,
+                    span,
+                ));
+            }
+            return;
+        };
+        let label = ty.label();
+        let provided = check_field_names(
+            &label,
+            fields.iter().map(|f| (f.name.as_str(), f.span())),
+            errors,
+        );
+        let declared = declarations
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect::<BTreeSet<_>>();
+        for field in fields {
+            if !declared.contains(field.name.as_str()) {
+                errors.push(CompileError::lowering_at(
+                    TirError::UnknownAggregateField {
+                        ty: label.clone(),
+                        field: field.name.clone(),
+                    },
+                    name_span(&field.name, field.span()),
+                ));
+            }
+        }
+        for field in declarations {
+            if !provided.contains_key(field.name.as_str()) {
+                errors.push(CompileError::lowering_at(
+                    TirError::MissingAggregateField {
+                        ty: label.clone(),
+                        field: field.name.clone(),
+                    },
+                    span,
+                ));
+            }
         }
     }
 }

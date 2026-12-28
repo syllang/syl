@@ -96,60 +96,11 @@ impl TypePhaseChecker {
                 let aggregate =
                     Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, ty))
                         .unwrap_or(TirType::Unknown);
-                let declarations = aggregate
-                    .definition()
-                    .and_then(|def| {
-                        self.hir
-                            .structs()
-                            .get(&def)
-                            .map(|item| &item.fields)
-                            .or_else(|| self.hir.bundles().get(&def).map(|item| &item.fields))
-                    })
-                    .cloned();
-                if let Some(declarations) = declarations {
-                    let mut seen = std::collections::BTreeSet::new();
-                    for field in fields {
-                        let actual = self.check_fn_expr(&field.value, env, errors)?;
-                        if !seen.insert(&field.name) {
-                            errors.push(CompileError::lowering_at(
-                                crate::EirError::DuplicateArgument {
-                                    name: field.name.clone(),
-                                },
-                                field.value.span(),
-                            ));
-                        }
-                        if let Some(expected) = self.field_type_for(&aggregate, &field.name) {
-                            self.check_fn_type(&expected, &actual, &field.value, errors);
-                        } else {
-                            errors.push(CompileError::lowering_at(
-                                TirError::UnknownAggregateField {
-                                    ty: aggregate.label(),
-                                    field: field.name.clone(),
-                                },
-                                field.value.span(),
-                            ));
-                        }
-                    }
-                    for field in declarations {
-                        if !fields.iter().any(|value| value.name == field.name) {
-                            errors.push(CompileError::lowering_at(
-                                TirError::MissingAggregateField {
-                                    ty: aggregate.label(),
-                                    field: field.name,
-                                },
-                                expr.span(),
-                            ));
-                        }
-                    }
-                } else {
-                    for field in fields {
-                        self.check_fn_expr(&field.value, env, errors)?;
-                    }
-                    if !matches!(aggregate, TirType::Unknown) {
-                        errors.push(CompileError::lowering_at(
-                            TirError::InvalidElaborationExpression,
-                            expr.span(),
-                        ));
+                self.check_aggregate_literal(&aggregate, fields, expr.span(), errors);
+                for field in fields {
+                    let actual = self.check_fn_expr(&field.value, env, errors)?;
+                    if let Some(expected) = self.field_type_for(&aggregate, &field.name) {
+                        self.check_fn_type(&expected, &actual, &field.value, errors);
                     }
                 }
                 aggregate

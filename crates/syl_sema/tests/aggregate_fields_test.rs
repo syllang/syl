@@ -38,3 +38,117 @@ fn field_declarations_are_unique_within_each_type() {
                   interface Bus { data:Bit view sink { in data } view source { out data } }";
     assert!(diagnostics(source).is_empty());
 }
+
+#[test]
+fn each_literal_requires_exactly_its_declared_fields() {
+    for (prefix, ty, body) in [
+        (
+            "bundle Pair { left:Bit, right:Bit }",
+            "Pair",
+            "cell Build(p:out Pair) { p := $ }",
+        ),
+        (
+            "bundle Pair<T> { left:T, right:T }",
+            "Pair<Bit>",
+            "map pair() -> Pair<Bit> = $",
+        ),
+        (
+            "bundle Pair<T> { left:T, right:T }",
+            "Pair<Bit>",
+            "cell Top(p:out Pair<Bit>) { let x:Pair<Bit> = $ let y=x p:=y }",
+        ),
+        (
+            "bundle Pair { left:Bit, right:Bit }",
+            "Pair",
+            "cell Top(clk:in Clock, rst:in Reset) { reg r:Pair reset(rst,$) next r:=r }",
+        ),
+        (
+            "struct Pair<T> { left:T, right:T }",
+            "Pair<nat>",
+            "fn pair() -> Pair<nat> { $ }",
+        ),
+        (
+            "struct Pair { left:nat, right:nat }",
+            "Pair",
+            "const C:Pair = $",
+        ),
+        (
+            "struct Pair { left:nat, right:nat }",
+            "Pair",
+            "fn get(p:Pair)->nat {p.left} const C:nat=get($)",
+        ),
+        (
+            "struct Pair { left:nat, right:nat }",
+            "Pair",
+            "cell Top() { const C:Pair = $ }",
+        ),
+    ] {
+        let source = |fields: &str| {
+            let literal = format!("{ty} {{ {fields} }}");
+            format!("{prefix}\n{}", body.replace('$', &literal))
+        };
+        let valid = source("right:0, left:1");
+        let errors = diagnostics(&valid);
+        assert!(errors.is_empty(), "{valid}\n{errors:?}");
+        assert_duplicate(&source("left:1, right:0, left  : 0"), ty, "left");
+
+        for (fields, code, highlight) in [
+            (
+                "left:1",
+                "E_MIDDLE_MISSING_AGGREGATE_FIELD",
+                format!("{ty} {{ left:1 }}"),
+            ),
+            (
+                "left:1, typo : 1, right:0",
+                "E_MIDDLE_UNKNOWN_AGGREGATE_FIELD",
+                "typo".into(),
+            ),
+        ] {
+            let source = source(fields);
+            let errors = diagnostics(&source);
+            let [error] = errors.as_slice() else {
+                panic!("{source}\n{errors:?}");
+            };
+            assert_eq!(error.code.as_deref(), Some(code), "{source}");
+            assert!(error.message.contains(ty), "{error:?}");
+            assert_eq!(&source[error.span.start..error.span.end], highlight);
+        }
+    }
+}
+
+#[test]
+fn nested_literals_track_their_own_first_occurrence_and_report_missing_fields() {
+    let source = "bundle Pair<T> { left:T, right:T }
+        cell Top(p:out Pair<Pair<Bit>>) {
+            p := Pair<Pair<Bit>> {
+                left: Pair<Bit> { left:0, left:1, left:0 },
+                right: Pair<Bit> { left:1, right:0 }
+            }
+        }";
+    let first = source.find("left:0").unwrap();
+    let errors = diagnostics(source);
+    let mut duplicates = Vec::new();
+    let mut missing = Vec::new();
+    for error in errors {
+        match error.code.as_deref() {
+            Some("E_MIDDLE_DUPLICATE_AGGREGATE_FIELD") => {
+                assert_eq!(error.related[0].span.start, first);
+                duplicates.push(error.span.start);
+            }
+            Some("E_MIDDLE_MISSING_AGGREGATE_FIELD") => {
+                assert!(error.message.contains("right"), "{error:?}");
+                missing.push(&source[error.span.start..error.span.end]);
+            }
+            _ => panic!("{error:?}"),
+        }
+    }
+    duplicates.sort_unstable();
+    assert_eq!(
+        duplicates,
+        [
+            source.find("left:1").unwrap(),
+            source.rfind("left:0").unwrap()
+        ]
+    );
+    assert_eq!(missing, ["Pair<Bit> { left:0, left:1, left:0 }"]);
+}
