@@ -217,6 +217,46 @@ fn large_loop_checks_cover_nonempty_bodies_and_comparison_boundaries() {
 }
 
 #[test]
+fn shifted_guard_boundaries_survive_large_generate_loops() {
+    use packed::simulation_dir::{SimulationDir, run};
+    use std::{fs, process::Command};
+
+    let design = |count: u64, guard: &str| {
+        format!(
+            "cell Drive<K: nat = 3, C: nat = 2, D: nat = 1>(q: inout [pow2(K)] Bit, d: in Bit) {{
+            for i in 0..C {{ if {guard} {{ q[7] := d }} }}
+        }}
+        cell Top(q: inout [4] Bit, d: in Bit) {{
+            place Drive<2, {count}, 3>(q: q, d: d)
+        }}"
+        )
+    };
+    for count in [2002, 100_000_000] {
+        for guard in [
+            "i + 1 == 1025",
+            "1026 == 1 + (i + 1)",
+            "D + i > 1026 && i + D < 1028",
+        ] {
+            packed::reject(&design(count, guard), "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+        }
+    }
+
+    // Neither a negative cut nor a cut at the exclusive end can activate a drive.
+    let dir = SimulationDir::new("inactive_shifted_guard");
+    for guard in ["i + D == 2", "C + D == D + i"] {
+        fs::write(dir.0.join("drive.syl"), design(100_000_000, guard)).unwrap();
+        for command in ["check", "emit"] {
+            run(
+                Command::new(env!("CARGO_BIN_EXE_sylc"))
+                    .current_dir(&dir.0)
+                    .args([command, "drive.syl"]),
+                guard,
+            );
+        }
+    }
+}
+
+#[test]
 fn empty_loops_and_out_of_range_iterations_produce_no_access() {
     let source = "cell Drive<K: nat = 3, C: nat = 2>(q: inout [pow2(K)] Bit, d: in Bit) {
         for i in 0..C { q[7] := d }

@@ -2,8 +2,9 @@
 //! Only a directly forwarded index or a more complex expression requires
 //! looking at individual iterations.
 use crate::{
+    driver::place::DriverExpr,
     eir::{EirBinaryOp as Op, EirExpr, EirItem, EirModule, EirUnaryOp},
-    specialization::{Bindings, number},
+    specialization::{Bindings, ParamValue, number},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -150,6 +151,19 @@ impl<'a> Plan<'a> {
         simple
     }
 
+    fn index_offset(&self, expr: &EirExpr) -> Option<u64> {
+        match expr {
+            EirExpr::Ident(name) if name == self.index => Some(0),
+            EirExpr::Binary { op: Op::Add, .. } => DriverExpr::from_eir_expr(expr)
+                .ok()?
+                .static_index_offset(self.index, |name| match self.bindings.get(name) {
+                    Some(ParamValue::Nat(value)) => Some(*value),
+                    _ => None,
+                }),
+            _ => None,
+        }
+    }
+
     fn guard(&mut self, expr: &EirExpr) -> bool {
         match expr {
             EirExpr::Unary {
@@ -167,12 +181,14 @@ impl<'a> Plan<'a> {
                 right,
             } => {
                 for (index, limit) in [(left, right), (right, left)] {
-                    if matches!(index.as_ref(), EirExpr::Ident(name) if name == self.index)
-                        && let Ok(n) = number(&limit.fact_key(), self.bindings)
+                    if let Some(offset) = self.index_offset(index)
+                        && let Ok(limit) = number(&limit.fact_key(), self.bindings)
                     {
-                        // The truth of any direct comparison can only
-                        // change on reaching the limit or passing it.
-                        self.cuts.extend([n, n.saturating_add(1)]);
+                        // i + offset can only reach or cross this limit at
+                        // these iterations. A negative boundary is unreachable.
+                        if let Some(n) = limit.checked_sub(offset) {
+                            self.cuts.extend([n, n.saturating_add(1)]);
+                        }
                         return true;
                     }
                 }
