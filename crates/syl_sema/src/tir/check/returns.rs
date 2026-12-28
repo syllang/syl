@@ -1,4 +1,4 @@
-use super::super::{TirType, TypePhaseChecker};
+use super::super::{Phase, TirType, TypePhaseChecker};
 use crate::{
     CompileError, LoweringError, TirError,
     hir::{HirBodyExpr, HirExprNode},
@@ -9,21 +9,24 @@ use syl_span::Span;
 // well, so a different arm's type is never attributed to the whole result.
 pub(super) fn first_mismatch<'a>(
     expr: &'a HirBodyExpr,
+    phase: Phase,
     compatible: &impl Fn(&HirBodyExpr) -> bool,
 ) -> Option<&'a HirBodyExpr> {
-    if let HirExprNode::Block(block) = &expr.node
+    if phase == Phase::Const
+        && let HirExprNode::Block(block) = &expr.node
         && let Some(tail) = &block.tail
     {
-        return first_mismatch(tail, compatible);
+        return first_mismatch(tail, phase, compatible);
     }
     match &expr.node {
-        HirExprNode::Group(inner) => first_mismatch(inner, compatible),
+        HirExprNode::Group(inner) => first_mismatch(inner, phase, compatible),
         HirExprNode::Match { arms, .. } => arms
             .iter()
-            .find_map(|arm| first_mismatch(&arm.value, compatible)),
-        HirExprNode::Select { arms, .. } => arms
+            .find_map(|arm| first_mismatch(&arm.value, phase, compatible)),
+        // A software select is already rejected as an invalid expression.
+        HirExprNode::Select { arms, .. } if phase == Phase::Comb => arms
             .iter()
-            .find_map(|arm| first_mismatch(&arm.value, compatible)),
+            .find_map(|arm| first_mismatch(&arm.value, phase, compatible)),
         _ => (!compatible(expr)).then_some(expr),
     }
 }
@@ -36,22 +39,30 @@ impl TypePhaseChecker {
         (invalid, value): (&HirBodyExpr, Option<TirType>),
         errors: &mut Vec<CompileError>,
     ) {
-        let (span, actual) = if !self.types_compatible_for_return(expected, &inferred, false) {
+        let result_matches = self.types_compatible_for_return(expected, &inferred, false);
+        // A conflicting arm may already have its own diagnostic. A void
+        // call or a block tail, however, can be invisible to branch inference.
+        if result_matches
+            && value.is_some()
+            && errors.iter().rev().any(|error| {
+                error.diagnostic().span == invalid.span()
+                    && matches!(
+                        error.kind(),
+                        LoweringError::Tir(TirError::TypeMismatch { .. })
+                    )
+            })
+        {
+            return;
+        }
+        // Report the whole result only when its inferred type describes the
+        // failure. Inference can fall back to a contextual literal in another arm.
+        let (span, actual) = if !result_matches
+            && value
+                .as_ref()
+                .is_some_and(|ty| self.types_compatible_for_return(&inferred, ty, false))
+        {
             (body.span(), Some(inferred))
         } else {
-            // Only the failing arm conflicts. Its own branch check can already
-            // explain this error, but a void call or block tail can lack one.
-            if value.is_some()
-                && errors.iter().any(|error| {
-                    error.diagnostic().span == invalid.span()
-                        && matches!(
-                            error.kind(),
-                            LoweringError::Tir(TirError::TypeMismatch { .. })
-                        )
-                })
-            {
-                return;
-            }
             (invalid.span(), value)
         };
         let (expected, actual) = match actual {

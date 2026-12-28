@@ -284,7 +284,7 @@ impl TypePhaseChecker {
             {
                 // A typed nested branch has already checked its own arms against
                 // that type. Contextual literals still need the enclosing width.
-                if expected != actual {
+                if !self.types_compatible_for_return(expected, actual, false) {
                     Self::record_recoverable(errors, self.check_hardware_type(expected, expr));
                 }
             } else if !self.types_compatible_for_return(

@@ -258,3 +258,66 @@ fn width_labels_keep_the_binding_that_was_actually_checked() {
         );
     }
 }
+
+#[test]
+fn rejected_software_select_does_not_supply_a_return_type() {
+    let source = "fn bad(s: bool, x: nat) -> bool { select { s => x, default => x } }";
+    let output = diagnostics(source);
+    assert_eq!(output.len(), 1, "{output:?}");
+    assert_eq!(
+        output[0].code.as_deref(),
+        Some("E_MIDDLE_INVALID_ELAB_EXPR")
+    );
+}
+
+#[test]
+fn contextual_inference_does_not_blame_a_valid_literal_for_a_bad_block_tail() {
+    let source = "fn choose(s: bool, x: bool) -> UInt<8> { match s { true => 1, false => { x } } }";
+    let output = diagnostics(source);
+    assert_eq!(output.len(), 1, "{output:?}");
+    check_error(
+        &output[0],
+        RETURN,
+        "return type mismatch: expected UInt<8>, got bool",
+        last_span(source, "x"),
+    );
+}
+
+#[test]
+fn equal_offsets_in_distinct_unregistered_sources_do_not_hide_an_error() {
+    // SourceParser::new has no SourceMap. Both 'a' references deliberately
+    // have the same byte range and unknown SourceId.
+    let first = "fn f(s: bool, a: nat) -> bool { match s { true => s, false =>   a } }";
+    let second = "fn g(s: bool, a: nat) -> bool { match s { true => s, false => { a } } }";
+    assert_eq!(last_span(first, "a"), last_span(second, "a"));
+    let files = [first, second].map(|source| SourceParser::new(source).parse_file().unwrap());
+    let output = SemanticSession::new(&files).diagnostics();
+    assert_eq!(output.len(), 2, "{output:?}");
+    assert_eq!(output[0].code.as_deref(), Some(TYPE));
+    assert_eq!(output[1].code.as_deref(), Some(RETURN));
+}
+
+#[test]
+fn equivalent_width_spellings_do_not_repeat_nested_hardware_errors() {
+    for (body, code, bad) in [
+        (
+            "select { s => 256, default => b }",
+            "E_MIDDLE_LITERAL_OUT_OF_RANGE",
+            "256",
+        ),
+        (
+            "select { s => x, default => match s { 0 => b, _ => y } }",
+            TYPE,
+            "y",
+        ),
+    ] {
+        let source = format!(
+            "const W: nat = 8\nmap choose(s: Bit, x: UInt<8>, b: UInt<W>, y: UInt<16>) -> UInt<8> = {body}"
+        );
+        let output = diagnostics(&source);
+        assert_eq!(output.len(), 1, "{source}\n{output:?}");
+        assert_eq!(output[0].code.as_deref(), Some(code));
+        assert_eq!(output[0].span, last_span(&source, bad));
+        assert!(output[0].message.contains("UInt<W>"));
+    }
+}

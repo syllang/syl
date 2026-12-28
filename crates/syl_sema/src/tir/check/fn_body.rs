@@ -358,14 +358,16 @@ impl TypePhaseChecker {
     ) {
         match (expected, actual) {
             (Some(expected), Some((expr, actual))) => {
-                if let Some(invalid) = super::returns::first_mismatch(expr, &|value| {
-                    !self.fn_expr_is_void(value)
-                        && self.types_compatible_for_return(
-                            expected,
-                            &self.fn_expr_type(value),
-                            is_int_literal(value),
-                        )
-                }) {
+                if let Some(invalid) =
+                    super::returns::first_mismatch(expr, Phase::Const, &|value| {
+                        !self.fn_expr_is_void(value)
+                            && self.types_compatible_for_return(
+                                expected,
+                                &self.fn_expr_type(value),
+                                is_int_literal(value),
+                            )
+                    })
+                {
                     let ty = (!self.fn_expr_is_void(invalid)).then(|| self.fn_expr_type(invalid));
                     self.report_return_mismatch(expected, (expr, actual), (invalid, ty), errors);
                 }

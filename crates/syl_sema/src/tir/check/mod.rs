@@ -71,7 +71,12 @@ impl TypePhaseChecker {
         {
             self.record_binding_type(BindingRef::Def(owner), ty);
         }
-        self.check_fn_body(owner, item, errors)
+        // Unregistered sources can share byte offsets. Only this body's
+        // diagnostics can account for one of its failing return values.
+        let mut body_errors = Vec::new();
+        let result = self.check_fn_body(owner, item, &mut body_errors);
+        errors.extend(body_errors);
+        result
     }
 
     pub(super) fn check_bundle(
@@ -295,31 +300,37 @@ impl TypePhaseChecker {
         {
             self.record_binding_type(BindingRef::Def(owner), ty);
         }
-        let before_body = errors.len();
-        self.check_map_expr(&map.body, errors)?;
-        if map.body.span().start != map.body.span().end
+        let mut body_errors = Vec::new();
+        let result = self.check_map_expr(&map.body, &mut body_errors);
+        if result.is_ok()
+            && map.body.span().start != map.body.span().end
             && let Some(expected) = self
                 .binding_types
                 .get(&BindingRef::Def(owner))
                 .and_then(|id| self.type_table.get(*id))
         {
-            if let Some(invalid) = returns::first_mismatch(&map.body, &|expr| {
+            let inferred = self.infer_expr_type(owner, &map.body);
+            if let Some(invalid) = returns::first_mismatch(&map.body, Phase::Comb, &|expr| {
                 let actual = self.infer_expr_type(owner, expr);
                 self.hardware_value_compatible(owner, expected, &actual, expr)
             }) {
                 self.report_return_mismatch(
                     expected,
-                    (&map.body, self.infer_expr_type(owner, &map.body)),
+                    (&map.body, inferred),
                     (invalid, Some(self.infer_expr_type(owner, invalid))),
-                    errors,
+                    &mut body_errors,
                 );
-            } else if let Err(error) = self.check_hardware_type(expected, &map.body)
-                && !errors[before_body..].contains(&error)
-            {
-                errors.push(error);
+            } else if !self.types_compatible_for_return(expected, &inferred, false) {
+                // A literal-only result still needs the declared hardware width.
+                // Typed branches already checked their arms against that width.
+                Self::record_recoverable(
+                    &mut body_errors,
+                    self.check_hardware_type(expected, &map.body),
+                );
             }
         }
-        Ok(())
+        errors.extend(body_errors);
+        result
     }
 }
 
