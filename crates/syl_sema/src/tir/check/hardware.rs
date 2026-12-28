@@ -246,6 +246,9 @@ impl TypePhaseChecker {
                     value.span(),
                 ));
             }
+            if function.is_some() && ty == TirType::Nat {
+                self.check_natural_argument(value)?;
+            }
             // Directions are checked against the actual endpoint's capabilities.
             // Type identity, payload, and array shape must still be known here.
             if matches!(ty.endpoint_element(), TirType::View { .. }) {

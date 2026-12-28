@@ -304,6 +304,11 @@ impl TirConstEnv {
             HirExprNode::Unary { op, expr } => {
                 let kind = self.expr_kind(expr, checker)?;
                 match (op, kind) {
+                    (syl_syntax::UnaryOp::Neg, TirConstKind::Nat)
+                        if self.const_nat_value(expr, checker) == Some(0) =>
+                    {
+                        Some(TirConstKind::Nat)
+                    }
                     (
                         syl_syntax::UnaryOp::Not | syl_syntax::UnaryOp::NotWord,
                         TirConstKind::Bool,

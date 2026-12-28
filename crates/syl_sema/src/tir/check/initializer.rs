@@ -132,6 +132,14 @@ impl TypePhaseChecker {
         self.check_static_path(expr, env, true, "a 64-bit nat")
     }
 
+    pub(super) fn check_natural_argument(&self, value: &HirBodyExpr) -> Result<(), CompileError> {
+        let owner = self.current_owner()?;
+        // A caller's generic defaults can be overridden. Check concrete
+        // arguments here and leave symbolic arithmetic for specialization.
+        let env = TirConstEnv::from_generics(owner, self.signature_generics(owner), self);
+        self.check_natural_value(value, &env)
+    }
+
     // A failed constant fold may just mean a parameter is still symbolic.
     // Reject unrepresentable operations only on the selected path.
     fn check_static_path(

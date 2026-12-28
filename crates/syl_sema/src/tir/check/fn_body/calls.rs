@@ -60,6 +60,9 @@ impl TypePhaseChecker {
                         errors,
                         self.type_from_mir_type_ref(def, &param.ty),
                     ) {
+                        if expected == TirType::Nat && *actual == TirType::Nat {
+                            Self::record_recoverable(errors, self.check_natural_argument(expr));
+                        }
                         self.check_fn_type(&expected, actual, expr, errors);
                     }
                 }

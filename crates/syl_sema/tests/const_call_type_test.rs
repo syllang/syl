@@ -22,6 +22,45 @@ fn rejects(source: &str, code: &str) {
 }
 
 #[test]
+fn natural_call_arguments_are_checked_even_if_the_parameter_is_unused() {
+    for call in ["count(X)", "count(n:X)"] {
+        for usage in [
+            "const W:nat=CALL",
+            "cell T(){const W:nat=CALL}",
+            "cell T<W:nat=CALL>(){}",
+            "cell T(){for i in 0..CALL {}}",
+            "fn outer()->nat{return CALL}",
+        ] {
+            let source = format!(
+                "fn count(n:nat)->nat{{return 1}} {}",
+                usage.replace("CALL", call)
+            );
+            for value in [
+                "-1",
+                "18446744073709551616",
+                "2<<63",
+                "18446744073709551615+1",
+            ] {
+                let src = source.replace('X', value);
+                let result = check(&src);
+                assert!(
+                    result
+                        .diagnostics()
+                        .iter()
+                        .any(|d| d.message.contains("64-bit nat")
+                            && &src[d.span.start..d.span.end] == value),
+                    "{src}\n{:?}",
+                    result.diagnostics()
+                );
+            }
+            for value in ["1-3", "0xffff_ffff_ffff_ffff", "-0"] {
+                accepts(&source.replace('X', value));
+            }
+        }
+    }
+}
+
+#[test]
 fn elaboration_checks_nested_initializers_before_folding() {
     for body in [
         "if read(C { n: true }) == 0 {}",
