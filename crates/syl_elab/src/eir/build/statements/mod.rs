@@ -15,7 +15,7 @@ pub(crate) use request::{
 };
 
 use crate::{
-    CompileError, EirError,
+    CompileError, ConstEvalError, EirError,
     const_eval::ConstValue,
     eir::{EirExpr, EirItem, EirPlace, EirSignalActivity},
     mir::MirTypeRef,
@@ -345,6 +345,14 @@ where
             return Ok(Vec::new());
         }
         let regular_value = self.elab_const_value(request.value, env)?;
+        // Selection may have skipped an arm that reads a hardware port.
+        // Such an expression still cannot initialize a constant.
+        if !self.elab_read_places(request.value, env).is_empty() {
+            return Err(CompileError::lowering_at(
+                ConstEvalError::InvalidElaborationExpression,
+                request.value.span(),
+            ));
+        }
         let numbering_value = Self::numbering_value_for_const_expr(request.value, env);
         let effective_value = match (&regular_value, numbering_value) {
             (ConstValue::Unknown(_), Some(numbering)) => ConstValue::Nat(numbering.value()),

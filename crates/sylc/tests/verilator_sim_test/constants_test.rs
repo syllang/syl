@@ -132,6 +132,40 @@ fn unsized_operands_and_unused_arms_do_not_widen_typed_intermediates() {
 }
 
 #[test]
+fn selected_hardware_constants_keep_their_value_through_calls() {
+    let source = "
+        fn hold(a:SInt<8>)->SInt<8>{return a}
+        const N:nat=1-3
+        const G:SInt<8> = match true{true=>(N),false=>7}
+        const Y=hold(G)
+        cell Top(a:out SInt<8>, b:out SInt<8>, c:out SInt<8>, d:out SInt<8>,
+                 e:out SInt<8>, f:out SInt<8>, g:out SInt<8>, h:out SInt<8>) {
+            const Flag:Bit = 0
+            const Q:SInt<8> = match true{true=>1-3,false=>7}
+            const R:SInt<8> = match 1{0=>7,_=>N}
+            const S:SInt<8> = select priority{Flag=>7,default=>1-3}
+            const T=hold(Q)
+            const U=hold(R)
+            const V=hold(S)
+            a:=G b:=Y c:=Q d:=T e:=R f:=U g:=S h:=V
+        }";
+    compare_constant_outputs(
+        "selected_constant_call",
+        source,
+        &[
+            ("a", 8, 0),
+            ("b", 8, 0),
+            ("c", 8, 254),
+            ("d", 8, 254),
+            ("e", 8, 0),
+            ("f", 8, 0),
+            ("g", 8, 254),
+            ("h", 8, 254),
+        ],
+    );
+}
+
+#[test]
 fn fixed_width_constants_preserve_signed_arithmetic_and_declaration_scope() {
     let source = "
         const N:nat=1-3

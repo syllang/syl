@@ -6,7 +6,7 @@ use super::{ConstEvalEnv, ConstKind, ConstValue, ConstValueElaborator};
 use crate::{
     CompileError, ConstEvalError, TirError,
     const_mir::{ConstExpr, ConstFunction, ConstMirProgram},
-    mir::MirTypeRef,
+    mir::{MirPattern, MirSelectMode, MirTypeRef},
     program::{ElabCallArg, ElabExpr, ElabExprNode, ElabNamedExpr, ElabProgram, ElabResolution},
 };
 
@@ -155,17 +155,80 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
             ElabExprNode::Call { callee, args } => self.call_expr(expr, callee, args),
             ElabExprNode::Aggregate { ty, fields } => self.aggregate_expr(expr, ty, fields),
             ElabExprNode::Field { base, field } => self.field_expr(expr, base, field),
+            ElabExprNode::Match { expr: target, arms } => {
+                let key = self.scalar_value(target)?;
+                for arm in arms {
+                    let matched = match (&key, &arm.pattern) {
+                        (ConstValue::Nat(a), MirPattern::Int(b, _)) => a == b,
+                        (ConstValue::Bool(a), MirPattern::Bool(b, _)) => a == b,
+                        (_, MirPattern::Wildcard(_)) => true,
+                        _ => return Err(self.invalid(target)),
+                    };
+                    if matched {
+                        return self.selected_value(&arm.value);
+                    }
+                }
+                Err(self.invalid(expr))
+            }
+            ElabExprNode::Select { mode, arms } => {
+                let mut selected = None;
+                let is_default = |v: &ElabExpr| matches!(&v.node, ElabExprNode::Ident(name) if name == "default");
+                let fallback = arms
+                    .iter()
+                    .rfind(|arm| is_default(&arm.pattern))
+                    .ok_or_else(|| self.invalid(expr))?;
+                for arm in arms {
+                    if is_default(&arm.pattern) {
+                        continue;
+                    }
+                    let matched = match self.scalar_value(&arm.pattern)? {
+                        ConstValue::Bool(value) => value,
+                        ConstValue::Nat(value) => value != 0,
+                        // An unresolved guard may hide a later arm or default.
+                        _ => return Err(self.invalid(&arm.pattern)),
+                    };
+                    if matched {
+                        if *mode == MirSelectMode::Priority {
+                            return self.selected_value(&arm.value);
+                        }
+                        // Leave overlapping unique guards in hardware so
+                        // the simulator can report the violation.
+                        if selected.replace(&arm.value).is_some() {
+                            return Err(self.invalid(expr));
+                        }
+                    }
+                }
+                self.selected_value(selected.unwrap_or(&fallback.value))
+            }
             ElabExprNode::Unsupported => Err(self.invalid(expr)),
             ElabExprNode::Str(_)
             | ElabExprNode::Index { .. }
             | ElabExprNode::Block(_)
-            | ElabExprNode::Match { .. }
-            | ElabExprNode::Select { .. }
             | ElabExprNode::Place { .. }
             | ElabExprNode::For { .. }
             | ElabExprNode::CompileError { .. }
             | ElabExprNode::Range { .. } => Err(self.invalid(expr)),
         }
+    }
+
+    fn scalar_value(&self, expr: &ElabExpr) -> Result<ConstValue, CompileError> {
+        let lowered = self.lower(expr)?;
+        self.const_mir
+            .evaluator()
+            .expr_value(&lowered, &mut self.env.clone())
+    }
+
+    fn selected_value(&self, value: &ElabExpr) -> Result<ConstExpr, CompileError> {
+        // A name supplies the value of its own declaration. Preserve that
+        // boundary before the surrounding match/select supplies a new type.
+        if value.wire_name().is_some() {
+            match self.scalar_value(value)? {
+                ConstValue::Nat(n) => return Ok(ConstExpr::nat(n, value.span())),
+                ConstValue::Bool(b) => return Ok(ConstExpr::bool_value(b, value.span())),
+                _ => {}
+            }
+        }
+        self.lower(value)
     }
 
     fn ident_expr(&self, expr: &ElabExpr, name: &str) -> Result<ConstExpr, CompileError> {

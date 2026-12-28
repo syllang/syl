@@ -37,7 +37,31 @@ fn hardware_constant_aliases_keep_one_width_conversion_per_declaration_boundary(
 }
 
 #[test]
+fn folding_constants_keeps_select_validation_and_unique_guards() {
+    reject(
+        "const K:SInt<8> = select priority{true=>1-3} cell T()->q:SInt<8>{q:=K}",
+        "not supported by hardware value lowering",
+    );
+    let rtl = emit(
+        "const K:SInt<8> = select unique{true=>1-3,true=>7,default=>4}
+         cell T()->q:SInt<8>{q:=K}",
+    );
+    assert!(rtl.contains("/* unique */"), "{rtl}");
+}
+
+#[test]
 fn typed_constants_reject_runtime_reads_and_out_of_range_values() {
+    for expr in [
+        "match true{true=>7,false=>x}",
+        "select priority{Flag=>7,default=>x}",
+    ] {
+        reject(
+            &format!(
+                "cell T(x:in UInt<8>)->q:UInt<8>{{const Flag:Bit=1 const K:UInt<8> = {expr} q:=K}}"
+            ),
+            "not valid in elaboration context",
+        );
+    }
     reject(
         "fn pass(a:SInt<8>)->SInt<8>{a}
          cell T(x:in SInt<8>)->q:SInt<8>{const K=pass(x) q:=K}",
