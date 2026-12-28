@@ -163,3 +163,24 @@ fn forward_aliases_keep_the_initializer_type_and_break_cycles() {
         "E_MIDDLE_CONST_CYCLE",
     );
 }
+
+#[test]
+fn checks_block_arguments_and_void_constant_initializers() {
+    for value in [
+        "f({ true })",
+        "f({ let flag = true flag })",
+        "{ f(true) }",
+        "{ let x = f(true) 4 }",
+        "noop()",
+        "f(noop())",
+    ] {
+        let source = format!("fn noop() {{}} fn f(n: nat) -> nat {{ 4 }} const V = {value}");
+        let result = check(&source);
+        let [error] = result.diagnostics() else {
+            panic!("{source}\n{:?}", result.diagnostics());
+        };
+        assert_eq!(error.code.as_deref(), Some("E_MIDDLE_TYPE_MISMATCH"));
+    }
+    accepts("fn f(n: nat) -> nat { n } const W = f({ let x = 3 x })");
+    accepts("fn f(n: nat) -> nat { n } cell G() { const K = f({ let x = 3 x }) }");
+}

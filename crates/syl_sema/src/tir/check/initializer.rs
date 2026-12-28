@@ -61,13 +61,27 @@ impl TypePhaseChecker {
                 }
             }
             HirExprNode::Call { callee, args } => {
-                if let Some(result) = self.bit_call(owner, callee, args) {
-                    Self::record_recoverable(errors, result);
-                }
-                Self::record_recoverable(errors, self.check_call_types(callee, args));
+                // An argument block may declare locals used by its tail value.
+                // Check it first, then validate the complete call signature.
+                let before = errors.len();
                 self.check_const_initializer(callee, errors)?;
                 for arg in args {
                     self.check_const_initializer(&arg.value, errors)?;
+                }
+                if errors.len() == before {
+                    if let Some(result) = self.bit_call(owner, callee, args) {
+                        Self::record_recoverable(errors, result);
+                    }
+                    Self::record_recoverable(errors, self.check_call_types(callee, args));
+                    if self.fn_expr_is_void(expr) {
+                        errors.push(CompileError::lowering_at(
+                            TirError::TypeMismatch {
+                                expected: "a constant value".into(),
+                                actual: "void".into(),
+                            },
+                            expr.span(),
+                        ));
+                    }
                 }
             }
             _ => {}
