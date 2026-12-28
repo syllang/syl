@@ -105,10 +105,15 @@ impl TypePhaseChecker {
                 let aggregate =
                     Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, ty))
                         .unwrap_or(TirType::Unknown);
-                self.check_aggregate_literal(&aggregate, fields, expr.span(), errors);
+                let hir = self.hir.clone();
+                let declared =
+                    Self::check_aggregate_literal(&hir, &aggregate, fields, expr.span(), errors);
                 for field in fields {
                     let actual = self.check_fn_expr(&field.value, env, errors)?;
-                    if let Some(expected) = self.field_type_for(&aggregate, &field.name) {
+                    if let Some(expected) = declared
+                        .get(field.name.as_str())
+                        .and_then(|ty| self.field_type_from_decl(&aggregate, ty))
+                    {
                         self.check_fn_type(&expected, &actual, &field.value, errors);
                     }
                 }

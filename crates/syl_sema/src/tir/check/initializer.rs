@@ -57,9 +57,14 @@ impl TypePhaseChecker {
             }
             HirExprNode::Aggregate { ty, fields } => {
                 let base = self.type_from_mir_type_ref(owner, ty)?;
-                self.check_aggregate_literal(&base, fields, expr.span(), errors);
+                let hir = self.hir.clone();
+                let declared =
+                    Self::check_aggregate_literal(&hir, &base, fields, expr.span(), errors);
                 for field in fields {
-                    if let Some(ty) = self.field_type_for(&base, &field.name) {
+                    if let Some(ty) = declared
+                        .get(field.name.as_str())
+                        .and_then(|ty| self.field_type_from_decl(&base, ty))
+                    {
                         Self::record_recoverable(
                             errors,
                             self.check_hardware_type(&ty, &field.value),

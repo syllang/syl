@@ -244,3 +244,36 @@ fn limiting_omissions_keeps_duplicate_and_unknown_field_diagnostics() {
     );
     assert!(errors[2].message.contains("zed"));
 }
+
+#[test]
+fn reordered_fields_keep_their_instantiated_type_after_an_omission() {
+    for (source, bad_value) in [
+        (
+            "bundle Frame<T> { tag:Bit, valid:Bit, payload:T }
+             map build(x:Bit)->Frame<UInt<5>> = Frame<UInt<5>> { payload:x, valid:0 }",
+            "x",
+        ),
+        (
+            "struct Frame<T> { tag:nat, valid:bool, payload:T }
+             const V:Frame<nat> = Frame<nat> { payload:false, valid:true }",
+            "false",
+        ),
+        (
+            "struct Frame<T> { tag:nat, valid:bool, payload:T }
+             fn build()->Frame<nat> { Frame<nat> { payload:false, valid:true } }",
+            "false",
+        ),
+    ] {
+        let errors = diagnostics(source);
+        let [missing, mismatch] = errors.as_slice() else {
+            panic!("{source}\n{errors:?}");
+        };
+        assert_eq!(
+            missing.code.as_deref(),
+            Some("E_MIDDLE_MISSING_AGGREGATE_FIELD")
+        );
+        assert!(missing.message.contains("tag"));
+        assert_eq!(mismatch.code.as_deref(), Some("E_MIDDLE_TYPE_MISMATCH"));
+        assert_eq!(&source[mismatch.span.start..mismatch.span.end], bad_value);
+    }
+}
