@@ -219,9 +219,10 @@ impl TypePhaseChecker {
         // Constant initializers share this call path. A successful fold only
         // tells us the result, not whether the actuals match the signature.
         let function = self.hir.fns().get(&def);
+        let map = self.hir.maps().get(&def);
         let params = if let Some(function) = function {
             function.params.as_slice()
-        } else if let Some(map) = self.hir.maps().get(&def) {
+        } else if let Some(map) = map {
             map.params.as_slice()
         } else if let Some(cell) = self.hir.callables().get(&def) {
             cell.params()
@@ -264,16 +265,10 @@ impl TypePhaseChecker {
             }
             self.check_hardware_type(&ty, value)?;
         }
-        if function.is_some()
-            && let Some(missing) = params.iter().find(|param| !binder.is_used(&param.name))
+        if (function.is_some() || map.is_some())
+            && let Some(error) = binder.missing_arguments(name, callee.span()).next()
         {
-            return Err(CompileError::lowering_at(
-                TirError::TypeMismatch {
-                    expected: format!("argument `{}`", missing.name),
-                    actual: "missing argument".into(),
-                },
-                callee.span(),
-            ));
+            return Err(error);
         }
         // A generic branch must have a well-typed signature. Its body is
         // instantiated only if the caller's static control flow selects it.

@@ -16,6 +16,7 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         "E_SYNTAX_PARSE",
         "E_MANIFEST_PARSE",
         "E_MIDDLE_TYPE_MISMATCH",
+        "E_MIDDLE_MISSING_ARGUMENT",
         "E_MIDDLE_MISSING_INPUT",
         "E_MIDDLE_COMBINATIONAL_CYCLE",
         "E_MIDDLE_INVALID_MATCH",
@@ -108,6 +109,13 @@ fn verify_example(code: &str) {
     assert_eq!(issues.len(), 1, "{code} {diagnostics}");
     assert_eq!(issues[0]["code"], code, "{diagnostics}");
     assert_eq!(issues[0]["severity"], example["severity"], "{diagnostics}");
+    if code == "E_MIDDLE_MISSING_ARGUMENT" {
+        assert_eq!(issues[0]["location"]["start_line"], 2, "{diagnostics}");
+        assert_eq!(
+            issues[0]["related"][0]["location"]["start_line"], 1,
+            "{diagnostics}"
+        );
+    }
     if code == "E_MIDDLE_HIDDEN_INOUT_ENABLE" {
         assert_eq!(issues[0]["location"]["start_line"], 3, "{diagnostics}");
         assert_eq!(
