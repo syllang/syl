@@ -26,8 +26,8 @@ impl<'a> DriverBoundsChecker<'a> {
         }
     }
 
-    // A missing choice is unresolved. Only a known opposite branch rules
-    // out the projection for the module's default specialization.
+    // A missing choice is unresolved. Only a known opposite branch or
+    // empty loop rules out a projection at the module's defaults.
     fn inactive_by_default(&self, module: &str, guard: &EirGuard) -> bool {
         if guard.is_root() {
             return false;
@@ -43,9 +43,10 @@ impl<'a> DriverBoundsChecker<'a> {
             return false;
         };
         guard.frames().iter().any(|frame| match frame {
-            EirGuardFrame::IfThen { label } => choices.get(label) == Some(&false),
+            EirGuardFrame::IfThen { label } | EirGuardFrame::Loop { label, .. } => {
+                choices.get(label) == Some(&false)
+            }
             EirGuardFrame::IfElse { label } => choices.get(label) == Some(&true),
-            EirGuardFrame::Loop { .. } => false,
         })
     }
 
