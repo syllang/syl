@@ -36,3 +36,83 @@ fn elaboration_checks_nested_initializers_before_folding() {
         );
     }
 }
+
+fn accepts(source: &str) {
+    let result = check(source);
+    assert!(
+        result.diagnostics().is_empty(),
+        "{source}\n{:?}",
+        result.diagnostics()
+    );
+}
+
+#[test]
+fn reports_the_argument_even_when_the_callee_ignores_it() {
+    for body in ["return n", "return 4"] {
+        for usage in [
+            "const W: nat = count(true) cell Get(y: out UInt<W>) { y := 0 }",
+            "const W = count(count(true))",
+            "cell Get() { const W = count(n: true) }",
+            "cell Get<N: nat = count(true)>() {}",
+            "cell Get() { for i in 0..count(true) {} }",
+            "fn run() -> nat { count(true) }",
+        ] {
+            let source = format!("fn count(n: nat) -> nat {{ {body} }} {usage}");
+            let result = check(&source);
+            let [diagnostic] = result.diagnostics() else {
+                panic!("{source}\n{:?}", result.diagnostics());
+            };
+            assert_eq!(diagnostic.code.as_deref(), Some("E_MIDDLE_TYPE_MISMATCH"));
+            assert!(
+                diagnostic.message.contains("expected nat, got bool"),
+                "{diagnostic:?}"
+            );
+            assert_eq!(&source[diagnostic.span.start..diagnostic.span.end], "true");
+        }
+    }
+}
+
+#[test]
+fn checks_labels_arity_and_void_actuals_before_evaluation() {
+    for (args, code) in [
+        ("", "E_MIDDLE_TYPE_MISMATCH"),
+        ("noop()", "E_MIDDLE_TYPE_MISMATCH"),
+        ("unknown: 1", "E_MIDDLE_UNKNOWN_PARAMETER"),
+        ("n: 1, n: 2", "E_MIDDLE_DUPLICATE_ARGUMENT"),
+        ("1, 2", "E_MIDDLE_TOO_MANY_POSITIONAL_ARGS"),
+    ] {
+        rejects(
+            &format!("fn noop() {{}} fn f(n: nat) -> nat {{ 1 }} const W = f({args})"),
+            code,
+        );
+    }
+}
+
+#[test]
+fn distinguishes_scalar_and_hardware_types_including_generic_arguments() {
+    for source in [
+        "fn f(b: bool) -> bool { b } cell G<N: nat>() { if f(N) {} }",
+        "fn f(n: nat) -> nat { n } cell G<B: bool>() { const W = f(B) }",
+        "fn f(b: bool) -> bool { b } const K: Bit = 1 const V = f(K)",
+        "fn f(n: nat) -> nat { 4 } const K: UInt<4> = 1 const V = f(K)",
+        "fn f(n: UInt<8>) -> nat { 4 } const K: UInt<7> = 1 const V = f(K)",
+        "struct Box<T> { x: T } fn f(b: Box<nat>) -> nat { 4 } const V = f(Box<bool> { x: true })",
+        "struct S { x: nat } fn get(this s: S, n: nat) -> nat { n } const V = S { x: 1 }.get(true)",
+        "struct S { x: nat } fn get(this s: S) -> nat { s.x } fn make(n: nat) -> S { S { x: 4 } } const V = make(true).get()",
+    ] {
+        rejects(source, "E_MIDDLE_TYPE_MISMATCH");
+    }
+    rejects(
+        "fn f(n: UInt<4>) -> nat { 4 } const K = f(16)",
+        "E_MIDDLE_LITERAL_OUT_OF_RANGE",
+    );
+    accepts(
+        "fn f(x: UInt<8>) -> UInt<8> { x } const K: UInt<8> = 3 const X = f(K) const Y = f(255)",
+    );
+    accepts(
+        "struct Box<T> { x: T } fn f(b: Box<nat>) -> nat { b.x } const V = f(Box<nat> { x: 4 })",
+    );
+    accepts(
+        "fn take(n: nat, b: bool) -> nat { n } const W = take(C, B) const C = X const X = 4 const B = true cell Get<N: nat, F: bool>() { const K = take(N, F) const J = take(N, N == 1) }",
+    );
+}
