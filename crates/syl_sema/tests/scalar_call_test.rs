@@ -294,3 +294,49 @@ fn overlapping_unique_guards_are_diagnosed_only_when_a_call_needs_the_word() {
         source.rfind("true").unwrap()
     );
 }
+
+#[test]
+fn overlap_in_composed_calls_obeys_selection_scope_and_short_circuiting() {
+    let prefix = "fn keep(x:SInt<8>)->SInt<8>{x} fn same(x:SInt<8>)->bool{x==x} \
+         const X:SInt<8>=select unique{true=>1-3,true=>7,default=>4} const Alias=X";
+    for expr in [
+        "keep(Alias)+1",
+        "keep(Alias+1)",
+        "keep(match true{true=>Alias,false=>7})",
+        "keep(select priority{true=>Alias,default=>7})",
+        "match 2{0=>7,_=>keep(Alias)}",
+        "select priority{false=>7,default=>keep(Alias)}",
+        "true && same(Alias)",
+        "false || same(Alias)",
+    ] {
+        let source = format!("{prefix} const Y={expr}");
+        let file = SourceParser::new(&source).parse_file().unwrap();
+        let diagnostics = SemanticSession::new(&[file]).diagnostics();
+        let [error] = diagnostics.as_slice() else {
+            panic!("{source} {diagnostics:?}");
+        };
+        assert!(
+            error
+                .message
+                .contains("overlapping guards in select unique"),
+            "{error:?}"
+        );
+        assert_eq!(error.related[0].span.start, source.find("true=>7").unwrap());
+    }
+    for suffix in [
+        "const Y=false && same(Alias)",
+        "const Y=true || same(Alias)",
+        "const Y=keep(match false{true=>Alias,false=>7})",
+        "const Y=match 2{0=>keep(Alias),_=>7}",
+        "const Y=select priority{true=>7,true=>keep(Alias),default=>keep(Alias)}",
+        "cell T<Flag:bool>()->q:SInt<8>{const Y=match Flag{true=>keep(Alias),false=>7} q:=Y}",
+        "cell T<Flag:bool>()->q:Bit{const Y:bool=Flag && same(Alias) q:=0}",
+        "cell T()->q:SInt<8>{const Alias:SInt<8>=3 const Y=keep(Alias+1) q:=Y}",
+        "cell T(data:in Bit)->q:SInt<8>{q:=select{data=>Alias,default=>7}}",
+    ] {
+        let source = format!("{prefix} {suffix}");
+        let file = SourceParser::new(&source).parse_file().unwrap();
+        let diagnostics = SemanticSession::new(&[file]).diagnostics();
+        assert!(diagnostics.is_empty(), "{source} {diagnostics:?}");
+    }
+}
