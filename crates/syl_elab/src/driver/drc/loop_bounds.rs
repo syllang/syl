@@ -14,29 +14,17 @@ impl<'a> DriverLoopGuard<'a> {
     }
 
     pub(super) fn single_loop_bounds(&self) -> Option<DriverLoopBounds<'a>> {
-        self.single_loop_context()
+        self.single_loop_after(&EirGuard::root())
             .map(DriverLoopContext::into_bounds)
     }
 
-    pub(super) fn single_loop_context(&self) -> Option<DriverLoopContext<'a>> {
-        DriverLoopFrames::new(self.guard.frames()).single_loop_context()
-    }
-}
-
-#[non_exhaustive]
-struct DriverLoopFrames<'a> {
-    frames: &'a [EirGuardFrame],
-}
-
-impl<'a> DriverLoopFrames<'a> {
-    fn new(frames: &'a [EirGuardFrame]) -> Self {
-        Self { frames }
-    }
-
-    fn single_loop_context(&self) -> Option<DriverLoopContext<'a>> {
+    /// Each iteration of a loop enclosing a declaration creates a separate
+    /// object. Only a loop inside that scope can fill the object's lanes.
+    pub(super) fn single_loop_after(&self, scope: &EirGuard) -> Option<DriverLoopContext<'a>> {
+        let inner = self.guard.frames().strip_prefix(scope.frames())?;
         let mut loop_frame = None;
-        let mut residual = Vec::new();
-        for frame in self.frames {
+        let mut residual = scope.frames().to_vec();
+        for frame in inner {
             if matches!(frame, EirGuardFrame::Loop { .. }) {
                 if loop_frame.replace(frame).is_some() {
                     return None;
