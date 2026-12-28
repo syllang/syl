@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -54,6 +55,7 @@ def install(dist, sandbox):
             "LICENSE",
             "INSTALL.txt",
             "examples/increment.syl",
+            "examples/agent/diagnose.py",
             f"editor/{vsix.name}",
         },
         files,
@@ -73,6 +75,8 @@ def install(dist, sandbox):
     for name, sha256 in files.items():
         check(digest(root / name) == sha256, f"bad payload digest for {name}")
     check(digest(root / "editor" / vsix.name) == digest(vsix), "VSIX mismatch")
+    agent = "examples/agent/diagnose.py"
+    check(digest(root / agent) == digest(ROOT / agent), "offline example mismatch")
     std = ROOT / "examples/std"
     sources = {path.relative_to(std).as_posix(): digest(path) for path in std.rglob("*.syl")}
     check(sources and manifest["embedded_std_sha256"] == sources, "standard library inventory mismatch")
@@ -175,6 +179,22 @@ def smoke(root, sandbox, project, env, version):
     invoke("sylc", "check", cwd=counter)
     result = json.loads(invoke("sylc", "test", "--json", cwd=counter).stdout)
     check(result["passed"] > 0 and result["failed"] == 0, result)
+
+    # The demo must find the packaged compiler and work without the checkout.
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-O", root / "examples/agent/diagnose.py"],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        timeout=60,
+    )
+    check(result.returncode == 0, (result.stdout, result.stderr))
+    for step in (
+        b"E_MIDDLE_DUPLICATE_HARDWARE_DRIVER on line 4",
+        b"TestInvert passed in 5 cycles",
+        b"Replayed both input values and verified Invert.y in Syl and RTL",
+    ):
+        check(step in result.stdout, result.stdout)
 
     # Node is a test driver only. No npm, Cargo or checkout is on the child's PATH.
     node = shutil.which("node")

@@ -15,6 +15,7 @@ on:
       - crates/syl_session/build.rs
       - crates/syl_session/src/stdlib.rs
       - editors/vscode/**
+      - examples/agent/diagnose.py
       - examples/std/**
       - scripts/package_toolchain.py
       - scripts/toolchain/**
