@@ -12,6 +12,7 @@ use super::{
 pub(crate) trait ProgramLoweringInput {
     fn hir(&self) -> &HirDesign;
 
+    /// Visibility is package-wide, including the package's imports.
     fn visible_def_ids(&self, owner: DefId) -> Vec<DefId>;
 
     fn expr_resolution(&self, expr: ExprId) -> Option<HirResolution>;
@@ -90,13 +91,21 @@ where
                         .or_insert(value);
                     max_values
                 });
+        // All definitions in a package see the same names. In particular,
+        // a chain of N aliases must not allocate N copies of its N names.
         let mut visible_defs = BTreeMap::new();
         for owner in hir.defs() {
-            for def in self.input.visible_def_ids(owner.id) {
-                if let Some(name) = hir.def_name(def) {
-                    visible_defs.insert((owner.id, name.to_string()), def);
-                }
-            }
+            visible_defs
+                .entry(owner.canonical_path.parent())
+                .or_insert_with(|| {
+                    let mut names = BTreeMap::new();
+                    for def in self.input.visible_def_ids(owner.id) {
+                        if let Some(name) = hir.def_name(def) {
+                            names.insert(name.to_string(), def);
+                        }
+                    }
+                    names
+                });
         }
         let expr_resolutions_by_id = hir
             .exprs()

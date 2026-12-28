@@ -126,3 +126,57 @@ fn lowers_program_from_small_table_backed_fixture() {
         &[method_def]
     );
 }
+
+#[test]
+fn constant_aliases_share_visible_names_only_in_their_own_package() {
+    let mut hir = HirDesign::empty();
+    for (index, (package, name)) in [
+        ("a", "A"),
+        ("a", "B"),
+        ("b", "A"),
+        ("b", "B"),
+        ("left", "Width"),
+        ("right", "Width"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = DefId::new(index);
+        let path = HirPath::new(vec![package.to_owned(), name.to_owned()]);
+        hir.defs_mut().push(HirDef::new(
+            id,
+            name.to_owned(),
+            path.clone(),
+            HirDefKind::Const,
+            Span::default(),
+        ));
+        hir.canonical_def_names_mut().insert(path, id);
+    }
+    for (package, imported) in [("a", "left"), ("b", "right")] {
+        hir.imports_mut().push(syl_hir::HirImport::new(
+            vec![imported.to_owned(), "Width".to_owned()],
+            HirPath::new(vec![package.to_owned()]),
+            Span::default(),
+        ));
+    }
+    let input = TestProgramInput {
+        visible_defs: hir
+            .defs()
+            .iter()
+            .map(|def| (def.id, hir.visible_def_ids(def.id)))
+            .collect(),
+        hir,
+        expr_resolutions: BTreeMap::new(),
+        binding_types: BTreeMap::new(),
+        expr_types: BTreeMap::new(),
+        enum_variant_values: BTreeMap::new(),
+    };
+    let program = ElabProgram::from_input(&input);
+    assert_eq!(program.visible_defs.len(), 4);
+    for i in 0..4 {
+        assert_eq!(
+            program.resolve_def_id(DefId::new(i), "Width"),
+            Some(DefId::new(4 + i / 2))
+        );
+    }
+}
