@@ -72,16 +72,19 @@ impl TypePhaseChecker {
                 ));
             }
         }
-        for field in declarations {
-            if !provided.contains_key(field.name.as_str()) {
-                errors.push(CompileError::lowering_at(
-                    TirError::MissingAggregateField {
-                        ty: label.clone(),
-                        field: field.name.clone(),
-                    },
-                    span,
-                ));
-            }
+        // Omitted fields all point at the same literal. Report the first in
+        // declaration order so wide records produce one omission per literal.
+        if let Some(field) = declarations
+            .iter()
+            .find(|field| !provided.contains_key(field.name.as_str()))
+        {
+            errors.push(CompileError::lowering_at(
+                TirError::MissingAggregateField {
+                    ty: label,
+                    field: field.name.clone(),
+                },
+                span,
+            ));
         }
     }
 }
