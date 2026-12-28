@@ -321,3 +321,71 @@ fn equivalent_width_spellings_do_not_repeat_nested_hardware_errors() {
         assert!(output[0].message.contains("UInt<W>"));
     }
 }
+
+#[test]
+fn returned_match_blocks_are_checked_at_their_values_in_either_arm_order() {
+    for arms in [
+        "true => 1, false => ({ bad })",
+        "true => { let n = 0\nbad }, false => 1",
+        "true => match s { true => 1, false => { bad } }, false => 1",
+    ] {
+        for prefix in ["", "return "] {
+            let source =
+                format!("fn f(s: bool, bad: bool) -> UInt<8> {{ {prefix}(match s {{ {arms} }}) }}");
+            let output = diagnostics(&source);
+            assert_eq!(output.len(), 1, "{source}\n{output:?}");
+            check_error(
+                &output[0],
+                RETURN,
+                "return type mismatch: expected UInt<8>, got bool",
+                last_span(&source, "bad"),
+            );
+            assert_eq!(output[0].related[0].span, last_span(&source, "UInt<8>"));
+        }
+    }
+}
+
+#[test]
+fn block_returns_do_not_mask_sibling_or_argument_errors() {
+    let source = "fn f(s: bool, left: nat, right: nat) -> bool { match s { true => { left }, false => { right } } }";
+    let output = diagnostics(source);
+    assert_eq!(output.len(), 2, "{output:?}");
+    for (error, name) in output.iter().zip(["left", "right"]) {
+        check_error(
+            error,
+            RETURN,
+            "return type mismatch: expected bool, got nat",
+            last_span(source, name),
+        );
+    }
+    let source = "fn count(n: nat) -> nat { n }\nfn f(s: bool) -> nat { match s { true => { count(true) }, false => 1 } }";
+    let output = diagnostics(source);
+    assert_eq!(output.len(), 1, "{output:?}");
+    check_error(
+        &output[0],
+        TYPE,
+        "type mismatch: expected nat, got bool",
+        last_span(source, "true"),
+    );
+}
+
+#[test]
+fn non_return_matches_still_check_block_arms_against_their_peers() {
+    let value = "match s { true => s, false => { 2 } }";
+    for body in [
+        format!("let v = {value}\ns"),
+        format!("id({value})"),
+        format!("not ({value})"),
+        format!("match s {{ true => {{ let v = {value}\ns }}, false => s }}"),
+    ] {
+        let source = format!("fn id(x: bool) -> bool {{ x }}\nfn f(s: bool) -> bool {{ {body} }}");
+        let output = diagnostics(&source);
+        assert_eq!(output.len(), 1, "{source}\n{output:?}");
+        check_error(
+            &output[0],
+            TYPE,
+            "type mismatch: expected bool, got nat",
+            last_span(&source, "{ 2 }"),
+        );
+    }
+}

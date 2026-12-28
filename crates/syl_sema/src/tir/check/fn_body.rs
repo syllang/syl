@@ -74,12 +74,13 @@ impl TypePhaseChecker {
                 env.locals.insert(id, FnLocalInfo { ty, mutable: false });
             }
         }
-        let returns = self.check_fn_block(&item.body, &mut env, errors)?;
-        if let Some(expected) = &env.return_type {
-            let value_tail = item.body.tail.as_ref().filter(|tail| {
+        let returning = env.return_type.is_some()
+            && item.body.tail.as_ref().is_some_and(|tail| {
                 !Self::fn_expr_definitely_returns(tail) && !Self::fn_expr_has_void_tail_block(tail)
             });
-            if let Some(tail) = value_tail {
+        let returns = self.check_fn_block_in(&item.body, &mut env, returning, errors)?;
+        if let Some(expected) = &env.return_type {
+            if let Some(tail) = item.body.tail.as_ref().filter(|_| returning) {
                 let actual = self.fn_expr_type(tail);
                 self.check_fn_return(Some(expected), Some((tail, actual)), tail.span(), errors);
             } else if !returns {
@@ -134,9 +135,19 @@ impl TypePhaseChecker {
         env: &mut FnTypeEnv,
         errors: &mut Vec<CompileError>,
     ) -> Result<bool, CompileError> {
+        self.check_fn_block_in(block, env, false, errors)
+    }
+
+    fn check_fn_block_in(
+        &mut self,
+        block: &HirBlock,
+        env: &mut FnTypeEnv,
+        returning: bool,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<bool, CompileError> {
         let mut returns = self.check_fn_statements(block, env, errors)?;
         if let Some(tail) = &block.tail {
-            self.check_fn_expr(tail, env, errors)?;
+            self.check_fn_expr_in(tail, env, returning, errors)?;
             returns |= Self::fn_expr_definitely_returns(tail);
         }
         Ok(returns)
@@ -272,7 +283,10 @@ impl TypePhaseChecker {
             HirStmt::Return(value, span) => {
                 let actual = value
                     .as_ref()
-                    .map(|expr| self.check_fn_expr(expr, env, errors).map(|ty| (expr, ty)))
+                    .map(|expr| {
+                        self.check_fn_expr_in(expr, env, env.return_type.is_some(), errors)
+                            .map(|ty| (expr, ty))
+                    })
                     .transpose()?;
                 self.check_fn_return(env.return_type.as_ref(), actual, *span, errors);
                 return Ok(true);
@@ -358,6 +372,22 @@ impl TypePhaseChecker {
     ) {
         match (expected, actual) {
             (Some(expected), Some((expr, actual))) => {
+                if let HirExprNode::Match { arms, .. } = &Self::fn_tail_value(expr).node
+                    && arms.iter().any(|arm| Self::fn_arm_has_block(&arm.value))
+                {
+                    // A block contributes its tail to the declared return type.
+                    // Each sibling uses the same declaration as its context.
+                    for arm in arms {
+                        let value = Self::fn_tail_value(&arm.value);
+                        self.check_fn_return(
+                            Some(expected),
+                            Some((value, self.fn_expr_type(value))),
+                            value.span(),
+                            errors,
+                        );
+                    }
+                    return;
+                }
                 if let Some(invalid) =
                     super::returns::first_mismatch(expr, Phase::Const, &|value| {
                         !self.fn_expr_is_void(value)
