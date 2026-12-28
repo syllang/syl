@@ -1,8 +1,9 @@
-use super::{CoverageRoot, SymbolicCoverage};
+use super::{CoverageRoot, SignalProofs, SymbolicCoverage};
 use crate::{
     driver::place::{DriverBound, DriverExpr, DriverPlace},
     eir::{EirBinaryOp, EirBound, EirExpr, EirGuard, EirGuardFrame},
 };
+use syl_hw::ObjectId;
 use syl_span::Span;
 
 #[test]
@@ -34,4 +35,19 @@ fn symbolic_loop_coverage_requires_branch_residual_coverage() {
 
     coverage.add_drive(&place, &else_guard);
     assert!(coverage.proves_complete_under(&EirGuard::root()));
+}
+
+#[test]
+fn repeated_symbolic_reads_reuse_only_the_same_object_and_guard() {
+    let first = ObjectId::new(1);
+    let second = ObjectId::new(2);
+    let guard = EirGuard::from_frames(&[EirGuardFrame::if_then("branch", Span::default())]);
+    let other = EirGuard::from_frames(&[EirGuardFrame::if_else("branch", Span::default())]);
+    let same = guard.clone();
+    let mut proofs = SignalProofs::default();
+    assert!(proofs.lookup(first, &guard, || true));
+    assert!(!proofs.lookup(first, &other, || false));
+    assert!(!proofs.lookup(second, &guard, || false));
+    assert!(proofs.lookup(first, &same, || panic!("repeated valid read")));
+    assert!(!proofs.lookup(first, &other, || panic!("repeated invalid read")));
 }

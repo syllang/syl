@@ -1,4 +1,4 @@
-use super::coverage::SignalCoverage;
+use super::coverage::{SignalCoverage, SignalProofs};
 use crate::{
     CompileError, DriverError,
     driver::place::DriverObjectTable,
@@ -26,7 +26,7 @@ impl<'a> DriverSignalActivityChecker<'a> {
         }
     }
 
-    pub(super) fn collect_errors(&self) -> Vec<CompileError> {
+    pub(super) fn collect_errors(&self, proofs: &mut SignalProofs<'a>) -> Vec<CompileError> {
         let mut errors = Vec::new();
         for create in self.creates {
             if !matches!(create.kind(), CreateKind::Signal) {
@@ -37,9 +37,7 @@ impl<'a> DriverSignalActivityChecker<'a> {
             }
             // A generated signal needs a driver on every path where its
             // declaration exists, including paths where it has no readers.
-            if SignalCoverage::new(create, self.objects, self.drives)
-                .is_complete_under(create.guard(), None)
-            {
+            if SignalCoverage::new(create, self.objects, self.drives).is_complete(proofs) {
                 continue;
             }
             errors.push(CompileError::driver_error(

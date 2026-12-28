@@ -77,14 +77,14 @@ impl<'a> DriverReadCompletenessChecker<'a> {
         }
     }
 
-    pub(super) fn collect_errors(&self) -> Vec<CompileError> {
+    pub(super) fn collect_errors(&self, proofs: &mut SignalProofs<'a>) -> Vec<CompileError> {
         let mut errors = Vec::new();
         for read in self.reads {
             let Some(root) = ReadRoot::new(read.source_place()).local_signal(self.creates) else {
                 continue;
             };
             let coverage = SignalCoverage::new(root, self.objects, self.drives);
-            if !coverage.is_complete_under(read.guard(), Some(read.source_place())) {
+            if !coverage.is_read_complete(read, proofs) {
                 errors.push(CompileError::driver_error(
                     DriverError::UndrivenRead {
                         name: read.source_place().display(),
@@ -94,6 +94,29 @@ impl<'a> DriverReadCompletenessChecker<'a> {
             }
         }
         errors
+    }
+}
+
+#[derive(Default)]
+#[non_exhaustive]
+pub(super) struct SignalProofs<'a> {
+    results: BTreeMap<ObjectId, Vec<(&'a EirGuard, bool)>>,
+}
+
+impl<'a> SignalProofs<'a> {
+    fn lookup(
+        &mut self,
+        object: ObjectId,
+        guard: &'a EirGuard,
+        prove: impl FnOnce() -> bool,
+    ) -> bool {
+        let entries = self.results.entry(object).or_default();
+        if let Some((_, complete)) = entries.iter().find(|(context, _)| *context == guard) {
+            return *complete;
+        }
+        let complete = prove();
+        entries.push((guard, complete));
+        complete
     }
 }
 
@@ -192,10 +215,38 @@ impl<'a> SignalCoverage<'a> {
             .filter(|drive| drive.module() == self.root.module())
     }
 
-    pub(super) fn is_complete_under(&self, context: &EirGuard, read: Option<&DriverPlace>) -> bool {
-        if !context.frames().starts_with(self.root.guard().frames()) {
+    pub(super) fn is_complete(&self, proofs: &mut SignalProofs<'a>) -> bool {
+        let scope = self.root.guard();
+        proofs.lookup(self.root.object_id(), scope, || {
+            self.is_complete_under(scope, None)
+        })
+    }
+
+    fn is_read_complete(&self, read: &'a ReadFact, proofs: &mut SignalProofs<'a>) -> bool {
+        let guard = read.guard();
+        if !guard.frames().starts_with(self.root.guard().frames()) {
             return false;
         }
+        // Coverage at the declaration suffices under any nested read guard,
+        // including a read in a different loop from the drivers.
+        if self.is_complete(proofs) {
+            return true;
+        }
+        // A narrower guard may still cover this read. A concrete projection
+        // depends on the bits read, so only cache whole-root proofs.
+        let object = self.root.object_id();
+        if self
+            .objects
+            .width(object)
+            .is_some_and(|width| width.value().is_none())
+        {
+            proofs.lookup(object, guard, || self.is_complete_under(guard, None))
+        } else {
+            self.is_complete_under(guard, Some(read.source_place()))
+        }
+    }
+
+    fn is_complete_under(&self, context: &EirGuard, read: Option<&DriverPlace>) -> bool {
         let root = CoverageRoot::new(Some(self.root.object_id()));
         let Some(bound) = self.objects.width(self.root.object_id()) else {
             return false;

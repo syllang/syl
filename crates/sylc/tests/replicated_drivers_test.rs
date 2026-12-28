@@ -167,3 +167,66 @@ fn loop_bounds_cannot_cancel_distinct_products() {
         packed::reject(&bad, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
     }
 }
+
+#[test]
+fn a_fully_driven_signal_can_be_read_in_an_independent_generate_scope() {
+    let source = r#"
+        cell Probe<N: nat = 4, A: bool = true>(x: in [N] Bit, y: out [N] Bit) {
+            signal q: [N] Bit
+            if A {
+                for i in 0..N { q[i] := not x[i] }
+            } else {
+                q := x
+            }
+            for j in 0..N { y[j] := q[j] }
+        }
+        cell Top(x: in [5] Bit, inverted: out [5] Bit, intact: out [5] Bit) {
+            place Probe<5, true>(x: x, y: inverted)
+            place Probe<5, false>(x: x, y: intact)
+        }
+    "#;
+    packed::verify(
+        source,
+        &[serde_json::json!({"drive": {"x": 0x12}, "expect": {"inverted": 0xd, "intact": 0x12}})],
+        r#"module bench;
+            reg [4:0] x;
+            wire [4:0] inverted, intact;
+            Top dut(.*);
+            initial begin
+                for (int i = 0; i < 32; i++) begin
+                    x = i[4:0];
+                    #1;
+                    if (inverted !== ~x || intact !== x) $fatal(1, "wrong read");
+                end
+                $finish;
+            end
+        endmodule"#,
+    );
+    let missing = source.replace("q := x", "");
+    packed::reject(&missing, "E_MIDDLE_UNDRIVEN_SIGNAL");
+    packed::reject(&missing, "E_MIDDLE_UNDRIVEN_READ");
+}
+
+#[test]
+fn a_valid_read_does_not_cover_another_projection_or_branch() {
+    packed::reject(
+        r#"
+        cell Part(x: in Bit, y: out [2] Bit) {
+            signal q: [2] Bit
+            q[0] := x
+            y[0] := q[0]
+            y[1] := q[1]
+        }
+        "#,
+        "E_MIDDLE_UNDRIVEN_READ",
+    );
+    packed::reject(
+        r#"
+        cell Branch<N: nat = 4, A: bool = true>(x: in [N] Bit, y: out [N] Bit) {
+            signal q: [N] Bit
+            if A { q := x y := q } else { y := q }
+        }
+        "#,
+        "E_MIDDLE_UNDRIVEN_READ",
+    );
+}
