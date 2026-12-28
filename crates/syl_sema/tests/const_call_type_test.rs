@@ -133,3 +133,33 @@ fn constants_use_formal_order_for_width_evaluation() {
          cell Get(x: in UInt<W>, y: out UInt<5>) { y := x }",
     );
 }
+
+#[test]
+fn forward_aliases_keep_the_initializer_type_and_break_cycles() {
+    for expr in [
+        "is_pow2(8)",
+        "not false",
+        "match true { true => false, false => true }",
+        "select { true => true, default => false }",
+        "flag(true)",
+        "S { b: true }.test()",
+    ] {
+        let declarations = format!(
+            "struct S {{ b: bool }} fn test(this s: S) -> bool {{ s.b }}
+             fn flag(b: bool) -> bool {{ b }} const B = ALIAS const ALIAS = {expr}"
+        );
+        rejects(
+            &format!("fn f(n: nat) -> nat {{ 1 }} const W = f(B) {declarations}"),
+            "E_MIDDLE_TYPE_MISMATCH",
+        );
+        accepts(&format!("const V = flag(B) {declarations}"));
+    }
+    accepts(
+        "fn f(n: nat) -> nat { n } const W = f(ALIAS) const ALIAS = clog2(8)
+         cell Get(x: in UInt<W>, y: out UInt<3>) { y := x }",
+    );
+    rejects(
+        "fn f(n: nat) -> nat { n } const W = f(A) const A = is_pow2(B) const B = A",
+        "E_MIDDLE_CONST_CYCLE",
+    );
+}

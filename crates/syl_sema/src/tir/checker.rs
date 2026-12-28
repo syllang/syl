@@ -22,6 +22,7 @@ pub(crate) enum HardwareBlockMode {
 
 #[non_exhaustive]
 pub struct TypePhaseChecker {
+    pub(super) inferred_const_types: std::cell::RefCell<BTreeMap<DefId, Option<TirType>>>,
     pub(super) active_widths: std::cell::RefCell<std::collections::BTreeSet<DefId>>,
     pub(super) generic_defaults: BTreeMap<LocalId, u64>,
     pub(super) hir: Arc<HirDesign>,
@@ -47,6 +48,7 @@ impl TypePhaseChecker {
     pub fn new(hir: Arc<HirDesign>) -> Self {
         Self {
             hir,
+            inferred_const_types: Default::default(),
             active_widths: Default::default(),
             generic_defaults: BTreeMap::new(),
             current_owner: None,

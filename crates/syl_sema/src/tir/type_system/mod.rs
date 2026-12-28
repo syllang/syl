@@ -696,9 +696,7 @@ impl TypePhaseChecker {
                 .get(&BindingRef::Local(id))
                 .and_then(|id| self.type_table.get(*id))
                 .cloned(),
-            HirResolution::Def(id) => {
-                self.declared_def_type(id, &mut std::collections::BTreeSet::new())
-            }
+            HirResolution::Def(id) => self.declared_def_type(id),
             _ => None,
         }
     }
