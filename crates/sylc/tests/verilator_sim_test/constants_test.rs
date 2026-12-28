@@ -166,6 +166,32 @@ fn selected_hardware_constants_keep_their_value_through_calls() {
 }
 
 #[test]
+fn signed_match_keys_use_the_key_width_before_argument_passing() {
+    for width in [1, 2, 8, 16, 32, 64] {
+        let minimum = -(1i128 << (width - 1));
+        let source = format!(
+            "fn hold(a:SInt<8>)->SInt<8>{{a}}
+             const K:SInt<{width}> = {minimum}
+             const G:SInt<8> = match K{{{minimum}=>1-3,_=>7}}
+             const Y=hold(G)
+             cell Top(a:out SInt<8>, b:out SInt<8>, c:out SInt<8>, d:out SInt<8>) {{
+                 const L:SInt<{width}> = {minimum}
+                 const M:SInt<8> = match (L){{{minimum}=>1-3,_=>7}}
+                 const N:SInt<8> = match L{{-0=>1-3,_=>7}}
+                 const P=hold(M)
+                 const Q=hold(N)
+                 a:=G b:=Y c:=P d:=Q
+             }}"
+        );
+        compare_constant_outputs(
+            &format!("signed_match_{width}"),
+            &source,
+            &[("a", 8, 254), ("b", 8, 254), ("c", 8, 254), ("d", 8, 7)],
+        );
+    }
+}
+
+#[test]
 fn fixed_width_constants_preserve_signed_arithmetic_and_declaration_scope() {
     let source = "
         const N:nat=1-3

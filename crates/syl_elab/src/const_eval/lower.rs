@@ -1,6 +1,7 @@
 use syl_hir::DefId;
 use syl_sema::ActualFormalBinder;
 use syl_sema::ir::const_mir::{ConstNamedExpr, ConstStructKind};
+use syl_sema::tir::{TirConstTerm, TirType};
 
 use super::{ConstEvalEnv, ConstKind, ConstValue, ConstValueElaborator};
 use crate::{
@@ -160,6 +161,18 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
                 for arm in arms {
                     let matched = match (&key, &arm.pattern) {
                         (ConstValue::Nat(a), MirPattern::Int(b, _)) => a == b,
+                        (ConstValue::Nat(bits), MirPattern::NegativeInt(n, _)) => {
+                            let Some(TirType::SInt {
+                                width: TirConstTerm::NatLiteral(width @ 1..=64),
+                            }) = self
+                                .owner
+                                .and_then(|owner| self.program.expr_type(owner, target))
+                            else {
+                                return Err(self.invalid(target));
+                            };
+                            // Const MIR carries the target's packed bits.
+                            *bits == n.wrapping_neg() & (u64::MAX >> (64 - width))
+                        }
                         (ConstValue::Bool(a), MirPattern::Bool(b, _)) => a == b,
                         (_, MirPattern::Wildcard(_)) => true,
                         _ => return Err(self.invalid(target)),
