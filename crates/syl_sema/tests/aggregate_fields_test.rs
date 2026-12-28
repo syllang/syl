@@ -152,3 +152,32 @@ fn nested_literals_track_their_own_first_occurrence_and_report_missing_fields() 
     );
     assert_eq!(missing, ["Pair<Bit> { left:0, left:1, left:0 }"]);
 }
+
+#[test]
+fn rechecking_relocated_hir_moves_both_duplicate_field_locations() {
+    use syl_span::{SourceId, Span};
+
+    let source = "bundle Pair { left:Bit, right:Bit }\n\
+        cell Top(a:in Bit, p:out Pair) { p := Pair { left:a, left:not a, right:0 } }";
+    let file = SourceParser::new_in(source, SourceId::new(1))
+        .parse_file()
+        .unwrap();
+    let hir = SemanticSession::new(&[file]).resolve_hir_partial();
+    let prefix = "// moved 💡\r\n";
+    let current = format!("{prefix}{source}");
+    let id = SourceId::new(7);
+    let shift = |span: Span| Span::new_in(id, span.start + prefix.len(), span.end + prefix.len());
+
+    let rechecked = hir.relocated(&shift).stage().check_tir_partial();
+    let cached = hir.stage().check_tir_partial().relocated(&shift);
+    assert_eq!(rechecked.diagnostics(), cached.diagnostics());
+    let [error] = rechecked.diagnostics() else {
+        panic!("{:?}", rechecked.diagnostics());
+    };
+    let name_at = |text: &str| {
+        let start = current.find(text).unwrap();
+        Span::new_in(id, start, start + "left".len())
+    };
+    assert_eq!(error.span, name_at("left:not a"));
+    assert_eq!(error.related[0].span, name_at("left:a"));
+}

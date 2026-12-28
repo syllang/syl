@@ -556,7 +556,7 @@ pub enum HirExprNode {
 pub struct HirNamedExpr {
     pub name: String,
     pub value: HirExpr,
-    span: Span,
+    pub(crate) span: Span,
 }
 
 impl HirNamedExpr {
