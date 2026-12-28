@@ -115,6 +115,24 @@ impl CapabilityChecker<'_> {
                 context,
             )?;
         }
+        // Inplace expansion already requires a binding for every parameter.
+        if args.len() < params.len()
+            && mode != ConnectionKind::Map
+            && matches!(expr.node, HirExprNode::Place { inplace: false, .. })
+        {
+            for param in params {
+                if !binder.is_used(&param.name) && self.param_caps(def, param)?.requires_input() {
+                    return Err(CompileError::lowering_with_related(
+                        CapabilityError::MissingInput {
+                            callable: name,
+                            name: param.name.clone(),
+                        },
+                        callee.span(),
+                        [(param.span, format!("input {} declared here", param.name))],
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 
