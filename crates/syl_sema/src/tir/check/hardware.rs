@@ -128,11 +128,9 @@ impl TypePhaseChecker {
                     expr.span(),
                 ));
             }
+            let (expected, actual) = self.mismatch_labels(expected, &actual);
             return Err(CompileError::lowering_at(
-                TirError::TypeMismatch {
-                    expected: expected.label(),
-                    actual: actual.label(),
-                },
+                TirError::TypeMismatch { expected, actual },
                 expr.span(),
             ));
         }

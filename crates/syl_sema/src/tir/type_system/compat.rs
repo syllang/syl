@@ -296,11 +296,9 @@ impl TypePhaseChecker {
                 while let crate::hir::HirExprNode::Group(inner) = &value.node {
                     value = inner;
                 }
+                let (expected, actual) = self.mismatch_labels(expected, actual);
                 errors.push(CompileError::lowering_at(
-                    TirError::TypeMismatch {
-                        expected: expected.label(),
-                        actual: actual.label(),
-                    },
+                    TirError::TypeMismatch { expected, actual },
                     value.span(),
                 ));
             }

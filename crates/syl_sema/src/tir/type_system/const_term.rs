@@ -174,20 +174,7 @@ impl TirConstTerm {
     }
 
     pub fn label(&self) -> String {
-        match self {
-            Self::Unknown => "<unknown>".to_string(),
-            Self::NatLiteral(value) => value.to_string(),
-            Self::BoolLiteral(value) => value.to_string(),
-            Self::Named { name, .. } => name.clone(),
-            Self::Builtin { name, args } => format!(
-                "{name}({})",
-                args.iter().map(Self::label).collect::<Vec<_>>().join(", ")
-            ),
-            Self::Binary { op, left, right } => {
-                format!("({left} {} {right})", <&'static str>::from(*op))
-            }
-            Self::Expr { label } => label.clone(),
-        }
+        super::labels::TypeLabels::default().term(self)
     }
 
     pub(in crate::tir) fn local(&self) -> Option<LocalId> {

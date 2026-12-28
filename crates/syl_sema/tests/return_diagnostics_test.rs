@@ -1,4 +1,4 @@
-use syl_sema::SemanticSession;
+use syl_sema::{SemanticSession, SemanticSourceFile};
 use syl_span::{Diagnostic, Span};
 use syl_syntax::SourceParser;
 
@@ -189,4 +189,72 @@ fn grouped_and_multiple_errors_remain_local() {
         "type mismatch: expected UInt<16>, got Bit",
         last_span(source, "y"),
     );
+}
+
+#[test]
+fn same_name_bundles_in_different_packages_are_distinguished_on_returns_and_arms() {
+    use syl_span::SourceId;
+
+    let library = "bundle Data { value: Bit }\nmap read() -> Data = Data { value: 0 }";
+    let library = SourceParser::new_in(library, SourceId::new(0))
+        .parse_file()
+        .unwrap();
+    for (body, code, message) in [
+        (
+            "read()",
+            RETURN,
+            "return type mismatch: expected app.Data, got lib.Data",
+        ),
+        (
+            "select { flag => x, default => read() }",
+            TYPE,
+            "type mismatch: expected app.Data, got lib.Data",
+        ),
+    ] {
+        let source = format!(
+            "use lib.read\nbundle Data {{ value: Bit }}\nmap choose(flag: Bit, x: Data) -> Data = {body}"
+        );
+        let id = SourceId::new(1);
+        let app = SourceParser::new_in(&source, id).parse_file().unwrap();
+        let output = SemanticSession::new_sources(vec![
+            SemanticSourceFile::new(vec!["lib".into()], &library),
+            SemanticSourceFile::new(vec!["app".into()], &app),
+        ])
+        .diagnostics();
+        assert_eq!(output.len(), 1, "{source}\n{output:?}");
+        let span = last_span(&source, "read()");
+        check_error(
+            &output[0],
+            code,
+            message,
+            Span::new_in(id, span.start, span.end),
+        );
+    }
+}
+
+#[test]
+fn width_labels_keep_the_binding_that_was_actually_checked() {
+    for (ty, expected, actual) in [
+        ("UInt<W>", "UInt<app.wrong.W>", "UInt<app.W>"),
+        (
+            "Box<UInt<W>>",
+            "app.Box<UInt<app.wrong.W>>",
+            "app.Box<UInt<app.W>>",
+        ),
+    ] {
+        let source = format!(
+            "bundle Box<T> {{ data: T }}\nconst W: nat = 16\nmap bytes() -> {ty} = zero()\nmap wrong<W: nat>() -> {ty} = bytes()"
+        );
+        let app = SourceParser::new(&source).parse_file().unwrap();
+        let output =
+            SemanticSession::new_sources(vec![SemanticSourceFile::new(vec!["app".into()], &app)])
+                .diagnostics();
+        assert_eq!(output.len(), 1, "{source}\n{output:?}");
+        check_error(
+            &output[0],
+            RETURN,
+            &format!("return type mismatch: expected {expected}, got {actual}"),
+            last_span(&source, "bytes()"),
+        );
+    }
 }

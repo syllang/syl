@@ -37,7 +37,7 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) {
         let (span, actual) = if !self.types_compatible_for_return(expected, &inferred, false) {
-            (body.span(), inferred.label())
+            (body.span(), Some(inferred))
         } else {
             // Only the failing arm conflicts. Its own branch check can already
             // explain this error, but a void call or block tail can lack one.
@@ -52,12 +52,13 @@ impl TypePhaseChecker {
             {
                 return;
             }
-            (
-                invalid.span(),
-                value.map_or_else(|| "void".into(), |ty| ty.label()),
-            )
+            (invalid.span(), value)
         };
-        errors.push(self.return_type_error(expected.label(), actual, span));
+        let (expected, actual) = match actual {
+            Some(actual) => self.mismatch_labels(expected, &actual),
+            None => (expected.label(), "void".into()),
+        };
+        errors.push(self.return_type_error(expected, actual, span));
     }
 
     pub(super) fn return_type_error(
