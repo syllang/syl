@@ -61,6 +61,53 @@ fn natural_call_arguments_are_checked_even_if_the_parameter_is_unused() {
 }
 
 #[test]
+fn failed_natural_calls_point_to_the_call_and_the_operation() {
+    for (body, argument, code) in [
+        (
+            "n+1",
+            "0xffff_ffff_ffff_ffff",
+            "E_MIDDLE_INVALID_CONST_BINARY",
+        ),
+        (
+            "n<<1",
+            "0x8000_0000_0000_0000",
+            "E_MIDDLE_INVALID_CONST_BINARY",
+        ),
+        ("1/(n-3)", "1", "E_MIDDLE_INVALID_CONST_BINARY"),
+        ("-n", "1", "E_MIDDLE_INVALID_CONST_UNARY"),
+    ] {
+        for ty in ["nat", "UInt<8>", "SInt<8>"] {
+            let call = format!("f({argument})");
+            let src = format!("fn f(n:nat)->nat{{return {body}}} const K:{ty} = {call}");
+            let result = check(&src);
+            let [error] = result.diagnostics() else {
+                panic!("{src}\n{:?}", result.diagnostics());
+            };
+            assert_eq!(error.code.as_deref(), Some(code), "{src}");
+            assert_eq!(&src[error.span.start..error.span.end], call);
+            let origin = error.related[0].span;
+            assert_eq!(&src[origin.start..origin.end], body);
+        }
+    }
+    accepts("fn f(n:nat)->nat{return -n} const K:nat=f(1-3)");
+    accepts("fn f(n:nat)->nat{return 1/n} const K:nat=select{true=>7,default=>f(0)}");
+    for argument in ["true", "2<<63", "f(-1)"] {
+        let src = format!("fn f(n:nat)->nat{{return n+1}} const K:nat=f({argument})");
+        let result = check(&src);
+        assert_eq!(
+            result.diagnostics().len(),
+            1,
+            "{src}\n{:?}",
+            result.diagnostics()
+        );
+        assert_eq!(
+            result.diagnostics()[0].code.as_deref(),
+            Some("E_MIDDLE_TYPE_MISMATCH")
+        );
+    }
+}
+
+#[test]
 fn elaboration_checks_nested_initializers_before_folding() {
     for body in [
         "if read(C { n: true }) == 0 {}",

@@ -217,6 +217,9 @@ impl TypePhaseChecker {
                 for arg in args {
                     self.check_static_path(&arg.value, env, math, expected)?;
                 }
+                if natural && !math {
+                    env.check_natural_call(expr, self)?;
+                }
             }
             E::Select { arms, .. } => {
                 let mut fallback = None;
@@ -323,7 +326,15 @@ impl TypePhaseChecker {
                 }
                 .ok_or_else(invalid)?
             }
-            _ => return Ok(self.nat_value(owner, expr).map(i128::from)),
+            _ => {
+                let value = self.nat_value(owner, expr);
+                if value.is_none() && matches!(expr.node, HirExprNode::Call { .. }) {
+                    let env =
+                        TirConstEnv::from_generics(owner, self.signature_generics(owner), self);
+                    env.check_natural_call(expr, self)?;
+                }
+                return Ok(value.map(i128::from));
+            }
         };
         Ok(Some(n))
     }

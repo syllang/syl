@@ -235,6 +235,15 @@ fn typed_global_constant_tracks_the_body_of_its_natural_function() {
     );
     assert!(before.semantic_diagnostics().is_empty());
 
+    fixture.write_lib("fn diff(n:nat)->nat { return n<<64 }\n");
+    let invalid = host.snapshot().unwrap();
+    let diagnostics = invalid.semantic_diagnostics();
+    let [error] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(error.code.as_deref(), Some("E_MIDDLE_INVALID_CONST_BINARY"));
+    assert_ne!(error.span.source, error.related[0].span.source);
+
     fixture.write_lib("fn diff(n:nat)->nat { return n+128 }\n");
     assert!(host.snapshot().unwrap().semantic_diagnostics().is_empty());
 }

@@ -1,5 +1,7 @@
-use super::{TirConstEnv, TirConstStructValue, TirConstValue};
+use super::{TirConstEnv, TirConstKind, TirConstStructValue, TirConstValue};
 use crate::{
+    ActualFormalBinder, CompileError, ConstEvalError, LoweringError,
+    hir::{HirBodyExpr, HirExprNode},
     ir::const_mir::{
         ConstEvalEnv, ConstMirBuilder, ConstMirProgram, ConstStructFieldValue, ConstStructValue,
         ConstValue,
@@ -11,9 +13,67 @@ use std::collections::BTreeMap;
 impl TirConstEnv {
     pub(in crate::tir) fn const_mir_value(
         &self,
-        expr: &crate::hir::HirBodyExpr,
+        expr: &HirBodyExpr,
         checker: &TypePhaseChecker,
     ) -> Option<TirConstValue> {
+        self.evaluate_mir(expr, checker).ok().flatten()
+    }
+
+    // A symbolic call can be deferred. A known invalid operation in a
+    // function body must not fall through to the hardware emitter as a call.
+    pub(in crate::tir) fn check_natural_call(
+        &self,
+        expr: &HirBodyExpr,
+        checker: &TypePhaseChecker,
+    ) -> Result<(), CompileError> {
+        if let HirExprNode::Call { callee, args } = &expr.node
+            && let Some(function) = self.fn_item(callee, checker)
+            && self.expr_kind(expr, checker) == Some(TirConstKind::Nat)
+            && let Err(error) = self.evaluate_mir(expr, checker)
+            && matches!(
+                error.kind(),
+                LoweringError::Const(
+                    ConstEvalError::InvalidConstUnaryExpression
+                        | ConstEvalError::InvalidConstBinaryExpression
+                )
+            )
+        {
+            // A bad actual is diagnosed on its own span by the binder.
+            // Only attribute failures with concrete inputs to the call.
+            let actuals = args
+                .iter()
+                .map(|arg| (arg.name.as_deref(), arg.value.span(), &arg.value));
+            let Ok(Some(ordered)) =
+                ActualFormalBinder::new(&function.params).bind_in_order(&function.name, actuals)
+            else {
+                return Ok(());
+            };
+            for (arg, param) in ordered.into_iter().zip(&function.params) {
+                let value = match checker.mir_type_kind(&param.ty) {
+                    Some(kind) => self.value_for_kind(kind, arg, checker),
+                    None => self.struct_value_for_expr(arg, checker),
+                };
+                if value.is_none() {
+                    return Ok(());
+                }
+            }
+            return Err(CompileError::lowering_with_related(
+                error.kind().clone(),
+                expr.span(),
+                [(
+                    error.diagnostic().span,
+                    "this operation cannot produce a 64-bit nat for these arguments".into(),
+                )],
+            ));
+        }
+        Ok(())
+    }
+
+    fn evaluate_mir(
+        &self,
+        expr: &HirBodyExpr,
+        checker: &TypePhaseChecker,
+    ) -> Result<Option<TirConstValue>, CompileError> {
         let tir = TirDesignBuilder::default()
             .hir(checker.hir.clone())
             .active_widths(checker.active_widths.borrow().clone())
@@ -26,7 +86,7 @@ impl TirConstEnv {
             .build();
         let lowering = ConstMirBuilder::new(&tir);
         let lowered = lowering.lower_const_expr(self.owner, expr);
-        let program = lowering.build().ok()?;
+        let program = lowering.build()?;
         let mut env = ConstEvalEnv::with_owner(Some(self.owner));
         for (id, binding) in &self.bindings {
             let Some(value) = binding
@@ -36,17 +96,15 @@ impl TirConstEnv {
             else {
                 continue;
             };
-            let name = checker
-                .hir
-                .locals()
-                .iter()
-                .find(|local| local.id == *id)?
-                .name
-                .clone();
-            env.bind(name, value);
+            let Some(local) = checker.hir.locals().iter().find(|local| local.id == *id) else {
+                return Ok(None);
+            };
+            env.bind(local.name.clone(), value);
         }
         let mut evaluator = program.evaluator();
-        TirConstValue::from_const(evaluator.expr_value(&lowered, &mut env).ok()?)
+        Ok(TirConstValue::from_const(
+            evaluator.expr_value(&lowered, &mut env)?,
+        ))
     }
 }
 
