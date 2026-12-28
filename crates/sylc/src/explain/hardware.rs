@@ -99,6 +99,24 @@ cell Top(q: inout [2]Bit, i: in Bit, d: in Bit) {
         ),
     },
     Explanation {
+        code: "E_MIDDLE_UNKNOWN_AGGREGATE_FIELD",
+        summary: "The selected type has no field with this name.",
+        suggestion: "Check the field spelling and the type of the value. An interface view can select any subset of the interface's fields. Declare a new signal on the interface before listing it in a view.",
+        example: source(
+            "interface Link<T> { data:T valid:Bit view tap { in vaild } }\n",
+            "interface Link<T> { data:T valid:Bit view tap { in valid } }\n",
+        ),
+    },
+    Explanation {
+        code: "E_MIDDLE_DUPLICATE_VIEW",
+        summary: "Two views in one interface have the same name.",
+        suggestion: "Give each view a distinct name so each port selects one set of directions. If both declarations describe the same endpoint, combine their fields in a single view.",
+        example: source(
+            "interface Link { data:Bit view tx { out data } view tx { in data } }\n",
+            "interface Link { data:Bit view tx { out data } view rx { in data } }\n",
+        ),
+    },
+    Explanation {
         code: "E_MIDDLE_FSM_MISSING_TRANSITION",
         summary: "A checked state machine lacks an explicit arm for a named state.",
         suggestion: "Give every declared state its own arm in the match on the state register. The wildcard is reserved for recovery from other encodings.",

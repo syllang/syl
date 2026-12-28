@@ -52,6 +52,40 @@ impl TestCompiler {
 }
 
 #[test]
+fn partial_view_instances_expose_only_their_declared_generic_array_fields() {
+    let source = r#"
+interface Flow<T> {
+    data:T valid:Bit unused:Bit
+    view read { in data in valid }
+    view write { out data out valid }
+    view data { in data }
+    view good { in valid }
+}
+cell Copy<T>(s:in [2] Flow<T>.data) -> y:[2]T { y:=s.data }
+cell Flag<T>(s:in [2] Flow<T>.good) -> f:[2]Bit { f:=s.valid }
+cell Top(src:in [2] Flow<UInt<4>>.read, dst:out [2] Flow<UInt<4>>.write) {
+    let data = place Copy<UInt<4>>(s:src)
+    let valid = inplace Flag<UInt<4>>(s:src)
+    dst.data:=data
+    dst.valid:=valid
+}
+"#;
+    let compiler = TestCompiler::new();
+    let sv = compiler
+        .compile(source)
+        .expect("partial views may omit unused");
+    assert!(sv.contains(".s_data(src_data)"), "{sv}");
+    assert!(sv.contains("assign valid = src_valid;"), "{sv}");
+    assert!(!sv.contains("_unused") && !sv.contains(".s_valid("), "{sv}");
+
+    let typo = source.replace("out data out valid", "out data out valid out ghost");
+    let error = compiler
+        .compile(&typo)
+        .expect_err("a declared pin cannot vanish");
+    assert!(error.contains("ghost") && error.contains("Flow"), "{error}");
+}
+
+#[test]
 fn producer_arrays_bind_to_matching_consumer_views() {
     let source = r#"
 interface Lane<T> {

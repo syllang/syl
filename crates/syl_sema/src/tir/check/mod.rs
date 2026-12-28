@@ -9,6 +9,7 @@ mod initializer;
 mod memory;
 mod pattern;
 mod static_expansion;
+mod views;
 
 use super::consts::TirConstEnv;
 use super::enum_layout;
@@ -108,7 +109,8 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.check_generics(owner, &item.generics, errors)?;
-        self.check_field_declarations(owner, &item.name, &item.fields, errors);
+        let fields = self.check_field_declarations(owner, &item.name, &item.fields, errors);
+        views::check(item, &fields, errors);
         Ok(())
     }
 

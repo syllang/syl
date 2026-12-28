@@ -2409,6 +2409,7 @@ syl_sema|variant|syl_sema::diagnostic::error::TirError::CompileTimeFailure|{ mes
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ConstCycle|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateAggregateField|{ ty: String, field: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateEnumDiscriminant|{ enum_name: String, value: u64 }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateView|{ interface: String, view: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ElaborationIfRequiresBool|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::EnumDiscriminantNotOneHot|{ enum_name: String, variant: String, value: u64 }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::EnumDiscriminantOutOfRange|{ enum_name: String, variant: String, value: u64, width: u64 }

@@ -9,14 +9,14 @@ use syl_hir::DefId;
 use syl_span::Span;
 
 impl TypePhaseChecker {
-    pub(super) fn check_field_declarations(
+    pub(super) fn check_field_declarations<'a>(
         &self,
         owner: DefId,
         name: &str,
-        fields: &[HirFieldDecl],
+        fields: &'a [HirFieldDecl],
         errors: &mut Vec<CompileError>,
-    ) {
-        check_field_names(
+    ) -> BTreeMap<&'a str, Span> {
+        let names = check_field_names(
             name,
             fields.iter().map(|f| (f.name.as_str(), f.span)),
             errors,
@@ -24,6 +24,7 @@ impl TypePhaseChecker {
         for field in fields {
             Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, &field.ty));
         }
+        names
     }
 
     // Only the field names are common to hardware and elaboration literals.
@@ -94,8 +95,8 @@ fn name_span(name: &str, span: Span) -> Span {
     )
 }
 
-fn check_field_names<'a>(
-    ty: &str,
+pub(super) fn check_field_names<'a>(
+    ty: impl std::fmt::Display,
     fields: impl Iterator<Item = (&'a str, Span)>,
     errors: &mut Vec<CompileError>,
 ) -> BTreeMap<&'a str, Span> {
@@ -108,7 +109,7 @@ fn check_field_names<'a>(
             }
             Entry::Occupied(first) => errors.push(CompileError::lowering_with_related(
                 TirError::DuplicateAggregateField {
-                    ty: ty.to_owned(),
+                    ty: ty.to_string(),
                     field: field.to_owned(),
                 },
                 span,
