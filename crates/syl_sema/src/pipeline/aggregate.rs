@@ -17,10 +17,39 @@ use crate::pipeline::output::{HirAnalysisOutput, StageOutput};
 use crate::tir::TirDesign;
 
 struct OwnerSlice<'a> {
-    key: &'a SymbolKey,
+    keys: OwnerKeys<'a>,
     design: &'a HirDesign,
     diagnostics: &'a [Diagnostic],
     tir: Option<&'a TirDesign>,
+}
+
+/// Several direct constant aliases can share the same complete owner output.
+/// Keep one remap per distinct arena and remember each key's original slot.
+struct OwnerKeys<'a> {
+    first: usize,
+    positions: HashMap<&'a SymbolKey, usize>,
+}
+
+fn grouped_outputs<'a, T>(owners: &'a [(SymbolKey, &'a T)]) -> Vec<(OwnerKeys<'a>, &'a T)> {
+    let mut by_output = HashMap::new();
+    let mut groups = Vec::new();
+    for (position, (key, output)) in owners.iter().enumerate() {
+        let slot = *by_output
+            .entry(std::ptr::from_ref(*output))
+            .or_insert_with(|| {
+                let slot = groups.len();
+                groups.push((
+                    OwnerKeys {
+                        first: position,
+                        positions: HashMap::new(),
+                    },
+                    *output,
+                ));
+                slot
+            });
+        groups[slot].0.positions.entry(key).or_insert(position);
+    }
+    groups
 }
 
 struct Chosen {
@@ -38,10 +67,10 @@ struct Remap {
 
 /// One HIR arena whose definitions come from the owner results.
 pub fn aggregate_owner_hir(owners: &[(SymbolKey, &HirAnalysisOutput)]) -> HirAnalysisOutput {
-    let slices = owners
-        .iter()
-        .map(|(key, output)| OwnerSlice {
-            key,
+    let slices = grouped_outputs(owners)
+        .into_iter()
+        .map(|(keys, output)| OwnerSlice {
+            keys,
             design: output.stage().design(),
             diagnostics: output.diagnostics(),
             tir: None,
@@ -55,12 +84,12 @@ pub fn aggregate_owner_hir(owners: &[(SymbolKey, &HirAnalysisOutput)]) -> HirAna
 pub fn aggregate_owner_tir(
     owners: &[(SymbolKey, &StageOutput<TirAnalysis>)],
 ) -> StageOutput<TirAnalysis> {
-    let slices = owners
-        .iter()
-        .filter_map(|(key, output)| {
+    let slices = grouped_outputs(owners)
+        .into_iter()
+        .filter_map(|(keys, output)| {
             let tir = output.stage()?;
             Some(OwnerSlice {
-                key,
+                keys,
                 design: tir.design().hir(),
                 diagnostics: output.diagnostics(),
                 tir: Some(tir.design()),
@@ -143,6 +172,9 @@ impl<'a> OwnerAggregation<'a> {
                 &mut self.remaps[item.owner],
             );
         }
+        for (slice, remap) in self.slices.iter().zip(&self.remaps) {
+            aggregate_remap::copy_resolutions(&mut design, slice.design, remap);
+        }
         copy_imports(&mut design, &self.slices);
         register_extensions(&mut design);
         AggregatedHir {
@@ -183,40 +215,44 @@ impl<'a> AggregatedHir<'a> {
 fn choose(slices: &[OwnerSlice<'_>]) -> Vec<Chosen> {
     let owner_keys = slices
         .iter()
-        .map(|slice| slice.key.clone())
+        .flat_map(|slice| slice.keys.positions.keys().copied())
         .collect::<HashSet<_>>();
-    let mut chosen = Vec::new();
+    let mut chosen = Vec::<(usize, Chosen)>::new();
     let mut index_of = HashMap::<SymbolKey, usize>::new();
     for (owner, slice) in slices.iter().enumerate() {
         for def_index in 0..slice.design.defs().len() {
             let key = symbol_key_for(slice.design, def_index);
             let old_def = slice.design.defs()[def_index].id;
-            if &key == slice.key {
+            let position = if let Some(&position) = slice.keys.positions.get(&key) {
                 if let Some(slot) = index_of.get(&key).copied() {
-                    chosen[slot] = Chosen {
+                    chosen[slot].1 = Chosen {
                         owner,
                         old_def,
                         key,
                     };
-                } else {
-                    index_of.insert(key.clone(), chosen.len());
-                    chosen.push(Chosen {
-                        owner,
-                        old_def,
-                        key,
-                    });
+                    continue;
                 }
+                position
             } else if !owner_keys.contains(&key) && !index_of.contains_key(&key) {
-                index_of.insert(key.clone(), chosen.len());
-                chosen.push(Chosen {
+                slice.keys.first
+            } else {
+                continue;
+            };
+            index_of.insert(key.clone(), chosen.len());
+            chosen.push((
+                position,
+                Chosen {
                     owner,
                     old_def,
                     key,
-                });
-            }
+                },
+            ));
         }
     }
-    chosen
+    // Interleaved declarations keep their original arena ids. Unowned
+    // signatures stay in source order at the first occurrence of the arena.
+    chosen.sort_by_key(|(position, _)| *position);
+    chosen.into_iter().map(|(_, selected)| selected).collect()
 }
 
 fn remap_for(

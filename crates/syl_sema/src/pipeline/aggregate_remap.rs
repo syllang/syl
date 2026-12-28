@@ -111,6 +111,11 @@ pub(super) fn copy_payload(
             access.span,
         ));
     }
+}
+
+/// Copy resolutions once after all selected declarations in this source have
+/// their destination IDs. An alias chain can share thousands of expressions.
+pub(super) fn copy_resolutions(dest: &mut HirDesign, source: &HirDesign, remap: &Remap) {
     for (expr_id, resolution) in source.expr_resolutions() {
         let Some(new_expr) = remap.exprs.get(expr_id).copied() else {
             continue;

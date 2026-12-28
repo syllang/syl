@@ -2,6 +2,7 @@
 //!
 //! Counters come from the test-only execution log. They are not a public cache probe.
 
+mod alias_tests;
 mod cancel_tests;
 mod concurrency_tests;
 mod cycle_tests;

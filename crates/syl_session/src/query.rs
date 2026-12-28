@@ -390,6 +390,29 @@ fn file_module_doc(db: &dyn SylDb, file: SourceFileInput) -> Option<String> {
     parsed_file(db, file).file.doc.clone()
 }
 
+/// The AST and declaration contracts share the source order of file_symbol_keys.
+/// Reuse the name query for each link in a constant chain. Scanning earlier
+/// declarations for both the AST and the contract made long chains quadratic.
+fn symbol_position<'db>(
+    db: &'db dyn SylDb,
+    file: SourceFileInput,
+    symbol: SymbolId<'db>,
+) -> Option<usize> {
+    if *symbol.kind(db) == SymbolKind::Error {
+        // Recovery items are intentionally absent from named lookup.
+        return file_item_index(db, file)
+            .keys
+            .iter()
+            .position(|key| lower::same_symbol(db, symbol, key));
+    }
+    let name = LookupName::new(db, symbol.name(db).clone());
+    symbol_named(db, file, name)
+        .hits
+        .iter()
+        .find(|hit| lower::same_symbol(db, symbol, &hit.key))
+        .map(|hit| hit.index as usize)
+}
+
 #[salsa::tracked(returns(ref))]
 fn declaration_contract<'db>(
     db: &'db dyn SylDb,
@@ -401,10 +424,8 @@ fn declaration_contract<'db>(
     let Some(file) = lower::file_for_module(db, revision, module) else {
         return lower::empty_contract(symbol, db);
     };
-    file_contracts(db, file)
-        .contracts
-        .iter()
-        .find(|contract| lower::same_symbol(db, symbol, &contract.key))
+    symbol_position(db, file, symbol)
+        .and_then(|index| file_contracts(db, file).contracts.get(index))
         .cloned()
         .unwrap_or_else(|| lower::empty_contract(symbol, db))
 }
@@ -413,12 +434,9 @@ fn declaration_contract<'db>(
 fn owner_item<'db>(db: &'db dyn SylDb, file: SourceFileInput, symbol: SymbolId<'db>) -> EqItem {
     observe_cancel(db);
     let ast = bound_file(db, file);
-    let keys = &file_item_index(db, file).keys;
-    ast.items
-        .iter()
-        .zip(keys)
-        .find(|(_, key)| lower::same_symbol(db, symbol, key))
-        .map(|(item, _)| EqItem(item.clone()))
+    symbol_position(db, file, symbol)
+        .and_then(|index| ast.items.get(index))
+        .map(|item| EqItem(item.clone()))
         .unwrap_or_else(|| EqItem(Item::Error(ErrorItem::new(syl_span::Span::default()))))
 }
 
