@@ -1332,15 +1332,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
-name = "strum"
-version = "0.26.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8fec0f0aef304996cf250b31b5a10dee7980c85da9d759361292b8bca5a18f06"
-dependencies = [
- "strum_macros",
-]
-
-[[package]]
 name = "strum_macros"
 version = "0.26.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1410,7 +1401,6 @@ name = "syl_hir"
 version = "0.1.0"
 dependencies = [
  "getset",
- "strum",
  "strum_macros",
  "syl_span",
  "syl_syntax",
@@ -1420,7 +1410,6 @@ dependencies = [
 name = "syl_hw"
 version = "0.1.0"
 dependencies = [
- "strum",
  "strum_macros",
  "syl_span",
 ]
@@ -1459,7 +1448,6 @@ version = "0.1.0"
 dependencies = [
  "derive_builder",
  "getset",
- "strum",
  "strum_macros",
  "syl_elab",
  "syl_emit",
@@ -1531,7 +1519,6 @@ name = "syl_syntax"
 version = "0.1.0"
 dependencies = [
  "derive_builder",
- "strum",
  "strum_macros",
  "syl_span",
  "syl_sv_names",
