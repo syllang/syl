@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn conditional_natural_constants_saturate_in_the_selected_arm() {
+    let work = SimulationDir::new("conditional_natural");
+    let source = "
+        const A:nat=match true{true=>1-3,false=>7}
+        const B:nat=match 1{0=>7,_=>(1-3)+2}
+        const C:nat=select priority{false=>7,default=>(1-3)+3}
+        cell Top(a:out UInt<8>, b:out UInt<8>, c:out UInt<8>){a:=A b:=B c:=C}";
+    let design = design(&work, source);
+    let mut sim = Simulator::new(&design);
+    sim.eval_comb().unwrap();
+    let native = ["a", "b", "c"].map(|p| sim.read_named(p).unwrap().to_binary());
+    assert_eq!(native, ["00000000", "00000010", "00000011"]);
+    compare_icarus(
+        &work,
+        r#"module tb; Top dut();
+            initial begin #1;
+                $display("sample %b", dut.a);
+                $display("sample %b", dut.b);
+                $display("sample %b", dut.c);
+                $finish;
+            end
+        endmodule"#,
+        &native,
+    );
+}
+
+#[test]
 fn fixed_width_constants_preserve_signed_arithmetic_and_declaration_scope() {
     let work = SimulationDir::new("typed_constant");
     let source = "

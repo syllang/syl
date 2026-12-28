@@ -480,7 +480,7 @@ impl TirConstEnv {
                         env.const_struct_value(&item.value, checker)
                     })
                 }),
-            HirExprNode::Call { .. } => self.const_call_value(expr, checker).and_then(|value| {
+            HirExprNode::Call { .. } => self.const_mir_value(expr, checker).and_then(|value| {
                 if let TirConstValue::Struct(value) = value {
                     Some(value)
                 } else {

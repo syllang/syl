@@ -33,6 +33,16 @@ fn typed_constants_reject_runtime_reads_and_out_of_range_values() {
         reject(&format!("{decl} cell T(){{}}"), "out of range");
         reject(&format!("cell T(){{{decl}}}"), "out of range");
     }
+    for expr in [
+        "match true{true=>(1-3)+256,false=>7}",
+        "match 1{0=>7,_=>(1-3)+256}",
+        "select priority{true=>(1-3)+256,default=>7}",
+    ] {
+        reject(
+            &format!("const K:nat={expr} cell T()->q:UInt<8>{{q:=K}}"),
+            "literal 256 out of range",
+        );
+    }
 }
 
 #[test]

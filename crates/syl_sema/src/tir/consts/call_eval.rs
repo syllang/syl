@@ -9,14 +9,11 @@ use crate::{
 use std::collections::BTreeMap;
 
 impl TirConstEnv {
-    pub(super) fn const_call_value(
+    pub(in crate::tir) fn const_mir_value(
         &self,
         expr: &crate::hir::HirBodyExpr,
         checker: &TypePhaseChecker,
     ) -> Option<TirConstValue> {
-        let crate::hir::HirExprNode::Call { .. } = expr.node else {
-            return None;
-        };
         let tir = TirDesignBuilder::default()
             .hir(checker.hir.clone())
             .active_widths(checker.active_widths.borrow().clone())

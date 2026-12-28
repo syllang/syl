@@ -234,7 +234,16 @@ where
         {
             code
         } else {
-            self.parameter_default(&item.value, &scope, false)
+            // A conditional that did not fold to a scalar still belongs to
+            // the declaration's domain when it is emitted as an expression.
+            let natural = match &item.ty {
+                Some(ty) => ty.path_name() == Some("nat"),
+                None => matches!(
+                    self.program.expr_type(def, &item.value),
+                    Some(crate::tir::TirType::Nat)
+                ),
+            };
+            self.parameter_default(&item.value, &scope, natural)
         };
         self.const_cycle.borrow_mut().remove(&def);
         value

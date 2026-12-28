@@ -3,9 +3,30 @@ use crate::{
     hir::{HirBodyExpr, HirExprNode},
     tir::TypePhaseChecker,
 };
+use syl_hir::{HirMatchArm, MirPattern};
 use syl_syntax::BinaryOp;
 
 impl TirConstEnv {
+    pub(in crate::tir) fn selected_match_value<'a>(
+        &self,
+        target: &HirBodyExpr,
+        arms: &'a [HirMatchArm],
+        checker: &TypePhaseChecker,
+    ) -> Option<&'a HirBodyExpr> {
+        for arm in arms {
+            let matched = match &arm.pattern {
+                MirPattern::Int(n, _) => self.const_nat_value(target, checker)? == *n,
+                MirPattern::Bool(b, _) => self.const_bool_value(target, checker)? == *b,
+                MirPattern::Wildcard(_) => true,
+                _ => return None,
+            };
+            if matched {
+                return Some(&arm.value);
+            }
+        }
+        None
+    }
+
     pub(in crate::tir) fn const_bool_value(
         &self,
         expr: &HirBodyExpr,
@@ -37,7 +58,7 @@ impl TirConstEnv {
             {
                 None
             }
-            HirExprNode::Call { .. } => self.const_call_value(expr, checker).and_then(|value| {
+            HirExprNode::Call { .. } => self.const_mir_value(expr, checker).and_then(|value| {
                 if let TirConstValue::Bool(value) = value {
                     Some(value)
                 } else {
@@ -233,13 +254,17 @@ impl TirConstEnv {
                         .ok()?,
                 )
             }
-            HirExprNode::Call { .. } => self.const_call_value(expr, checker).and_then(|value| {
+            HirExprNode::Call { .. } => self.const_mir_value(expr, checker).and_then(|value| {
                 if let TirConstValue::Nat(value) = value {
                     Some(value)
                 } else {
                     None
                 }
             }),
+            HirExprNode::Match { expr, arms } => {
+                let value = self.selected_match_value(expr, arms, checker)?;
+                self.const_nat_value(value, checker)
+            }
             HirExprNode::Select { arms, .. } => {
                 let mut fallback = None;
                 for arm in arms {

@@ -142,7 +142,6 @@ impl TypePhaseChecker {
         expected: &'static str,
     ) -> Result<(), CompileError> {
         use HirExprNode as E;
-        use syl_hir::MirPattern;
         let visit = |expr: &HirBodyExpr| self.check_static_path(expr, env, natural, expected);
         let invalid = |actual: String| {
             CompileError::lowering_at(
@@ -235,20 +234,8 @@ impl TypePhaseChecker {
             }
             E::Match { expr: target, arms } => {
                 self.check_static_path(target, env, false, expected)?;
-                for arm in arms {
-                    let matched = match &arm.pattern {
-                        MirPattern::Int(n, _) => env.const_nat_value(target, self).map(|v| v == *n),
-                        MirPattern::Bool(b, _) => {
-                            env.const_bool_value(target, self).map(|v| v == *b)
-                        }
-                        MirPattern::Wildcard(_) => Some(true),
-                        _ => None,
-                    };
-                    match matched {
-                        Some(true) => return visit(&arm.value),
-                        Some(false) => {}
-                        None => return Ok(()),
-                    }
+                if let Some(value) = env.selected_match_value(target, arms, self) {
+                    visit(value)?;
                 }
             }
             _ => {}
