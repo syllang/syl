@@ -13,10 +13,12 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
     pub(in crate::eir::build) fn hardware_constant(
         &self,
         value: &ElabExpr,
-        declared: &MirTypeRef,
+        declared: Option<&MirTypeRef>,
         env: &Env,
     ) -> Option<(EirExpr, MirTypeRef)> {
-        let ty = declared.subst(&env.type_replacements);
+        let ty = declared
+            .map(|ty| ty.subst(&env.type_replacements))
+            .or_else(|| self.operand_type(value, env))?;
         let cast = match ty.type_name()? {
             "SInt" => EirUnaryOp::Signed,
             "UInt" | "Bits" | "Bit" => EirUnaryOp::Unsigned,

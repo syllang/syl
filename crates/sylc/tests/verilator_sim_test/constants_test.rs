@@ -33,6 +33,7 @@ fn fixed_width_constants_preserve_signed_arithmetic_and_declaration_scope() {
     let source = "
         const N:nat=1-3
         const G:SInt<8> = N-2
+        const ALIAS=G
         const U:UInt<8> = (1-3)+4
         const W:SInt<80> = -0x1_0000_0000_0000_0000
         fn diff(n:nat)->nat{return n-3}
@@ -40,11 +41,14 @@ fn fixed_width_constants_preserve_signed_arithmetic_and_declaration_scope() {
         cell Top(global_q:out SInt<8>, local_q:out SInt<8>, ext:out SInt<16>,
                  neg:out SInt<8>, cmp:out Bit, div_q:out SInt<8>,
                  unsigned_q:out UInt<8>, wide:out SInt<80>,
-                 from_fn:out SInt<8>, from_global_fn:out SInt<8>) {
+                 from_fn:out SInt<8>, from_global_fn:out SInt<8>,
+                 inferred:out SInt<8>, converted:out SInt<8>) {
             const N:nat=8
             const L:SInt<8> = 1-3
             const K:SInt<8> = -128
             const F:SInt<8> = diff(1)-2
+            const A=ALIAS-1
+            const C=SInt<8>(-2)
             global_q:=G
             local_q:=L
             ext:=resize<16>(G)
@@ -55,6 +59,8 @@ fn fixed_width_constants_preserve_signed_arithmetic_and_declaration_scope() {
             wide:=W
             from_fn:=F
             from_global_fn:=DIRECT
+            inferred:=A
+            converted:=C
         }";
     let design = design(&work, source);
     let mut sim = Simulator::new(&design);
@@ -72,6 +78,8 @@ fn fixed_width_constants_preserve_signed_arithmetic_and_declaration_scope() {
         ("wide", 80, (1u128 << 80) - (1u128 << 64)),
         ("from_fn", 8, 254),
         ("from_global_fn", 8, 254),
+        ("inferred", 8, 253),
+        ("converted", 8, 254),
     ] {
         let bits = sim.read_named(port).unwrap().to_binary();
         assert_eq!(bits, format!("{value:0width$b}"), "{port}");

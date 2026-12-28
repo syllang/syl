@@ -229,8 +229,8 @@ where
             return EirExpr::const_cycle(name);
         }
         let scope = self.type_env(Some(def));
-        let value = if let Some(ty) = &item.ty
-            && let Some((code, _)) = self.hardware_constant(&item.value, ty, &scope)
+        let value = if let Some((code, _)) =
+            self.hardware_constant(&item.value, item.ty.as_ref(), &scope)
         {
             code
         } else {

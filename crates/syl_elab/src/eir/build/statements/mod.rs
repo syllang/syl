@@ -329,13 +329,13 @@ where
         request: ConstEmit<'_>,
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
-        let ty = request
-            .ty
-            .unwrap_or_else(|| MirTypeRef::path_type(vec!["nat".to_string()], request.span));
-        if let Some((code, ty)) = self.hardware_constant(request.value, &ty, env) {
+        if let Some((code, ty)) = self.hardware_constant(request.value, request.ty.as_ref(), env) {
             env.insert(request.name, code, ty);
             return Ok(Vec::new());
         }
+        let ty = request
+            .ty
+            .unwrap_or_else(|| MirTypeRef::path_type(vec!["nat".to_string()], request.span));
         let physical_name = env.local_name(request.name);
         let expression = self.elab_static_expr(request.value, env, ty.path_name() == Some("nat"));
         if let EirExpr::Str(text) = expression {

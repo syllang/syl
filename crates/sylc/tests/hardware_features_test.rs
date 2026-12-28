@@ -18,6 +18,10 @@ fn reject(src: &str, message: &str) {
 
 #[test]
 fn typed_constants_reject_runtime_reads_and_out_of_range_values() {
+    reject(
+        "cell T(x:in SInt<8>)->q:SInt<8>{const K=x q:=K}",
+        "unknown elaboration identifier",
+    );
     for expr in ["x", "x+1", "SInt<8>(x)", "(-2)+x"] {
         reject(
             &format!("cell T(x:in SInt<8>)->q:SInt<8>{{const K:SInt<8> = {expr} q:=K}}"),
