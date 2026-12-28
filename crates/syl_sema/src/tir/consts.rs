@@ -25,6 +25,8 @@ pub(super) enum TirConstKind {
 pub(super) struct TirConstEnv {
     owner: DefId,
     bindings: BTreeMap<LocalId, TirConstBinding>,
+    // Packed values are available to const MIR without becoming naturals.
+    pub(super) words: BTreeMap<LocalId, u64>,
     pub(super) visible: BTreeMap<String, LocalId>,
     visited: BTreeSet<DefId>,
     active_exprs: BTreeSet<(DefId, ExprId)>,
@@ -91,6 +93,7 @@ impl TirConstEnv {
         let mut env = Self {
             owner,
             bindings: BTreeMap::new(),
+            words: BTreeMap::new(),
             visible: BTreeMap::new(),
             visited: BTreeSet::new(),
             active_exprs: BTreeSet::new(),

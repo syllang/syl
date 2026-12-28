@@ -123,6 +123,16 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
     }
 
     fn lower(&self, expr: &ElabExpr) -> Result<ConstExpr, CompileError> {
+        let lowered = self.lower_node(expr)?;
+        // A grouped name still names the declaration whose domain controls
+        // its initializer. Other expressions may carry a local annotation.
+        if matches!(expr.node, ElabExprNode::Group(_)) && expr.wire_name().is_some() {
+            return Ok(lowered);
+        }
+        Ok(lowered.with_origin(expr.id()))
+    }
+
+    fn lower_node(&self, expr: &ElabExpr) -> Result<ConstExpr, CompileError> {
         match &expr.node {
             ElabExprNode::Ident(name) => self.ident_expr(expr, name),
             ElabExprNode::Int(value) => Ok(ConstExpr::nat(

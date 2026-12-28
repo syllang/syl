@@ -265,6 +265,16 @@ impl TypePhaseChecker {
                 continue;
             }
             self.check_hardware_type(&ty, value)?;
+            if function.is_some()
+                && let Some(width @ 65..) = self.hardware_width(&ty)
+            {
+                let env = crate::tir::consts::TirConstEnv::from_generics(
+                    owner,
+                    self.signature_generics(owner),
+                    self,
+                );
+                env.check_wide_argument(value, self, width, matches!(ty, TirType::SInt { .. }))?;
+            }
         }
         if (function.is_some() || map.is_some())
             && let Some(error) = binder.missing_arguments(name, callee.span()).next()

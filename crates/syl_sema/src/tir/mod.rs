@@ -6,7 +6,7 @@ mod checked;
 mod checker;
 mod consts;
 mod design;
-pub(crate) use design::PackedWidthResolver;
+pub(crate) use design::{PackedWidthResolver, ScalarDomain};
 mod enum_layout;
 mod extension_method;
 mod phase;

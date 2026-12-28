@@ -145,6 +145,18 @@ impl TypePhaseChecker {
                         Self::record_recoverable(errors, self.check_natural_value(value, &env));
                     }
                     Self::record_recoverable(errors, self.record_phase(value, Phase::Const));
+                    if let Some(id) = local_id
+                        && let Some(ty) = self
+                            .expr_types
+                            .get(&value.id())
+                            .and_then(|id| self.type_table.get(*id))
+                        && crate::tir::ScalarDomain::of(ty).is_some()
+                    {
+                        if valid && let Some(bits) = env.word_bits(value, self) {
+                            env.words.insert(id, bits);
+                        }
+                        continue;
+                    }
                     // Preserve generic width identity instead of substituting a default.
                     if let Some(id) = local_id
                         && let syl_hir::HirExprNode::Call { callee, .. } = &value.node

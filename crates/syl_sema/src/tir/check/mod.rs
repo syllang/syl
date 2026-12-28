@@ -56,6 +56,9 @@ impl TypePhaseChecker {
             if valid {
                 Self::record_recoverable(errors, self.check_hardware_type(&ty, &item.value));
             }
+            if crate::tir::ScalarDomain::of(&ty).is_some() {
+                self.record_expr_type(&item.value, ty.clone())?;
+            }
             self.record_binding_type(BindingRef::Def(owner), ty);
         } else if item.ty.is_none() {
             let inferred = self.infer_expr_type(owner, &item.value);

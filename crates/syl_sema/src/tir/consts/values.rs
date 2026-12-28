@@ -1,7 +1,7 @@
 use super::{TirConstEnv, TirConstValue};
 use crate::{
     hir::{HirBodyExpr, HirExprNode},
-    tir::TypePhaseChecker,
+    tir::{ScalarDomain, TypePhaseChecker},
 };
 use syl_hir::{HirMatchArm, MirPattern};
 use syl_syntax::BinaryOp;
@@ -77,6 +77,27 @@ impl TirConstEnv {
                 op: syl_syntax::UnaryOp::Not | syl_syntax::UnaryOp::NotWord,
                 expr,
             } => self.const_bool_value(expr, checker).map(|value| !value),
+            HirExprNode::Binary { op, left, right }
+                if matches!(
+                    op,
+                    BinaryOp::EqEq
+                        | BinaryOp::EqWord
+                        | BinaryOp::NotEq
+                        | BinaryOp::Lt
+                        | BinaryOp::LtEq
+                        | BinaryOp::Gt
+                        | BinaryOp::GtEq
+                ) && [left, right].iter().any(|arg| {
+                    ScalarDomain::of(&checker.infer_expr_type(self.owner, arg)).is_some()
+                }) =>
+            {
+                // Compare hardware values through the same MIR path used by
+                // functions. The natural evaluator saturates subtraction.
+                match self.const_mir_value(expr, checker)? {
+                    TirConstValue::Bool(value) => Some(value),
+                    _ => None,
+                }
+            }
             HirExprNode::Binary {
                 op, left, right, ..
             } => self.const_binary_bool_value(*op, left, right, checker),

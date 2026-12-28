@@ -11,6 +11,9 @@ use std::{collections::BTreeMap, sync::Arc};
 use syl_hir::DefId;
 use syl_hir::{ExprId, HirEnumVariantKey};
 
+mod words;
+pub(crate) use words::ScalarDomain;
+
 /// Typed analysis aggregate over a resolved [`HirDesign`].
 ///
 /// Aggregate root for TIR: owns the HIR snapshot plus type/phase/binding side
@@ -70,7 +73,11 @@ impl TirDesign {
     }
 
     pub(crate) fn width_resolver(&self) -> PackedWidthResolver {
-        PackedWidthResolver(self.hir.clone(), self.active_widths.clone())
+        PackedWidthResolver(
+            self.hir.clone(),
+            self.active_widths.clone(),
+            words::WordTypes::new(self),
+        )
     }
 
     /// Assembles a design from an aggregated HIR arena and remapped side tables.
@@ -156,7 +163,11 @@ impl TirDesign {
 }
 
 /// Resolve layouts for type arguments in software expressions, including const MIR.
-pub(crate) struct PackedWidthResolver(Arc<HirDesign>, std::collections::BTreeSet<syl_hir::DefId>);
+pub(crate) struct PackedWidthResolver(
+    Arc<HirDesign>,
+    std::collections::BTreeSet<syl_hir::DefId>,
+    words::WordTypes,
+);
 impl PackedWidthResolver {
     pub(crate) fn width(&self, owner: syl_hir::DefId, ty: &syl_hir::MirTypeRef) -> Option<u64> {
         let checker = super::TypePhaseChecker::new(self.0.clone());

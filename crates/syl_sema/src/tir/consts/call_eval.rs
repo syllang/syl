@@ -11,6 +11,28 @@ use crate::{
 use std::collections::BTreeMap;
 
 impl TirConstEnv {
+    pub(in crate::tir) fn word_bits(
+        &self,
+        expr: &HirBodyExpr,
+        checker: &TypePhaseChecker,
+    ) -> Option<u64> {
+        // Forwarding a local word needs no new copy of the const program.
+        let mut value = expr;
+        while let HirExprNode::Group(inner) = &value.node {
+            value = inner;
+        }
+        if let Some(syl_hir::resolution::HirResolution::Local(id)) =
+            checker.hir.expr_resolutions().get(&value.id())
+            && let Some(bits) = self.words.get(id)
+        {
+            return Some(*bits);
+        }
+        let TirConstValue::Nat(bits) = self.const_mir_value(expr, checker)? else {
+            return None;
+        };
+        Some(bits)
+    }
+
     pub(in crate::tir) fn const_mir_value(
         &self,
         expr: &HirBodyExpr,
@@ -74,6 +96,39 @@ impl TirConstEnv {
         expr: &HirBodyExpr,
         checker: &TypePhaseChecker,
     ) -> Result<Option<TirConstValue>, CompileError> {
+        self.evaluate_mir_in(expr, checker, None)
+    }
+
+    // A wide port is legal. Only an actual that cannot be represented by
+    // the const evaluator needs a diagnostic at the call boundary.
+    pub(in crate::tir) fn check_wide_argument(
+        &self,
+        expr: &HirBodyExpr,
+        checker: &TypePhaseChecker,
+        width: u64,
+        signed: bool,
+    ) -> Result<(), CompileError> {
+        let domain = crate::tir::ScalarDomain::Word {
+            width: Some(width),
+            signed,
+        };
+        if let Err(error) = self.evaluate_mir_in(expr, checker, Some(domain))
+            && matches!(
+                error.kind(),
+                LoweringError::Tir(crate::TirError::TypeMismatch { .. })
+            )
+        {
+            return Err(CompileError::lowering_at(error.kind().clone(), expr.span()));
+        }
+        Ok(())
+    }
+
+    fn evaluate_mir_in(
+        &self,
+        expr: &HirBodyExpr,
+        checker: &TypePhaseChecker,
+        domain: Option<crate::tir::ScalarDomain>,
+    ) -> Result<Option<TirConstValue>, CompileError> {
         let tir = TirDesignBuilder::default()
             .hir(checker.hir.clone())
             .active_widths(checker.active_widths.borrow().clone())
@@ -101,9 +156,14 @@ impl TirConstEnv {
             };
             env.bind(local.name.clone(), value);
         }
+        for (name, id) in &self.visible {
+            if let Some(bits) = self.words.get(id) {
+                env.bind(name.clone(), ConstValue::Nat(*bits));
+            }
+        }
         let mut evaluator = program.evaluator();
         Ok(TirConstValue::from_const(
-            evaluator.expr_value(&lowered, &mut env)?,
+            evaluator.mir_expr_value_in(&lowered, &mut env, domain)?,
         ))
     }
 }

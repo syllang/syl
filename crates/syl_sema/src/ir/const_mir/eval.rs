@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 use syl_hir::{DefId, ExprId};
 use syl_span::Span;
 
+mod word;
+
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct ConstEvalEnv {
@@ -347,7 +349,22 @@ impl<'program> ConstEvaluator<'program> {
         expr: &ConstExpr,
         env: &mut ConstEvalEnv,
     ) -> Result<ConstValue, CompileError> {
+        self.mir_expr_value_in(expr, env, None)
+    }
+
+    pub(crate) fn mir_expr_value_in(
+        &mut self,
+        expr: &ConstExpr,
+        env: &mut ConstEvalEnv,
+        expected: Option<crate::tir::ScalarDomain>,
+    ) -> Result<ConstValue, CompileError> {
         self.consume_step(expr.span())?;
+        if let Some(value) = self.word_value(expr, env, expected)? {
+            if let Some(origin) = expr.origin() {
+                self.expr_values.insert(origin, value.clone());
+            }
+            return Ok(value);
+        }
         let value = match expr.kind() {
             ConstExprKind::Local(local) => env.value(local.name()).ok_or_else(|| {
                 CompileError::lowering_at(
@@ -453,8 +470,12 @@ impl<'program> ConstEvaluator<'program> {
                 };
                 let mut values = BTreeMap::new();
                 let mut arg_values = Vec::new();
-                for (param, arg) in function.params().iter().zip(args) {
-                    let value = self.mir_expr_value(arg, env)?;
+                for (index, (param, arg)) in function.params().iter().zip(args).enumerate() {
+                    let expected = self
+                        .program_layout
+                        .and_then(|p| p.widths.as_ref())
+                        .and_then(|w| w.parameter_domain(*callee, index));
+                    let value = self.mir_expr_value_in(arg, env, expected)?;
                     arg_values.push(value.clone());
                     values.insert(param.clone(), value);
                 }

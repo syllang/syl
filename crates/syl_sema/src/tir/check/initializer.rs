@@ -312,23 +312,12 @@ impl TypePhaseChecker {
                 let (Some(a), Some(b)) = (eval(left)?, eval(right)?) else {
                     return Ok(None);
                 };
-                match op {
-                    BinaryOp::Add => a.checked_add(b),
-                    BinaryOp::Sub => a.checked_sub(b),
-                    BinaryOp::Mul => a.checked_mul(b),
-                    BinaryOp::Div => a.checked_div(b),
-                    BinaryOp::Rem => a.checked_rem(b),
-                    BinaryOp::AndWord => Some(a & b),
-                    BinaryOp::OrWord => Some(a | b),
-                    BinaryOp::XorWord => Some(a ^ b),
-                    BinaryOp::Shr | BinaryOp::AShr if b >= 0 => Some(a >> b.min(127)),
-                    BinaryOp::Shl => u32::try_from(b)
-                        .ok()
-                        .and_then(|s| 1_i128.checked_shl(s))
-                        .and_then(|factor| a.checked_mul(factor)),
-                    _ => return Ok(None),
-                }
-                .ok_or_else(invalid)?
+                return crate::ir::const_mir::checked_integer_binary(
+                    (*op).into(),
+                    a,
+                    b,
+                    expr.span(),
+                );
             }
             _ => {
                 let value = self.nat_value(owner, expr);

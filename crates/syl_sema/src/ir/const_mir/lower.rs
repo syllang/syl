@@ -109,7 +109,17 @@ impl<'a> ExprLowerer<'a> {
             HirExprNode::Bool(value) => {
                 ConstExpr::bool_value(*value, expr.span()).with_origin(expr.id())
             }
-            HirExprNode::Group(inner) => self.lower_expr(inner),
+            HirExprNode::Group(inner) => {
+                let lowered = self.lower_expr(inner);
+                if lowered
+                    .origin()
+                    .is_some_and(|id| self.ctx.hir().expr_resolutions().contains_key(&id))
+                {
+                    lowered
+                } else {
+                    lowered.with_origin(expr.id())
+                }
+            }
             HirExprNode::Unary {
                 op, expr: inner, ..
             } => {
