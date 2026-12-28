@@ -116,3 +116,124 @@ fn wide_hardware_is_legal_but_unrepresentable_const_arguments_are_diagnosed() {
         assert_eq!(&source[error.span.start..error.span.end], arg);
     }
 }
+
+#[test]
+fn known_conditional_arguments_preserve_literal_and_identifier_domains() {
+    let source = r#"
+        fn keep(x:SInt<8>)->SInt<8>{x}
+        fn same(a:SInt<8>,b:SInt<8>)->bool{a==b}
+        const N:nat = 1-3
+        const S:SInt<8> = 1-3
+        const Pick:SInt<8> = match same(S,0) { true=>7, false=>(1-3) }
+        const Exact:SInt<8> = match 2 { 2=>Pick, _=>0 }
+        const Natural:SInt<8> = match 3 { 2=>7, _=>(N) }
+        const Default:SInt<8> = select { default=>1-3, false=>7 }
+        const Nested:SInt<8> = select priority {
+            true=>match false { true=>5, false=>S }, true=>7, default=>0
+        }
+        const Unique:SInt<8> = select unique { false=>3, true=>1-3, default=>0 }
+        const A = keep(Exact)
+        const B = keep(Natural)
+        const C = keep(Default)
+        const D = keep(Nested)
+        const E = keep(Unique)
+        const F = keep(match true { true=>1-3, false=>7 })
+        const G = keep(select { true=>N, default=>7 })
+        const U:UInt<8> = 255
+        const Wrapped:UInt<8> = match true { true=>(U+1)/2, false=>7 }
+    "#;
+    let file = SourceParser::new(source).parse_file().unwrap();
+    let files = [file];
+    let session = SemanticSession::new(&files);
+    let checked = session.check();
+    assert!(
+        checked.diagnostics().is_empty(),
+        "{:?}",
+        checked.diagnostics()
+    );
+    let tir = checked.tir().unwrap().design();
+    let builder = ConstMirBuilder::new(tir);
+    let program = builder.build().unwrap();
+    let mut evaluator = program.evaluator();
+    for (&def, item) in tir.hir().consts() {
+        let expected = match item.name.as_str() {
+            "N" | "Natural" | "B" | "G" | "Wrapped" => 0,
+            "U" => 255,
+            _ => 254,
+        };
+        let lowered = builder.lower_const_expr(def, &item.value);
+        let mut env = ConstEvalEnv::with_owner(Some(def));
+        let actual = evaluator.expr_value(&lowered, &mut env).unwrap();
+        assert_eq!(actual, ConstValue::Nat(expected), "{}", item.name);
+    }
+}
+
+#[test]
+fn conditional_words_select_the_checked_branch_in_global_and_local_calls() {
+    let prefix = "fn same(a:SInt<8>,b:SInt<8>)->bool{a==b}";
+    for expr in [
+        "match Flag {true=>1-3,false=>7}",
+        "match 2 {1=>7,_=>1-3}",
+        "select priority {On=>1-3,default=>7}",
+        "select unique {Off=>7,default=>1-3}",
+    ] {
+        let constants = format!(
+            "const Flag:bool=true const On:Bit=1 const Off:Bit=0 \
+             const X:SInt<8>={expr} const P:bool=same(X,-2)"
+        );
+        for (global, local) in [(constants.as_str(), ""), ("", constants.as_str())] {
+            for (yes, no) in [(1, 257), (257, 1)] {
+                let source = format!(
+                    "{prefix} {global} cell Top()->q:UInt<8>{{{local} if P{{q:={yes}}}else{{q:={no}}}}}"
+                );
+                let file = SourceParser::new(&source).parse_file().unwrap();
+                let diagnostics = SemanticSession::new(&[file]).diagnostics();
+                if yes == 1 {
+                    assert!(diagnostics.is_empty(), "{source}\n{diagnostics:?}");
+                } else {
+                    let [error] = diagnostics.as_slice() else {
+                        panic!("{source}\n{diagnostics:?}");
+                    };
+                    assert_eq!(error.code.as_deref(), Some("E_MIDDLE_LITERAL_OUT_OF_RANGE"));
+                    assert_eq!(&source[error.span.start..error.span.end], "257");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn static_checks_match_signed_keys_and_leave_unique_overlap_in_hardware() {
+    let prefix = "const S:SInt<8>=1-3";
+    for (zero, fallback) in [("1/0", "7"), ("7", "1/0")] {
+        let source = format!("{prefix} const N:nat=match S{{0=>{zero},_=>{fallback}}}");
+        let file = SourceParser::new(&source).parse_file().unwrap();
+        let diagnostics = SemanticSession::new(&[file]).diagnostics();
+        if fallback == "7" {
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        } else {
+            let [error] = diagnostics.as_slice() else {
+                panic!("{diagnostics:?}");
+            };
+            assert_eq!(error.code.as_deref(), Some("E_MIDDLE_INVALID_CONST_BINARY"));
+            assert_eq!(error.span.start, source.rfind('0').unwrap());
+        }
+    }
+    let source = "const X:SInt<8>=select unique{true=>1-3,true=>7,default=>0}";
+    let files = [SourceParser::new(source).parse_file().unwrap()];
+    let session = SemanticSession::new(&files);
+    let checked = session.check();
+    let tir = checked.tir().unwrap().design();
+    let (&owner, item) = tir.hir().consts().iter().next().unwrap();
+    let builder = ConstMirBuilder::new(tir);
+    let lowered = builder.lower_const_expr(owner, &item.value);
+    let mut env = ConstEvalEnv::with_owner(Some(owner));
+    assert!(
+        builder
+            .build()
+            .unwrap()
+            .evaluator()
+            .expr_value(&lowered, &mut env)
+            .is_err()
+    );
+}

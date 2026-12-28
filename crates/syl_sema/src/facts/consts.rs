@@ -36,8 +36,8 @@ impl ConstFacts {
             let Some(item) = tir.hir().consts().get(&def) else {
                 continue;
             };
-            let expr = lowering.lower_const_expr(def, &item.value);
             let mut env = ConstEvalEnv::with_owner(Some(def));
+            let expr = lowering.lower_const_expr_in(def, &item.value, &program, &env);
             let Ok(value) = evaluator.expr_value(&expr, &mut env) else {
                 continue;
             };

@@ -7,6 +7,29 @@ use syl_hir::{DefId, HirBodyExpr, HirExprNode, resolution::HirResolution};
 use syl_syntax::{BinaryOp, UnaryOp};
 
 impl TypePhaseChecker {
+    // The backend can lower match/select arms independently. Preserve the
+    // result's arithmetic domain on each arm without typing its operands.
+    pub(super) fn record_const_type(
+        &mut self,
+        expr: &HirBodyExpr,
+        ty: &crate::tir::TirType,
+    ) -> Result<(), CompileError> {
+        self.record_expr_type(expr, ty.clone())?;
+        if crate::tir::ScalarDomain::of(ty).is_none() {
+            return Ok(());
+        }
+        match &expr.node {
+            HirExprNode::Group(inner) => self.record_const_type(inner, ty),
+            HirExprNode::Match { arms, .. } => arms
+                .iter()
+                .try_for_each(|arm| self.record_const_type(&arm.value, ty)),
+            HirExprNode::Select { arms, .. } => arms
+                .iter()
+                .try_for_each(|arm| self.record_const_type(&arm.value, ty)),
+            _ => Ok(()),
+        }
+    }
+
     // Visit every alternative, even when elaboration can select one immediately.
     // Callers can still record a declaration's type after an error, but should
     // not try to evaluate a value whose arguments failed validation.
@@ -234,7 +257,7 @@ impl TypePhaseChecker {
                     }
                     self.check_static_path(&arm.pattern, env, false, expected)?;
                     let selected = env.const_bool_value(&arm.pattern, self).or_else(|| {
-                        env.const_nat_value(&arm.pattern, self)
+                        env.condition_number(&arm.pattern, self)
                             .map(|value| value != 0)
                     });
                     match selected {

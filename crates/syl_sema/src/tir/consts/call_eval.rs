@@ -140,7 +140,6 @@ impl TirConstEnv {
             .binding_types(checker.binding_types.clone())
             .build();
         let lowering = ConstMirBuilder::new(&tir);
-        let lowered = lowering.lower_const_expr(self.owner, expr);
         let program = lowering.build()?;
         let mut env = ConstEvalEnv::with_owner(Some(self.owner));
         for (id, binding) in &self.bindings {
@@ -161,6 +160,7 @@ impl TirConstEnv {
                 env.bind(name.clone(), ConstValue::Nat(*bits));
             }
         }
+        let lowered = lowering.lower_const_expr_in(self.owner, expr, &program, &env);
         let mut evaluator = program.evaluator();
         Ok(TirConstValue::from_const(
             evaluator.mir_expr_value_in(&lowered, &mut env, domain)?,

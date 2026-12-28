@@ -7,6 +7,20 @@ use syl_hir::{HirMatchArm, MirPattern};
 use syl_syntax::BinaryOp;
 
 impl TirConstEnv {
+    // Matching a scalar tests its stored bits. A negative signed constant
+    // must not become zero by evaluating its initializer as a natural.
+    pub(in crate::tir) fn condition_number(
+        &self,
+        expr: &HirBodyExpr,
+        checker: &TypePhaseChecker,
+    ) -> Option<u64> {
+        if ScalarDomain::of(&checker.infer_expr_type(self.owner, expr)).is_some() {
+            self.word_bits(expr, checker)
+        } else {
+            self.const_nat_value(expr, checker)
+        }
+    }
+
     pub(in crate::tir) fn selected_match_value<'a>(
         &self,
         target: &HirBodyExpr,
@@ -15,7 +29,7 @@ impl TirConstEnv {
     ) -> Option<&'a HirBodyExpr> {
         for arm in arms {
             let matched = match &arm.pattern {
-                MirPattern::Int(n, _) => self.const_nat_value(target, checker)? == *n,
+                MirPattern::Int(n, _) => self.condition_number(target, checker)? == *n,
                 MirPattern::Bool(b, _) => self.const_bool_value(target, checker)? == *b,
                 MirPattern::Wildcard(_) => true,
                 _ => return None,
@@ -293,7 +307,7 @@ impl TirConstEnv {
                         fallback = Some(&arm.value);
                     } else if self
                         .const_bool_value(&arm.pattern, checker)
-                        .or_else(|| self.const_nat_value(&arm.pattern, checker).map(|v| v != 0))?
+                        .or_else(|| self.condition_number(&arm.pattern, checker).map(|v| v != 0))?
                     {
                         return self.const_nat_value(&arm.value, checker);
                     }

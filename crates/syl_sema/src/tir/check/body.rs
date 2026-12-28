@@ -126,7 +126,10 @@ impl TypePhaseChecker {
                             errors,
                             self.record_decl_local_type(name, *id, *span, explicit_ty.clone()),
                         );
-                        Self::record_recoverable(errors, self.record_expr_type(value, explicit_ty));
+                        Self::record_recoverable(
+                            errors,
+                            self.record_const_type(value, &explicit_ty),
+                        );
                     }
                     let valid = self.check_const_initializer(value, errors)?;
                     let natural = if let Some(ty) = ty {
@@ -137,6 +140,9 @@ impl TypePhaseChecker {
                     } else {
                         let inferred = self.infer_expr_type(self.current_owner()?, value);
                         let natural = inferred == TirType::Nat;
+                        if crate::tir::ScalarDomain::of(&inferred).is_some() {
+                            self.record_const_type(value, &inferred)?;
+                        }
                         self.record_decl_local_type(name, *id, *span, inferred)?;
                         natural
                     };
