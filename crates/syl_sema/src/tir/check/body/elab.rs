@@ -49,6 +49,7 @@ impl TypePhaseChecker {
         context: HardwareCheckContext<'_>,
     ) -> Result<TirConstEnv, CompileError> {
         Self::record_recoverable(context.errors, self.record_phase(cond, Phase::Const));
+        self.check_const_initializer(cond, context.errors)?;
         Self::record_recoverable(context.errors, self.require_const_bool(cond, context.env));
         match context.env.const_bool_value(cond, self) {
             Some(true) => {
@@ -98,6 +99,7 @@ impl TypePhaseChecker {
             self.record_decl_local_type(loop_decl.name, loop_decl.id, loop_decl.span, TirType::Nat),
         );
         Self::record_recoverable(context.errors, self.record_phase(range, Phase::Const));
+        self.check_const_initializer(range, context.errors)?;
         Self::record_recoverable(context.errors, self.require_const_range(range, context.env));
         let loop_env = if let Some(loop_id) = loop_id {
             context
@@ -207,6 +209,7 @@ impl TypePhaseChecker {
         }
         if let Some(expr) = stmt.value {
             Self::record_recoverable(errors, self.record_phase(expr, Phase::Const));
+            self.check_const_initializer(expr, errors)?;
             if let Some(kind) = scalar_kind {
                 self.require_const_expr_kind(expr, env, kind, errors);
             }
@@ -256,6 +259,7 @@ impl TypePhaseChecker {
         }
         Self::record_recoverable(errors, self.record_phase(stmt.target, Phase::Const));
         Self::record_recoverable(errors, self.record_phase(stmt.value, Phase::Const));
+        self.check_const_initializer(stmt.value, errors)?;
         match &stmt.target.node {
             HirExprNode::Ident(_) => {
                 let Some(kind) = env.kind_for_local(id) else {

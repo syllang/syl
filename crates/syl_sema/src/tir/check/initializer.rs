@@ -31,9 +31,14 @@ impl TypePhaseChecker {
                 self.check_branch_types(arms.iter().map(|a| &a.value), errors);
             }
             HirExprNode::Field { base: inner, .. }
+            | HirExprNode::GenericApp { callee: inner, .. }
             | HirExprNode::Unary { expr: inner, .. }
             | HirExprNode::Group(inner) => self.check_const_initializer(inner, errors)?,
             HirExprNode::Binary { left, right, .. }
+            | HirExprNode::Range {
+                start: left,
+                end: right,
+            }
             | HirExprNode::Index {
                 base: left,
                 index: right,
@@ -58,6 +63,7 @@ impl TypePhaseChecker {
                     Self::record_recoverable(errors, result);
                 }
                 Self::record_recoverable(errors, self.check_call_types(callee, args));
+                self.check_const_initializer(callee, errors)?;
                 for arg in args {
                     self.check_const_initializer(&arg.value, errors)?;
                 }
