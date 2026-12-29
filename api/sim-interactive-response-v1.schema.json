@@ -38,19 +38,52 @@
     "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "counter": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
     "bits": {"type": "string", "pattern": "^[01xz]+$"},
-    "logs": {"type": "array", "maxItems": 128, "items": {"type": "string"}},
+    "location": {
+      "type": "object",
+      "required": ["uri", "line", "column", "byte_start", "byte_end"],
+      "properties": {
+        "uri": {"type": "string"},
+        "line": {"type": "integer", "minimum": 1},
+        "column": {"type": "integer", "minimum": 1},
+        "byte_start": {"$ref": "#/$defs/counter"},
+        "byte_end": {"$ref": "#/$defs/counter"}
+      }
+    },
+    "warning": {
+      "type": "object",
+      "required": ["code", "cycle", "message", "path", "location"],
+      "properties": {
+        "code": {"const": "W_SIM_UNIQUE"},
+        "cycle": {"$ref": "#/$defs/counter"},
+        "message": {"type": "string"},
+        "path": {"type": "string"},
+        "location": {"oneOf": [{"$ref": "#/$defs/location"}, {"type": "null"}]}
+      }
+    },
+    "messages": {
+      "description": "Optional per-step messages, including those emitted before a terminal failure.",
+      "type": "object",
+      "properties": {
+        "logs": {"type": "array", "maxItems": 128, "items": {"type": "string"}},
+        "logs_truncated": {"type": "boolean"},
+        "warnings": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/warning"}},
+        "warnings_truncated": {"type": "boolean"}
+      },
+      "dependentRequired": {
+        "logs": ["logs_truncated"], "logs_truncated": ["logs"],
+        "warnings": ["warnings_truncated"], "warnings_truncated": ["warnings"]
+      }
+    },
     "sample": {
       "type": "object",
+      "$ref": "#/$defs/messages",
       "required": ["ok", "step", "cycle", "values"],
       "properties": {
         "ok": {"const": true},
         "step": {"$ref": "#/$defs/counter"},
         "cycle": {"$ref": "#/$defs/counter"},
-        "values": {"type": "object", "additionalProperties": {"$ref": "#/$defs/bits"}},
-        "logs": {"$ref": "#/$defs/logs"},
-        "logs_truncated": {"type": "boolean"}
-      },
-      "dependentRequired": {"logs": ["logs_truncated"], "logs_truncated": ["logs"]}
+        "values": {"type": "object", "additionalProperties": {"$ref": "#/$defs/bits"}}
+      }
     },
     "description": {
       "type": "object",
@@ -110,14 +143,26 @@
         "terminal": {"type": "boolean"},
         "step": {"$ref": "#/$defs/counter"},
         "cycle": {"$ref": "#/$defs/counter"},
-        "error": {"$ref": "#/$defs/error"},
-        "logs": {"$ref": "#/$defs/logs"},
-        "logs_truncated": {"type": "boolean"}
+        "error": {"$ref": "#/$defs/error"}
       },
-      "dependentRequired": {"logs": ["logs_truncated"], "logs_truncated": ["logs"]},
       "if": {"properties": {"terminal": {"const": false}}},
-      "then": {"properties": {"error": {"properties": {"code": {"const": "invalid"}, "phase": {"const": "validate"}}}}},
-      "else": {"properties": {"error": {"properties": {"code": {"enum": ["runtime", "assertion", "mismatch"]}, "phase": {"enum": ["drive", "rising", "falling", "expect"]}}}}}
+      "then": {
+        "properties": {
+          "error": {"properties": {"code": {"const": "invalid"}, "phase": {"const": "validate"}}},
+          "logs": false, "logs_truncated": false, "warnings": false, "warnings_truncated": false
+        }
+      },
+      "else": {
+        "$ref": "#/$defs/messages",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {"enum": ["runtime", "assertion", "mismatch"]},
+              "phase": {"enum": ["drive", "rising", "falling", "expect"]}
+            }
+          }
+        }
+      }
     },
     "error": {
       "type": "object",
@@ -130,17 +175,7 @@
         "attempted_cycle": {"$ref": "#/$defs/counter"},
         "expected": {"$ref": "#/$defs/bits"},
         "actual": {"$ref": "#/$defs/bits"},
-        "location": {
-          "type": "object",
-          "required": ["uri", "line", "column", "byte_start", "byte_end"],
-          "properties": {
-            "uri": {"type": "string"},
-            "line": {"type": "integer", "minimum": 1},
-            "column": {"type": "integer", "minimum": 1},
-            "byte_start": {"$ref": "#/$defs/counter"},
-            "byte_end": {"$ref": "#/$defs/counter"}
-          }
-        }
+        "location": {"$ref": "#/$defs/location"}
       },
       "allOf": [
         {

@@ -14,6 +14,11 @@ pub(super) fn describe(path: &[&str], info: &mut Value) {
                 "request_schema_path": "api/sim-interactive-request-v1.schema.json",
                 "response_schema_path": SIM_RESPONSE,
                 "operations": ["signals", "describe", "step", "peek", "close"],
+                "optional_step_fields": ["logs", "logs_truncated", "warnings", "warnings_truncated"],
+                "client_recording": {
+                    "kind": "syltest.session", "schema_version": 1,
+                    "schema_path": "api/session-record-v1.schema.json",
+                },
                 "bit_order": "msb_first", "digits": "01xz",
                 "max_request_bytes": crate::sim::MAX_INTERACTIVE_BYTES,
             });

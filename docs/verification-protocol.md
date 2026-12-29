@@ -77,14 +77,16 @@ zero-based `line` and UTF-16 `character` coordinates. An unavailable source is n
 
 A prefix can start at the root or just below it. By default, `signals` starts at
 offset 0 and returns up to 128 entries. Use a limit of 1 to 256. Pass the
-returned `next_offset` unchanged
-with the same prefix to continue. A null cursor ends the list. Discovery and
-description work before the first step.
+returned `next_offset` unchanged with the same prefix to continue. A null
+cursor ends the list. Discovery and description work before the first step.
 
-For `read`, `expect` and `describe`, use a full path such as `CheckedSkid.buffered.head`,
-a top-relative path such as `buffered.head`, or a physical top port such as
-`down_payload`. The resolver rejects ambiguous paths. For example,
-`buffered.valid` and `buffered.$local.valid` can refer to different signals.
+For `read`, `expect` and `describe`, use the full `path` returned by `signals`,
+a unique top-relative path such as `buffered.head`, or a physical top port
+such as `down_payload`. A full path can also use the canonical root from
+`sylc instance`. Avoid constructing a prefix from a short cell name because
+the selected root may include the module path. Read keys retain the requested
+spelling. The resolver rejects ambiguous paths. For example, `buffered.valid`
+and `buffered.$local.valid` can refer to different signals.
 Resolve names again after changing top, parameters or source. Use `drive` only
 for physical top inputs and inouts other than clocks. Drive clocks through
 `clocks`. Internal signals are read-only.
@@ -110,6 +112,11 @@ for physical top inputs and inouts other than clocks. Drive clocks through
 - A step with DUT log output also returns `logs` and `logs_truncated`, even on a
   terminal failure. The simulator retains a prefix of complete log entries per
   request across repeats, up to 128 entries and 64 KiB.
+- Overlapping guards in `select unique` can add `warnings` and
+  `warnings_truncated` to a step, including a terminal reply. Each warning has
+  `code` (`W_SIM_UNIQUE`), `path`, `cycle`, `message` and a nullable `location`.
+  The simulator retains up to 64 warnings and 64 KiB of encoded warning data
+  per request. A later `peek` carries neither warnings nor logs.
 
 ### Handle failures and shutdown
 
@@ -123,6 +130,11 @@ Preserve the first failing request and reply. A mismatch includes `path`,
 half-open UTF-8 byte offsets and one-based `line` and `column`. Error columns
 count Unicode scalar values. Interactive source and error URIs identify modules
 with the `syl-module:` scheme. Use stderr diagnostics for local file paths.
+
+Use `--strict-unique` to make overlapping guards a terminal runtime error.
+`--fail-on-x` rejects indeterminate assertions and checks for unknown output
+bits after every iteration. On the final sample, an explicit expectation
+mismatch takes precedence over the unknown-output check.
 
 On a terminal error the process exits nonzero. On `close` or clean EOF it exits
 normally. Check the exit status even after the last response. A startup failure
@@ -147,7 +159,7 @@ replaced.
 | Client | Record with a selected `design` | Verify on a fresh session |
 |---|---|---|
 | [Python](../bindings/python/README.md#record-once-check-again) | `with design.sim(record=path) as dut:` | `design.replay_session(path)` |
-| [Rust](../bindings/rust/README.md#failures-and-portable-recordings) | `let mut dut = design.simulator().record(path).open()?;` then `dut.close()?;` | `design.simulator().replay(path)?` |
+| [Rust](../bindings/rust/README.md#failures-and-portable-recordings) | `let mut dut = design.simulator().record(&path).open()?;` then `dut.close()?;` | `design.simulator().replay(&path)?` |
 
 Both clients return a replay report whose `failure` field identifies a
 reproduced terminal error. A verified recording can therefore contain a

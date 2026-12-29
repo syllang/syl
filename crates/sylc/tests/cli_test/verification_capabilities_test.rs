@@ -73,6 +73,12 @@ fn session_inventory_and_wire_examples_agree() {
     assert_eq!(stream["schema_path"], spec["response_schema_path"]);
     let requests = schema(&spec["request_schema_path"]);
     let responses = schema(&spec["response_schema_path"]);
+    let recording = &spec["client_recording"];
+    let records = schema(&recording["schema_path"]);
+    let header = &records["$defs"]["header"]["properties"];
+    for field in ["kind", "schema_version"] {
+        assert_eq!(header[field]["const"], recording[field]);
+    }
     let example = guide_block("jsonl", "buffered.head");
     let ops: BTreeSet<String> = example
         .lines()
@@ -89,6 +95,14 @@ fn session_inventory_and_wire_examples_agree() {
         assert_eq!(
             requests["$defs"][op.as_str()]["properties"]["op"]["const"],
             *op
+        );
+        let target = format!("sim-interactive-request-v1.schema.json#/$defs/{op}");
+        let recorded = records["$defs"]["exchange"]["oneOf"].as_array().unwrap();
+        assert_eq!(
+            recorded
+                .iter()
+                .any(|rule| rule["properties"]["request"]["$ref"] == target),
+            op != "close"
         );
     }
     p.write("skid_test.syl", SKID);
@@ -123,6 +137,45 @@ fn session_inventory_and_wire_examples_agree() {
 }
 
 #[test]
+fn optional_step_messages_match_the_inventory_and_response_schema() {
+    let p = TestProject::new();
+    let data = inventory(&p);
+    let spec = &named(&data["commands"], "sim")["interactive_protocol"];
+    let responses = schema(&spec["response_schema_path"]);
+    let defs = &responses["$defs"];
+    assert_fields(
+        &defs["messages"]["properties"],
+        &spec["optional_step_fields"],
+    );
+    p.write(
+        "warnings_test.syl",
+        r#"cell Top(clk:in Clock,i:in Bit)->y:Bit {
+        y:=select unique {i=>1,i=>0,default=>0,}
+        log("sample {i:b}")
+    }"#,
+    );
+    let lines = interactive(
+        &p,
+        &["warnings_test.syl", "--top", "Top"],
+        r#"{"op":"step","drive":{"i":"1"},"clocks":["clk"]}
+{"op":"peek","read":["y"]}
+{"op":"close"}
+"#,
+    );
+    for field in spec["optional_step_fields"].as_array().unwrap() {
+        let name = field.as_str().unwrap();
+        assert!(lines[1].get(name).is_some());
+        assert!(lines[2].get(name).is_none());
+    }
+    assert_eq!(lines[1]["logs_truncated"], false);
+    assert_eq!(lines[1]["warnings_truncated"], false);
+    let warning = &lines[1]["warnings"][0];
+    assert_fields(warning, &defs["warning"]["required"]);
+    assert_fields(&warning["location"], &defs["location"]["required"]);
+    assert_eq!(warning["code"], "W_SIM_UNIQUE");
+}
+
+#[test]
 fn interactive_flag_constraints_hold_before_the_greeting() {
     let p = TestProject::new();
     let data = inventory(&p);
@@ -138,7 +191,10 @@ fn interactive_flag_constraints_hold_before_the_greeting() {
     ] {
         let out = p.run("", &args);
         failure(&out);
-        assert_eq!(report(&out)["diagnostics"][0]["code"], "E_CLI");
+        let envelope = report(&out);
+        assert_eq!(envelope["status"], "failure");
+        assert_eq!(envelope["exit_code"], 1);
+        assert_eq!(envelope["diagnostics"][0]["code"], "E_CLI");
     }
     let incompatible = [
         ("--backend", "auto"),
@@ -170,6 +226,16 @@ fn interactive_flag_constraints_hold_before_the_greeting() {
         let out = p.run("", &args);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
         assert!(out.stdout.is_empty());
+        args.push("--machine");
+        let out = p.run("", &args);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+        let envelope = report(&out);
+        assert_eq!(envelope["diagnostics"][0]["code"], "E_USAGE");
+        assert_eq!(envelope["usage"]["kind"], "argument_conflict");
+        assert_eq!(envelope["usage"]["arguments"], json!(["--interactive"]));
+        let conflict = envelope["usage"]["conflicts_with"][0].as_str().unwrap();
+        assert_eq!(conflict.split_whitespace().next(), Some(name));
     }
 }
 
