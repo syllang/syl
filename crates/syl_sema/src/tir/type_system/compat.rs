@@ -80,6 +80,25 @@ impl TypePhaseChecker {
         }
     }
 
+    /// A producer may feed a consumer, or a parent may forward its own
+    /// view. Every array dimension, interface and payload must still match.
+    pub(in crate::tir) fn compatible_view_arguments(
+        &self,
+        expected: &TirType,
+        actual: &TirType,
+    ) -> bool {
+        use TirType::{Array, View};
+        let same_shape = match (expected, actual) {
+            (Array { len: a, .. }, Array { len: b, .. }) => self.const_terms_compatible(a, b),
+            (View { .. }, View { .. }) => true,
+            _ => false,
+        };
+        same_shape
+            && matches!((expected.endpoint_element(), actual.endpoint_element()),
+                (View { base: a, .. }, View { base: b, .. })
+                if self.types_compatible_for_return(a, b, false))
+    }
+
     pub(in crate::tir) fn types_compatible_for_return(
         &self,
         expected: &TirType,
@@ -269,24 +288,72 @@ impl TypePhaseChecker {
         let field_ty = self
             .hir
             .member_field_type(def, base.selected_view(), field)?;
-        let ty = self.type_from_mir_type_ref(def, &field_ty).ok()?;
-        let generics = self
-            .hir
-            .structs()
-            .get(&def)
-            .map(|item| &item.generics)
-            .or_else(|| self.hir.bundles().get(&def).map(|item| &item.generics))
-            .or_else(|| self.hir.interfaces().get(&def).map(|item| &item.generics))?;
+        let generics = self.signature_generics(def);
         let bindings = generics
             .iter()
             .zip(base.generic_args())
             .filter_map(|(generic, arg)| Some((generic.id?, arg.clone())))
             .collect();
-        Some(ty.substitute(&bindings))
+        self.instantiated_type(def, &field_ty, &bindings).ok()
+    }
+
+    pub(in crate::tir) fn instantiated_type(
+        &self,
+        def: DefId,
+        declared: &syl_hir::MirTypeRef,
+        bindings: &BTreeMap<LocalId, TirGenericArg>,
+    ) -> Result<TirType, CompileError> {
+        let mut result = self
+            .type_from_mir_type_ref(def, declared)?
+            .substitute(bindings);
+        if let TirType::Array { .. } = result {
+            // A computed dimension, unlike a bare generic, is not a single
+            // local id. Substitute on its original tree before comparing it.
+            let actuals = self
+                .signature_generics(def)
+                .iter()
+                .filter_map(|formal| {
+                    let TirGenericArg::Const(term) = bindings.get(&formal.id?)? else {
+                        return None;
+                    };
+                    let value = self.evaluated_const_term(term);
+                    let ty = syl_hir::MirTypeRef::path_type(vec![value.label()], formal.span);
+                    Some((formal.name.clone(), ty))
+                })
+                .collect();
+            let specialized = declared.subst(&actuals);
+            let mut source = &specialized;
+            let mut output = &mut result;
+            while let (Some((dimension, inner)), TirType::Array { len, elem }) =
+                (source.array(), output)
+            {
+                if matches!(len, TirConstTerm::Expr { .. }) {
+                    use crate::ir::mir::MirConstExprFacts;
+                    *len = dimension
+                        .eval_nat(&|_| None)
+                        .map(TirConstTerm::NatLiteral)
+                        .unwrap_or_else(|| TirConstTerm::Expr {
+                            label: dimension.fact_key(),
+                        });
+                }
+                source = inner;
+                output = elem;
+            }
+        }
+        Ok(result)
     }
 }
 
 impl TirType {
+    /// Interface arrays flatten to one vector per field. The direction of
+    /// each field follows its element view, while the layout keeps the count.
+    pub(crate) fn endpoint_element(&self) -> &Self {
+        match self {
+            Self::Array { elem, .. } if matches!(elem.as_ref(), Self::View { .. }) => elem,
+            _ => self,
+        }
+    }
+
     pub(in crate::tir) fn substitute(&self, bindings: &BTreeMap<LocalId, TirGenericArg>) -> Self {
         match self {
             Self::Named {

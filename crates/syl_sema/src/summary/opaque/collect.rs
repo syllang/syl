@@ -219,7 +219,7 @@ fn endpoint_for_local(
 }
 
 fn protocol_for_type(protocols: &ProtocolFacts, ty: &TirType) -> Option<SummaryProtocol> {
-    match ty {
+    match ty.endpoint_element() {
         TirType::View { base, .. } => base
             .definition()
             .and_then(|interface| protocols.get(interface))
