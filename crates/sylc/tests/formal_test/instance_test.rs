@@ -36,3 +36,67 @@ cell Top<W:nat, ENABLE:bool=true>(clk:in Clock, x:in UInt<W>) -> hit: Bit {
         assert!(harness.contains(".W(8)") && harness.contains(".ENABLE(1'b1)"));
     }
 }
+
+#[test]
+fn real_solver_and_replay_use_the_same_saved_boolean_and_width() {
+    if !tools_available() {
+        return;
+    }
+    let p = Project::new(
+        r#"
+cell Hold<W:nat=3,SAFE:bool=true>(
+    clk: in Clock, rst: in Reset, x: in UInt<W>
+) -> y: Bit {
+    reg q: UInt<W> reset(rst, 0)
+    next q := x
+    signal hit: Bit := q == x
+    y := hit
+    if SAFE { assert(not (hit and not hit), "contradiction") }
+    else { assert(hit, "payload changed") }
+}
+"#,
+    );
+    for (file, param) in [("good.json", "SAFE=true"), ("bad.json", "SAFE=false")] {
+        let generated = p.run(&[
+            "instance", "--top", "Hold", "--param", "W=8", "--param", param, "--out", file,
+        ]);
+        assert!(generated.status.success(), "{generated:?}");
+    }
+    let check = |instance, dir| {
+        p.run(&[
+            "prove",
+            "--instance",
+            instance,
+            "--bmc",
+            "--depth",
+            "5",
+            "--out-dir",
+            dir,
+        ])
+    };
+    let safe = result(&check("good.json", "safe"), "bounded", true);
+    assert_eq!(safe["parameters"], json!({"W":8, "SAFE":true}));
+    let unsafe_case = result(&check("bad.json", "bad"), "failed", false);
+    assert_eq!(unsafe_case["parameters"], json!({"W":8,"SAFE":false}));
+    let failure = &unsafe_case["native_replay"]["failure"];
+    assert_eq!(failure["cycle"], 2);
+    assert_eq!(failure["message"], "payload changed");
+    let replay = |instance| {
+        p.run(&[
+            "replay",
+            "--instance",
+            instance,
+            "--witness",
+            "bad/counterexample.json",
+        ])
+    };
+    let same = result(&replay("bad.json"), "reproduced", true);
+    assert_eq!(&same["failure"], failure);
+    let different = result(&replay("good.json"), "invalid", false);
+    assert!(
+        different["message"]
+            .as_str()
+            .unwrap()
+            .contains("parameters")
+    );
+}
