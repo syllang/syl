@@ -70,6 +70,19 @@ private[syltest] final case class FormalResponse(raw: JsonNode, code: Int, stder
     try Json.parse(Files.readString(path))
     catch case NonFatal(e) => invalid(s"cannot read $path: ${e.getMessage}")
 
+  private def savedInstance(design: Design, file: String): JsonNode =
+    val saved = read(design.cwd.resolve(file))
+    verify(number(saved, "schema_version") == 1 && text(saved, "mode") == "concrete", "instance")
+    val top = text(raw, "top")
+    if top != text(saved, "top") then
+      // Moving a standalone source can change its module prefix. Only the
+      // compiler can attest to the exact new name for this saved instance.
+      val args = design.command("inspect") :+ "--json"
+      val inspected = FormalCli.invoke(design, args, design.timeoutMs, None)
+      verify(inspected.code == 0 && number(inspected.raw, "schema_version") == 1 &&
+        top.nonEmpty && text(inspected.raw, "top") == top, "relocated instance top")
+    saved
+
   private def checkTarget(design: Design, selected: JsonNode): Unit =
     val top = text(raw, "top")
     val params = selected.path("parameters")
@@ -85,10 +98,8 @@ private[syltest] final case class FormalResponse(raw: JsonNode, code: Int, stder
           verify(params.path(key).toString == value.toString, s"parameter $key")
         }
       case Some(path) =>
-        val saved = read(design.cwd.resolve(path))
-        val actual = saved.path("parameters")
-        verify(number(saved, "schema_version") == 1 && text(saved, "mode") == "concrete" &&
-          top == text(saved, "top") && actual.isObject && params.size() == actual.size(), "instance")
+        val actual = savedInstance(design, path).path("parameters")
+        verify(actual.isObject && params.size() == actual.size(), "instance parameters")
         actual.properties().asScala.foreach { entry =>
           val value = entry.getValue
           verify(value.isBoolean || (value.isString && value.stringValue().matches("[0-9]+")),
@@ -205,6 +216,7 @@ private[syltest] final case class FormalResponse(raw: JsonNode, code: Int, stder
     }
     verify(raw.has("failure") == failure.nonEmpty && !raw.has("native_replay"), "replay observation")
     if failure.isEmpty then
-      val expected = design.instance.fold(design.top)(file => text(read(design.cwd.resolve(file)), "top"))
-      verify(text(raw, "top") == expected, "top")
+      design.instance match
+        case Some(file) => savedInstance(design, file)
+        case None => verify(text(raw, "top") == design.top, "top")
     new FormalResult(design, "replay", status, raw, code, stderr, None, None, failure, None)

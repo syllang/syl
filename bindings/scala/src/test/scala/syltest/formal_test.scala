@@ -254,3 +254,37 @@ class RealFormalTests extends munit.FunSuite:
         intercept[IllegalArgumentException](overlay.replay(bad.counterexample.get))
       }
     }
+
+    test("a relocated standalone instance requires the compiler's exact new canonical top") {
+      withFormalDir { dir =>
+        val source = dir.resolve("register_test.syl")
+        Files.writeString(source, """
+          cell Sample<W: nat = 4>(clk: in Clock, rst: in Reset, d: in UInt<W>) -> q: UInt<W> {
+            reg held: UInt<W> reset(rst, 0)
+            next held := d
+            q := held
+          }
+        """)
+        val design = Design("register_test.syl", "Sample", Map("W" -> 8), cwd = dir)
+        val cmd = design.command("instance") ++ Vector("--out", "saved_test.json")
+        assertEquals(new ProcessBuilder(cmd.asJava).directory(dir.toFile).inheritIO().start().waitFor(), 0)
+        val moved = Files.createDirectory(dir.resolve("another")).resolve(source.getFileName)
+        Files.move(source, moved)
+        val saved = Design("another/register_test.syl", instance = Some("saved_test.json"), cwd = dir)
+        val job = saved.formal(depth = 5, solver = "z3")
+        val captured = check("capture", port("q") === port("d").past)
+        val proof = job.prove(captured).expect(Proved)
+        assertEquals(proof.report.path("top").stringValue(), "another.register_test.Sample")
+        val bad = job.bmc(check("wrong", port("q") === port("d"))).expect(Failed)
+        bad.replay().expect(Reproduced)
+        saved.replay(Path.of("missing_test.json")).expect(Invalid)
+        val fake = proof.report.deepCopy().asInstanceOf[ObjectNode]
+        fake.put("top", "unrelated.register_test.Sample")
+        val evidence = fake.deepCopy()
+        evidence.remove("out_dir")
+        Files.writeString(proof.outDir.get.resolve("result.json"), Json.render(evidence))
+        intercept[FormalException] {
+          FormalResponse(fake, 0, "").job(job, "prove", NullNode.getInstance(), Formal.document(Seq(captured)))
+        }
+      }
+    }

@@ -108,6 +108,9 @@ recur. `Invalid` means the witness was rejected.
 
 ## Choose a job and inspect evidence
 
+- Select a saved target with `Design(source, instance = Some("saved.json"))`.
+  If moving a standalone source changes its canonical top name, the SDK
+  checks the new name with `sylc inspect --instance` on the selected source.
 - Call `design.formal(solver = "z3", resetCycles = Some(2))` to request two
   synchronous reset edges. Without configuration, `design.prove(...)`,
   `design.bmc(...)` and `design.cover(...)` use Yices, depth 16 and a 60-second
