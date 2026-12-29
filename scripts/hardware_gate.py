@@ -132,6 +132,7 @@ def check(group, work):
         for module in ("build_test", "build_image_test", "synth_test"):
             cargo_test("cli_test", module + "::")
         run(sys.executable, "scripts/model_examples_test.py")
+        run(sys.executable, "tests/values/constants_test.py", "--rtl", "--jobs", "2")
     elif group == "protocol":
         cargo_test("protocol_test")
     elif group == "formal":
