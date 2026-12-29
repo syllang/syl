@@ -1,11 +1,33 @@
 //! Emit a closed formal environment. Only checked identifiers and integer values
 //! enter the wrapper. The SBY script uses fixed local filenames.
 use super::plan::{Goal, Mode, Plan};
-use std::fmt::Write;
+use std::{collections::BTreeMap, fmt::Write};
 use syl_sim::{HwDirection, SimDesign};
 
+pub(super) struct Harness {
+    pub sv: String,
+    pub origins: BTreeMap<usize, Origin>,
+}
+
+pub(super) struct Origin {
+    pub kind: &'static str,
+    pub path: String,
+}
+
+impl Harness {
+    /// Flattened DUT sites have a compound source path including the
+    /// instantiation line. Only a direct harness location identifies a host property.
+    pub fn property(&self, location: &str) -> Option<&Origin> {
+        if location.contains('|') {
+            return None;
+        }
+        let (line, _) = location.strip_prefix("harness.sv:")?.split_once('.')?;
+        self.origins.get(&line.parse::<usize>().ok()?)
+    }
+}
+
 impl Plan {
-    pub fn harness(&self, design: &SimDesign) -> String {
+    pub fn harness(&self, design: &SimDesign) -> Harness {
         let env = &self.environment;
         let clock = &env.clock;
         let mut pins = Vec::new();
@@ -78,6 +100,11 @@ impl Plan {
             .unwrap();
             writeln!(sv, "    end\n  end").unwrap();
         }
+        let origins = self
+            .properties
+            .as_ref()
+            .map(|p| p.emit(&mut sv, clock))
+            .unwrap_or_default();
         match &self.goal {
             Some(Goal::OutputHigh { port }) => {
                 writeln!(
@@ -101,10 +128,10 @@ impl Plan {
                 .unwrap();
                 writeln!(sv, "  end").unwrap();
             }
-            None => {}
+            Some(Goal::Property { .. }) | None => {}
         }
         sv.push_str("endmodule\n");
-        sv
+        Harness { sv, origins }
     }
 
     pub fn cover_with_assertions(&self) -> bool {
@@ -142,7 +169,7 @@ impl Plan {
             self.solver.name(),
             self.assertions.len(),
             usize::from(self.goal.is_some()),
-            2 * self.environment.hold_valid_and_payload_after_stall.len(),
+            self.assumptions(),
         )
     }
 }

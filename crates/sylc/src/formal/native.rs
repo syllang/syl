@@ -1,6 +1,12 @@
 //! A counterexample is useful only when the reference simulator reaches the
 //! intended assertion. Stop at the first failure, before register updates.
-use super::{Result, io_error, plan::Environment, replay::mismatch, witness::Step};
+use super::{
+    Result, io_error,
+    plan::Environment,
+    properties::{Monitor, Properties},
+    replay::mismatch,
+    witness::Step,
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io::Write};
 use syl_sim::{
@@ -17,10 +23,26 @@ pub(super) struct Failure {
     pub module: String,
     pub byte_start: usize,
     pub byte_end: usize,
+    #[serde(
+        default,
+        deserialize_with = "super::schema::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub properties_sha256: Option<String>,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cycle {}, {}: {}", self.cycle, self.path, self.message)
+    }
 }
 
 impl Failure {
-    fn new(design: &SimDesign, observed: &AssertionFailure) -> Self {
+    fn new(
+        design: &SimDesign,
+        observed: &AssertionFailure,
+        properties: Option<&Properties>,
+    ) -> Self {
         let id = design.assertion(observed.assert_id).source.instance;
         let template = design.instances[id.0].template;
         Self {
@@ -30,14 +52,21 @@ impl Failure {
             module: design.families[template.0].module.join("."),
             byte_start: observed.span.start,
             byte_end: observed.span.end,
+            properties_sha256: properties.map(|p| p.properties_sha256.clone()),
         }
     }
 }
 
 pub(super) struct Run {
-    pub failure: AssertionFailure,
+    pub failure: Option<AssertionFailure>,
     pub observed: Failure,
     pub ports: BTreeMap<String, String>,
+}
+
+impl Run {
+    pub fn span(&self) -> Span {
+        self.failure.as_ref().map_or(Span::default(), |f| f.span)
+    }
 }
 
 pub(super) fn first_failure(
@@ -45,6 +74,7 @@ pub(super) fn first_failure(
     env: &Environment,
     steps: &[Step],
     record_vcd: Option<&mut dyn Write>,
+    properties: Option<&Properties>,
 ) -> Result<Run> {
     let runtime =
         |e: RuntimeError| mismatch(Span::default(), format!("native simulation failed: {e}"));
@@ -58,6 +88,7 @@ pub(super) fn first_failure(
         .map(|output| VcdWriter::new(output, design))
         .transpose()
         .map_err(io_error)?;
+    let mut monitor = properties.map(Monitor::new);
     let mut stalled = BTreeMap::new();
     for (index, step) in steps.iter().enumerate() {
         for (port, bits) in &step.drive {
@@ -65,36 +96,48 @@ pub(super) fn first_failure(
             sim.drive_named(port, value).map_err(runtime)?;
         }
         sim.eval_comb().map_err(runtime)?;
+        let mut host_failure = None;
         if index >= env.reset_cycles() as usize {
             check_assumptions(&sim, env, &mut stalled)?;
+            if let Some(monitor) = &mut monitor {
+                host_failure = monitor.sample(&sim)?;
+            }
         }
         let time = index as u64 * 3;
         if let Some(w) = &mut vcd {
             w.sample(time, &sim).map_err(io_error)?;
         }
-        let result = sim.step_clocks(&[ClockEvent::Rising(clock)]);
+        let result = if let Some(observed) = host_failure {
+            // Show the failing edge in a VCD without committing the DUT state.
+            sim.drive_named(&env.clock, Value::from_u64(1, 1))
+                .map_err(runtime)?;
+            Some((observed, None))
+        } else {
+            match sim.step_clocks(&[ClockEvent::Rising(clock)]) {
+                Ok(()) => None,
+                Err(RuntimeError::Assertion(failure)) => {
+                    Some((Failure::new(design, &failure, properties), Some(failure)))
+                }
+                Err(other) => return Err(runtime(other)),
+            }
+        };
         if let Some(w) = &mut vcd {
             w.sample(time + 1, &sim).map_err(io_error)?;
         }
-        match result {
-            Ok(()) => {}
-            Err(RuntimeError::Assertion(failure)) => {
-                let observed = Failure::new(design, &failure);
-                let ports = design
-                    .top_ports()
-                    .iter()
-                    .map(|p| (p.name.clone(), sim.read(p.signal).to_binary()))
-                    .collect();
-                if let Some(writer) = vcd {
-                    writer.finish().map_err(io_error)?;
-                }
-                return Ok(Run {
-                    failure,
-                    observed,
-                    ports,
-                });
+        if let Some((observed, failure)) = result {
+            let ports = design
+                .top_ports()
+                .iter()
+                .map(|p| (p.name.clone(), sim.read(p.signal).to_binary()))
+                .collect();
+            if let Some(writer) = vcd {
+                writer.finish().map_err(io_error)?;
             }
-            Err(other) => return Err(runtime(other)),
+            return Ok(Run {
+                failure,
+                observed,
+                ports,
+            });
         }
         sim.step_clocks(&[ClockEvent::Falling(clock)])
             .map_err(runtime)?;

@@ -673,3 +673,6 @@ mod engine_test;
 
 #[path = "formal_test/instance_test.rs"]
 mod instance_test;
+
+#[path = "formal_test/properties_test.rs"]
+mod properties_test;

@@ -17,6 +17,13 @@ pub(super) fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Re
     Object::deserialize(d).map(|entry| entry.0)
 }
 
+// Missing means absent. An explicit null is not a value.
+pub(super) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
 pub(super) fn optional<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {

@@ -30,6 +30,9 @@ impl Target {
 pub(crate) struct Options {
     #[command(flatten)]
     pub target: Target,
+    /// JSON v1 assertions, input assumptions and optional coverage goal.
+    #[arg(long, value_name = "FILE")]
+    pub properties: Option<PathBuf>,
     /// Number of sampled rising edges, including reset.
     #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
     pub depth: u32,

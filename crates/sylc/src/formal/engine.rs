@@ -1,8 +1,9 @@
 //! SymbiYosys owns the solver process tree. Also guard the launcher itself in
 //! case a tool fails before SBY starts its timeout or writes a status file.
 use super::{
+    harness::Harness,
     memory::CoverMemories,
-    plan::{Mode, Plan},
+    plan::{Goal, Mode, Plan},
     witness::Trace,
 };
 use serde::Serialize;
@@ -137,9 +138,11 @@ impl<'a> Job<'a> {
         Ok(job)
     }
 
-    pub fn run(self, design: &SimDesign) -> Outcome {
+    pub fn run(self, design: &SimDesign, harness: &Harness) -> Outcome {
         match self.launch(&["-d", "run", "formal.sby"], "sby.log") {
-            Ok(exit) => classify(self.plan, design, self.dir, exit).unwrap_or_else(engine_error),
+            Ok(exit) => {
+                classify(self.plan, design, self.dir, exit, harness).unwrap_or_else(engine_error)
+            }
             Err(outcome) => outcome,
         }
     }
@@ -231,7 +234,13 @@ fn timeout(plan: &Plan) -> Outcome {
     )
 }
 
-fn classify(plan: &Plan, design: &SimDesign, dir: &Path, exit: ExitStatus) -> io::Result<Outcome> {
+fn classify(
+    plan: &Plan,
+    design: &SimDesign,
+    dir: &Path,
+    exit: ExitStatus,
+    harness: &Harness,
+) -> io::Result<Outcome> {
     let status = fs::read_to_string(dir.join("run/status"))?;
     let parts: Vec<_> = status.split_whitespace().collect();
     let inconsistent =
@@ -249,6 +258,12 @@ fn classify(plan: &Plan, design: &SimDesign, dir: &Path, exit: ExitStatus) -> io
         ("ERROR", 16) => Err(io::Error::other("SBY reported ERROR")),
         ("FAIL", 2) => {
             let log = fs::read_to_string(dir.join(plan.mode.base_log()))?;
+            if plan.properties.is_some() {
+                if !log.trim_end().ends_with("Status: failed") {
+                    return Err(io::Error::other("missing or contradictory SMTBMC result"));
+                }
+                verify_model(plan, design, dir, harness)?;
+            }
             if log.contains("Assert failed in SylFormalHarness:") {
                 let witness = plan.mode.witness();
                 if !dir.join(witness).is_file() {
@@ -258,7 +273,7 @@ fn classify(plan: &Plan, design: &SimDesign, dir: &Path, exit: ExitStatus) -> io
                     Outcome::new(Status::Failed, format!("assertion failed. See {witness}"));
                 out.solver_witness = Some(witness);
                 if plan.mode == Mode::Cover {
-                    out.cover_cycle = cover_cycle(plan, &log);
+                    out.cover_cycle = cover_cycle(plan, &log, harness);
                 }
                 Ok(out)
             } else if plan.mode == Mode::Cover && log.contains("Unreached cover statement") {
@@ -272,27 +287,45 @@ fn classify(plan: &Plan, design: &SimDesign, dir: &Path, exit: ExitStatus) -> io
                 ))
             }
         }
-        ("PASS", 0) => verify_pass(plan, design, dir),
+        ("PASS", 0) => verify_pass(plan, design, dir, harness),
         _ => Err(inconsistent()),
     }
 }
 
-fn cover_cycle(plan: &Plan, log: &str) -> Option<u32> {
+fn cover_cycle(plan: &Plan, log: &str, harness: &Harness) -> Option<u32> {
     log.lines()
         .find_map(|line| line.split_once("Reached cover statement in step "))
-        .and_then(|(_, tail)| tail.split_once(" at SylFormalHarness: harness.sv:"))
-        .and_then(|(n, _)| n.parse().ok())
+        .and_then(|(_, tail)| tail.split_once(" at SylFormalHarness: "))
+        .and_then(|(n, event)| {
+            let location = event.split_whitespace().next()?;
+            if let Some(Goal::Property { name }) = &plan.goal {
+                let site = harness.property(location)?;
+                if site.kind != "cover"
+                    || site.path.strip_prefix("property.") != Some(name.as_str())
+                {
+                    return None;
+                }
+            } else {
+                location.strip_prefix("harness.sv:")?;
+            }
+            n.parse().ok()
+        })
         .filter(|n| *n > plan.environment.reset_cycles() && *n <= plan.depth)
 }
 
-fn verify_pass(plan: &Plan, design: &SimDesign, dir: &Path) -> io::Result<Outcome> {
+fn verify_model(
+    plan: &Plan,
+    design: &SimDesign,
+    dir: &Path,
+    harness: &Harness,
+) -> io::Result<CoverMemories> {
     let run = dir.join("run");
-    let summary = fs::read_to_string(run.join("PASS"))?;
     let model = fs::File::open(run.join("model/design_smt2.smt2"))?;
     let mut assertions = 0;
     let mut covers = 0;
     let mut assumptions = 0;
     let mut memories = CoverMemories::default();
+    let mut origins = std::collections::BTreeSet::new();
     for line in io::BufReader::new(model).lines() {
         let line = line?;
         if plan.mode == Mode::Cover
@@ -301,22 +334,57 @@ fn verify_pass(plan: &Plan, design: &SimDesign, dir: &Path) -> io::Result<Outcom
         {
             memories.observe(declaration)?;
         }
-        assertions += usize::from(line.starts_with("; yosys-smt2-assert "));
-        covers += usize::from(line.starts_with("; yosys-smt2-cover "));
-        // formalff also inserts a clock constraint. The Stream constraints
-        // are the only user assumptions, all of them in the harness.
-        if line.starts_with("; yosys-smt2-assume ") && line.contains(" harness.sv:") {
-            assumptions += 1;
+        let Some((kind, fields)) = line
+            .strip_prefix("; yosys-smt2-")
+            .and_then(|s| s.split_once(' '))
+        else {
+            continue;
+        };
+        match kind {
+            "assert" => assertions += 1,
+            "cover" => covers += 1,
+            // Exclude the implicit formalff clock constraint. All user
+            // assumptions originate in our harness.
+            "assume" if fields.contains(" harness.sv:") => assumptions += 1,
+            _ => continue,
         }
+        // Counts alone cannot distinguish a duplicated check from a missing one.
+        if let Some(origin) = fields
+            .split_whitespace()
+            .next_back()
+            .and_then(|s| harness.property(s))
+            && (kind != origin.kind || !origins.insert(&origin.path))
+        {
+            return Err(io::Error::other(
+                "inconsistent SMT model host property sources",
+            ));
+        }
+    }
+    if origins.len() != harness.origins.len() {
+        return Err(io::Error::other(
+            "SMT model is missing host property sources",
+        ));
     }
     if assertions != plan.assertions.len()
         || covers != usize::from(plan.goal.is_some())
-        || assumptions != 2 * plan.environment.hold_valid_and_payload_after_stall.len()
+        || assumptions != plan.assumptions()
     {
         return Err(io::Error::other(
             "SMT model does not contain the expected assertions, covers and assumptions",
         ));
     }
+    Ok(memories)
+}
+
+fn verify_pass(
+    plan: &Plan,
+    design: &SimDesign,
+    dir: &Path,
+    harness: &Harness,
+) -> io::Result<Outcome> {
+    let run = dir.join("run");
+    let summary = fs::read_to_string(run.join("PASS"))?;
+    let memories = verify_model(plan, design, dir, harness)?;
     let engine = format!(
         "engine_0 (smtbmc --presat {}) returned pass",
         plan.solver.name()
@@ -336,7 +404,7 @@ fn verify_pass(plan: &Plan, design: &SimDesign, dir: &Path) -> io::Result<Outcom
         return Err(io::Error::other("missing or contradictory SMTBMC result"));
     }
     if plan.mode == Mode::Cover {
-        let cycle = cover_cycle(plan, &log)
+        let cycle = cover_cycle(plan, &log, harness)
             .ok_or_else(|| io::Error::other("missing post-reset cover event"))?;
         // The registered cover becomes visible one SMT state after the
         // sampled edge. A truncated or malformed trace cannot certify a hit.
