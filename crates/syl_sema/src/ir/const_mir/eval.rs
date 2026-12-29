@@ -10,7 +10,7 @@ use crate::{
     },
 };
 use std::collections::BTreeMap;
-use syl_hir::{DefId, ExprId};
+use syl_hir::{DefId, ExprId, LocalId};
 use syl_span::Span;
 
 mod conversion;
@@ -55,6 +55,7 @@ pub struct ConstEvaluator<'program> {
     program: &'program dyn ConstFunctionStore,
     oracle: &'program dyn ConstTypeOracle,
     program_layout: Option<&'program ConstMirProgram>,
+    local_words: Option<&'program dyn Fn(LocalId) -> Option<ConstValue>>,
     call_stack: Vec<String>,
     step_limit: usize,
     remaining_steps: usize,
@@ -86,6 +87,7 @@ impl<'program> ConstEvaluator<'program> {
             program,
             oracle,
             program_layout,
+            local_words: None,
             call_stack: Vec::new(),
             step_limit,
             remaining_steps: step_limit,
@@ -93,6 +95,14 @@ impl<'program> ConstEvaluator<'program> {
             call_cache: BTreeMap::new(),
             expr_values: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn with_local_words(
+        mut self,
+        lookup: &'program dyn Fn(LocalId) -> Option<ConstValue>,
+    ) -> Self {
+        self.local_words = Some(lookup);
+        self
     }
 
     pub fn kind_for_type(&self, ty: &MirTypeRef) -> Option<ConstKind> {
@@ -378,14 +388,18 @@ impl<'program> ConstEvaluator<'program> {
             return Ok(value);
         }
         let value = match expr.kind() {
-            ConstExprKind::Local(local) => env.value(local.name()).ok_or_else(|| {
-                CompileError::lowering_at(
-                    ConstEvalError::UnknownElaborationIdentifier {
-                        name: local.name().to_string(),
-                    },
-                    expr.span(),
-                )
-            }),
+            ConstExprKind::Local(local) => self
+                .local_words
+                .and_then(|lookup| lookup(local.id()?))
+                .or_else(|| env.value(local.name()))
+                .ok_or_else(|| {
+                    CompileError::lowering_at(
+                        ConstEvalError::UnknownElaborationIdentifier {
+                            name: local.name().to_string(),
+                        },
+                        expr.span(),
+                    )
+                }),
             ConstExprKind::Unknown(kind) => Ok(ConstValue::Unknown(*kind)),
             ConstExprKind::Word(value) => Ok(ConstValue::Word(value.clone())),
             ConstExprKind::Integer(_) => {

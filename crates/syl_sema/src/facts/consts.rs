@@ -37,7 +37,7 @@ impl ConstFacts {
                 continue;
             };
             let mut env = ConstEvalEnv::with_owner(Some(def));
-            let expr = lowering.lower_const_expr_in(def, &item.value, &program, &env);
+            let expr = lowering.lower_const_expr_in(def, &item.value, &env, || program.evaluator());
             let Ok(value) = evaluator.expr_value(&expr, &mut env) else {
                 continue;
             };
