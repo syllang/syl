@@ -2,14 +2,14 @@
 // edge before traffic. Reset discards outstanding work and masks assertions.
 // No checks for analog reset timing, combinational paths or eventual service.
 // Drive known values on the controls and on all fields of valid channels.
+// Unknown values can mask a violation in four-state simulation.
 use std.bus.Axi4Lite
 
-map outstanding<COUNT_W: nat>(pending: UInt<COUNT_W>, accepted: Bit, retired: Bit) -> UInt<COUNT_W> =
-    select priority {
-        accepted and not retired => pending + 1,
-        retired and not accepted => pending - 1,
-        default => pending,
-    }
+map outstanding<COUNT_W: nat>(pending: UInt<COUNT_W>, accepted: Bit, retired: Bit) -> UInt<COUNT_W> = select priority {
+    accepted and not retired => pending + 1,
+    retired and not accepted => pending - 1,
+    default => pending,
+}
 
 // Address, protection bits, data and byte enables are all part of an offer.
 cell Axi4LiteMasterRules<ADDR_W: nat, DATA_W: nat, D: Domain>(
@@ -30,7 +30,7 @@ cell Axi4LiteMasterRules<ADDR_W: nat, DATA_W: nat, D: Domain>(
 
     reg w_wait: Bit reset(rst, 0)
     reg w_data: UInt<DATA_W> reset(rst, 0)
-    reg w_strobes: [DATA_W / 8] Bit reset(rst, zero<[DATA_W / 8] Bit>())
+    reg w_strobes: [DATA_W / 8] Bit reset(rst, zero())
     next w_wait := wvalid and not wready
     next w_data := wdata
     next w_strobes := wstrb
@@ -99,10 +99,7 @@ cell Axi4LiteSlaveRules<DATA_W: nat, COUNT_W: nat, D: Domain>(
 // A master owns AW, W and AR. A slave owns B and R, and controls acceptance
 // of requests. Each selected role is asserted. Disabling a role makes no
 // assumptions about it. To constrain an environment use a formal harness.
-cell Axi4LitePins<
-    ADDR_W: nat = 8, DATA_W: nat = 32, COUNT_W: nat = 4, D: Domain,
-    CHECK_MASTER: bool = true, CHECK_SLAVE: bool = true,
->(
+cell Axi4LitePins<ADDR_W: nat = 8, DATA_W: nat = 32, COUNT_W: nat = 4, D: Domain, CHECK_MASTER: bool = true, CHECK_SLAVE: bool = true,>(
     clk: in Clock<D>, rst: in Reset<D>,
     awaddr: in UInt<ADDR_W>, awprot: in UInt<3>, awvalid: in Bit, awready: in Bit,
     wdata: in UInt<DATA_W>, wstrb: in [DATA_W / 8] Bit, wvalid: in Bit, wready: in Bit,
@@ -110,11 +107,15 @@ cell Axi4LitePins<
     araddr: in UInt<ADDR_W>, arprot: in UInt<3>, arvalid: in Bit, arready: in Bit,
     rdata: in UInt<DATA_W>, rresp: in UInt<2>, rvalid: in Bit, rready: in Bit,
 ) {
-    if ADDR_W < 1 || (DATA_W != 32 && DATA_W != 64) {
+    if ADDR_W < 1 || DATA_W != 32 && DATA_W != 64 {
         compile_error("AXI4-Lite requires ADDR_W >= 1 and DATA_W of 32 or 64")
     }
-    if COUNT_W < 1 { compile_error("AXI4-Lite requires COUNT_W >= 1") }
-    if !CHECK_MASTER && !CHECK_SLAVE { compile_error("AXI4-Lite requires a checked role") }
+    if COUNT_W < 1 {
+        compile_error("AXI4-Lite requires COUNT_W >= 1")
+    }
+    if !CHECK_MASTER && !CHECK_SLAVE {
+        compile_error("AXI4-Lite requires a checked role")
+    }
 
     if CHECK_MASTER {
         place Axi4LiteMasterRules<ADDR_W, DATA_W, D>(
@@ -135,10 +136,7 @@ cell Axi4LitePins<
 }
 
 // The passive form can share a tap with application-specific assertions.
-cell Axi4LiteContract<
-    ADDR_W: nat = 8, DATA_W: nat = 32, COUNT_W: nat = 4, D: Domain,
-    CHECK_MASTER: bool = true, CHECK_SLAVE: bool = true,
->(
+cell Axi4LiteContract<ADDR_W: nat = 8, DATA_W: nat = 32, COUNT_W: nat = 4, D: Domain, CHECK_MASTER: bool = true, CHECK_SLAVE: bool = true,>(
     clk: in Clock<D>, rst: in Reset<D>, bus: in Axi4Lite<ADDR_W, DATA_W>.tap,
 ) {
     place Axi4LitePins<ADDR_W, DATA_W, COUNT_W, D, CHECK_MASTER, CHECK_SLAVE>(
@@ -153,10 +151,7 @@ cell Axi4LiteContract<
 
 // Zero-cycle connection for mixed-direction endpoints. Observe each field
 // where it is readable. This adapter adds no drivers to the observed pins.
-cell CheckedAxi4Lite<
-    ADDR_W: nat = 8, DATA_W: nat = 32, COUNT_W: nat = 4, D: Domain,
-    CHECK_MASTER: bool = true, CHECK_SLAVE: bool = true,
->(
+cell CheckedAxi4Lite<ADDR_W: nat = 8, DATA_W: nat = 32, COUNT_W: nat = 4, D: Domain, CHECK_MASTER: bool = true, CHECK_SLAVE: bool = true,>(
     clk: in Clock<D>, rst: in Reset<D>,
     up: in Axi4Lite<ADDR_W, DATA_W>.slave,
 ) -> down: Axi4Lite<ADDR_W, DATA_W>.master {

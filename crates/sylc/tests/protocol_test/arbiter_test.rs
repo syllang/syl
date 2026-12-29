@@ -114,6 +114,6 @@ fn round_robin_grants_and_stream_transfers_survive_backpressure() {
             ("stream_ready", 1),
             ("stream_payload", 0x10),
         ]],
-        Some("Arbiter forwarded the wrong payload"),
+        Some("Arbiter forwarded the wrong payload (expected 0x56, got 0x10)"),
     );
 }

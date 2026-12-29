@@ -13,8 +13,14 @@ cell ArbiterProbe<D: Domain>(
     signal valid: Bit
     place RoundRobinArbiter<3, D>(clk: clk, rst: rst, req: req, ready: ready, grant: grant, grant_valid: valid)
     winner := grant
-    signal observed: UInt<3> := select priority { inject => bad_grant, default => grant, }
-    signal offered: Bit := select priority { inject => bad_valid, default => valid, }
+    signal observed: UInt<3> := select priority {
+        inject => bad_grant,
+        default => grant,
+    }
+    signal offered: Bit := select priority {
+        inject => bad_valid,
+        default => valid,
+    }
     place ArbiterRequests<3, D>(clk: clk, rst: rst, req: req, ready: ready, grant: grant)
     place ArbiterContract<3, D>(
         clk: clk, rst: rst, req: req, ready: ready, grant: observed, grant_valid: offered,

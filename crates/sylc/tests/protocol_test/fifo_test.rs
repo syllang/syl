@@ -44,7 +44,7 @@ fn fifo_contracts_check_pre_edge_count_flags_and_oldest_word() {
     let second: Edge<'_> = &[("push", 1), ("wdata", 42)];
     p.check(
         &[first, second, &[("reorder", 1), ("wdata", 42)]],
-        Some("FIFO head mismatch"),
+        Some("FIFO head mismatch (expected 0x17, got 0x2a)"),
     );
     p.check(
         &[
@@ -53,7 +53,7 @@ fn fifo_contracts_check_pre_edge_count_flags_and_oldest_word() {
             &[("pop", 1)],
             &[("reorder", 1), ("wdata", 23)],
         ],
-        Some("FIFO head mismatch"),
+        Some("FIFO head mismatch (expected 0x2a, got 0x17)"),
     );
     for (pin, diagnostic) in [
         ("wrong_count", "FIFO occupancy expected 1, got 2"),
@@ -91,15 +91,16 @@ fn fifo_contracts_check_pre_edge_count_flags_and_oldest_word() {
     );
     p.check(
         &[put, replace, &[("offer", 1), ("data_out", 1)]],
-        Some("FIFO head mismatch"),
+        Some("FIFO head mismatch (expected 0x0, got 0x1)"),
     );
 }
 
 #[test]
 fn queue_count_must_represent_full_depth() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/std/contract/fifo.syl");
+    let file = std_root().join("contract/fifo.syl");
     let out = Command::new(env!("CARGO_BIN_EXE_sylc"))
-        .arg("sim")
+        .args(["sim", "--std-root"])
+        .arg(std_root())
         .arg(file)
         .args([
             "--top",

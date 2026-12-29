@@ -1,4 +1,5 @@
 // One synchronous clock and reset. Use known control bits and valid data.
+// Unknown values can mask a violation in four-state simulation.
 // The observer has one register per outstanding word. It tracks how many
 // older words must leave before this word becomes the head, independently
 // of the implementation's RAM, addresses, and flags.
@@ -13,13 +14,17 @@ cell QueueToken<T, CNT_W: nat, D: Domain>(
     reg word: T reset(rst, zero<T>())
     signal oldest: Bit := live and (distance eq 0)
     next live := not clear and (capture or (live and not (remove and oldest)))
-    next word := select priority { capture => wdata, default => word, }
+    next word := select priority {
+        capture => wdata,
+        default => word,
+    }
     next distance := select priority {
         capture => ahead,
         remove and live and not oldest => distance - 1,
         default => distance,
     }
-    assert(clear or not (present and oldest) or (rdata eq word), "FIFO head mismatch")
+    assert(clear or not (present and oldest) or (rdata eq word),
+        "FIFO head mismatch (expected {word:#x}, got {rdata:#x})")
 }
 
 // For registered, ordered channels. push and pop mean accepted transfers.
@@ -31,8 +36,12 @@ cell QueueOrder<T, DEPTH: nat = 8, CNT_W: nat = 4, D: Domain>(
     push: in Bit, pop: in Bit, present: in Bit, wdata: in T, rdata: in T,
 ) -> occupancy: UInt<CNT_W> {
     const MIN_COUNT: nat = clog2(DEPTH + 1)
-    if DEPTH < 1 { compile_error("QueueOrder requires DEPTH >= 1") }
-    if CNT_W < MIN_COUNT { compile_error("QueueOrder CNT_W too small") }
+    if DEPTH < 1 {
+        compile_error("QueueOrder requires DEPTH >= 1")
+    }
+    if CNT_W < MIN_COUNT {
+        compile_error("QueueOrder CNT_W too small")
+    }
 
     reg used: UInt<CNT_W> reset(rst, 0)
     next used := select priority {
@@ -56,7 +65,10 @@ cell QueueOrder<T, DEPTH: nat = 8, CNT_W: nat = 4, D: Domain>(
         shifted eq 0 => 1,
         default => shifted,
     }
-    signal ahead: UInt<CNT_W> := select priority { pop => used - 1, default => used, }
+    signal ahead: UInt<CNT_W> := select priority {
+        pop => used - 1,
+        default => used,
+    }
     let tokens = for i in 0..DEPTH {
         place QueueToken<T, CNT_W, D>(
             clk: clk, rst: rst, clear: clear, capture: push and slot[i],
@@ -73,7 +85,7 @@ cell SyncFifoContract<T, DEPTH: nat = 8, CNT_W: nat = 4, D: Domain>(
     wdata: in T, rdata: in T, full: in Bit, empty: in Bit, count: in UInt<CNT_W>,
 ) {
     let used = place QueueOrder<T, DEPTH, CNT_W, D>(
-        clk: clk, rst: rst, clear: 0, push: push and not full, pop: pop and not empty,
+        clk: clk, rst: rst, clear: zero<Bit>(), push: push and not full, pop: pop and not empty,
         present: not empty, wdata: wdata, rdata: rdata,
     )
     assert(count eq used, "FIFO occupancy expected {used}, got {count}")
@@ -89,7 +101,7 @@ cell StreamSyncFifoContract<T, DEPTH: nat = 8, CNT_W: nat = 4, D: Domain>(
     down_valid: in Bit, down_ready: in Bit, down_payload: in T,
 ) {
     let used = place QueueOrder<T, DEPTH, CNT_W, D>(
-        clk: clk, rst: rst, clear: 0, push: up_valid and up_ready, pop: down_valid and down_ready,
+        clk: clk, rst: rst, clear: zero<Bit>(), push: up_valid and up_ready, pop: down_valid and down_ready,
         present: down_valid, wdata: up_payload, rdata: down_payload,
     )
     assert(up_ready eq not (used eq DEPTH), "FIFO input ready mismatch (occupancy={used})")

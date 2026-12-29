@@ -1,6 +1,8 @@
 // Single-clock safety checks. Apply synchronous reset for at least one edge
 // before traffic. Assertions sample before each rising-edge state update and
 // are masked during reset. None of these cells make formal assumptions.
+// Drive known controls and valid payloads. An X or Z can make a comparison
+// inconclusive and mask a violation in four-state simulation.
 // A source must hold its offer after a stall, including the edge on which
 // ready returns. The receiver may change ready freely or stall forever.
 use std.stream.Stream
@@ -16,7 +18,8 @@ cell StreamStable<T, D: Domain>(
     next waiting := valid and not ready
     next previous := payload
     assert(not waiting or valid, "Stream valid dropped during stall (ready={ready})")
-    assert(not waiting or (payload eq previous), "Stream payload changed during stall (ready={ready})")
+    assert(not waiting or (payload eq previous),
+        "Stream payload changed during stall ({previous:#x} -> {payload:#x}, ready={ready})")
 }
 
 // A read-only endpoint can be shared with application-specific checks.

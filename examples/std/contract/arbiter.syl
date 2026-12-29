@@ -1,11 +1,12 @@
 // Single-clock arbitration with synchronous reset. These are safety checks.
 // Neither a scheduling policy nor a bound on service time is assumed.
+// Drive known request, grant and handshake bits and known valid payloads.
+// Unknown values can mask a violation in four-state simulation.
 use std.arbiter.PackBits
 use std.contract.StreamContract
 use std.stream.Stream
 
-map one_hot_or_zero<N: nat>(bits: UInt<N>) -> Bit =
-    (bits and (bits - 1)) eq 0
+map one_hot_or_zero<N: nat>(bits: UInt<N>) -> Bit = (bits and (bits - 1)) eq 0
 
 // Environmental obligation for persistent requesters. An unaccepted request
 // stays high even if another lane wins. Use this assertion to test the source,
@@ -14,7 +15,9 @@ cell ArbiterRequests<N: nat = 4, D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>,
     req: in UInt<N>, ready: in Bit, grant: in UInt<N>,
 ) {
-    if N < 1 { compile_error("ArbiterRequests requires N >= 1") }
+    if N < 1 {
+        compile_error("ArbiterRequests requires N >= 1")
+    }
     reg pending: UInt<N> reset(rst, 0)
     next pending := select priority {
         ready => req xor (req and grant),
@@ -30,7 +33,9 @@ cell ArbiterContract<N: nat = 4, D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>,
     req: in UInt<N>, ready: in Bit, grant: in UInt<N>, grant_valid: in Bit,
 ) {
-    if N < 1 { compile_error("ArbiterContract requires N >= 1") }
+    if N < 1 {
+        compile_error("ArbiterContract requires N >= 1")
+    }
     reg waiting: Bit reset(rst, 0)
     reg held: UInt<N> reset(rst, 0)
     next waiting := grant_valid and not ready
@@ -46,7 +51,8 @@ cell AcceptedLane<T, D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>, accepted: in Bit,
     payload: in T, selected: in T,
 ) {
-    assert(not accepted or (payload eq selected), "Arbiter forwarded the wrong payload")
+    assert(not accepted or (payload eq selected),
+        "Arbiter forwarded the wrong payload (expected {payload:#x}, got {selected:#x})")
 }
 
 // The two standard stream arbiters expose a lane's ready only on transfer.
@@ -57,7 +63,9 @@ cell StreamArbiterContract<T, N: nat = 4, D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>,
     up: in [N] Stream<T>.tap, down: in Stream<T>.tap,
 ) {
-    if N < 1 { compile_error("StreamArbiterContract requires N >= 1") }
+    if N < 1 {
+        compile_error("StreamArbiterContract requires N >= 1")
+    }
     let req = place PackBits<N>(lanes: up.valid)
     let accepts = place PackBits<N>(lanes: up.ready)
     assert(one_hot_or_zero<N>(accepts), "Arbiter accepted multiple streams")

@@ -1,0 +1,127 @@
+// Single-clock Stage safety properties. Reset at least once before traffic.
+// All inputs are observations. Producer obligations belong to the environment
+// when checking a link and can be checked separately with StageStable.
+// Drive known controls and valid payloads. Unknown values can mask a
+// violation in four-state simulation.
+use std.stage.Stage
+use std.contract.fifo.QueueOrder
+use std.fifo.clog2
+
+// Cancel retires the word visible on this edge, even without ready. An
+// explicit flush masks the current offer and ends a previous stall.
+cell StageStable<T, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, flush: in Bit, stage: in Stage<T>.tap,
+) {
+    reg waiting: Bit reset(rst, 0)
+    reg previous: T reset(rst, zero<T>())
+    next waiting := stage.valid and not (stage.ready or stage.cancel or flush)
+    next previous := stage.payload
+    assert(not flush or not stage.valid, "Stage offered a word during flush")
+    assert(flush or not waiting or stage.valid, "Stage valid dropped during stall")
+    assert(flush or not waiting or (stage.payload eq previous),
+        "Stage payload changed during stall ({previous:#x} -> {stage.payload:#x})")
+}
+
+// For std.pipeline.stage_link. A cancellation targets the resident word or,
+// if empty, propagates upstream. An occupied cancelled slot cannot accept a
+// replacement on this edge. Ignore bubble data for either HOLD_PAYLOAD mode.
+cell StageLinkContract<T, D: Domain, COLLAPSE_BUBBLE: bool = true,>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    up_valid: in Bit, up_ready: in Bit, up_cancel: in Bit, up_payload: in T,
+    down_valid: in Bit, down_ready: in Bit, down_cancel: in Bit, down_payload: in T,
+) {
+    // Account for actual transfers at each boundary, independently of the
+    // register load policy. Every accepted word must appear on the next edge.
+    reg occupied: Bit reset(rst, 0)
+    reg word: T reset(rst, zero<T>())
+    signal incoming: Bit := up_valid and up_ready and not up_cancel
+    signal outgoing: Bit := down_valid and (down_ready or down_cancel)
+    next occupied := incoming or (occupied and not outgoing)
+    next word := select priority {
+        incoming => up_payload,
+        default => word,
+    }
+
+    assert(down_valid eq occupied, "Stage lost or duplicated a word")
+    assert(not occupied or (down_payload eq word),
+        "Stage output payload mismatch (expected {word:#x}, got {down_payload:#x})")
+    assert(up_cancel eq (down_cancel and not occupied), "Stage cancellation propagated incorrectly")
+    assert(not (down_cancel and occupied and up_ready), "Stage advertised ready during occupied cancellation")
+    signal available: Bit
+    if COLLAPSE_BUBBLE {
+        available := down_ready or not occupied
+    } else {
+        available := down_ready
+    }
+    assert((down_cancel and occupied) or (up_ready eq available), "Stage ready disagrees with capacity")
+}
+
+// std.pipeline.drop_link is a combinational discard point. Drop suppresses
+// the offer and acknowledges the discarded word with both ready and cancel.
+cell DropLinkContract<T, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, drop: in Bit,
+    up_valid: in Bit, up_ready: in Bit, up_cancel: in Bit, up_payload: in T,
+    down_valid: in Bit, down_ready: in Bit, down_cancel: in Bit, down_payload: in T,
+) {
+    assert(down_valid eq (up_valid and not drop), "Drop link valid mismatch")
+    assert(up_ready eq (down_ready or drop), "Drop link ready mismatch")
+    assert(up_cancel eq (down_cancel or drop), "Drop link cancel mismatch")
+    assert(not down_valid or (down_payload eq up_payload),
+        "Drop link payload mismatch (expected {up_payload:#x}, got {down_payload:#x})")
+}
+
+// ElasticDelay admits one word per unblocked edge into LATENCY slots. Stall
+// freezes admission and internal motion. The current output may still leave
+// via ready or cancel. Without stall, either event can admit a replacement.
+// Flush suppresses both handshakes and discards every pending word.
+cell ElasticDelayContract<T, LATENCY: nat = 1, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, stall: in Bit, flush: in Bit,
+    up_valid: in Bit, up_ready: in Bit, up_cancel: in Bit, up_payload: in T,
+    down_valid: in Bit, down_ready: in Bit, down_cancel: in Bit, down_payload: in T,
+) {
+    if LATENCY < 1 {
+        compile_error("ElasticDelayContract requires LATENCY >= 1")
+    }
+    const COUNT_W: nat = clog2(LATENCY + 1)
+    signal accepted: Bit := up_valid and up_ready
+    signal removed: Bit := down_valid and (down_ready or down_cancel)
+    let used = place QueueOrder<T, LATENCY, COUNT_W, D>(
+        clk: clk, rst: rst, clear: flush, push: accepted, pop: removed,
+        present: down_valid, wdata: up_payload, rdata: down_payload,
+    )
+    signal room: Bit := not (used eq LATENCY) or down_ready or down_cancel
+    assert(not up_cancel, "Elastic delay cancelled an input")
+    assert(not flush or not (up_ready or down_valid), "Elastic delay exposed a handshake during flush")
+    assert(flush or (up_ready eq (room and not stall)), "Elastic delay ready disagrees with capacity")
+
+    // Track earliest arrival times without inspecting any internal registers.
+    // Shift a marker per accepted word towards bit zero on each moving edge.
+    // The extra high bit lets the divisor fit even for a one-slot delay.
+    const WIDTH: nat = LATENCY + 1
+    signal ones: UInt<WIDTH> := zero<UInt<WIDTH>>() - 1
+    signal marker: UInt<WIDTH> := (ones xor (ones / 2)) / 2
+    reg arrivals: UInt<WIDTH> reset(rst, 0)
+    next arrivals := select priority {
+        flush => 0,
+        stall => arrivals,
+        accepted => (arrivals / 2) or marker,
+        default => arrivals / 2,
+    }
+    signal arrived: Bit := (arrivals and 1) eq 1
+
+    // Count words already due but waiting behind an older offer. If the
+    // output leaves while frozen, its replacement needs one moving edge.
+    reg due: UInt<COUNT_W> reset(rst, 0)
+    reg drained: Bit reset(rst, 0)
+    signal retire: Bit := removed or drained
+    next drained := stall and not flush and retire
+    next due := select priority {
+        flush => 0,
+        stall => due,
+        arrived and not retire => due + 1,
+        retire and not arrived => due - 1,
+        default => due,
+    }
+    signal expected: Bit := not drained and (arrived or not (due eq 0))
+    assert(flush or (down_valid eq expected), "Elastic delay output timing mismatch")
+}

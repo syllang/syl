@@ -20,8 +20,14 @@ cell FifoProbe<D: Domain>(
     )
     occupancy := count
     head := rdata
-    signal observed: UInt<8> := select priority { reorder => wdata, default => rdata, }
-    signal level: UInt<2> := select priority { wrong_count => count + 1, default => count, }
+    signal observed: UInt<8> := select priority {
+        reorder => wdata,
+        default => rdata,
+    }
+    signal level: UInt<2> := select priority {
+        wrong_count => count + 1,
+        default => count,
+    }
     place SyncFifoContract<UInt<8>, 3, 2, D>(
         clk: clk, rst: rst, push: push, pop: pop, wdata: wdata, rdata: observed,
         full: full xor wrong_full, empty: empty xor wrong_empty, count: level,
