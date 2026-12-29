@@ -3,7 +3,7 @@ use super::Session;
 use crate::{sim::json::PortMap, strict_json::Object};
 use serde::Deserialize;
 use std::collections::BTreeSet;
-use syl_sim::{ClockEvent, HwDirection, SignalId, Value};
+use syl_sim::{ClockEvent, HwDirection, MemId, SignalId, Value};
 
 const MAX_NAMES: usize = 4096;
 const MAX_BITS: u64 = 8 * 1024 * 1024;
@@ -22,6 +22,12 @@ enum Request {
         expect: PortMap<String>,
         #[serde(default = "once")]
         repeat: u32,
+    },
+    Memory {
+        path: String,
+        address: u32,
+        #[serde(default = "once")]
+        count: u32,
     },
     Signals {
         #[serde(default)]
@@ -63,6 +69,10 @@ pub(super) enum Action {
     Step(Step),
     Peek(Observations),
     Describe(Observations),
+    Memory {
+        id: MemId,
+        words: std::ops::Range<u32>,
+    },
     Signals {
         prefix: String,
         offset: usize,
@@ -136,6 +146,36 @@ impl Session<'_> {
         let mut budget = Budget::default();
         let (drive, clocks, read, expect, repeat) = match request {
             Request::Close {} => return Ok(Action::Close),
+            Request::Memory {
+                path,
+                address,
+                count,
+            } => {
+                if self.step == 0 {
+                    return Err("memory requires a settled step".into());
+                }
+                if !(1..=256).contains(&count) {
+                    return Err("count must be in 1..=256".into());
+                }
+                let id = self.catalog.memories.resolve(&path)?;
+                let memory = &self.sim.design().memories[id.0];
+                let end = address
+                    .checked_add(count)
+                    .filter(|&end| end <= memory.depth)
+                    .ok_or_else(|| {
+                        format!(
+                            "{path}: memory window out of range for depth {}",
+                            memory.depth
+                        )
+                    })?;
+                if u64::from(count) * u64::from(memory.width) > MAX_BITS {
+                    return Err("request exceeds memory bit budget".into());
+                }
+                return Ok(Action::Memory {
+                    id,
+                    words: address..end,
+                });
+            }
             Request::Signals {
                 prefix,
                 offset,

@@ -16,8 +16,8 @@ use std::{
 };
 use syl_session::AnalysisSnapshot;
 use syl_sim::{
-    DomainId, HwDirection, HwResetPolarity, RuntimeError, SimDesign, SimPort, Simulator, Value,
-    live::validate_test_design,
+    DomainId, HwDirection, HwResetPolarity, MemId, RuntimeError, SimDesign, SimPort, Simulator,
+    Value, live::validate_test_design,
 };
 use syl_span::Diagnostic;
 
@@ -101,6 +101,22 @@ impl<'d> Session<'d> {
             .map(|(name, id)| (name, self.sim.read(*id).to_binary()))
             .collect();
         json!({"ok":true, "step":self.step, "cycle":self.sim.cycle(), "values":values})
+    }
+
+    fn observe_memory(&self, id: MemId, range: std::ops::Range<u32>) -> Json {
+        let memory = &self.sim.design().memories[id.0];
+        let address = range.start;
+        let words: Option<Vec<_>> = range
+            .map(|i| self.sim.memory(id, i).map(Value::to_binary))
+            .collect();
+        let Some(words) = words else {
+            return self.rejected("memory window unavailable".into());
+        };
+        json!({
+            "ok":true, "step":self.step, "cycle":self.sim.cycle(),
+            "path":memory.source.path, "width":memory.width, "depth":memory.depth,
+            "address":address, "words":words,
+        })
     }
 
     fn rejected(&self, message: String) -> Json {
@@ -254,6 +270,7 @@ pub(super) fn run(snapshot: &AnalysisSnapshot, design: &SimDesign, args: &SimArg
             Err(message) => session.rejected(message),
             Ok(Action::Close) => return send(&mut writer, json!({"ok":true})),
             Ok(Action::Describe(paths)) => session.catalog.describe(paths),
+            Ok(Action::Memory { id, words }) => session.observe_memory(id, words),
             Ok(Action::Signals {
                 prefix,
                 offset,

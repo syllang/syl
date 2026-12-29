@@ -4,7 +4,10 @@ use serde::Serialize;
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
 use syl_session::{AnalysisSnapshot, hardware::SourceLocation};
-use syl_sim::{SignalId, SimDesign, live::SignalPaths};
+use syl_sim::{
+    SignalId, SimDesign,
+    live::{MemoryPaths, SignalPaths},
+};
 use syl_span::{SourceId, SourceMap, Span};
 
 #[derive(Clone, Copy, Serialize)]
@@ -21,6 +24,7 @@ pub(super) struct Catalog<'d> {
     uris: BTreeMap<SourceId, String>,
     kinds: Vec<Kind>,
     paths: SignalPaths<'d>,
+    pub(super) memories: MemoryPaths<'d>,
 }
 
 impl<'d> Catalog<'d> {
@@ -53,6 +57,7 @@ impl<'d> Catalog<'d> {
             uris,
             kinds,
             paths: SignalPaths::new(design),
+            memories: MemoryPaths::new(design),
         }
     }
 

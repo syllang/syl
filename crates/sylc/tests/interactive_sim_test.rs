@@ -1,3 +1,6 @@
+#[path = "interactive_sim_test/memory_test.rs"]
+mod memory_test;
+
 use serde_json::{Value, json};
 use std::{fs, process::Command};
 
