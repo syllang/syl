@@ -167,6 +167,7 @@ fn guarded_hardware_indices_leave_scope_and_parent_names_are_restored() {
                         signal("temp"),
                         indexed_instance("temp"),
                     ],
+                    source_index: "outer".into(),
                 },
                 indexed_instance("temp"),
                 indexed_instance("outer"),

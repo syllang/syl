@@ -52,3 +52,52 @@ fn incomplete_output_unknown_top_and_wrong_arguments_cannot_pass() {
     assert!(incomplete.hwir().is_none());
     assert!(incomplete.check_instance("Leaf", &Bindings::new()).is_err());
 }
+
+#[test]
+fn a_required_width_has_no_placeholder_value_during_validation() {
+    let source = "cell Leaf<K: nat>(q: inout [pow2(K)] Bit, d: in Bit) { q[7] := d }";
+    let design = output(source);
+    assert!(design.hwir().is_some(), "{:?}", design.diagnostics());
+    let checked =
+        |k| design.check_instance("Leaf", &Bindings::from([("K".into(), ParamValue::Nat(k))]));
+    checked(3).unwrap();
+    assert_eq!(
+        checked(2).unwrap_err().code.as_deref(),
+        Some("E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS")
+    );
+    assert!(design.check_instance("Leaf", &Bindings::new()).is_err());
+    let placed = output(&format!(
+        "{source}
+        cell Top(q: inout [4] Bit, d: in Bit) {{ place Leaf<2>(q:q,d:d) }}"
+    ));
+    assert!(placed.hwir().is_none());
+    assert_eq!(
+        placed.diagnostics()[0].code.as_deref(),
+        Some("E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS")
+    );
+}
+
+#[test]
+fn a_suspect_guard_is_pending_only_when_the_projection_needs_a_proof() {
+    let design = output(
+        "cell Drive<K: nat = 3, C: nat = 2>(q: inout [pow2(K)] Bit, d: in Bit) {
+        for i in 0..C { if i % 50021 == 1024 { q[7] := d } }
+    }",
+    );
+    let checked = |k, c| {
+        design.check_instance(
+            "Drive",
+            &Bindings::from([
+                ("K".into(), ParamValue::Nat(k)),
+                ("C".into(), ParamValue::Nat(c)),
+            ]),
+        )
+    };
+    checked(3, 50_000).unwrap();
+    checked(2, 100).unwrap();
+    let pending = checked(2, 50_000).unwrap_err();
+    assert_eq!(pending.code.as_deref(), Some("E_MIDDLE_BOUNDS_UNRESOLVED"));
+    assert!(pending.message.contains("iteration budget"), "{pending:?}");
+    assert!(pending.message.contains("K=2"));
+    assert!(pending.message.contains("i=?"));
+}

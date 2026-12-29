@@ -76,7 +76,10 @@ impl<'a> Projection<'a> {
             };
             // An access inactive in the default configuration can become
             // active on an override, even when it exceeds the default width.
-            if width.default_width().is_some() && !bounds.symbolic_projection_is_proven() {
+            if width.projection() != crate::eir::ProjectionWidth::Universal
+                && !bounds.symbolic_projection_is_proven()
+                && bounds.fits_width(u64::MAX)
+            {
                 projections.entry(module).or_default().push(Projection {
                     width: width.source(),
                     origin,
@@ -119,34 +122,42 @@ pub(super) fn default_branches(module: &EirModule) -> BTreeMap<EirGuardLabel, bo
 }
 
 impl Projection<'_> {
-    fn invalid_width(&self, bindings: &Bindings, selected: &selection::Selected) -> Option<u64> {
-        // Never specialize a projection from a branch or replica that
-        // might be absent for these arguments.
-        if !selected.contains(self.bounds.guard) {
-            return None;
-        }
-        let width = number(self.width, bindings).ok()?;
-        (!self.bounds.fits_width(width)).then_some(width)
-    }
-
-    fn error(&self, site: hierarchy::Site, module: &str, width: u64) -> CompileError {
+    fn error(
+        &self,
+        site: Option<hierarchy::Site>,
+        module: &str,
+        width: Option<u64>,
+        visit: selection::Visit,
+    ) -> CompileError {
         let mut related = Vec::new();
-        if self.origin.span() != site.instance {
+        let mut span = self.origin.span();
+        if let Some(site) = site {
+            span = site.instance;
             related.push((
                 self.origin.span(),
                 "projection in the instantiated cell".into(),
             ));
+            if site.first != site.instance {
+                related.push((site.first, "parameters supplied by this placement".into()));
+            }
         }
-        if site.first != site.instance {
-            related.push((site.first, "parameters supplied by this placement".into()));
-        }
-        CompileError::driver_error_with_related(
-            DriverError::DriverPlaceOutOfBounds {
-                place: self.bounds.place.display(),
-                root: format!("{} in {} ({} bits)", self.bounds.root_name(), module, width),
+        let extent = width
+            .map(|n| format!("{n} bits"))
+            .unwrap_or_else(|| self.width.to_owned());
+        let selection::Visit { detail, pending } = visit;
+        let place = self.bounds.place.display();
+        let root = format!(
+            "{} in {module} ({extent}) at {detail}",
+            self.bounds.root_name()
+        );
+        let error = match pending {
+            Some(reason) => DriverError::BoundsUnresolved {
+                place,
+                root,
+                reason: reason.into(),
             },
-            site.instance,
-            related,
-        )
+            None => DriverError::DriverPlaceOutOfBounds { place, root },
+        };
+        CompileError::driver_error_with_related(error, span, related)
     }
 }

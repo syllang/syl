@@ -18,7 +18,7 @@ mod validate;
 
 pub(crate) use core::{
     EirBinaryOp, EirBound, EirExpansion, EirExpr, EirGuard, EirGuardFrame, EirGuardLabel,
-    EirOrigin, EirPlace, EirSelectArm, EirSelectMode, EirUnaryOp,
+    EirOrigin, EirPlace, EirSelectArm, EirSelectMode, EirUnaryOp, ProjectionWidth,
 };
 pub(crate) use design::{EirDesign, EirDesignFacts, EirRawDesign};
 pub(crate) use module::{

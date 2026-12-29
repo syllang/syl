@@ -1,8 +1,17 @@
+/// Most array bounds must hold for every value of their symbolic extent.
+/// An intrinsic extent can instead be rechecked on each concrete instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ProjectionWidth {
+    Universal,
+    Required,
+    Default(u64),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub(crate) struct EirBound {
     source: String,
-    pub(crate) default_value: Option<u64>,
+    pub(crate) projection: ProjectionWidth,
     expr: Box<EirExpr>,
 }
 
@@ -10,7 +19,7 @@ impl EirBound {
     pub(crate) fn new(source: impl Into<String>, expr: EirExpr) -> Self {
         Self {
             source: source.into(),
-            default_value: None,
+            projection: ProjectionWidth::Universal,
             expr: Box::new(expr),
         }
     }

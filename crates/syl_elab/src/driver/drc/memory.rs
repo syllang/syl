@@ -110,6 +110,7 @@ fn guarded_items<'a>(
                 end,
                 origin,
                 items,
+                ..
             } => {
                 frames.push(EirGuardFrame::loop_frame(
                     label,

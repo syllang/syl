@@ -299,6 +299,7 @@ pub(crate) enum EirItem {
         label: String,
         items: Vec<EirItem>,
         origin: EirOrigin,
+        source_index: String,
     },
     ClockedAssert {
         clock: EirExpr,

@@ -103,7 +103,11 @@ impl<'a> Budget<'a> {
         }
         plan.cuts.retain(|n| range.contains(n));
         if self.reserve((plan.cuts.len() - 1) as u64, plan.cost) {
-            plan.cuts.into_iter().map(Some).collect()
+            plan.cuts
+                .into_iter()
+                .map(Some)
+                .chain((!simple).then_some(None))
+                .collect()
         } else {
             // A nonempty body still exists even if the index is unknown.
             vec![None]
