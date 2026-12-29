@@ -2,12 +2,14 @@
 //! identity, so local aliases and imports do not change the checked hardware.
 
 mod fsm;
+mod pipeline;
 
 pub use fsm::{StateMachine, StateTransition};
+pub use pipeline::{CheckedPipeline, PipelineStage};
 
 use super::{BindingRef, TirDesign, TirType, TirTypeTable, TypeId, TypePhaseChecker};
 use crate::CompileError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use syl_hir::{
     DefId, HirBodyExpr, HirCallableItem, HirDesign, HirExprNode, HirRegReset, HirResolution,
     HirStmt, LocalId,
@@ -26,8 +28,16 @@ struct Cell<'a> {
     owner: DefId,
     item: &'a HirCallableItem,
     aliases: BTreeMap<LocalId, &'a HirBodyExpr>,
+    registers: BTreeMap<&'a str, Register<'a>>,
+    nexts: BTreeMap<&'a str, Driver<'a>>,
+    wires: BTreeMap<LocalId, Driver<'a>>,
 }
 
+// A checked transfer has one direct driver. Preserve the first ambiguous or
+// guarded driver span rather than arbitrarily selecting a branch.
+type Driver<'a> = Result<&'a HirBodyExpr, Span>;
+
+#[derive(Clone, Copy)]
 struct Register<'a> {
     name: &'a str,
     id: LocalId,
@@ -49,6 +59,7 @@ impl TypePhaseChecker {
         };
         if let Some(cell) = Cell::new(context, owner, item) {
             errors.extend(cell.machines().filter_map(Result::err));
+            errors.extend(cell.pipelines().filter_map(Result::err));
         }
     }
 }
@@ -79,33 +90,94 @@ impl<'a> Cell<'a> {
         // Signature-only dependencies have zero-length synthetic bodies.
         // Their defining modules check the source bodies, including empty {}.
         if item.body.span.start == item.body.span.end
-            || !item.attrs.iter().any(|attr| attr.name == "fsm")
+            || !item
+                .attrs
+                .iter()
+                .any(|attr| matches!(attr.name.as_str(), "fsm" | "pipeline"))
         {
             return None;
         }
-        let aliases = item
-            .body
-            .stmts
-            .iter()
-            .filter_map(|stmt| {
-                if let HirStmt::Let {
-                    id: Some(id),
-                    value: Some(value),
-                    ..
-                } = stmt
-                {
-                    Some((*id, value))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        Some(Self {
+        let mut cell = Self {
             context,
             owner,
             item,
-            aliases,
-        })
+            aliases: BTreeMap::new(),
+            registers: BTreeMap::new(),
+            nexts: BTreeMap::new(),
+            wires: BTreeMap::new(),
+        };
+        cell.index_body();
+        Some(cell)
+    }
+
+    fn index_body(&mut self) {
+        let mut blocks = vec![(&self.item.body, true, BTreeSet::new())];
+        while let Some((body, top, mut shadowed)) = blocks.pop() {
+            for stmt in &body.stmts {
+                match stmt {
+                    HirStmt::Reg {
+                        id: Some(id),
+                        name,
+                        reset,
+                        span,
+                        ..
+                    } => {
+                        if top {
+                            self.registers.insert(
+                                name,
+                                Register {
+                                    name,
+                                    id: *id,
+                                    reset: reset.as_ref(),
+                                    span: *span,
+                                },
+                            );
+                        } else {
+                            shadowed.insert(name.as_str());
+                        }
+                    }
+                    HirStmt::Let {
+                        id: Some(id),
+                        value: Some(value),
+                        ..
+                    } if top => {
+                        self.aliases.insert(*id, value);
+                    }
+                    HirStmt::Signal {
+                        id: Some(id),
+                        value: Some(value),
+                        span,
+                        ..
+                    } if top => {
+                        record_driver(&mut self.wires, *id, value, *span, true);
+                    }
+                    HirStmt::Drive {
+                        target,
+                        value,
+                        span,
+                    } => {
+                        if let Some(id) = self.local(target) {
+                            record_driver(&mut self.wires, id, value, *span, top);
+                        }
+                    }
+                    HirStmt::Next { name, value, span } if !shadowed.contains(name.as_str()) => {
+                        record_driver(&mut self.nexts, name.as_str(), value, *span, top);
+                    }
+                    HirStmt::ElabIf {
+                        then_block,
+                        else_block,
+                        ..
+                    } => {
+                        blocks.push((then_block, false, shadowed.clone()));
+                        if let Some(block) = else_block {
+                            blocks.push((block, false, shadowed.clone()));
+                        }
+                    }
+                    HirStmt::ElabFor { body, .. } => blocks.push((body, false, shadowed.clone())),
+                    _ => {}
+                }
+            }
+        }
     }
 
     fn ty(&self, id: LocalId) -> Option<&'a TirType> {
@@ -142,61 +214,27 @@ impl<'a> Cell<'a> {
     }
 
     fn register(&self, name: &str) -> Option<Register<'a>> {
-        self.item.body.stmts.iter().find_map(|stmt| {
-            if let HirStmt::Reg {
-                id: Some(id),
-                name: declared,
-                reset,
-                span,
-                ..
-            } = stmt
-                && declared == name
-            {
-                Some(Register {
-                    name: declared,
-                    id: *id,
-                    reset: reset.as_ref(),
-                    span: *span,
-                })
-            } else {
-                None
-            }
-        })
+        self.registers.get(name).copied()
     }
 
-    /// A checked register has a single direct update. Distinguish no update
-    /// from multiple drivers and updates under an elaboration guard.
     fn direct_next(&self, name: &str) -> Result<Option<&'a HirBodyExpr>, Span> {
-        let mut found = None;
-        let mut blocks = vec![(&self.item.body, true)];
-        while let Some((body, top)) = blocks.pop() {
-            for stmt in &body.stmts {
-                match stmt {
-                    HirStmt::Reg { name: shadow, .. } if !top && shadow == name => break,
-                    HirStmt::Next {
-                        name: target,
-                        value,
-                        span,
-                    } if target == name => {
-                        if !top || found.replace(value).is_some() {
-                            return Err(*span);
-                        }
-                    }
-                    HirStmt::ElabIf {
-                        then_block,
-                        else_block,
-                        ..
-                    } => {
-                        blocks.push((then_block, false));
-                        if let Some(block) = else_block {
-                            blocks.push((block, false));
-                        }
-                    }
-                    HirStmt::ElabFor { body, .. } => blocks.push((body, false)),
-                    _ => {}
-                }
-            }
-        }
-        Ok(found)
+        self.nexts.get(name).copied().transpose()
     }
+}
+
+fn record_driver<'a, K: Ord>(
+    drivers: &mut BTreeMap<K, Driver<'a>>,
+    key: K,
+    value: &'a HirBodyExpr,
+    span: Span,
+    direct: bool,
+) {
+    drivers
+        .entry(key)
+        .and_modify(|existing| {
+            if existing.is_ok() {
+                *existing = Err(span);
+            }
+        })
+        .or_insert(if direct { Ok(value) } else { Err(span) });
 }

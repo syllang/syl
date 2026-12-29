@@ -52,3 +52,43 @@ fn checked_fsm_is_validated_in_its_defining_file_and_reports_both_state_location
         assert_eq!(&broken[start..end], expected);
     }
 }
+
+#[test]
+fn pipeline_alignment_diagnostic_points_to_the_sideband_and_its_shared_valid_path() {
+    let p = TestProject::new();
+    let source = include_str!("../../../../examples/mvp/aligned_pipeline.syl");
+    let check = || {
+        p.run(
+            "",
+            &[
+                "check",
+                "--no-std",
+                "aligned.syl",
+                "--diagnostics-format",
+                "json",
+            ],
+        )
+    };
+    p.write("aligned.syl", source);
+    success(&check());
+    let broken = source.replace("out_tag := tag1", "out_tag := tag0");
+    p.write("aligned.syl", &broken);
+    let out = check();
+    failure(&out);
+    let data = report(&out);
+    let errors = data["diagnostics"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{data}");
+    let error = &errors[0];
+    assert_eq!(error["code"], "E_MIDDLE_PIPELINE_LATENCY_MISMATCH");
+    assert_eq!(error["related"].as_array().unwrap().len(), 2);
+    for (location, expected) in [
+        (&error["location"], "2"),
+        (&error["related"][0]["location"], "out_tag"),
+        (&error["related"][1]["location"], "valid"),
+    ] {
+        let start = location["byte_start"].as_u64().unwrap() as usize;
+        let end = location["byte_end"].as_u64().unwrap() as usize;
+        assert!(start >= broken.find("@pipeline(tag").unwrap());
+        assert_eq!(&broken[start..end], expected);
+    }
+}

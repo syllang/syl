@@ -1,7 +1,9 @@
 // One job at a time. Cancellation wins over start and completion.
 // Unused one-hot encodings return to Idle at the next clock edge.
 @layout(onehot)
-enum Phase { Idle, Busy, Done }
+enum Phase {
+    Idle, Busy, Done
+}
 
 @fsm(phase)
 cell JobController<D: Domain>(

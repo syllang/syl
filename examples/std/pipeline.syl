@@ -133,3 +133,48 @@ cell ElasticDelay<T, LATENCY: nat = 1, D: Domain>(
         next full := not flush and ((full and not take) or (not stall and up.valid))
     }
 }
+
+// A lockstep stage advances on each non-stalled edge. Flush has priority
+// over stall and invalidates the slot. Payload has meaning only when valid.
+@pipeline(payload, present, delayed, valid, 1, stall, flush)
+cell DelayStage<T, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    payload: in T, present: in Bit, stall: in Bit, flush: in Bit,
+    delayed: out T, valid: out Bit,
+) {
+    reg word: T reset(rst, zero<T>())
+    reg full: Bit reset(rst, 0)
+    next word := select priority { stall => word, default => payload }
+    next full := select priority { flush => 0, stall => full, default => present }
+    delayed := word
+    valid := full
+}
+
+// Exactly LATENCY advancing edges. The consumer samples an offered word
+// only on an advancing edge without flush, including after a long stall.
+cell Delay<T, LATENCY: nat = 1, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    payload: in T, present: in Bit, stall: in Bit, flush: in Bit,
+    delayed: out T, valid: out Bit,
+) {
+    if LATENCY < 1 { compile_error("Delay requires LATENCY >= 1") }
+    if LATENCY > 1 {
+        const LEFT: nat = LATENCY / 2
+        const RIGHT: nat = LATENCY - LEFT
+        signal mid: T
+        signal mid_valid: Bit
+        place Delay<T, LEFT, D>(
+            clk: clk, rst: rst, payload: payload, present: present, stall: stall,
+            flush: flush, delayed: mid, valid: mid_valid,
+        )
+        place Delay<T, RIGHT, D>(
+            clk: clk, rst: rst, payload: mid, present: mid_valid, stall: stall,
+            flush: flush, delayed: delayed, valid: valid,
+        )
+    } else {
+        place DelayStage<T, D>(
+            clk: clk, rst: rst, payload: payload, present: present, stall: stall,
+            flush: flush, delayed: delayed, valid: valid,
+        )
+    }
+}
