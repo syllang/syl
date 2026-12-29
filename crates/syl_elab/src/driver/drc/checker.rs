@@ -226,17 +226,13 @@ impl<'a> DriverDrcChecker<'a> {
     }
 
     fn check_read_bounds(&self, read: &ReadFact) -> Option<CompileError> {
-        // Memory addresses have already been separated from packed reads.
-        // Reading bit zero of a single-bit selection preserves that bit.
-        let mut source = read.source_place();
-        while let DriverPlace::Index { base, index } = source
-            && matches!(base.as_ref(), DriverPlace::Index { .. })
-            && index.as_int() == Some(0)
-        {
-            source = base;
-        }
         self.bounds
-            .check_place(read.module(), source, read.guard(), read.origin())
+            .check_place(
+                read.module(),
+                read.bounds_place(),
+                read.guard(),
+                read.origin(),
+            )
             .err()
     }
 

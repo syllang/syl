@@ -422,3 +422,56 @@ fn check_limited_loop(source: &str) {
         "emit a valid generated drive within the selected width",
     );
 }
+
+#[test]
+fn bit_zero_of_a_narrowed_lane_keeps_the_outer_index_check() {
+    use packed::simulation_dir::SimulationDir;
+    use std::{fs, process::Command};
+    let work = SimulationDir::new("narrow_lane");
+    for element in ["Bit", "UInt<1>"] {
+        for suffix in ["[0]", "[0][0]"] {
+            let leaf = format!(
+                "cell Leaf<K: nat = 3>(x: in [pow2(K)] {element}, y: out Bit) {{
+                    y := x[7]{suffix}
+                }}"
+            );
+            let source = format!(
+                "{leaf}
+                cell Top(x: in [4] {element}, y: out Bit) {{ place Leaf<2>(x: x, y: y) }}"
+            );
+            packed::reject(&source, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+            fs::write(work.0.join("leaf.syl"), leaf).unwrap();
+            let result = Command::new(env!("CARGO_BIN_EXE_sylc"))
+                .current_dir(&work.0)
+                .args(["check", "leaf.syl", "--top", "Leaf", "--param", "K=2"])
+                .output()
+                .unwrap();
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                !result.status.success() && error.contains("E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS"),
+                "{source}\n{error}"
+            );
+
+            let stimulus: Vec<_> = (0..16)
+                .map(|x| serde_json::json!({"drive": {"x": x}, "expect": {"y": x >> 3}}))
+                .collect();
+            packed::verify(
+                &source.replace("x[7]", "x[3]"),
+                &stimulus,
+                r#"module bench;
+                    reg [3:0] x;
+                    wire y;
+                    Top dut(.*);
+                    initial begin
+                        for (int i = 0; i < 16; ++i) begin
+                            x = i[3:0];
+                            #1;
+                            if (y !== x[3]) $fatal(1, "wrong bit %b", x);
+                        end
+                        $finish;
+                    end
+                endmodule"#,
+            );
+        }
+    }
+}

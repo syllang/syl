@@ -14,6 +14,22 @@ use super::{
     projection::PackedProjection,
 };
 
+impl crate::driver::ReadFact {
+    // Use the same projection for declaration, placement and explicit top checks.
+    pub(super) fn bounds_place(&self) -> &DriverPlace {
+        // Memory addresses have already been separated from packed reads.
+        // Reading bit zero of a single-bit selection preserves that bit.
+        let mut source = self.source_place();
+        while let DriverPlace::Index { base, index } = source
+            && matches!(base.as_ref(), DriverPlace::Index { .. })
+            && index.as_int() == Some(0)
+        {
+            source = base;
+        }
+        source
+    }
+}
+
 #[non_exhaustive]
 pub(super) struct DriverBoundsChecker<'a> {
     objects: &'a DriverObjectTable,
