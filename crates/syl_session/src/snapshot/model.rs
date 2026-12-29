@@ -557,6 +557,11 @@ impl AnalysisSnapshot {
         Ok(retain::keep_tir(&self.answers, output).partial_stage())
     }
 
+    /// Trusted overrides stored in the snapshot, before merging source-derived facts.
+    pub(crate) fn registered_opaque_summaries(&self) -> &OpaqueSummaryTable {
+        &self.frozen_opaque
+    }
+
     pub fn opaque_summaries(&self) -> Option<&OpaqueSummaryTable> {
         let output = self.with_db(|db, revision| merged_opaque_query(db, revision).clone())?;
         Some(retain::keep_opaque(&self.answers, output))

@@ -115,6 +115,7 @@ struct Description {
 impl Instance {
     /// Select exactly one non-external top from an analyzed project. Concrete
     /// bindings use the same evaluator as simulation and hardware inspection.
+    /// The manifest must account for any registered external opaque summaries.
     pub fn resolve(
         snapshot: &AnalysisSnapshot,
         manifest: Option<&ProjectManifest>,

@@ -1,7 +1,7 @@
 //! Fingerprint the text that was analyzed, including unsaved edits. Source IDs,
 //! file enumeration order, and extraction directories are session-local.
 use super::{InstanceError, sha256};
-use crate::{AnalysisSnapshot, FsVfs, LOCK_FILE_NAME, ProjectManifest, Vfs};
+use crate::{AnalysisSnapshot, FsVfs, LOCK_FILE_NAME, ProjectManifest};
 use serde::{Deserialize, Serialize};
 
 /// Sources are pinned individually. The dependency lock additionally covers
@@ -115,14 +115,26 @@ pub(super) fn collect(
                 sha256: sha256(pins),
             });
         }
-        for path in project.opaque_summary_paths() {
-            inputs.push(InstanceInput {
-                kind: InputKind::OpaqueSummary,
-                path: project.relative_path(path).map_err(|e| e.to_string())?,
-                module: None,
-                sha256: sha256(FsVfs.read_bytes(path).map_err(|e| e.to_string())?),
-            });
+        let external = project
+            .visit_opaque_summaries(&FsVfs, |path, text| {
+                inputs.push(InstanceInput {
+                    kind: InputKind::OpaqueSummary,
+                    path: project.relative_path(path)?,
+                    module: None,
+                    sha256: sha256(text),
+                });
+                Ok(())
+            })
+            .map_err(|err| err.to_string())?;
+        if &external != snapshot.registered_opaque_summaries() {
+            return Err(InstanceError::Mismatch(
+                "manifest opaque summaries differ from the analyzed snapshot".into(),
+            ));
         }
+    } else if !snapshot.registered_opaque_summaries().is_empty() {
+        return Err(InstanceError::Invalid(
+            "external opaque summaries need a manifest for reproducible instances".into(),
+        ));
     }
     inputs.sort_unstable();
     if let Some(pair) = inputs

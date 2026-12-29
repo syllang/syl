@@ -174,6 +174,58 @@ fn stale_source_and_derived_values_are_rejected() {
 }
 
 #[test]
+fn trusted_summary_pins_must_match_the_snapshot_overlay() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let file = root.join("link.syl");
+    let summary = root.join("summary.json");
+    let metadata =
+        r#"{"schema_version":1,"summaries":[{"kind":"extern_cell","callable":"Vendor"}]}"#;
+    fs::write(&file, SOURCE).unwrap();
+    fs::write(&summary, metadata).unwrap();
+    let config = root.join("syl.toml");
+    fs::write(&config, "[paths]\nopaque_summaries=['summary.json']\n").unwrap();
+    let manifest = ProjectManifest::load(&config).unwrap();
+    let mut host = AnalysisHost::from_manifest(&manifest).unwrap();
+    let first = host.load(std::slice::from_ref(&file)).unwrap();
+    let select = |snapshot: &AnalysisSnapshot, project: Option<&ProjectManifest>| {
+        Instance::resolve(
+            snapshot,
+            project,
+            "Link",
+            &Bindings::new(),
+            InstanceMode::Template,
+        )
+    };
+    let instance = select(&first, Some(&manifest)).unwrap();
+    let pin = instance
+        .inputs()
+        .iter()
+        .find(|pin| pin.kind == InputKind::OpaqueSummary)
+        .unwrap();
+    assert_eq!(pin.path, "summary.json");
+    assert_eq!(pin.sha256, sha256(metadata));
+    assert!(select(&first, None).is_err());
+
+    fs::write(&summary, metadata.replace("Vendor", "Another")).unwrap();
+    assert!(matches!(
+        select(&first, Some(&manifest)),
+        Err(InstanceError::Mismatch(_))
+    ));
+    let second = AnalysisHost::from_manifest(&manifest)
+        .unwrap()
+        .load(&[file])
+        .unwrap();
+    let current = select(&second, Some(&manifest)).unwrap();
+    assert_ne!(instance.digest(), current.digest());
+    assert!(matches!(
+        instance.verify(&second, Some(&manifest)),
+        Err(InstanceError::Mismatch(_))
+    ));
+}
+
+#[test]
 fn standalone_handoff_permits_only_the_module_prefix_to_change() {
     use std::fs;
     let dir = tempfile::tempdir().unwrap();

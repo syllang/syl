@@ -277,9 +277,20 @@ impl ProjectManifest {
         &self,
         vfs: &V,
     ) -> Result<OpaqueSummaryTable, ProjectError> {
+        self.visit_opaque_summaries(vfs, |_, _| Ok(()))
+    }
+
+    /// Observe the exact bytes used to decode each trusted metadata file.
+    pub(crate) fn visit_opaque_summaries(
+        &self,
+        vfs: &impl Vfs,
+        mut visit: impl FnMut(&Path, &str) -> Result<(), ProjectError>,
+    ) -> Result<OpaqueSummaryTable, ProjectError> {
         let mut table = OpaqueSummaryTable::new();
         for path in &self.opaque_summary_paths {
-            table.merge_from(&opaque::load(path, vfs)?);
+            let (summaries, text) = opaque::load(path, vfs)?;
+            visit(path, &text)?;
+            table.merge_from(&summaries);
         }
         Ok(table)
     }

@@ -112,6 +112,63 @@ fn deps_are_explicit_offline_relocatable_and_shared_by_emit_and_check() {
 }
 
 #[test]
+fn instance_pins_both_analyzed_sources_and_the_complete_dependency_lock() {
+    let source = fixture();
+    success(&source.run("", &["deps", "update"]));
+    let export = ["instance", "--top", "Top"];
+    let original = source.run("", &export);
+    success(&original);
+    let instance: Value = serde_json::from_slice(&original.stdout).unwrap();
+    let inputs = instance["inputs"].as_array().unwrap();
+    for (kind, path) in [
+        ("dependency", "vendor/logic IP/types.syl"),
+        ("dependency", "vendor/bits/wires.syl"),
+        ("dependency_lock", "syl.lock"),
+        ("manifest", "syl.toml"),
+        ("source", "top.syl"),
+    ] {
+        assert!(
+            inputs
+                .iter()
+                .any(|pin| pin["kind"] == kind && pin["path"] == path),
+            "{path}: {inputs:?}"
+        );
+    }
+    for (path, change) in [
+        ("vendor/logic IP/unused.syl", "cell Unused() { }\n"),
+        (
+            "vendor/logic IP/Vendor.sv",
+            "module Vendor; endmodule\n// new IP\n",
+        ),
+    ] {
+        let moved = fixture();
+        success(&moved.run("nested", &["deps", "update"]));
+        let copy = moved.run("nested", &export);
+        success(&copy);
+        assert_eq!(copy.stdout, original.stdout);
+        moved.write("instance.json", &instance.to_string());
+        let check = [
+            "check",
+            "--instance",
+            "instance.json",
+            "--diagnostics-format=json",
+        ];
+        success(&moved.run("", &check));
+        moved.write(path, change);
+        success(&moved.run("", &["deps", "update"]));
+        success(&moved.run("", &["check"]));
+        let stale = moved.run("", &check);
+        failure(&stale);
+        assert!(
+            report(&stale)["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("syl.lock")
+        );
+    }
+}
+
+#[test]
 fn locked_inputs_and_aliases_are_protected_including_unreferenced_packages_and_ip() {
     let p = fixture();
     success(&p.run("", &["deps", "update"]));

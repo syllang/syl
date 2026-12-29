@@ -11,7 +11,10 @@ use syl_sema::{
 };
 use types::{RawCapability, RawDirection, RawLayout, RawProtocol};
 
-pub(super) fn load<V: Vfs>(path: &Path, vfs: &V) -> Result<OpaqueSummaryTable, ProjectError> {
+pub(super) fn load<V: Vfs>(
+    path: &Path,
+    vfs: &V,
+) -> Result<(OpaqueSummaryTable, String), ProjectError> {
     let invalid = |message| ProjectError::OpaqueSummaryInvalid {
         path: path.to_path_buf(),
         message,
@@ -35,11 +38,13 @@ pub(super) fn load<V: Vfs>(path: &Path, vfs: &V) -> Result<OpaqueSummaryTable, P
             raw.schema_version
         )));
     }
-    raw.summaries
+    let table = raw
+        .summaries
         .into_iter()
         .map(RawSummary::convert)
         .collect::<Result<_, _>>()
-        .map_err(invalid)
+        .map_err(invalid)?;
+    Ok((table, text))
 }
 
 #[derive(Deserialize)]
