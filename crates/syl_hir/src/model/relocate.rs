@@ -85,7 +85,7 @@ fields! {
     HirBodyExpr => span,node;
     HirMatchArm => pattern,value;
     HirSelectArm => pattern,value;
-    HirNamedExpr => value;
+    HirNamedExpr => span,value;
     MirTypeRef => span,kind;
     MirConstExpr => span,kind;
 }

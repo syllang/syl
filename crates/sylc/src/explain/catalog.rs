@@ -235,6 +235,23 @@ cell Top(d: in Bit, y: out Bit) {
         ),
     },
     Explanation {
+        code: "E_MIDDLE_DUPLICATE_AGGREGATE_FIELD",
+        summary: "The same field name occurs twice in one declaration, view or aggregate literal.",
+        suggestion: "Compare the highlighted names. Keep each field once in its declaration or view and provide one value per field in a literal.",
+        example: source(
+            r#"bundle Pair { left: Bit, right: Bit }
+cell Build(a: in Bit, p: out Pair) {
+    p := Pair { left: a, left: not a, right: 0 }
+}
+"#,
+            r#"bundle Pair { left: Bit, right: Bit }
+cell Build(a: in Bit, p: out Pair) {
+    p := Pair { left: a, right: 0 }
+}
+"#,
+        ),
+    },
+    Explanation {
         code: "E_MIDDLE_DUPLICATE_HARDWARE_DRIVER",
         summary: "Multiple drivers can write overlapping parts of the same hardware object.",
         suggestion: "Compare the primary and related locations, including any instance ports and slices. Remove a genuinely redundant drive. If distinct values are intentional, select between them in a single drive.",

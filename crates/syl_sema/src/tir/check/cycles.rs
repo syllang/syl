@@ -60,9 +60,7 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.check_generics(owner, &item.generics, errors)?;
-        for field in &item.fields {
-            Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, &field.ty));
-        }
+        self.check_field_declarations(owner, &item.name, &item.fields, errors);
         self.check_value_type_recursion(
             owner,
             &item.fields,

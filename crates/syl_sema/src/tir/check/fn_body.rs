@@ -100,7 +100,20 @@ impl TypePhaseChecker {
         Ok(())
     }
 
-    fn check_fn_block(
+    pub(super) fn check_const_block(
+        &mut self,
+        block: &HirBlock,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        self.check_fn_statements(block, &mut FnTypeEnv::default(), errors)?;
+        // The tail remains an initializer, including hardware values and select.
+        if let Some(tail) = &block.tail {
+            self.check_const_initializer(tail, errors)?;
+        }
+        Ok(())
+    }
+
+    fn check_fn_statements(
         &mut self,
         block: &HirBlock,
         env: &mut FnTypeEnv,
@@ -112,6 +125,16 @@ impl TypePhaseChecker {
             // Continue checking unreachable statements to retain IDE facts and diagnostics.
             returns |= self.check_fn_stmt(stmt, env, errors)?;
         }
+        Ok(returns)
+    }
+
+    fn check_fn_block(
+        &mut self,
+        block: &HirBlock,
+        env: &mut FnTypeEnv,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<bool, CompileError> {
+        let mut returns = self.check_fn_statements(block, env, errors)?;
         if let Some(tail) = &block.tail {
             self.check_fn_expr(tail, env, errors)?;
             returns |= Self::fn_expr_definitely_returns(tail);

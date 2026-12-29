@@ -15,6 +15,7 @@ impl TypePhaseChecker {
     ) -> Result<(), CompileError> {
         let owner = self.current_owner()?;
         match &expr.node {
+            HirExprNode::Block(block) => self.check_const_block(block, errors)?,
             HirExprNode::Match { expr: target, arms } => {
                 self.check_patterns(target, &self.infer_expr_type(owner, target), arms, errors);
                 self.check_const_initializer(target, errors)?;
@@ -31,9 +32,14 @@ impl TypePhaseChecker {
                 self.check_branch_types(arms.iter().map(|a| &a.value), errors);
             }
             HirExprNode::Field { base: inner, .. }
+            | HirExprNode::GenericApp { callee: inner, .. }
             | HirExprNode::Unary { expr: inner, .. }
             | HirExprNode::Group(inner) => self.check_const_initializer(inner, errors)?,
             HirExprNode::Binary { left, right, .. }
+            | HirExprNode::Range {
+                start: left,
+                end: right,
+            }
             | HirExprNode::Index {
                 base: left,
                 index: right,
@@ -43,6 +49,7 @@ impl TypePhaseChecker {
             }
             HirExprNode::Aggregate { ty, fields } => {
                 let base = self.type_from_mir_type_ref(owner, ty)?;
+                self.check_aggregate_literal(&base, fields, expr.span(), errors);
                 for field in fields {
                     if let Some(ty) = self.field_type_for(&base, &field.name) {
                         Self::record_recoverable(
@@ -58,6 +65,7 @@ impl TypePhaseChecker {
                     Self::record_recoverable(errors, result);
                 }
                 Self::record_recoverable(errors, self.check_call_types(callee, args));
+                self.check_const_initializer(callee, errors)?;
                 for arg in args {
                     self.check_const_initializer(&arg.value, errors)?;
                 }

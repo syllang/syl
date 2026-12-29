@@ -65,6 +65,11 @@ impl TypePhaseChecker {
         let owner = self.current_owner()?;
         match &expr.node {
             HirExprNode::Group(inner) => return self.check_hardware_type(expected, inner),
+            HirExprNode::Block(block) => {
+                if let Some(tail) = &block.tail {
+                    return self.check_hardware_type(expected, tail);
+                }
+            }
             HirExprNode::Match { arms, .. } => {
                 return arms
                     .iter()

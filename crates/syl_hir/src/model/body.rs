@@ -556,6 +556,7 @@ pub enum HirExprNode {
 pub struct HirNamedExpr {
     pub name: String,
     pub value: HirExpr,
+    pub(crate) span: Span,
 }
 
 impl HirNamedExpr {
@@ -563,7 +564,13 @@ impl HirNamedExpr {
         Self {
             name: expr.name.clone(),
             value: HirExpr::from_syntax_with_context(&expr.value, context),
+            span: expr.span,
         }
+    }
+
+    /// Returns the source span from the field name through its value.
+    pub fn span(&self) -> Span {
+        self.span
     }
 }
 

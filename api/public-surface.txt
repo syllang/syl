@@ -561,6 +561,7 @@ syl_hir|method|syl_hir::model::HirTypeRef::new|fn(owner: DefId, ty: MirTypeRef) 
 syl_hir|method|syl_hir::model::body::HirCallArg::span|fn(self: &Self) -> Span
 syl_hir|method|syl_hir::model::body::HirExpr::id|fn(self: &Self) -> ExprId
 syl_hir|method|syl_hir::model::body::HirExpr::span|fn(self: &Self) -> Span
+syl_hir|method|syl_hir::model::body::HirNamedExpr::span|fn(self: &Self) -> Span
 syl_hir|method|syl_hir::model::body::HirStmt::span|fn(self: &Self) -> Span
 syl_hir|method|syl_hir::model::callable::HirCallable::callable_item|fn(self: &Self) -> Option<&HirCallableItem>
 syl_hir|method|syl_hir::model::callable::HirCallable::params|fn(self: &Self) -> &[HirSignatureParam]
@@ -2404,6 +2405,7 @@ syl_sema|variant|syl_sema::diagnostic::error::TirError::AmbiguousMethod|{ receiv
 syl_sema|variant|syl_sema::diagnostic::error::TirError::BoolInHardwareValue|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::CompileTimeFailure|{ message: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ConstCycle|{ name: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateAggregateField|{ ty: String, field: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateEnumDiscriminant|{ enum_name: String, value: u64 }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ElaborationIfRequiresBool|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::EnumDiscriminantNotOneHot|{ enum_name: String, variant: String, value: u64 }
