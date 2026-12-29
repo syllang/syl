@@ -5,16 +5,19 @@ use std::{cell::OnceCell, collections::BTreeMap};
 
 use crate::{
     CompileError, DriverError,
-    driver::place::{DriverBound, DriverObjectTable, DriverPlace, DriverStaticRange},
+    driver::{
+        DriveEffect, DriveFact, ReadFact,
+        place::{DriverBound, DriverObjectTable, DriverPlace, DriverStaticRange},
+    },
     eir::{EirDesign, EirExpr, EirGuard, EirGuardFrame, EirGuardLabel, EirOrigin},
 };
 
 use super::{
     loop_bounds::{DriverLoopBounds, DriverLoopGuard, PackedElement},
-    projection::PackedProjection,
+    projection::{Access, PackedProjection},
 };
 
-impl crate::driver::ReadFact {
+impl ReadFact {
     // Use the same projection for declaration, placement and explicit top checks.
     pub(super) fn bounds_place(&self) -> &DriverPlace {
         // Memory addresses have already been separated from packed reads.
@@ -70,21 +73,35 @@ impl<'a> DriverBoundsChecker<'a> {
         })
     }
 
-    pub(super) fn check_place(
+    pub(super) fn check_read(&self, read: &ReadFact) -> Result<(), CompileError> {
+        self.check_place(
+            read.module(),
+            PlaceBounds::read(read, self.objects),
+            read.origin(),
+        )
+    }
+
+    pub(super) fn check_drive(&self, drive: &DriveFact) -> Result<(), CompileError> {
+        self.check_place(
+            drive.module(),
+            PlaceBounds::write(drive, self.objects),
+            drive.origin(),
+        )
+    }
+
+    fn check_place(
         &self,
         module: &str,
-        place: &DriverPlace,
-        guard: &EirGuard,
+        bounds: PlaceBounds<'_>,
         origin: &EirOrigin,
     ) -> Result<(), CompileError> {
-        let checker = PlaceBounds::new(place, guard, self.objects);
-        if checker.is_within_bounds(|| self.inactive_by_default(module, guard)) {
+        if bounds.is_within_bounds(|| self.inactive_by_default(module, bounds.guard)) {
             return Ok(());
         }
         Err(CompileError::driver_error(
             DriverError::DriverPlaceOutOfBounds {
-                place: place.display(),
-                root: checker.root_name(),
+                place: bounds.place.display(),
+                root: bounds.root_name(),
             },
             origin.span(),
         ))
@@ -96,15 +113,30 @@ struct PlaceBounds<'a> {
     place: &'a DriverPlace,
     guard: &'a EirGuard,
     objects: &'a DriverObjectTable,
+    access: Access,
     concrete_width: Option<u64>,
 }
 
 impl<'a> PlaceBounds<'a> {
-    fn new(place: &'a DriverPlace, guard: &'a EirGuard, objects: &'a DriverObjectTable) -> Self {
+    fn read(read: &'a ReadFact, objects: &'a DriverObjectTable) -> Self {
         Self {
-            place,
-            guard,
+            place: read.bounds_place(),
+            guard: read.guard(),
             objects,
+            access: Access::Read,
+            concrete_width: None,
+        }
+    }
+
+    fn write(drive: &'a DriveFact, objects: &'a DriverObjectTable) -> Self {
+        Self {
+            place: match drive.effect() {
+                DriveEffect::Continuous => drive.target_place(),
+                DriveEffect::Next { storage_target } => storage_target,
+            },
+            guard: drive.guard(),
+            objects,
+            access: Access::Write,
             concrete_width: None,
         }
     }
@@ -343,10 +375,6 @@ impl<'a> PlaceBounds<'a> {
         }
     }
 
-    fn symbolic_projection_is_proven(&self) -> bool {
-        SymbolicProjectionProof::new(self.place, self.guard, self.objects).is_proven()
-    }
-
     fn root_place<'b>(&self, place: &'b DriverPlace) -> Option<&'b DriverPlace> {
         let mut current = place;
         loop {
@@ -369,25 +397,10 @@ enum BoundsResult {
     Invalid,
 }
 
-#[non_exhaustive]
-struct SymbolicProjectionProof<'a> {
-    place: &'a DriverPlace,
-    guard: &'a EirGuard,
-    objects: &'a DriverObjectTable,
-}
-
-impl<'a> SymbolicProjectionProof<'a> {
-    fn new(place: &'a DriverPlace, guard: &'a EirGuard, objects: &'a DriverObjectTable) -> Self {
-        Self {
-            place,
-            guard,
-            objects,
-        }
-    }
-
-    fn is_proven(&self) -> bool {
+impl PlaceBounds<'_> {
+    fn symbolic_projection_is_proven(&self) -> bool {
         if let Some(projection) = PackedProjection::resolve(self.place, self.objects) {
-            return projection.within_bounds(self.guard, self.objects);
+            return projection.within_bounds(self.guard, self.objects, self.access);
         }
 
         if let Some(element) = PackedElement::new(self.place)

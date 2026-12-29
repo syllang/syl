@@ -15,6 +15,7 @@ pub(crate) enum LayoutKind {
     Bits(DriverBound),
     Array {
         count: DriverBound,
+        extent_name: Option<String>,
         element: Box<DriverLayout>,
         indexed_view: bool,
     },
@@ -47,6 +48,12 @@ impl DriverLayout {
                 element,
                 indexed_view,
             } => {
+                // Keep a direct name distinct from an arithmetic expression
+                // that happens to normalize to the same polynomial.
+                let extent_name = match count {
+                    crate::eir::EirExpr::Ident(name) => Some(name.clone()),
+                    _ => None,
+                };
                 let count = DriverBound::from_eir_expr(count);
                 // Indexing starts a new part-select. Offsets in the element
                 // are relative to it even if the array is a bundle field.
@@ -56,6 +63,7 @@ impl DriverLayout {
                     width,
                     LayoutKind::Array {
                         count,
+                        extent_name,
                         element,
                         indexed_view: *indexed_view,
                     },

@@ -1,7 +1,10 @@
 //! A small, typed subset of static branch conditions. Preserve the original
 //! EIR label for all other expressions, including ambiguous expansion sites.
+mod endpoints;
 use super::DriverObjectTable;
 use crate::eir::{EirBinaryOp, EirExpr, EirGuardLabel, EirItem, EirModule, EirUnaryOp};
+pub(crate) use endpoints::LoopEndpoint;
+use endpoints::StaticComparison;
 use std::collections::BTreeMap;
 use syl_hw::ObjectId;
 
@@ -10,6 +13,7 @@ use syl_hw::ObjectId;
 pub(crate) enum StaticTest {
     Parameter(String),
     Equals(String, u64),
+    Comparison(Box<StaticComparison>),
 }
 
 #[derive(PartialEq, Eq)]
@@ -38,20 +42,20 @@ impl StaticChoice {
             {
                 (StaticTest::Parameter(name.clone()), true)
             }
-            EirExpr::Binary {
-                op: op @ (EirBinaryOp::Eq | EirBinaryOp::NotEq),
-                left,
-                right,
-            } => {
-                let (name, value) = match (left.as_ref(), right.as_ref()) {
-                    (EirExpr::Ident(name), EirExpr::Int(value))
-                    | (EirExpr::Int(value), EirExpr::Ident(name)) => (name, *value),
-                    _ => return None,
-                };
-                (
-                    StaticTest::Equals(name.clone(), value),
-                    *op == EirBinaryOp::Eq,
-                )
+            EirExpr::Binary { op, left, right } => {
+                if matches!(op, EirBinaryOp::Eq | EirBinaryOp::NotEq)
+                    && let (EirExpr::Ident(name), EirExpr::Int(value))
+                    | (EirExpr::Int(value), EirExpr::Ident(name)) =
+                        (left.as_ref(), right.as_ref())
+                {
+                    (
+                        StaticTest::Equals(name.clone(), *value),
+                        *op == EirBinaryOp::Eq,
+                    )
+                } else {
+                    let comparison = StaticComparison::parse(*op, left, right)?;
+                    (StaticTest::Comparison(Box::new(comparison)), true)
+                }
             }
             _ => return None,
         };

@@ -9,7 +9,7 @@ use super::{
 use crate::{
     CompileError, DriverError,
     driver::place::DriverPlace,
-    driver::{CreateKind, DriveEffect, DriveFact, DriverFacts, ReadFact},
+    driver::{CreateKind, DriveEffect, DriveFact, DriverFacts},
     eir::{EirDesign, EirOrigin},
 };
 use syl_span::Span;
@@ -104,7 +104,7 @@ impl<'a> DriverDrcChecker<'a> {
                 self.errors.push(error);
                 continue;
             }
-            if let Some(error) = self.check_drive_bounds(drive) {
+            if let Err(error) = self.bounds.check_drive(drive) {
                 self.errors.push(error);
                 continue;
             }
@@ -124,7 +124,7 @@ impl<'a> DriverDrcChecker<'a> {
 
     fn check_read_facts(&mut self) {
         for read in self.facts.reads() {
-            if let Some(error) = self.check_read_bounds(read) {
+            if let Err(error) = self.bounds.check_read(read) {
                 self.errors.push(error);
             }
         }
@@ -183,16 +183,6 @@ impl<'a> DriverDrcChecker<'a> {
         ))
     }
 
-    fn check_drive_bounds(&self, drive: &DriveFact) -> Option<CompileError> {
-        let target = match drive.effect() {
-            DriveEffect::Continuous => drive.target_place(),
-            DriveEffect::Next { storage_target } => storage_target,
-        };
-        self.bounds
-            .check_place(drive.module(), target, drive.guard(), drive.origin())
-            .err()
-    }
-
     fn check_drive_conflict(&self, index: usize, drive: &DriveFact) -> Option<CompileError> {
         let previous = self.facts.drives()[..index].iter().find(|claim| {
             claim.module() == drive.module()
@@ -223,17 +213,6 @@ impl<'a> DriverDrcChecker<'a> {
             drive.origin().span(),
             related,
         ))
-    }
-
-    fn check_read_bounds(&self, read: &ReadFact) -> Option<CompileError> {
-        self.bounds
-            .check_place(
-                read.module(),
-                read.bounds_place(),
-                read.guard(),
-                read.origin(),
-            )
-            .err()
     }
 
     fn collect_out_completeness(&mut self) {

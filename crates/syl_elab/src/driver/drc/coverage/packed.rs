@@ -97,6 +97,7 @@ impl Region<'_> {
                 count,
                 element,
                 indexed_view,
+                ..
             } => (count, Some(element), *indexed_view),
             LayoutKind::Bits(count) => {
                 if claims.iter().all(|claim| claim.parts.is_empty()) {
