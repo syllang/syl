@@ -87,3 +87,103 @@ fn extension_and_reinterpretation_keep_the_source_sign_and_destination_width() {
         );
     }
 }
+
+#[test]
+fn signed_values_and_top_bits_survive_calls_aliases_and_selected_arms() {
+    for w in [65, 127, 128, 256] {
+        let shift = w - 1;
+        let source = format!(
+            "fn hold(x:SInt<{w}>)->SInt<{w}>{{x}}
+             fn bits(x:UInt<{w}>)->UInt<{w}>{{x}}
+             fn same(a:SInt<{w}>,b:SInt<{w}>)->bool{{a==b}}
+             const N:SInt<{w}> = 1-3
+             const A = (N)
+             const H = hold(x:hold(A))
+             const One:UInt<{w}> = 1
+             const High:UInt<{w}> = One << {shift}
+             const TopBit = bits(High)
+             cell Top(direct:out SInt<{w}>, via:out SInt<{w}>, chosen:out SInt<{w}>,
+                      shifted:out SInt<{w}>, filled:out UInt<{w}>,
+                      msb:out UInt<{w}>, wrapped:out UInt<{w}>, same_bits:out Bit) {{
+                 const L:SInt<{w}> = -2
+                 const M:SInt<{w}> = match L{{-2=>H,_=>7}}
+                 const T=hold(M)
+                 const U:UInt<{w}> = (TopBit+High)+1
+                 const W=bits(U)
+                 const Shift=hold(H >> 63)
+                 const Fill=bits(High >>> {w})
+                 const E:bool = same(b:L,a:T)
+                 direct:=N via:=H chosen:=T msb:=TopBit wrapped:=W
+                 shifted:=Shift filled:=Fill
+                 if E {{same_bits:=1}} else {{same_bits:=0}}
+             }}"
+        );
+        let minus_two = "1".repeat(shift) + "0";
+        compare_words(
+            &format!("wide_calls_{w}"),
+            &source,
+            &[
+                ("direct", minus_two.clone()),
+                ("via", minus_two.clone()),
+                ("chosen", minus_two),
+                ("shifted", "1".repeat(w)),
+                ("filled", "1".repeat(w)),
+                ("msb", format!("1{}", "0".repeat(shift))),
+                ("wrapped", "0".repeat(shift) + "1"),
+                ("same_bits", "1".into()),
+            ],
+        );
+    }
+}
+
+#[test]
+fn wide_words_keep_limb_order_and_partial_high_limbs() {
+    let source = "
+        fn hold(x:UInt<256>)->UInt<256>{x}
+        fn mask(x:UInt<127>)->UInt<127>{x}
+        const Upper:UInt<256> = 0x8123456789abcdef_fedcba9876543210
+        const Lower:UInt<256> = 0x8000000000000001_0123456789abcdef
+        const High = hold(Upper)
+        const Low = hold(Lower)
+        const M = mask(0x7fffffffffffffff_aaaaaaaaaaaaaaaa)
+        cell Top(q:out UInt<256>, partial:out UInt<127>) {
+            const Packed:UInt<256> = (High << 128) or Low
+            const Alias = (Packed)
+            const Y=hold(Alias)
+            q:=Y partial:=M
+        }";
+    let upper = 0x8123456789abcdef_fedcba9876543210u128;
+    let lower = 0x8000000000000001_0123456789abcdefu128;
+    compare_words(
+        "wide_limb_order",
+        source,
+        &[
+            ("q", format!("{upper:0128b}{lower:0128b}")),
+            ("partial", "1".repeat(63) + &"10".repeat(32)),
+        ],
+    );
+}
+
+#[test]
+fn inline_memory_images_accept_wide_constants_when_the_bits_fit() {
+    let source = "
+        fn keep(x:UInt<127>)->UInt<127>{x}
+        const Small:UInt<256> = 15
+        const Data:UInt<127> = 0x4123456789abcdef_fedcba9876543210
+        const Word=keep(Data)
+        cell Top(a:out UInt<256>, b:out UInt<127>) {
+            mem first:[2] UInt<256> = [Small,0]
+            mem second:[2] UInt<127> = [Word,0]
+            a:=mem_read_comb(first,0)
+            b:=mem_read_comb(second,0)
+        }";
+    let data = 0x4123456789abcdef_fedcba9876543210u128;
+    compare_words(
+        "wide_memory",
+        source,
+        &[
+            ("a", "0".repeat(252) + "1111"),
+            ("b", format!("{data:0127b}")),
+        ],
+    );
+}
