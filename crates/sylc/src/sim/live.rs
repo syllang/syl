@@ -50,7 +50,7 @@ impl<'d> Session<'d> {
         }
         Ok(Self {
             sim,
-            catalog: catalog::Catalog::new(design, snapshot.source_map()),
+            catalog: catalog::Catalog::new(design, snapshot),
             ports,
             clocks,
             step: 0,
@@ -182,17 +182,11 @@ impl Failure {
         }
     }
 
-    fn response(&mut self, session: &Session<'_>, snapshot: &AnalysisSnapshot) -> Json {
+    fn response(&mut self, session: &Session<'_>) -> Json {
         let span = self.diagnostic.span;
         self.detail["message"] = self.diagnostic.message.clone().into();
-        if span != syl_span::Span::default()
-            && let Some(file) = snapshot.source_map().file(span.source)
-        {
-            let (line, column) = crate::diagnostics::source_position(file, span);
-            self.detail["location"] = json!({
-                "uri":file.artifact_uri(), "line":line, "column":column,
-                "byte_start":span.start, "byte_end":span.end
-            });
+        if let Some(location) = session.catalog.diagnostic_location(span) {
+            self.detail["location"] = location;
         }
         json!({
             "ok":false,"terminal":true,"step":session.step,"cycle":session.sim.cycle(),
@@ -278,7 +272,7 @@ pub(super) fn run(snapshot: &AnalysisSnapshot, design: &SimDesign, args: &SimArg
             Ok(Action::Step(step)) => match session.advance(step) {
                 Ok(response) => logs.take().attach(response),
                 Err(mut failure) => {
-                    let response = failure.response(&session, snapshot);
+                    let response = failure.response(&session);
                     send(&mut writer, logs.take().attach(response))?;
                     return Err(failure.diagnostic);
                 }

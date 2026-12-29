@@ -12,10 +12,20 @@ const PIPELINE: &str = r#"cell Top<W:nat=4>(clk:in Clock,rst:in Reset<Async,Acti
 fn run(source: &str, top: &str, options: &[&str], input: &str, success: bool) -> Vec<Value> {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("dut_test.syl"), source).unwrap();
-    let requests = dir.path().join("requests_test.jsonl");
+    run_in(dir.path(), top, options, input, success)
+}
+
+fn run_in(
+    dir: &std::path::Path,
+    top: &str,
+    options: &[&str],
+    input: &str,
+    success: bool,
+) -> Vec<Value> {
+    let requests = dir.join("requests_test.jsonl");
     fs::write(&requests, input).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_sylc"))
-        .current_dir(dir.path())
+        .current_dir(dir)
         .args([
             "sim",
             "dut_test.syl",
@@ -424,4 +434,40 @@ fn greeting_covers_overlays_even_without_a_declared_memory_image() {
     assert_eq!(original[0], equivalent[0]);
     assert_eq!(original[0]["source_sha256"], changed[0]["source_sha256"]);
     assert_ne!(original[0]["memory_sha256"], changed[0]["memory_sha256"]);
+}
+
+#[test]
+fn moving_the_workspace_preserves_discovery_and_terminal_records() {
+    let source = tempfile::tempdir().unwrap();
+    let moved = tempfile::tempdir().unwrap();
+    let record = |project: &tempfile::TempDir| {
+        let dir = project.path();
+        fs::create_dir(dir.join("units")).unwrap();
+        fs::write(dir.join("syl.toml"), "[paths]\nworkspace_roots=['.']\n").unwrap();
+        fs::write(
+            dir.join("units/leaf_test.syl"),
+            "cell Leaf(i:in Bit)-> y:Bit { signal value:Bit := i y := value }",
+        )
+        .unwrap();
+        fs::write(dir.join("dut_test.syl"), "use units.leaf_test.Leaf\ncell Top(i:in Bit)-> y:Bit { let nested=place Leaf(i:i) y:=nested }").unwrap();
+        run_in(
+            dir,
+            "Top",
+            &[],
+            r#"{"op":"signals"}
+{"op":"describe","paths":["nested.value"]}
+{"op":"step","drive":{"i":"0"},"expect":{"nested.value":"1"}}"#,
+            false,
+        )
+    };
+    let original = record(&source);
+    assert_eq!(original, record(&moved));
+    assert_eq!(original.len(), 4);
+    assert_eq!(
+        original[1]["signals"][0]["source"]["uri"],
+        "syl-module:///dut_test.syl"
+    );
+    let leaf = "syl-module:///units/leaf_test.syl";
+    assert_eq!(original[2]["signals"][0]["source"]["uri"], leaf);
+    assert_eq!(original[3]["error"]["location"]["uri"], leaf);
 }
