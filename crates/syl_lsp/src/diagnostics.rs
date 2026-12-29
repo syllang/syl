@@ -35,7 +35,9 @@ impl LspDiagnosticPublication {
             vec![LspDiagnostic {
                 range: ProjectErrorRange::new().into_lsp(),
                 severity: Some(LspSeverity::ERROR),
-                code: Some(NumberOrString::String("E_PROJECT".to_string())),
+                code: Some(NumberOrString::String(
+                    error.dependency_code().unwrap_or("E_PROJECT").into(),
+                )),
                 code_description: None,
                 source: Some("syl_session".to_string()),
                 message: error.to_string(),

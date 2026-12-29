@@ -7,7 +7,8 @@ use initialization::WorkspaceInitialization;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use syl_session::{
-    AnalysisHost, DocumentUri, MANIFEST_FILE_NAME, ProjectConfig, ProjectError, ProjectManifest,
+    AnalysisHost, DocumentUri, LOCK_FILE_NAME, MANIFEST_FILE_NAME, ProjectConfig, ProjectError,
+    ProjectManifest,
 };
 use tower_lsp::lsp_types::{FileChangeType, FileEvent, InitializeParams, Url};
 
@@ -21,8 +22,11 @@ pub(crate) struct WorkspaceState {
     fallback_uri: Option<Url>,
     manifest_path: Option<PathBuf>,
     watched_opaque_paths: Vec<PathBuf>,
+    dependency_roots: Vec<PathBuf>,
+    ip_files: Vec<PathBuf>,
     load_inputs: Vec<PathBuf>,
     dynamic_watcher_registration: bool,
+    relative_watch_patterns: bool,
     watcher_registered: bool,
     watcher_registration: Arc<tokio::sync::Mutex<()>>,
 }
@@ -38,15 +42,19 @@ pub(crate) enum WatchAction {
 impl WorkspaceState {
     pub(crate) fn new(params: &InitializeParams) -> Self {
         let initialization = WorkspaceInitialization::new(params);
+        let watches = params
+            .capabilities
+            .workspace
+            .as_ref()
+            .and_then(|w| w.did_change_watched_files.as_ref());
         Self {
             roots: initialization.roots,
             fallback_uri: initialization.fallback_uri,
-            dynamic_watcher_registration: params
-                .capabilities
-                .workspace
-                .as_ref()
-                .and_then(|w| w.did_change_watched_files.as_ref())
+            dynamic_watcher_registration: watches
                 .and_then(|c| c.dynamic_registration)
+                .unwrap_or(false),
+            relative_watch_patterns: watches
+                .and_then(|c| c.relative_pattern_support)
                 .unwrap_or(false),
             ..Self::default()
         }
@@ -78,7 +86,12 @@ impl WorkspaceState {
         };
         self.manifest_path = ProjectManifest::discover(primary)?;
         if let Some(path) = &self.manifest_path {
-            let manifest = ProjectManifest::load(path)?;
+            // The editor can start with a stale lock. Watch the resolved paths
+            // for repairs, but only configure analysis after verification.
+            let manifest = ProjectManifest::load_tracking_inputs(path, |roots, files| {
+                self.dependency_roots = roots.to_vec();
+                self.ip_files = files.to_vec();
+            })?;
             // Retain watcher targets even if loading a summary fails, so a fix is observable.
             self.watched_opaque_paths = manifest.opaque_summary_paths().to_vec();
             let summaries = manifest.load_opaque_summaries()?;
@@ -96,6 +109,8 @@ impl WorkspaceState {
             host.reconfigure(config.with_no_std(self.no_std));
             host.clear_opaque_summaries();
             self.watched_opaque_paths.clear();
+            self.dependency_roots.clear();
+            self.ip_files.clear();
             self.load_inputs.clone_from(&self.roots);
         }
         host.refresh_inputs(&self.load_inputs)
@@ -113,11 +128,14 @@ impl WorkspaceState {
             let Ok(path) = event.uri.to_file_path() else {
                 continue;
             };
-            if path.file_name().is_some_and(|n| n == MANIFEST_FILE_NAME)
+            if path
+                .file_name()
+                .is_some_and(|n| n == MANIFEST_FILE_NAME || n == LOCK_FILE_NAME)
                 || self
                     .manifest_path
                     .as_ref()
                     .is_some_and(|p| same_path(p, &path))
+                || self.ip_files.iter().any(|p| same_path(p, &path))
             {
                 return WatchAction::ReloadManifest;
             }
@@ -129,6 +147,16 @@ impl WorkspaceState {
                 opaque = true;
             }
             if path.extension().is_some_and(|e| e == "syl") {
+                if !self.dependency_roots.is_empty() {
+                    let real = path.canonicalize().unwrap_or_else(|_| path.clone());
+                    if self
+                        .dependency_roots
+                        .iter()
+                        .any(|root| real.starts_with(root))
+                    {
+                        return WatchAction::ReloadManifest;
+                    }
+                }
                 structural |=
                     event.typ == FileChangeType::CREATED || event.typ == FileChangeType::DELETED;
                 changed |= host
@@ -200,17 +228,12 @@ impl crate::SylLanguageServer {
                 return;
             }
             let generation = self.next_diagnostics_generation();
-            let previous = (
-                workspace.manifest_path.clone(),
-                workspace.watched_opaque_paths.clone(),
-            );
+            let previous = workspace
+                .dynamic_watcher_registration
+                .then(|| workspace.registration());
             let result = workspace.apply_watch_action(&mut host, action);
             self.drc_scheduler.inputs_changed();
-            let changed = previous
-                != (
-                    workspace.manifest_path.clone(),
-                    workspace.watched_opaque_paths.clone(),
-                );
+            let changed = previous.is_some_and(|p| p != workspace.registration());
             (result, generation, workspace.error_uri(), changed)
         };
         if watchers_changed {
