@@ -1,8 +1,9 @@
-//! Only the setup sample is comparable on the failing edge. The simulator
+//! Only the setup sample is comparable on an aborted assertion edge. The simulator
 //! checks assertions before register updates. An external simulator may still
 //! commit that edge, so treating its settled values as pre-update is unsound.
 use super::{
     super::{Edge, Result, TraceArgs, error},
+    event::Failure,
     stream::Side,
 };
 use serde::Serialize;
@@ -93,6 +94,8 @@ pub(super) enum Phase {
     Input,
     #[serde(rename = "after_rising")]
     PostUpdate,
+    #[serde(rename = "after_falling")]
+    Expectation,
 }
 
 impl Phase {
@@ -101,6 +104,7 @@ impl Phase {
             Self::Setup => "before rising",
             Self::Input => "at rising",
             Self::PostUpdate => "after rising",
+            Self::Expectation => "after falling",
         }
     }
 }
@@ -120,6 +124,7 @@ pub(super) struct Pair {
 pub(super) struct Comparison {
     pub before_rising: u64,
     pub after_rising: u64,
+    pub after_falling: u64,
     pub known_pairs: u64,
     pub initial_x: Vec<String>,
     pub first_input_conflict: Option<Pair>,
@@ -163,6 +168,7 @@ impl Sample<'_, '_> {
         match self.phase {
             Phase::Setup => comparison.before_rising += 1,
             Phase::PostUpdate => comparison.after_rising += 1,
+            Phase::Expectation => comparison.after_falling += 1,
             Phase::Input => return Ok(()),
         }
         for path in &selection.observed {
@@ -192,9 +198,11 @@ pub(super) fn compare<'a>(
     native: &mut Side<'a>,
     peer: &mut Side<'a>,
     selection: &Selection,
-    cycles: u64,
+    failure: &Failure,
 ) -> Result<Comparison> {
     let mut result = Comparison::default();
+    let cycles = failure.cycle();
+    let aborted = failure.expected_port().is_none();
     for cycle in 1..=cycles {
         let rise = native.rise(cycle)?;
         let other = peer.rise(cycle)?;
@@ -209,7 +217,7 @@ pub(super) fn compare<'a>(
         peer.apply(other);
         // Check settled input values again to reject same-tick data changes,
         // including on the failing edge where no post-update sample exists.
-        let phase = if cycle == cycles {
+        let phase = if cycle == cycles && aborted {
             Phase::Input
         } else {
             Phase::PostUpdate
@@ -219,6 +227,17 @@ pub(super) fn compare<'a>(
             peer,
             cycle,
             phase,
+        }
+        .check(selection, &mut result)?;
+    }
+    if !aborted {
+        native.final_fall()?;
+        peer.final_fall()?;
+        Sample {
+            native,
+            peer,
+            cycle: cycles,
+            phase: Phase::Expectation,
         }
         .check(selection, &mut result)?;
     }

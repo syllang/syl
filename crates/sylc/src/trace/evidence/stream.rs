@@ -101,8 +101,8 @@ impl<'a> Side<'a> {
         self.values.extend(tick.updates);
     }
 
-    /// Return the pending rise separately, preserving the setup sample.
-    fn next_rise(&mut self) -> Result<Option<VcdTick>> {
+    /// Keep the previous settled sample intact until the caller applies the edge.
+    fn next_edge(&mut self, rising: bool) -> Result<Option<VcdTick>> {
         while let Some(tick) = self.stream.next_tick().map_err(|e| self.source.error(e))? {
             let previous = self.values.get(&self.clock);
             let clock = tick.updates.get(&self.clock).or(previous);
@@ -110,7 +110,12 @@ impl<'a> Side<'a> {
                 Some(1) if previous.is_none() => {
                     return Err(self.source.error("recording must start with the clock low"));
                 }
-                Some(1) if previous.and_then(Value::as_u64) == Some(0) => return Ok(Some(tick)),
+                Some(level)
+                    if level == u64::from(rising)
+                        && previous.and_then(Value::as_u64) == Some(u64::from(!rising)) =>
+                {
+                    return Ok(Some(tick));
+                }
                 Some(0 | 1) => self.apply(tick),
                 _ => {
                     return Err(self
@@ -123,12 +128,21 @@ impl<'a> Side<'a> {
     }
 
     pub fn rise(&mut self, cycle: u64) -> Result<VcdTick> {
-        self.next_rise()?
+        self.next_edge(true)?
             .ok_or_else(|| self.source.error(format!("missing rising edge {cycle}")))
     }
 
+    pub fn final_fall(&mut self) -> Result<()> {
+        let tick = self.next_edge(false)?.ok_or_else(|| {
+            self.source
+                .error("missing falling edge for the final expectation")
+        })?;
+        self.apply(tick);
+        Ok(())
+    }
+
     pub fn finish(mut self) -> Result<Recording> {
-        if self.next_rise()?.is_some() {
+        if self.next_edge(true)?.is_some() {
             return Err(self
                 .source
                 .error("extra rising edge beyond the replayed prefix"));

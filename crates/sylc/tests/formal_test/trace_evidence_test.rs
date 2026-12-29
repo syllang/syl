@@ -159,7 +159,7 @@ fn verifies_a_finite_prefix_and_locates_the_instantiated_pre_update_assertion_wi
     assert_eq!(
         r["comparison"],
         json!({
-            "before_rising": 4, "after_rising": 3, "known_pairs": 6, "initial_x": [PAYLOAD],
+            "before_rising": 4, "after_rising": 3, "after_falling": 0, "known_pairs": 6, "initial_x": [PAYLOAD],
             "first_input_conflict": null, "first_difference": null, "first_unknown": null,
         })
     );

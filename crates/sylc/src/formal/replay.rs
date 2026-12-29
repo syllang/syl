@@ -207,7 +207,6 @@ fn reproduce(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis) -> R
 /// or its result. Internal choices are never injected into the reference run.
 #[derive(Serialize)]
 pub(crate) struct WitnessInfo {
-    parameters: BTreeMap<String, serde_json::Value>,
     environment: Environment,
     witness_steps: usize,
     ignored_symbolic_drivers: usize,
@@ -286,7 +285,6 @@ pub(crate) fn verify(
     Ok(Verified {
         failure: run.failure.clone(),
         info: WitnessInfo {
-            parameters: case.parameters,
             environment: case.environment,
             witness_steps,
             ignored_symbolic_drivers: case.witness.symbolic_internal_count(),

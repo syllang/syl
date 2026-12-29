@@ -185,3 +185,62 @@ fn caller_must_reselect_override_and_may_never_overwrite_it() {
     p.write(REPLACEMENT, "a5\n02\n");
     replay_image(&p, OVERRIDE, "input_mismatch");
 }
+
+#[test]
+fn trace_rejects_a_different_memory_image_even_if_the_failed_output_is_unchanged() {
+    let p = image_project();
+    let original = with_image(
+        &p,
+        &[OVERRIDE, &["--failure-vcd", "../failure_test.vcd"]].concat(),
+    );
+    replay_image(
+        &p,
+        &[OVERRIDE, &["--vcd", "replay_test.vcd"]].concat(),
+        "reproduced",
+    );
+    let query = || {
+        p.run(
+            "receiver",
+            &[
+                OVERRIDE,
+                &[
+                    "trace",
+                    "--manifest",
+                    "../project_test.toml",
+                    "--case",
+                    "../case_test.json",
+                    "--vcd",
+                    "../failure_test.vcd",
+                    "--compare",
+                    "replay_test.vcd",
+                    "--clock",
+                    "Rom.clk",
+                    "--json",
+                    JSON,
+                ],
+            ]
+            .concat(),
+        )
+    };
+    let valid = query();
+    success(&valid);
+    let evidence: Value = serde_json::from_slice(&valid.stdout).unwrap();
+    assert_eq!(evidence["status"], "matched_samples");
+    assert_eq!(
+        evidence["replay"]["memory_sha256"],
+        original["memory_sha256"]
+    );
+    assert_eq!(evidence["expectation"]["observed"], "10100101");
+    // The probe always reads word zero. Change only word one.
+    p.write(REPLACEMENT, "a5\n02\n");
+    let stale = query();
+    failure(&stale);
+    assert!(stale.stdout.is_empty());
+    assert_eq!(
+        report(&stale)["diagnostics"][0]["code"],
+        "E_REPLAY_MISMATCH"
+    );
+    let changed = with_image(&p, OVERRIDE);
+    assert_eq!(changed["expected"], original["expected"]);
+    assert_ne!(changed["memory_sha256"], original["memory_sha256"]);
+}

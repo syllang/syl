@@ -420,6 +420,8 @@ fn rejects_unsupported_clock_and_reset_semantics_before_invoking_sby() {
 
 #[path = "formal_test/replay_test.rs"]
 mod replay_test;
+#[path = "formal_test/trace_case_test.rs"]
+mod trace_case_test;
 #[path = "formal_test/trace_evidence_test.rs"]
 mod trace_evidence_test;
 #[path = "formal_test/workflow_test.rs"]

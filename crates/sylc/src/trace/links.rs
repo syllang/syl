@@ -57,8 +57,11 @@ pub(super) struct Links<'a> {
 }
 
 impl<'a> Links<'a> {
-    pub fn new(analysis: &'a Analysis, options: &TraceArgs) -> Result<(Self, SimDesign)> {
-        let target = Concrete::select(analysis, options.top.as_deref(), &options.params)?;
+    pub fn new(
+        analysis: &'a Analysis,
+        options: &TraceArgs,
+        target: Concrete<'_>,
+    ) -> Result<(Self, SimDesign)> {
         let top = target.top()?;
         let snapshot = &analysis.snapshot;
         let hwir = snapshot.hwir().ok_or_else(missing_graph)?;

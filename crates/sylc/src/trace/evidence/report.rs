@@ -1,23 +1,40 @@
-use super::super::{Links, Result, error, links::Source, report::Recording, rtl::Rtl};
+use super::super::{Links, Result, links::Source, report::Recording, rtl::Rtl};
 use super::{
     align::{Comparison, Pair, Selection},
+    event::{Assertion, Expectation},
     stream::Side,
 };
 use crate::{cli_error, formal::WitnessInfo, output::write_stdout, source_map::SourceFile};
 use serde::Serialize;
 use std::{collections::BTreeMap, fmt::Write};
-use syl_sim::{AssertionFailure, SimDesign};
+use syl_session::hardware::Bindings;
 use syl_span::SourceId;
 
 #[derive(Serialize)]
+pub(super) struct Replay {
+    pub file: String,
+    pub schema_version: u32,
+    #[serde(with = "syl_session::instance::parameters")]
+    pub parameters: Bindings,
+    #[serde(flatten)]
+    pub origin: Origin,
+}
+
+#[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub(super) enum Replay {
+pub(super) enum Origin {
     FormalWitness {
-        file: String,
-        schema_version: u32,
         sha256: String,
         #[serde(flatten)]
         info: WitnessInfo,
+    },
+    TestCase {
+        canonical_sha256: String,
+        instance_sha256: String,
+        memory_sha256: String,
+        recorded_top: String,
+        seed: String,
+        stimulus_steps: usize,
     },
 }
 
@@ -65,48 +82,6 @@ pub(super) fn signals(
 }
 
 #[derive(Serialize)]
-pub(super) struct Assertion {
-    id: usize,
-    module: String,
-    path: String,
-    message: String,
-    source: Source,
-    original_cycle: u64,
-    cycle: u64,
-    phase: &'static str,
-    native_tick: String,
-    peer_tick: String,
-}
-
-impl Assertion {
-    pub fn new(
-        failure: AssertionFailure,
-        original_cycle: u64,
-        ticks: (u64, u64),
-        design: &SimDesign,
-        link: Source,
-    ) -> Result<Self> {
-        let source = &design.assertion(failure.assert_id).source;
-        if source.path != failure.path || source.span() != failure.span {
-            return Err(error("assertion does not identify its instantiated source"));
-        }
-        let template = design.instances[source.instance.0].template;
-        Ok(Self {
-            id: failure.assert_id.0,
-            module: design.families[template.0].module.join("."),
-            path: failure.path,
-            message: failure.message,
-            source: link,
-            original_cycle,
-            cycle: failure.cycle,
-            phase: "rising_pre_update",
-            native_tick: ticks.0.to_string(),
-            peer_tick: ticks.1.to_string(),
-        })
-    }
-}
-
-#[derive(Serialize)]
 pub(super) struct Report<'a> {
     pub kind: &'static str,
     pub schema_version: u32,
@@ -116,7 +91,8 @@ pub(super) struct Report<'a> {
     pub sources: Vec<SourceFile>,
     pub signals: Vec<Signal>,
     pub replay: Replay,
-    pub assertion: Assertion,
+    pub assertion: Option<Assertion>,
+    pub expectation: Option<Expectation>,
     pub native: Waveform,
     pub peer: Waveform,
     pub comparison: Comparison,
@@ -161,25 +137,20 @@ impl Report<'_> {
     }
 
     fn render(&self) -> String {
-        let assertion = &self.assertion;
         let mut out = format!(
-            "{}  {}  {} known pairs, {} pre-reset X pairs excluded\n\
-             Native replay hit {} on rise {} (original {}), before register updates at tick {}. The peer clock rose at tick {}.\n\
-             {}  {} bytes {}..{}\n",
+            "{}  {}  {} known pairs, {} pre-reset X pairs excluded\n",
             self.top,
             self.status,
             self.comparison.known_pairs,
-            self.comparison.initial_x.len(),
-            assertion.path,
-            assertion.cycle,
-            assertion.original_cycle,
-            assertion.native_tick,
-            assertion.peer_tick,
-            assertion.message,
-            assertion.source.location.uri,
-            assertion.source.location.byte_start,
-            assertion.source.location.byte_end,
+            self.comparison.initial_x.len()
         );
+        if let Some(assertion) = &self.assertion {
+            out.push_str(&assertion.render());
+            out.push_str("The failing edge has no post-update sample.\n");
+        }
+        if let Some(expectation) = &self.expectation {
+            out.push_str(&expectation.render());
+        }
         for (reason, sample) in [
             ("first known difference", &self.comparison.first_difference),
             ("unknown value", &self.comparison.first_unknown),
@@ -192,7 +163,7 @@ impl Report<'_> {
                 let _ = writeln!(out, "{}", pair.description(reason));
             }
         }
-        out.push_str("Only sampled values in this replay prefix were checked. The failing edge has no post-update sample.\nPeer origin unverified. No proof or external model was run.\n");
+        out.push_str("Only sampled values in this replay prefix were checked.\nPeer origin unverified. No proof or external model was run.\n");
         out
     }
 }

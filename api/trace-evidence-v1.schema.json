@@ -3,7 +3,7 @@
   "title": "Syl replay and waveform evidence v1",
   "description": "A native four-state failure replay and a comparison of selected settled values at paired rising edges. Only matched_samples exits successfully. No status establishes design equivalence, proof depth or the identity of the peer producer.",
   "type": "object",
-  "required": ["kind", "schema_version", "status", "top", "clock", "sources", "signals", "replay", "assertion", "native", "peer", "comparison", "limits"],
+  "required": ["kind", "schema_version", "status", "top", "clock", "sources", "signals", "replay", "assertion", "expectation", "native", "peer", "comparison", "limits"],
   "properties": {
     "kind": {"const": "syl.trace-evidence"},
     "schema_version": {"const": 1},
@@ -12,8 +12,9 @@
     "clock": {"type": "string", "description": "A single direct top input. Each recording must begin with a known low clock."},
     "sources": {"type": "array", "items": {"$ref": "#/$defs/file"}},
     "signals": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/signal"}},
-    "replay": {"$ref": "#/$defs/witness"},
-    "assertion": {"$ref": "#/$defs/assertion"},
+    "replay": {"oneOf": [{"$ref": "#/$defs/witness"}, {"$ref": "#/$defs/case"}]},
+    "assertion": {"oneOf": [{"$ref": "#/$defs/assertion"}, {"type": "null"}]},
+    "expectation": {"oneOf": [{"$ref": "#/$defs/expectation"}, {"type": "null"}]},
     "native": {
       "$ref": "#/$defs/recording",
       "properties": {"scope": {"type": "null"}, "provenance": {"properties": {"status": {"const": "verified"}}}}
@@ -31,10 +32,24 @@
         "peer_origin": {"const": "unverified"},
         "native_waveform": {"const": "exact_replay"},
         "initial_state": {"const": "native_four_state"},
-        "final_post_update": {"const": "omitted_assertion_abort"}
+        "final_post_update": {"enum": ["omitted_assertion_abort", "committed"]}
       }
     }
   },
+  "allOf": [
+    {"oneOf": [
+      {"properties": {
+        "assertion": {"type": "object"}, "expectation": {"type": "null"},
+        "limits": {"properties": {"final_post_update": {"const": "omitted_assertion_abort"}}},
+        "comparison": {"properties": {"after_falling": {"const": 0}}}
+      }},
+      {"properties": {
+        "assertion": {"type": "null"}, "expectation": {"type": "object"},
+        "replay": {"properties": {"kind": {"const": "test_case"}}},
+        "limits": {"properties": {"final_post_update": {"const": "committed"}}}
+      }}
+    ]}
+  ],
   "oneOf": [
     {"properties": {"status": {"const": "matched_samples"}, "comparison": {"properties": {
       "known_pairs": {"minimum": 1}, "first_input_conflict": {"type": "null"}, "first_difference": {"type": "null"}, "first_unknown": {"type": "null"}
@@ -140,6 +155,27 @@
         "native_rtl": {"$ref": "#/$defs/rtl", "description": "Generated declaration for the native design. Verify its digest before navigation. The peer may come from a different build."}
       }
     },
+    "parameters": {
+      "type": "object",
+      "description": "Effective instance parameters. Natural values use exact decimal strings.",
+      "additionalProperties": {"oneOf": [{"$ref": "#/$defs/decimal"}, {"type": "boolean"}]}
+    },
+    "case": {
+      "type": "object",
+      "required": ["kind", "schema_version", "file", "parameters", "canonical_sha256", "instance_sha256", "memory_sha256", "recorded_top", "seed", "stimulus_steps"],
+      "properties": {
+        "kind": {"const": "test_case"},
+        "schema_version": {"const": 1},
+        "file": {"type": "string"},
+        "parameters": {"$ref": "#/$defs/parameters"},
+        "canonical_sha256": {"$ref": "#/$defs/hash", "description": "Canonical test-case digest, independent of whitespace."},
+        "instance_sha256": {"$ref": "#/$defs/hash"},
+        "memory_sha256": {"$ref": "#/$defs/hash", "description": "Memory state digest verified by native case replay."},
+        "recorded_top": {"type": "string", "description": "Original capture scope before verified standalone relocation."},
+        "seed": {"$ref": "#/$defs/decimal"},
+        "stimulus_steps": {"type": "integer", "minimum": 1}
+      }
+    },
     "witness": {
       "type": "object",
       "required": ["kind", "schema_version", "file", "sha256", "parameters", "environment", "witness_steps", "ignored_symbolic_drivers", "ignored_initial_bits"],
@@ -148,7 +184,7 @@
         "schema_version": {"const": 1},
         "file": {"type": "string"},
         "sha256": {"$ref": "#/$defs/hash"},
-        "parameters": {"type": "object", "additionalProperties": {"type": ["integer", "boolean"], "minimum": 0}},
+        "parameters": {"$ref": "#/$defs/parameters"},
         "environment": {
           "type": "object",
           "required": ["clock", "synchronous_reset", "hold_valid_and_payload_after_stall"],
@@ -184,13 +220,29 @@
         "peer_tick": {"$ref": "#/$defs/decimal"}
       }
     },
+    "expectation": {
+      "type": "object",
+      "description": "An output expectation sampled in native test replay at the end of a full clock pulse. The peer tick is the corresponding falling edge.",
+      "required": ["path", "expected", "observed", "source", "original_cycle", "cycle", "phase", "native_tick", "peer_tick"],
+      "properties": {
+        "path": {"type": "string"},
+        "expected": {"$ref": "#/$defs/bits"},
+        "observed": {"$ref": "#/$defs/bits"},
+        "source": {"$ref": "#/$defs/source"},
+        "original_cycle": {"$ref": "#/$defs/cycle"},
+        "cycle": {"$ref": "#/$defs/cycle"},
+        "phase": {"const": "after_falling"},
+        "native_tick": {"$ref": "#/$defs/decimal"},
+        "peer_tick": {"$ref": "#/$defs/decimal"}
+      }
+    },
     "pair": {
       "type": ["object", "null"],
       "required": ["path", "cycle", "phase", "native_tick", "peer_tick", "native_value", "peer_value"],
       "properties": {
         "path": {"type": "string", "description": "Lookup key in signals for the source links and VCD paths."},
         "cycle": {"$ref": "#/$defs/cycle"},
-        "phase": {"enum": ["before_rising", "after_rising", "at_rising"], "description": "The last settled low tick, the settled high tick after a committed edge or the failing high tick for input verification only."},
+        "phase": {"enum": ["before_rising", "after_rising", "at_rising", "after_falling"], "description": "The last settled low tick, the settled high tick after a committed edge, the failing high tick for input verification only, or the falling tick of a final expectation."},
         "native_tick": {"$ref": "#/$defs/decimal"},
         "peer_tick": {"$ref": "#/$defs/decimal"},
         "native_value": {"$ref": "#/$defs/bits"},
@@ -200,10 +252,11 @@
     "comparison": {
       "type": "object",
       "description": "Cycles pair by ordinal, independent of tick units. Compare paths in lexical order at each phase. Stop attributing differences to outputs at the first input conflict.",
-      "required": ["before_rising", "after_rising", "known_pairs", "initial_x", "first_input_conflict", "first_difference", "first_unknown"],
+      "required": ["before_rising", "after_rising", "after_falling", "known_pairs", "initial_x", "first_input_conflict", "first_difference", "first_unknown"],
       "properties": {
         "before_rising": {"$ref": "#/$defs/index", "description": "Setup samples compared."},
         "after_rising": {"$ref": "#/$defs/index", "description": "Post-update samples compared, excluding the failing edge."},
+        "after_falling": {"type": "integer", "minimum": 0, "maximum": 1, "description": "One extra sample at the final falling edge for a clocked output expectation."},
         "known_pairs": {"$ref": "#/$defs/index", "description": "Selected non-input signal pairs with both values fully known."},
         "initial_x": {"type": "array", "items": {"type": "string"}, "description": "Identical X-containing values at the first setup sample under active synchronous reset, excluded from the known count."},
         "first_input_conflict": {"$ref": "#/$defs/pair"},

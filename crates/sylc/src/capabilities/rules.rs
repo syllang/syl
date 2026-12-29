@@ -40,10 +40,9 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
             "--case-out": "--plan",
         }),
         ["trace"] => json!({
-            "--param": "--top", "--changes": "--signal",
+            "--changes": "--signal",
             "--compare-scope": "--compare", "--by-tick": "--compare",
             "--clock": "--compare", "--context": "--compare", "--edge": "--clock",
-            "--witness": "--clock",
         }),
         _ => Value::Null,
     };
@@ -54,7 +53,10 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
         info["requires_any"] = json!({"--minimize": ["--replay", "--case-out"]});
     }
     if path == ["trace"] {
-        info["requires_any"] = json!({"--source-map": ["--top", "--instance"]});
+        info["requires_any"] = json!({
+            "--source-map": ["--top", "--instance", "--case"],
+            "--param": ["--top", "--case"],
+        });
     }
     if path == ["replay"] {
         info["required_unless_any"] = json!({"--top": ["--instance", "--case"]});
@@ -71,12 +73,15 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
         ["synth"] => json!({"requires": {"--place-route": "--board"}}),
         ["cover"] => json!({"required_one_of": ["--goal", "--cover-stream"]}),
         ["trace"] => json!({"requires_any": {
-            "FILE_OR_DIR": ["--top", "--instance"], "--manifest": ["--top", "--instance"],
-            "--no-std": ["--top", "--instance"], "--std-root": ["--top", "--instance"],
-            "--package-root": ["--top", "--instance"], "--witness": ["--top", "--instance"],
-            "--resource": ["--top", "--instance"],
-        }, "value_restrictions": [{
-            "when_any": ["--witness"], "allowed_values": {"--edge": ["rising"]},
+            "FILE_OR_DIR": ["--top", "--instance", "--case"], "--manifest": ["--top", "--instance", "--case"],
+            "--no-std": ["--top", "--instance", "--case"], "--std-root": ["--top", "--instance", "--case"],
+            "--package-root": ["--top", "--instance", "--case"], "--witness": ["--top", "--instance"],
+            "--resource": ["--top", "--instance", "--case"],
+        }, "conditional_requires": [
+            {"when_present": ["--witness", "--compare"], "requires": ["--clock"]},
+            {"when_present": ["--case", "--compare"], "requires": ["--clock"]},
+        ], "value_restrictions": [{
+            "when_any": ["--witness", "--case"], "allowed_values": {"--edge": ["rising"]},
         }]}),
         ["sim"] => json!({
             "requires_any": {"--model-timeout-ms": ["--extern-model", "--reference-model"]},

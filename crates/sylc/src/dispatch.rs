@@ -49,7 +49,7 @@ pub(crate) fn run(
             }
             workflow::format(&project, check)
         }
-        RunMode::Trace(args) if args.top.is_some() || common.instance.is_some() => {
+        RunMode::Trace(args) if args.requires_analysis(&common) => {
             resolve()?.with_analysis(report, |analysis, _| trace::linked(&args, analysis))
         }
         RunMode::Trace(args) => trace::raw(&args, &common),
