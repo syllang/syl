@@ -33,7 +33,7 @@ def digest(path):
 def exercise_inputs():
     paths = [
         "onboarding/run.py", "onboarding/firmware.hex", "onboarding/firmware.json",
-        "formal/checked_skid.syl", "verification/skid_test.json",
+        "verification/skid_test.json",
         "verification/backpressure_test.json", "verification/backpressure_test.syl",
         "rv32/core.syl", "rv32/core_decode.syl", "rv32/core_execute.syl",
         "rv32/core_fetch.syl", "rv32/core_muldiv.syl", "rv32/soc.syl",
@@ -148,7 +148,45 @@ def check_vsix(vsix, sandbox, version):
         extension.extractall(sandbox / "vsix")
 
 
-def check_onboarding(root, sandbox, project, env, version):
+def check_reproduction(out, sandbox, invoke):
+    # The recipient gets neither the original plan nor the raw stimulus.
+    source = "examples/verification/backpressure_test.syl"
+    received = shutil.copytree(out / "reproduction", sandbox / "received case")
+    files = {path.relative_to(received).as_posix() for path in received.rglob("*") if path.is_file()}
+    check(files == {source, "case.json"}, files)
+    args = ["sylc", "replay", source, "--case", "case.json", "--json"]
+    status = json.loads(invoke(*args, cwd=received).stdout)
+    check(status["status"] == "reproduced" and status["observed"]["location"]["line"] == 26, status)
+    with (received / source).open("ab") as changed:
+        changed.write(b"\n")
+    result = invoke(*args, "--diagnostics-format", "json", cwd=received, status=1)
+    check(json.loads(result.stdout)["status"] == "input_mismatch", result.stdout)
+    check(json.loads(result.stderr)["diagnostics"][0]["code"] == "E_REPLAY_MISMATCH", result.stderr)
+
+
+def check_resource(out, report, invoke):
+    rom = out / "system/images/firmware.hex"
+    check(report["manifest_sha256"] == digest(out / "system/syl.toml"), "wrong resource manifest")
+    expected = digest(rom)
+    check(report["image_sha256"] == expected == digest(out / "soc/firmware.hex"), "wrong boot image")
+    resource = report["resource"]
+    check(resource["source"] == "manifest" and resource["sha256"] == expected, resource)
+    check(report["exit_code"] == 0 and report["gpio"] == 0x54, report)
+
+    # An explicit override must still honor the project's digest.
+    wrong = rom.with_name("wrong.hex")
+    wrong.write_bytes(b"00000000\n")
+    result = invoke(
+        "sylc", "instance", "--manifest", "system/syl.toml", "--top", "Rv32Soc",
+        "--resource", "firmware.hex=system/images/wrong.hex", "--diagnostics-format", "json",
+        cwd=out, status=1,
+    )
+    issue, = json.loads(result.stderr)["diagnostics"]
+    check(issue["code"] == "E_RESOURCE" and issue["location"]["file"].endswith("soc_bus.syl"), issue)
+    check(all(value in issue["message"] for value in ["wrong.hex", expected, digest(wrong)]), issue)
+
+
+def check_onboarding(root, sandbox, project, env, version, invoke):
     out = sandbox / "first run"
     result = subprocess.run(
         [sys.executable, "-I", "-B", "-O", root / "examples/onboarding/run.py", "--out-dir", out],
@@ -158,18 +196,33 @@ def check_onboarding(root, sandbox, project, env, version):
         check=False,
         timeout=240,
     )
-    check(result.returncode == 0, (result.stdout, result.stderr))
+    if result.returncode:
+        # This sandbox is temporary. Preserve the failing command and
+        # diagnostic before the test runner removes the exercise directory.
+        path = out / "report.json"
+        commands = json.loads(path.read_bytes())["commands"] if path.is_file() else []
+        last = commands[-1] if commands else {}
+        log = out / last.get("stderr", "")
+        raise AssertionError((result.stdout, result.stderr, last, log.read_bytes() if log.is_file() else b""))
     report = json.loads((out / "report.json").read_bytes())
     check(report["schema_version"] == 1 and report["status"] == "PASS", report)
     check(report["version"] == version, report["version"])
     check(report["manifest_sha256"] == digest(root / "manifest.json"), "wrong manifest")
     check(report["skid"]["changes"] == [["4", "00010001"], ["15", "00100010"]], report["skid"])
+    instance = json.loads((out / "skid.json").read_bytes())
+    check(instance["parameters"] == {"T_WIDTH": "8"} and instance["tool_version"] == version, instance)
+    check(instance["port_widths"]["down_payload"] == 8, instance)
+    ip = json.loads((out / "ip/report.json").read_bytes())
+    check(ip["mode"] == "concrete" and (out / "ip/filelist.f").is_file(), "missing concrete IP")
+    check(report["skid"]["rtl_sha256"] == digest(out / "ip/SkidBuffer.sv"), "wrong delivered RTL")
     case = report["backpressure"]
     check((case["original_cycle"], case["replay_cycle"], case["control"]) == (19, 4, "PASS"), case)
-    check((out / "ip/filelist.f").is_file(), "missing IP handoff")
-    check(report["rv32"]["image_sha256"] == digest(out / "soc/firmware.hex"), "wrong boot image")
-    check(report["rv32"]["exit_code"] == 0 and report["rv32"]["gpio"] == 0x54, report["rv32"])
+    check(case["case_file_sha256"] == digest(out / "reproduction/case.json"), case)
+    check((case["replay"], case["conflict"]) == ("reproduced", "input_mismatch"), case)
+    check_reproduction(out, sandbox, invoke)
+    check_resource(out, report["rv32"], invoke)
     check(report["scope"]["board"] == "unverified", report["scope"])
+    check(report["performance"]["measured"] is False, report["performance"])
     print(result.stdout.decode("utf-8").strip())
 
 
@@ -240,7 +293,7 @@ def smoke(root, sandbox, project, env, version):
     ):
         check(step in result.stdout, result.stdout)
 
-    check_onboarding(root, sandbox, project, env, version)
+    check_onboarding(root, sandbox, project, env, version, invoke)
 
     # Node is a test driver only. No npm, Cargo or checkout is on the child's PATH.
     node = shutil.which("node")

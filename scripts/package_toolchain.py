@@ -128,7 +128,7 @@ def onboarding_files(root: Path) -> dict[str, bytes]:
     # directory would shadow the complete library embedded in both programs.
     paths = (
         "onboarding/run.py", "onboarding/firmware.hex", "onboarding/firmware.json",
-        "formal/checked_skid.syl", "verification/skid_test.json",
+        "verification/skid_test.json",
         "verification/backpressure_test.json", "verification/backpressure_test.syl",
         "rv32/core.syl", "rv32/core_decode.syl", "rv32/core_execute.syl",
         "rv32/core_fetch.syl", "rv32/core_muldiv.syl", "rv32/soc.syl",
@@ -201,8 +201,24 @@ Try a complete design handoff with the same Python installation
 
 Use a new directory outside any other Syl project. Open first-run/report.json
 for the commands, tool versions, resource hashes and expected outcomes.
-Inspect the SkidBuffer waveform and the 8-bit CheckedSkid delivery, replay
-an intentional backpressure fault and boot the RV32IM demo in simulation.
+In first-run, skid.json selects the same 8-bit SkidBuffer for inspection,
+simulation and RTL. Use ip/filelist.f for delivery. The separate template.sv
+still accepts a width override and defaults to 1 bit.
+
+The intentional backpressure fault at cycle 19 reduces to cycle 4. Copy the
+reproduction directory to a clean location to replay it with the same Syl
+version. To try this in place, run the following from the installation.
+
+    cd first-run/reproduction
+    sylc replay examples/verification/backpressure_test.syl --case case.json --json
+    cd ../..
+
+For this case, exit code 0 and status reproduced confirm the expected
+fault. The control simulation with INJECT=false passes on the same four
+steps. Changing the received source or overriding the recorded parameter
+produces input_mismatch.
+
+The RV32IM demo boots from the image pinned in first-run/system/syl.toml.
 The included ROM needs no external compiler. To rebuild it with LLVM 22.1.8
 (clang, ld.lld and llvm-objcopy), use a separate new directory.
 
@@ -210,7 +226,10 @@ The included ROM needs no external compiler. To rebuild it with LLVM 22.1.8
 
 Compare rom/firmware.hex with examples/onboarding/firmware.hex. The core
 halts on traps and omits interrupts and privileged execution. This exercise
-does not run an RTL simulator or access a physical board.
+does not run an RTL simulator or access a physical board. Cold-start and
+incremental measurements require a separate Linux source checkout. In the
+performance command in first-run/report.json, replace BASELINE with a
+trusted local Git revision that supports the same benchmarks.
 
 To enable VS Code, install editor/syl-{version}.vsix via Install from VSIX,
 then open a .syl file in a trusted workspace. Restart VS Code after changing

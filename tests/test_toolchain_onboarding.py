@@ -60,6 +60,7 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(data, self.manifest)
         guide = (self.root / "INSTALL.txt").read_bytes()
         self.assertIn(b"examples/onboarding/run.py --out-dir first-run", guide)
+        self.assertIn(b"sylc replay examples/verification/backpressure_test.syl --case case.json --json", guide)
         self.assertEqual(firmware["image_sha256"], demo.digest(self.root / "examples/onboarding/firmware.hex"))
         self.assertFalse((self.root / "examples/std").exists())
 
@@ -124,6 +125,21 @@ class OnboardingTests(unittest.TestCase):
         report = demo.document(self.out / "report.json")
         self.assertEqual(report["status"], "FAIL")
         self.assertEqual(report["commands"], [])
+
+    def test_instances_must_match_the_installed_compiler_and_sources(self):
+        self.out.mkdir()
+        exercise = demo.Exercise(self.root, self.out, self.manifest)
+        instance = {
+            "schema_version": 1, "tool_version": self.version,
+            "mode": "concrete", "module": "SkidBuffer", "parameters": {"T_WIDTH": "8"},
+            "inputs": [{"path": demo.SKID, "sha256": self.manifest["files_sha256"][demo.SKID]}],
+        }
+        selected = (demo.SKID, "SkidBuffer", {"T_WIDTH": "8"})
+        exercise.verify_instance(instance, *selected)
+        for change in ({"tool_version": "0.0.1"}, {"mode": "template"}, {"parameters": {}},
+                       {"inputs": [{"path": demo.SKID, "sha256": "0" * 64}]}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Wrong"):
+                exercise.verify_instance(instance | change, *selected)
 
     def test_an_unrelated_error_cannot_count_as_reproducing_the_fault(self):
         self.out.mkdir()
