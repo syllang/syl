@@ -53,6 +53,58 @@ fn concrete_and_template_checks_do_not_change_unselected_behavior() {
 }
 
 #[test]
+fn concrete_instance_checks_the_selected_top_and_reachable_placements() {
+    let p = TestProject::new();
+    p.write(
+        "bus.syl",
+        "cell Leaf<K: nat = 3>(q: inout [pow2(K)] Bit, d: in Bit) { q[7] := d }
+cell Top<N: nat = 2, M: nat = N + 1>(q: inout [pow2(M)] Bit, d: in Bit) {
+    place Leaf<M>(q: q, d: d)
+}",
+    );
+    success(&p.run("", &["check", "bus.syl"]));
+    success(&p.run("", &["instance", "--template", "--top", "Top", "bus.syl"]));
+    let previous = p.write("previous.json", "keep");
+    for (top, parameter) in [("Leaf", "K=2"), ("Top", "N=1")] {
+        let original = p.run("", &["instance", "bus.syl", "--top", top]);
+        success(&original);
+        let mut modified: Value = serde_json::from_slice(&original.stdout).unwrap();
+        assert_eq!(modified["port_widths"]["q"], 8);
+        modified["port_widths"]["q"] = json!(4);
+        if top == "Top" {
+            modified["parameters"] = json!({"N":"1", "M":"2"});
+            modified["defaulted"] = json!(["M"]);
+        } else {
+            modified["parameters"] = json!({"K":"2"});
+            modified["defaulted"] = json!([]);
+        }
+        p.write("invalid.json", &modified.to_string());
+        let args = ["bus.syl", "--top", top, "--param", parameter, JSON];
+        let checked = p.run("", &[&["check"][..], &args].concat());
+        let exported = p.run(
+            "",
+            &[&["instance", "--out", "previous.json"][..], &args].concat(),
+        );
+        let imported = p.run(
+            "",
+            &["check", "bus.syl", "--instance", "invalid.json", JSON],
+        );
+        for result in [&checked, &exported, &imported] {
+            failure(result);
+            assert_eq!(report(result), report(&checked));
+        }
+        let diagnostic = &report(&checked)["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+        assert!(diagnostic["message"].as_str().unwrap().contains("4 bits"));
+        assert_eq!(diagnostic["location"]["file"], "bus.syl");
+        if top == "Top" {
+            assert_eq!(diagnostic["related"][0]["location"]["file"], "bus.syl");
+        }
+        assert_eq!(fs::read_to_string(&previous).unwrap(), "keep");
+    }
+}
+
+#[test]
 fn standalone_handoff_changes_only_the_directory_prefix() {
     let p = TestProject::new();
     p.write("examples/link.syl", CLEAN);

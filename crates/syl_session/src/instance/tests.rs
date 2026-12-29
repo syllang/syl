@@ -33,6 +33,26 @@ fn concrete(snapshot: &AnalysisSnapshot) -> Instance {
 }
 
 #[test]
+fn incomplete_elaboration_keeps_the_original_design_error() {
+    let mut host = AnalysisHost::new();
+    host.open_document(
+        DocumentUri::new("untitled:syl/design"),
+        "cell Broken(q: inout [4] Bit, d: in Bit) { q[7] := d }".into(),
+        DocumentVersion::new(1),
+    );
+    let snapshot = host.snapshot().unwrap();
+    assert!(snapshot.hwir().is_none());
+    let error = &snapshot.semantic_diagnostics()[0];
+    for mode in [InstanceMode::Concrete, InstanceMode::Template] {
+        let result = Instance::resolve(&snapshot, None, "Broken", &Bindings::new(), mode);
+        let Err(InstanceError::Diagnostic(diagnostic)) = result else {
+            panic!("missing source diagnostic: {result:?}");
+        };
+        assert_eq!(&*diagnostic, error);
+    }
+}
+
+#[test]
 fn concrete_records_typed_overrides_defaults_and_physical_port_widths() {
     let snapshot = snapshot(SOURCE);
     let instance = concrete(&snapshot);

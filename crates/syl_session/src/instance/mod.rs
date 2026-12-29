@@ -8,11 +8,11 @@ mod resources;
 pub use inputs::{InputKind, InstanceInput, source_digest};
 pub use resources::{InstanceResource, ResourceSource};
 
-use crate::{AnalysisSnapshot, ProjectManifest, manifest::sha256};
+use crate::{AnalysisSnapshot, CancellationToken, ProjectManifest, manifest::sha256};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use syl_elab::specialization::{self, Bindings, ParamValue};
-use syl_span::Diagnostic;
+use syl_span::{Diagnostic, DiagnosticSeverity};
 
 /// Version of the instance description shared by tooling and saved test cases.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -45,6 +45,20 @@ type Result<T> = std::result::Result<T, InstanceError>;
 impl From<String> for InstanceError {
     fn from(message: String) -> Self {
         Self::Invalid(message)
+    }
+}
+
+fn unavailable(snapshot: &AnalysisSnapshot) -> InstanceError {
+    let error = |d: &&Diagnostic| d.severity == DiagnosticSeverity::Error;
+    let diagnostic = snapshot
+        .diagnostics()
+        .iter()
+        .find(error)
+        .cloned()
+        .or_else(|| snapshot.semantic_diagnostics().iter().find(error).cloned());
+    match diagnostic {
+        Some(diagnostic) => InstanceError::Diagnostic(Box::new(diagnostic)),
+        None => InstanceError::Invalid("missing hardware graph".into()),
     }
 }
 
@@ -108,15 +122,20 @@ impl Instance {
         overrides: &Bindings,
         mode: InstanceMode,
     ) -> Result<Self> {
-        let hwir = snapshot
-            .hwir()
-            .ok_or_else(|| "missing hardware graph".to_owned())?;
+        let output = snapshot
+            .hardware_output_with_token(None, &CancellationToken::new())
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| unavailable(snapshot))?;
+        let hwir = output.hwir().ok_or_else(|| unavailable(snapshot))?;
         let selection = hwir.select_top(top).map_err(|e| e.to_string())?;
         let module = selection.top();
         let mut port_widths = BTreeMap::new();
         let parameters = match mode {
             InstanceMode::Concrete => {
                 let bindings = specialization::bindings(module, overrides)?;
+                output
+                    .check_instance(module.name(), &bindings)
+                    .map_err(InstanceError::Diagnostic)?;
                 for port in module.ports() {
                     let width =
                         specialization::dimension(port.width(), &bindings).map_err(|err| {
