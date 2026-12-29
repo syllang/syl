@@ -152,7 +152,7 @@ from syltest import Design
 
 fifo = Design("examples/std/fifo.syl", "SyncFifo", params={"T_WIDTH": 8, "DEPTH": 4})
 with fifo.sim() as dut:
-    assert dut.memory("storage", 0) == "XXXXXXXX"
+    assert dut.memory("storage", 0) == "xxxxxxxx"
     assert (dut.steps, dut.cycle) == (0, 0)
     dut.reset()
     dut.step(drive={"push": 1, "pop": 0, "wdata": 17})
