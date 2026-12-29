@@ -26,6 +26,17 @@ impl SylLanguageServer {
             + Send
             + 'static,
     {
+        self.editor_request(slot, move |snapshot, token| {
+            query(snapshot, token).map_err(adapter::query_error)
+        })
+        .await
+    }
+
+    pub(super) async fn editor_request<T, F>(&self, slot: CancellationSlot, query: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&AnalysisSnapshot, CancellationToken) -> Result<T> + Send + 'static,
+    {
         let token = self.cancellation_registry.replace(slot);
         let _guard = RequestGuard(token.clone());
         let snapshot = self
@@ -39,7 +50,7 @@ impl SylLanguageServer {
         if token.is_cancelled() {
             return Err(adapter::query_error(QueryError::Cancelled));
         }
-        result.map_err(adapter::query_error)
+        result
     }
 
     pub(super) async fn handle_references(

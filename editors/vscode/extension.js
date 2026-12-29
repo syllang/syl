@@ -1,6 +1,7 @@
 'use strict'
 
 const vscode = require('vscode')
+const { registerHardware } = require('./hardware')
 const { LanguageClient, TransportKind } = require('vscode-languageclient/node')
 
 let client
@@ -13,6 +14,7 @@ async function activate(context) {
     { documentSelector: [{ language: 'syl', scheme: 'file' }, { language: 'syl', scheme: 'untitled' }] }
   )
   context.subscriptions.push(client)
+  registerHardware(context, client)
   try {
     await client.start()
   } catch (error) {
