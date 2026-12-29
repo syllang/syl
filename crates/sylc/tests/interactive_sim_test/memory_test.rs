@@ -1,5 +1,6 @@
-use super::run;
+use super::{run, run_in};
 use serde_json::json;
+use std::fs;
 
 #[test]
 fn inspect_fifo_after_a_write_without_clocks_or_implicit_settle() {
@@ -18,8 +19,9 @@ fn inspect_fifo_after_a_write_without_clocks_or_implicit_settle() {
         true,
     );
     assert_eq!(r.len(), 9);
-    assert_eq!(r[1]["error"]["code"], "invalid");
+    assert_eq!(r[1]["words"], json!(["xxxxxxxx"]));
     assert_eq!(r[1]["step"], 0);
+    assert_eq!(r[1]["cycle"], 0);
     assert_eq!(
         r[4],
         json!({"ok":true,"path":"SyncFifo.storage","canonical_path":"dut_test.SyncFifo.storage","width":8,"depth":4,
@@ -117,4 +119,68 @@ fn memory_replies_preserve_both_the_selected_and_canonical_hierarchy() {
         assert_eq!(r[2]["words"], json!(["00010111"]));
         assert_eq!(r[4]["error"]["code"], "invalid");
     }
+}
+
+#[test]
+fn initial_rom_reads_are_pure_even_when_settling_would_fail_on_x() {
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    fs::write(
+        dir.join("dut_test.syl"),
+        r#"cell Rom(addr:in UInt<2>)->q:UInt<8> {
+        @mem_init_file("image_test.hex") mem words:[4] UInt<8>
+        q:=mem_read_comb(words,addr)
+    }"#,
+    )
+    .unwrap();
+    fs::write(dir.join("image_test.hex"), "@1 5a ab").unwrap();
+    fs::write(dir.join("overlay_test.hex"), "@2 cd").unwrap();
+    let options = &["--fail-on-x", "--mem-init", "words=overlay_test.hex"];
+    let r = run_in(
+        dir,
+        "Rom",
+        options,
+        r#"{"op":"memory","path":"absent","address":0}
+{"op":"memory","path":"words","address":4}
+{"op":"memory","path":"words","address":3,"count":2}
+{"op":"memory","path":"words","address":4294967296}
+{"op":"memory","path":"words","address":0,"count":4}
+{"op":"peek","read":["q"]}
+{"op":"step","drive":{"addr":"10"},"read":["q"]}
+{"op":"peek","read":["q"]}"#,
+        true,
+    );
+    assert_eq!(r.len(), 9);
+    for response in &r[1..=6] {
+        assert_eq!(response["step"], 0);
+        assert_eq!(response["cycle"], 0);
+    }
+    for invalid in r[1..5].iter().chain([&r[6]]) {
+        assert_eq!(invalid["error"]["code"], "invalid");
+        assert_eq!(invalid["terminal"], false);
+    }
+    assert_eq!(
+        r[5]["words"],
+        json!(["xxxxxxxx", "01011010", "11001101", "xxxxxxxx"])
+    );
+    assert_eq!(
+        r[7],
+        json!({"ok":true,"step":1,"cycle":0,"values":{"q":"11001101"}})
+    );
+    assert_eq!(r[7], r[8]);
+
+    // Leaving the address undriven is an error only on the explicit settle.
+    let failed = run_in(
+        dir,
+        "Rom",
+        options,
+        r#"{"op":"memory","path":"words","address":0}
+{"op":"step"}"#,
+        false,
+    );
+    assert_eq!(failed[1]["words"], json!(["xxxxxxxx"]));
+    assert_eq!(failed[1]["step"], 0);
+    assert_eq!(failed[2]["error"]["code"], "runtime");
+    assert_eq!(failed[2]["error"]["path"], "q");
+    assert_eq!(failed[2]["step"], 1);
 }

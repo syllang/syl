@@ -151,9 +151,8 @@ impl Session<'_> {
                 address,
                 count,
             } => {
-                if self.step == 0 {
-                    return Err("memory requires a settled step".into());
-                }
+                // Storage already includes images and overlays at startup.
+                // Reading it never requires settling combinational outputs.
                 if !(1..=256).contains(&count) {
                     return Err("count must be in 1..=256".into());
                 }
