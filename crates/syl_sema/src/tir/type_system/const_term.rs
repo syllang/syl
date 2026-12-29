@@ -73,7 +73,7 @@ impl TirConstTerm {
         }
     }
 
-    fn binary(op: MirBinaryOp, left: Self, right: Self) -> Self {
+    pub(in crate::tir) fn binary(op: MirBinaryOp, left: Self, right: Self) -> Self {
         if let (Self::NatLiteral(a), Self::NatLiteral(b)) = (&left, &right)
             && let Some(n) = op.eval_nat(*a, *b)
         {
@@ -85,6 +85,14 @@ impl TirConstTerm {
             return Self::NatLiteral(0);
         }
         if matches!(op, MirBinaryOp::Add | MirBinaryOp::Sub) && right == Self::NatLiteral(0) {
+            return left;
+        }
+        if (op == MirBinaryOp::Add && left == Self::NatLiteral(0))
+            || (op == MirBinaryOp::Mul && left == Self::NatLiteral(1))
+        {
+            return right;
+        }
+        if op == MirBinaryOp::Mul && right == Self::NatLiteral(1) {
             return left;
         }
         Self::Binary {
@@ -284,40 +292,19 @@ impl<'checker> TirConstTermResolver<'checker> {
     }
 
     pub(crate) fn resolve_mir_const_expr(&self, expr: &MirConstExpr) -> TirConstTerm {
-        if let Some(value) = expr.eval_nat(&|name| {
-            let arg = MirTypeRef::path_type(vec![name.into()], expr.span());
-            let term = self.resolve_mir_type_ref(&arg);
-            if expr.ident().is_some() && !matches!(term, TirConstTerm::NatLiteral(_)) {
-                return None;
-            }
-            // A generic default can prove a bound but cannot replace the
-            // formal parameter in the type of an overridable array.
-            match self.checker.evaluated_const_term(&term) {
-                TirConstTerm::NatLiteral(n) => Some(n),
-                _ => None,
-            }
-        }) {
-            return TirConstTerm::NatLiteral(value);
-        }
         if let Some(value) = expr.bool_value() {
             return TirConstTerm::BoolLiteral(value);
         }
         if let Some(name) = expr.ident() {
-            return TirConstTerm::Named {
-                name: name.to_string(),
-                resolution: self
-                    .resolve_owner_generic_or_param(name, expr.span().start)
-                    .or_else(|| {
-                        self.checker
-                            .hir
-                            .resolve_def_id(self.owner, name)
-                            .map(TirConstResolution::Def)
-                    }),
-            };
+            return self
+                .resolve_mir_type_ref(&MirTypeRef::path_type(vec![name.into()], expr.span()));
         }
-        TirConstTerm::Expr {
-            label: expr.fact_key(),
-        }
+        // A compound array length may spell out a deferred default in
+        // the caller, or name the same expression through a local alias.
+        self.resolve_dimension(expr)
+            .unwrap_or_else(|| TirConstTerm::Expr {
+                label: expr.fact_key(),
+            })
     }
 
     fn resolve_mir_type_path(

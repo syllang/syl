@@ -32,6 +32,18 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                 let pred = Self::eval_local_nat_expr(cond, env)?;
                 Self::eval_local_nat_expr(if pred != 0 { then_value } else { else_value }, env)
             }
+            EirExpr::Select { arms, default, .. } => {
+                for arm in arms {
+                    let selected = match arm.guard() {
+                        EirExpr::Bool(value) => *value,
+                        guard => Self::eval_local_nat_expr(guard, env)? != 0,
+                    };
+                    if selected {
+                        return Self::eval_local_nat_expr(arm.value(), env);
+                    }
+                }
+                Self::eval_local_nat_expr(default, env)
+            }
             EirExpr::Ident(name) => env.var(name).and_then(|var| {
                 if matches!(&var.code, EirExpr::Ident(inner) if inner == name) {
                     None

@@ -68,3 +68,31 @@ fn symbolic_nat_arguments_keep_nested_math_through_substitution() {
     );
     assert!(MirTypeRef::nat_argument(&expr(HirExprNode::Bool(true))).is_none());
 }
+
+#[test]
+fn caller_names_stay_bound_when_a_width_becomes_an_array_length() {
+    let span = Span::new(4, 9);
+    let width = MirTypeRef::nat_expression(MirConstExpr::ident_expr("M".into(), span));
+    let array = MirTypeRef::array_type(
+        MirConstExpr::ident_expr("N".into(), span),
+        MirTypeRef::path_type(vec!["Bit".into()], span),
+        span,
+    );
+    let first = array.subst(&[("N".into(), width)].into());
+    let second = first.subst(&[("M".into(), MirTypeRef::path_type(vec!["2".into()], span))].into());
+    let (len, _) = second.array().unwrap();
+    assert_eq!(len.bound_ident(), Some("M"));
+    assert_eq!(len.eval_nat(&|_| Some(2)), None);
+}
+
+#[test]
+fn natural_intrinsics_check_the_result_kind_and_arity() {
+    let span = Span::new(4, 9);
+    let three = || MirConstExpr::nat(3, span);
+    let two = || MirConstExpr::nat(2, span);
+    let width = MirConstExpr::nat_builtin("min", vec![three(), two()], span).unwrap();
+    assert_eq!(width.eval_nat(&|_| None), Some(2));
+    for name in ["min", "max", "is_pow2", "unknown"] {
+        assert!(MirConstExpr::nat_builtin(name, vec![three()], span).is_none());
+    }
+}

@@ -2,8 +2,8 @@
 use super::{EirBuilder, Env};
 use crate::{
     const_eval::ConstValue,
-    eir::{EirExpr, EirParamBind},
-    mir::MirTypeRef,
+    eir::{EirBinaryOp, EirExpr, EirParamBind},
+    mir::{MirBinaryOp, MirConstExpr, MirTypeRef},
     program::{ElabExpr, ElabExprNode, ElabSignatureGenericParam},
 };
 use std::collections::HashMap;
@@ -31,28 +31,145 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         {
             return None;
         }
-        let actual =
-            self.canonicalize_callsite_type(caller.owner, &arg.subst(&caller.type_replacements));
-        // A later default can depend on a caller-local or imported constant.
-        // Fold it before entering the callee's scope, retaining symbolic args.
         if matches!(
             generic.kind.as_ref().and_then(MirTypeRef::path_name),
             Some("nat" | "bool")
         ) {
-            let value = actual
-                .path_name()
-                .and_then(|name| caller.var(name))
-                .map(|v| v.code.clone())
-                .unwrap_or_else(|| self.type_arg_value(caller.owner, &actual));
-            let literal = match value {
-                EirExpr::Bool(b) => Some(b.to_string()),
-                _ => Self::eval_local_nat_expr(&value, &Env::default()).map(|n| n.to_string()),
-            };
-            if let Some(text) = literal {
-                return Some(MirTypeRef::path_type(vec![text], arg.span()));
-            }
+            return Some(self.fold_value_arg(arg, caller));
         }
-        Some(actual)
+        Some(self.canonicalize_callsite_type(caller.owner, &arg.subst(&caller.type_replacements)))
+    }
+
+    fn fold_value_arg(&self, arg: &MirTypeRef, caller: &Env) -> MirTypeRef {
+        // A bound name belongs to the outer caller. Substituting it again
+        // could capture an unrelated parameter of the inlined cell.
+        if let Some([name]) = arg.path()
+            && let Some(actual) = caller.type_replacements.get(name)
+        {
+            return actual.clone();
+        }
+        if arg.type_name() == Some("bits_of")
+            && let Some([packed]) = arg.args()
+            && matches!(packed.type_name(), Some("UInt" | "SInt" | "Bits"))
+            && let Some([width]) = packed.args()
+        {
+            return self.fold_value_arg(width, caller);
+        }
+        // Resolve each operand of min(N, PACKAGE_CONST) in the caller.
+        if let Some(op) = arg.type_name().and_then(syl_hir::math::NatBuiltin::resolve)
+            && let (Some(base), Some(args)) = (arg.generic_base(), arg.args())
+        {
+            let args: Vec<_> = args
+                .iter()
+                .map(|a| self.fold_value_arg(a, caller))
+                .collect();
+            if let Some(values) = args
+                .iter()
+                .map(|a| a.path_name()?.parse::<u64>().ok())
+                .collect::<Option<Vec<_>>>()
+                && let Some(n) = op.evaluate(&values)
+            {
+                let value = if op == syl_hir::math::NatBuiltin::IsPow2 {
+                    (n != 0).to_string()
+                } else {
+                    n.to_string()
+                };
+                return MirTypeRef::path_type(vec![value], arg.span());
+            }
+            return MirTypeRef::generic_type(base.clone(), args, arg.span());
+        }
+        let actual =
+            self.canonicalize_callsite_type(caller.owner, &arg.subst(&caller.type_replacements));
+        let value = match arg.path() {
+            Some([name]) => caller.var(name).map(|v| v.code.clone()),
+            _ => None,
+        }
+        .unwrap_or_else(|| self.type_arg_value(caller.owner, &actual));
+        let replacement = match value {
+            EirExpr::Bool(b) => Some(b.to_string()),
+            EirExpr::Ident(name) => {
+                return MirTypeRef::nat_expression(MirConstExpr::ident_expr(name, arg.span()));
+            }
+            _ => Self::eval_local_nat_expr(&value, &Env::default()).map(|n| n.to_string()),
+        };
+        if let Some(name) = replacement {
+            return MirTypeRef::path_type(vec![name], arg.span());
+        }
+        if actual.type_name() == Some("bits_of") {
+            if let Some(width) = Self::layout_expr(&value, arg.span()) {
+                return MirTypeRef::nat_expression(width);
+            }
+            self.constant_error.borrow_mut().get_or_insert_with(|| {
+                crate::CompileError::lowering_at(
+                    crate::EirError::InvalidElaborationExpression,
+                    arg.span(),
+                )
+            });
+        }
+        actual
+    }
+
+    // Packing concatenates fields and repeats elements. Keep those
+    // additions and multiplications intact in a dependent width.
+    fn layout_expr(value: &EirExpr, span: syl_span::Span) -> Option<MirConstExpr> {
+        match value {
+            EirExpr::Int(n) => Some(MirConstExpr::nat(*n, span)),
+            EirExpr::Ident(name) if name.chars().all(|c| c.is_alphanumeric() || c == '_') => {
+                Some(MirConstExpr::ident_expr(name.clone(), span))
+            }
+            EirExpr::Call { name, args } if name == "$clog2" => MirConstExpr::nat_builtin(
+                "clog2",
+                args.iter()
+                    .map(|a| Self::layout_expr(a, span))
+                    .collect::<Option<_>>()?,
+                span,
+            ),
+            EirExpr::Mux {
+                cond,
+                then_value,
+                else_value,
+            } => {
+                let EirExpr::Binary { op, left, right } = cond.as_ref() else {
+                    return None;
+                };
+                if left != then_value || right != else_value {
+                    return None;
+                }
+                let name = match op {
+                    EirBinaryOp::Lt => "min",
+                    EirBinaryOp::Gt => "max",
+                    _ => return None,
+                };
+                MirConstExpr::nat_builtin(
+                    name,
+                    vec![
+                        Self::layout_expr(left, span)?,
+                        Self::layout_expr(right, span)?,
+                    ],
+                    span,
+                )
+            }
+            EirExpr::Binary { op, left, right } => {
+                let op = match op {
+                    EirBinaryOp::Add => MirBinaryOp::Add,
+                    EirBinaryOp::Sub => MirBinaryOp::Sub,
+                    EirBinaryOp::Mul => MirBinaryOp::Mul,
+                    EirBinaryOp::Div => MirBinaryOp::Div,
+                    EirBinaryOp::Rem => MirBinaryOp::Rem,
+                    EirBinaryOp::Shl => MirBinaryOp::Shl,
+                    EirBinaryOp::Shr => MirBinaryOp::Shr,
+                    EirBinaryOp::AShr => MirBinaryOp::AShr,
+                    _ => return None,
+                };
+                Some(MirConstExpr::binary_expr(
+                    op,
+                    Self::layout_expr(left, span)?,
+                    Self::layout_expr(right, span)?,
+                    span,
+                ))
+            }
+            _ => None,
+        }
     }
 
     pub(in crate::eir::build) fn generic_actuals_for_elab(
@@ -78,10 +195,15 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                             self.width(owner, &arg),
                         ));
                     } else {
-                        out.push(EirParamBind::new(
-                            &generic.name,
-                            self.type_value_in_env(owner, &arg, env),
-                        ));
+                        let value = if matches!(
+                            generic.kind.as_ref().and_then(MirTypeRef::path_name),
+                            Some("nat" | "bool")
+                        ) {
+                            self.type_value(owner, &arg)
+                        } else {
+                            self.type_value_in_env(owner, &arg, env)
+                        };
+                        out.push(EirParamBind::new(&generic.name, value));
                     }
                 }
             }
@@ -173,22 +295,46 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                     Ok(ConstValue::Bool(b)) => EirExpr::Bool(b),
                     _ => self.elab_expr(default, env),
                 };
-                let name = match &value {
-                    EirExpr::Int(n) => Some(n.to_string()),
-                    EirExpr::Bool(b) => Some(b.to_string()),
-                    EirExpr::Ident(name) => Some(name.clone()),
+                // A selection can become constant only after the earlier
+                // parameters are supplied. Never capture a caller name in
+                // the callee environment while folding its selected arm.
+                let value = if kind.path_name() == Some("nat")
+                    && generic.nat_default.is_none()
+                    && let Some(n) = Self::eval_local_nat_expr(&value, &Env::default())
+                {
+                    EirExpr::Int(n)
+                } else {
+                    value
+                };
+                let literal = |s| MirTypeRef::path_type(vec![s], default.span());
+                let replacement = match &value {
+                    EirExpr::Int(n) => Some(literal(n.to_string())),
+                    EirExpr::Bool(b) => Some(literal(b.to_string())),
+                    EirExpr::Ident(name) => Some(MirTypeRef::nat_expression(
+                        MirConstExpr::ident_expr(name.clone(), default.span()),
+                    )),
                     _ => None,
                 };
-                if let Some(name) = name {
-                    env.type_replacements.insert(
-                        generic.name.clone(),
-                        MirTypeRef::path_type(vec![name], default.span()),
-                    );
+                if let Some(arg) = replacement {
+                    env.type_replacements.insert(generic.name.clone(), arg);
                 } else if let Some(expr) = &generic.nat_default {
                     // Keep the caller's symbolic operands in the type of a
                     // returned wire. A child's parameter is out of scope there.
                     let actual = self.specialize_nat_default(expr, env);
                     env.type_replacements.insert(generic.name.clone(), actual);
+                } else if kind.path_name() == Some("nat") {
+                    self.constant_error.borrow_mut().get_or_insert_with(|| {
+                        crate::CompileError::lowering_at(
+                            crate::TirError::TypeMismatch {
+                                expected: format!(
+                                    "a concrete or arithmetic default for {}",
+                                    generic.name
+                                ),
+                                actual: "unresolved parameter expression".into(),
+                            },
+                            default.span(),
+                        )
+                    });
                 }
                 value
             } else {
