@@ -94,8 +94,9 @@ def check_report(language, output, formal):
         result = re.search(r"Passed: Total (\d+), Failed 0, Errors 0, Passed (\d+)", output)
         if not result or not int(result[1]) or result[1] != result[2]:
             raise RuntimeError("expected a nonempty Scala test run without skips")
-        for group in ["RealSim"] + (["RealFormal"] if formal else []):
-            if group not in output:
+        # MUnit prints each successful test with a '+' under the suite name.
+        for group in ["RealSimTests"] + (["RealFormalTests"] if formal else []):
+            if not re.search(rf"^syltest\.{group}:\n[ \t]+\+ ", output, re.MULTILINE):
                 raise RuntimeError(f"no Scala tests passed in {group}")
 
 

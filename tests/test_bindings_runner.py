@@ -26,8 +26,11 @@ def rust_report(target="rust_live_test", passed=1, ignored=0):
     )
 
 
-def scala_report(passed=1, total=1):
-    return f"syltest.RealSim:\n[info] Passed: Total {total}, Failed 0, Errors 0, Passed {passed}\n"
+def scala_report(passed=1, total=1, group="RealSimTests"):
+    return (
+        f"syltest.{group}:\n  + run a design 0.1s\n"
+        f"[info] Passed: Total {total}, Failed 0, Errors 0, Passed {passed}\n"
+    )
 
 
 class BindingRunnerTests(unittest.TestCase):
@@ -95,10 +98,19 @@ class BindingRunnerTests(unittest.TestCase):
         for lang, live, formal in [
             ("python", python_report(), python_report("RealFormalTests")),
             ("rust", rust_report(), rust_report("rust_formal_test")),
-            ("scala", scala_report(), "RealFormal\n"),
+            ("scala", scala_report(), scala_report(group="RealFormalTests")),
         ]:
             with self.subTest(lang=lang):
                 runner.check_report(lang, live, False)
                 with self.assertRaises(RuntimeError):
                     runner.check_report(lang, live, True)
                 runner.check_report(lang, live + formal, True)
+
+    def test_scala_requires_a_passing_case_in_each_real_suite(self):
+        for inactive in (
+            "syltest.RealFormalTests:\n",
+            "syltest.RealFormalTestsMock:\n  + mock 0.1s\n",
+            "[info] compiling RealFormalTests\n",
+        ):
+            with self.subTest(inactive=inactive), self.assertRaisesRegex(RuntimeError, "RealFormalTests"):
+                runner.check_report("scala", inactive + scala_report(), True)
