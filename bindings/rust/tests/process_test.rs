@@ -87,7 +87,7 @@ fn nonzero_exit_cannot_be_claimed_as_a_proof() {
 fn inconsistent_memory_metadata_ends_the_session() -> Result<()> {
     let sample = serde_json::json!({
         "ok":true, "cycle":0, "step":1, "path":"Top.words", "depth":4,
-        "address":0, "width":8, "words":["00010001"]
+        "canonical_path":"project.Top.words", "address":0, "width":8, "words":["00010001"]
     });
     for (field, invalid) in [
         ("path", serde_json::json!("Top.other")),

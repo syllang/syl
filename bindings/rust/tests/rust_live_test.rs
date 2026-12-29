@@ -542,6 +542,8 @@ fn fifo_memory_reads_preserve_time_and_unknown_words() -> Result<()> {
     )?;
     let before = (dut.step_count(), dut.cycle());
     assert_eq!(dut.memory("SyncFifo.storage", 0)?.as_u64()?, 17);
+    assert_eq!(dut.memory("std.fifo.SyncFifo.storage", 0)?.as_u64()?, 17);
+    assert!(dut.memory("other.SyncFifo.storage", 0).is_err());
     let contents = dut.read_memory("storage", 0, 4)?;
     assert_eq!(contents[0].bits(), "00010001");
     assert_eq!(contents.len(), 4);

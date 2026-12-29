@@ -199,6 +199,7 @@ fn memory(msg: Value, req: &Value, previous: (u64, u64), top: &str) -> Result<Re
         step: u64,
         cycle: u64,
         path: String,
+        canonical_path: String,
         width: usize,
         depth: usize,
         address: usize,
@@ -213,9 +214,11 @@ fn memory(msg: Value, req: &Value, previous: (u64, u64), top: &str) -> Result<Re
         .strip_prefix(top)
         .and_then(|p| p.strip_prefix('.'))
         .ok_or_else(|| protocol("missing top prefix in memory path"))?;
+    // The server resolves canonical module aliases and returns the path
+    // under the selected root. Only the server knows all equivalent roots.
     let n = m.words.len();
     if (m.step, m.cycle) != previous
-        || (m.path != path && relative != path)
+        || (path != relative && path != m.path && path != m.canonical_path)
         || req["address"] != m.address
         || !(1..=256).contains(&n)
         || req["count"].as_u64().unwrap_or(1) != n as u64
