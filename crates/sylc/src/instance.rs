@@ -166,6 +166,24 @@ impl<'a> Concrete<'a> {
         top: Option<&'a str>,
         params: &[String],
     ) -> Result<Self> {
+        Self::load(analysis, top, params, "E_SIM", "E_SIM")
+    }
+
+    pub(crate) fn for_inspection(
+        analysis: &'a Analysis,
+        top: Option<&'a str>,
+        params: &[String],
+    ) -> Result<Self> {
+        Self::load(analysis, top, params, "E_INSPECT_PARAM", "E_INSPECT")
+    }
+
+    fn load(
+        analysis: &'a Analysis,
+        top: Option<&'a str>,
+        params: &[String],
+        parse_code: &str,
+        invalid_code: &str,
+    ) -> Result<Self> {
         if let Some(instance) = analysis.instance() {
             if instance.mode() == InstanceMode::Template {
                 return Err(cli_error(
@@ -173,16 +191,39 @@ impl<'a> Concrete<'a> {
                     "this command requires a concrete instance. Export it without --template",
                 ));
             }
-            Ok(Self {
+            return Ok(Self {
                 top: Some(instance.top()),
                 parameters: Cow::Borrowed(instance.parameters()),
-            })
-        } else {
-            Ok(Self {
-                top,
-                parameters: Cow::Owned(crate::sim::parameters(params)?),
-            })
+            });
         }
+        let mut parameters = parse_parameters(params).map_err(|e| cli_error(parse_code, e))?;
+        if !parameters.is_empty() {
+            let hw = analysis
+                .snapshot
+                .hwir()
+                .ok_or_else(crate::project::missing_graph)?;
+            // Inspection without a selector infers a unique project root.
+            // Preserve the consumer's own diagnostics for ambiguous selectors
+            // and its support for simulating externally modeled tops.
+            let selected = top.or_else(|| match hw.root_modules().ok()?.as_slice() {
+                [module] => Some(module.name()),
+                _ => None,
+            });
+            if let Some(name) = selected
+                && hw.select_top(name).is_ok()
+            {
+                (parameters, _) =
+                    syl_session::instance::specialize(&analysis.snapshot, name, &parameters)
+                        .map_err(|e| match e {
+                            InstanceError::Invalid(reason) => cli_error(invalid_code, reason),
+                            other => diagnostic(other),
+                        })?;
+            }
+        }
+        Ok(Self {
+            top,
+            parameters: Cow::Owned(parameters),
+        })
     }
 
     pub(crate) fn top(&self) -> Result<&'a str> {

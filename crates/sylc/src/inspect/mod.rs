@@ -32,8 +32,8 @@ pub(crate) struct Options {
 }
 
 pub(crate) fn run(args: &Options, analysis: &Analysis) -> Result<(), Box<Diagnostic>> {
-    let target = crate::instance::Concrete::select(analysis, args.top.as_deref(), &args.params)
-        .map_err(|err| cli_error("E_INSPECT_PARAM", err.message))?;
+    let target =
+        crate::instance::Concrete::for_inspection(analysis, args.top.as_deref(), &args.params)?;
     let token = CancellationToken::new();
     let index = HardwareIndex::with_parameters(
         &analysis.snapshot,

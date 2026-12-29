@@ -457,3 +457,47 @@ cell Top<N:nat,W:nat=N+1,EN:bool=true>(x:in UInt<W>) -> y:UInt<W> {
     p.write("mismatch.json", &mismatch.to_string());
     failure(&p.run("", &["report", "mismatch.json"]));
 }
+
+#[test]
+fn explicit_parameters_share_checked_projection_errors_before_any_outputs() {
+    let p = TestProject::new();
+    p.write(
+        "bus.syl",
+        r#"
+cell Leaf<K:nat=3>(q:inout [pow2(K)] Bit, d:in Bit) { q[7] := d }
+cell Top<N:nat=2, M:nat=N+1>(q:inout [pow2(M)] Bit, d:in Bit) {
+    place Leaf<M>(q:q, d:d)
+}
+"#,
+    );
+    let options = ["bus.syl", "--top", "Top", "--param", "N=1", JSON];
+    let checked = p.run("", &[&["check"][..], &options].concat());
+    failure(&checked);
+    let expected = report(&checked);
+    let d = &expected["diagnostics"][0];
+    assert_eq!(d["code"], "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+    assert_eq!(d["location"]["file"], "bus.syl");
+    assert_eq!(d["related"][0]["location"]["file"], "bus.syl");
+    let existing = p.write("map.json", "keep");
+    for command in [
+        &["emit", "--out-dir", "rtl", "--source-map", "map.json"][..],
+        &["build", "--source-map", "map.json"],
+        &["synth"],
+        &["inspect"],
+        &["sim", "--vcd", "bad.vcd"],
+        &["prove", "--out-dir", "job"],
+        &["cover", "--out-dir", "job"],
+        &["replay", "--witness", "missing.json"],
+    ] {
+        let rejected = p.run("", &[command, &options].concat());
+        failure(&rejected);
+        assert_eq!(report(&rejected), expected, "{command:?}");
+    }
+    let inferred = p.run("", &["inspect", "bus.syl", "--param", "N=1", JSON]);
+    failure(&inferred);
+    assert_eq!(report(&inferred), expected);
+    assert_eq!(fs::read_to_string(existing).unwrap(), "keep");
+    for path in ["rtl", "build", "bad.vcd", "job"] {
+        assert!(!p.0.join(path).exists(), "{path}");
+    }
+}
