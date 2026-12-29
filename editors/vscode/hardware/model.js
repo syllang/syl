@@ -118,7 +118,7 @@ function bits(range) {
   return '[' + bounds + ']' + (range.dynamic ? ' (dynamic)' : '')
 }
 
-function dependencies(signal, key) {
+function dependencies(signal, key, page) {
   const driver = key === 'drivers'
   const icon = driver ? 'arrow-up' : 'arrow-down'
   const nodes = signal[key].map(site => ({
@@ -128,7 +128,31 @@ function dependencies(signal, key) {
     ].filter(Boolean).join(' · '),
     tooltip: site.expansions?.join(' → ') || undefined
   }))
-  return group(driver ? 'Drivers' : 'Consumers', icon, nodes, true)
+  const section = group(driver ? 'Drivers' : 'Consumers', icon, nodes, true)
+  if (page && nodes.length < page[key]) {
+    const start = Math.max(0, page.offset - (driver ? 0 : page.drivers))
+    const range = nodes.length ? (start + 1) + '–' + (start + nodes.length) : '0'
+    section.description = range + ' of ' + page[key]
+    section.tooltip = 'Connections on this page. Use the page controls to see the other connections.'
+  }
+  return section
+}
+
+function connections(data, signal) {
+  const nodes = []
+  const { page, pages } = data
+  if (pages?.previous || pages?.next) {
+    const end = page.offset + signal.drivers.length + signal.consumers.length
+    const description = 'Showing ' + (page.offset + 1) + '–' + end + ' of ' + page.total
+    if (pages.previous) {
+      nodes.push({ label: 'Previous connections', icon: 'arrow-left', page: 'previous', description })
+    }
+    if (pages.next) {
+      nodes.push({ label: 'Next connections', icon: 'arrow-right', page: 'next', description })
+    }
+  }
+  nodes.push(dependencies(signal, 'drivers', page), dependencies(signal, 'consumers', page))
+  return nodes
 }
 
 function paths(data) {
@@ -169,7 +193,7 @@ function details(data, pathsOnly) {
     tooltip: 'Structural latency from top-level data inputs, measured in register boundaries.'
   }]
   if (!pathsOnly) {
-    children.push(dependencies(signal, 'drivers'), dependencies(signal, 'consumers'))
+    children.push(...connections(data, signal))
     children.push({
       label: 'Clock domain', icon: 'clock',
       description: clockNames(signal)
@@ -212,13 +236,32 @@ function hardwareTree(mode, data) {
 
 // Multiple dependencies can share a write site. Preserve all edges in the
 // tree but visit each source selection only once in Go to Driver / Consumers.
-function navigationTargets(data, key) {
-  const signal = selected(data)
-  const locations = new Map()
-  for (const { source } of signal[key]) {
+function addLocations(locations, data, key) {
+  for (const { source } of selected(data)[key]) {
     if (source) locations.set(JSON.stringify([source.uri, source.range]), source)
+  }
+}
+
+function navigationTargets(data, key) {
+  const locations = new Map()
+  addLocations(locations, data, key)
+  return [...locations.values()]
+}
+
+// Peek must receive every distinct source location, including those beyond
+// the first page. Go to Driver can stop as soon as all drivers have arrived.
+async function allNavigationTargets(data, key, load) {
+  if (!data.pages?.next) return navigationTargets(data, key)
+  const locations = new Map()
+  let remaining = data.page[key]
+  while (remaining) {
+    addLocations(locations, data, key)
+    remaining -= selected(data)[key].length
+    if (!remaining) break
+    data = await load(data.pages.next)
+    if (!data) return
   }
   return [...locations.values()]
 }
 
-module.exports = { hardwareTree, navigationTargets }
+module.exports = { hardwareTree, navigationTargets, allNavigationTargets }

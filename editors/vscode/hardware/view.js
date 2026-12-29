@@ -70,6 +70,9 @@ class HardwareView {
     item.tooltip = node.tooltip
     item.iconPath = new vscode.ThemeIcon(node.icon)
     if (node.signal) item.contextValue = 'syl.signal'
+    if (node.page) {
+      item.command = { command: 'syl.hardware.page', title: node.label, arguments: [node] }
+    }
     if (node.location) {
       item.command = { command: 'syl.hardware.open', title: 'Open source', arguments: [node] }
     }
