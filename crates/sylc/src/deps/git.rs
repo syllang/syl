@@ -117,7 +117,21 @@ fn same_contents(a: &Path, b: &Path) -> io::Result<bool> {
 
 struct Git<'a> {
     scratch: &'a Path,
+    search_path: Option<OsString>,
     alternates: Option<OsString>,
+}
+
+// Git starts in a private working directory. Resolve caller-relative tool
+// directories before switching to it, without adding cwd for empty entries.
+fn git_search_path() -> io::Result<Option<OsString>> {
+    let Some(path) = env::var_os("PATH") else {
+        return Ok(None);
+    };
+    let cwd = env::current_dir()?;
+    let dirs = env::split_paths(&path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| cwd.join(dir));
+    env::join_paths(dirs).map(Some).map_err(io::Error::other)
 }
 
 impl<'a> Git<'a> {
@@ -142,11 +156,16 @@ impl<'a> Git<'a> {
                 "-c",
                 "credential.helper=",
                 "-c",
+                "http.sslVerify=true",
+                "-c",
                 "http.followRedirects=false",
                 "-c",
                 "fetch.fsckObjects=true",
             ]);
-        for key in ["PATH", "SystemRoot", "PATHEXT"] {
+        if let Some(path) = &self.search_path {
+            cmd.env("PATH", path);
+        }
+        for key in ["SystemRoot", "PATHEXT"] {
             if let Some(value) = env::var_os(key) {
                 cmd.env(key, value);
             }
@@ -158,10 +177,18 @@ impl<'a> Git<'a> {
     }
 
     fn run(&self, args: &[&str]) -> io::Result<Vec<u8>> {
-        let output =
-            self.command().args(args).output().map_err(|error| {
-                io::Error::other(format!("failed to run git {}: {error}", args[0]))
-            })?;
+        let mut command = self.command();
+        // Only HTTPS fetches need the caller's trust bundle. Keep Git's other
+        // environment settings, including credentials and TLS overrides, out.
+        if args[0] == "fetch"
+            && let Some(path) = env::var_os("GIT_SSL_CAINFO")
+        {
+            command.env("GIT_SSL_CAINFO", std::path::absolute(path)?);
+        }
+        let output = command
+            .args(args)
+            .output()
+            .map_err(|error| io::Error::other(format!("failed to run git {}: {error}", args[0])))?;
         if !output.status.success() {
             let message: String = String::from_utf8_lossy(&output.stderr)
                 .chars()
@@ -179,6 +206,7 @@ impl<'a> Git<'a> {
     fn prepare(scratch: &'a Path, pin: &GitDependency) -> io::Result<Self> {
         let mut git = Self {
             scratch,
+            search_path: git_search_path()?,
             alternates: None,
         };
         let mut init = vec!["init", "--bare", "--template="];

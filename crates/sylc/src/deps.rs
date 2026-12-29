@@ -8,6 +8,9 @@ use syl_session::ProjectManifest;
 use syl_span::Diagnostic;
 
 #[derive(Debug, PartialEq, Eq, Args)]
+#[command(
+    after_help = "For a private HTTPS CA, set GIT_SSL_CAINFO to a trusted CA bundle.\nThe bundle path may be absolute or relative to the invoking directory."
+)]
 pub(crate) struct Options {
     #[arg(value_enum, default_value_t = Action::Check)]
     action: Action,
