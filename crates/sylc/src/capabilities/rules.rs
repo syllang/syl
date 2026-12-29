@@ -76,6 +76,7 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
         ["fix"] => json!({"requires": {"--verify": "--plan", "--plan": "--verify"}}),
         ["import-sv"] => json!({"requires": {"--domain": "--clock", "--reset": "--clock"}}),
         ["synth"] => json!({"requires": {"--place-route": "--board"}}),
+        ["test"] => json!({"requires": {"--instance": "--plan"}}),
         ["cover"] => json!({
             "required_any": ["--goal", "--cover-stream", "--properties"],
             "exactly_one_goal": {

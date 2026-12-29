@@ -351,7 +351,8 @@ nonzero. `sylc test --plan FILE` runs a [schema v1 test plan](../../api/test-pla
 with a top, parameter bindings, seeded inputs, clocks, resets, steps, monitors, scoreboards and
 coverage bins. See [examples/verification/skid_test.json](../../examples/verification/skid_test.json).
 Use [`observe` aliases](../../docs/verification-protocol.md#put-a-read-into-a-test-plan) to read
-internal state and check it alongside top outputs.
+internal state and check it alongside top outputs. With `test`, `--instance FILE` requires
+`--plan`. It checks the plan against a saved concrete top and effective parameters.
 
 ```sh
 sylc test examples/std/skid.syl --plan examples/verification/skid_test.json --replay skid.json

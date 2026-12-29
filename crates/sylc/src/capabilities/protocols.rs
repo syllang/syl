@@ -23,6 +23,10 @@ pub(super) fn describe(path: &[&str], info: &mut Value) {
                 "option": "--plan", "schema_version": 1,
                 "schema_path": "api/test-plan-v1.schema.json",
                 "max_bytes": syl_sim::bench::MAX_PLAN_BYTES,
+                "instance": {
+                    "mode": "concrete", "must_match": ["resolved_top", "effective_parameters"],
+                    "overrides_plan": false,
+                },
                 "observations": {"field": "observe", "reference_prefix": "@", "read_only": true},
             });
         }

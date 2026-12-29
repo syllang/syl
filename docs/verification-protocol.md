@@ -193,6 +193,23 @@ tick 2, cycle 3, phase `post`. Each observation holds the full path, width, valu
 tick, cycle and phase at completion or the first failure. The field is omitted
 when no aliases are declared.
 
+To check the same plan against a saved concrete selection, run both commands
+from the repository root.
+
+```sh
+sylc instance examples/formal/checked_skid.syl --top CheckedSkid --out skid_instance_test.json
+sylc test examples/formal/checked_skid.syl --plan skid_plan_test.json --instance skid_instance_test.json --json
+```
+
+`test --instance` requires `--plan`. The compiler validates the saved instance
+and its resource bindings, then compares the resolved module and all effective
+parameter values. An unambiguous short name and the full name can match.
+Omitting a default and writing the same value explicitly can also match. The
+plan keeps its own spelling, parameters and defaults. The saved instance
+cannot supply missing parameters or disambiguate a name. A mismatch between two
+valid selections produces `E_TEST_PLAN`. Templates and `test --instance` without
+a plan produce `E_CLI`.
+
 For Rust callers, `syl_sim::bench::TestReport` has a new `observations` map.
 Initialize it with `Default::default()` in existing struct literals. Destructuring
 patterns can name the new field or use `..`. Plans without observations retain

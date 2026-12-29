@@ -244,6 +244,75 @@ fn observations_are_optional_and_distinct_from_plan_checks() {
 }
 
 #[test]
+fn saved_test_instances_require_a_plan_at_dispatch() {
+    let p = TestProject::new();
+    let data = inventory(&p);
+    let test = named(&data["commands"], "test");
+    let selection = &test["plan_input"]["instance"];
+    assert!(
+        data["argument_rules"]["instance_commands"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("test"))
+    );
+    assert_eq!(
+        test["runtime_constraints"]["requires"]["--instance"],
+        "--plan"
+    );
+    assert!(test["requires"].get("--instance").is_none());
+    assert_eq!(selection["mode"], "concrete");
+    assert_eq!(
+        selection["must_match"],
+        json!(["resolved_top", "effective_parameters"])
+    );
+    assert_eq!(selection["overrides_plan"], false);
+
+    p.write("skid_test.syl", SKID);
+    p.write("skid_plan_test.json", guide_block("json", "\"observe\""));
+    let path = "skid_instance_test.json";
+    success(&p.run(
+        "",
+        &[
+            "instance",
+            "skid_test.syl",
+            "--top",
+            "CheckedSkid",
+            "--out",
+            path,
+        ],
+    ));
+    for args in [
+        ["test", "skid_test.syl", "--instance", path],
+        ["--instance", path, "test", "skid_test.syl"],
+    ] {
+        let out = p.run("", &[&args[..], &["--machine", "--json"]].concat());
+        failure(&out);
+        let rejected = report(&out);
+        assert_eq!(rejected["status"], "failure");
+        assert_eq!(rejected["diagnostics"][0]["code"], "E_CLI");
+        assert!(rejected.get("test_status").is_none());
+
+        let out = p.run(
+            "",
+            &[
+                &args[..],
+                &["--machine", "--json", "--plan", "skid_plan_test.json"],
+            ]
+            .concat(),
+        );
+        success(&out);
+        assert!(report(&out).get("test_status").is_none());
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        verify(
+            output(&data, "test", "stdout", &["--plan", "--machine"]),
+            &result,
+        );
+        assert_eq!(result["status"], "PASS");
+        assert_eq!(result["observations"]["second"]["value"], "00100010");
+    }
+}
+
+#[test]
 fn host_properties_are_in_the_inventory_and_reproducible_job() {
     let p = TestProject::new();
     let data = inventory(&p);
