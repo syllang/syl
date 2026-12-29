@@ -1,7 +1,7 @@
 //! Render array lengths and bound generic dimensions in the owning scope.
 use super::EirBuilder;
 use crate::{
-    eir::{EirBound, EirExpr},
+    eir::{EirBinaryOp, EirBound, EirExpr},
     mir::{MirConstExpr, MirConstExprFacts, MirTypeRef},
 };
 use syl_hir::DefId;
@@ -125,8 +125,8 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         if let Some((op, a, b)) = len.binary()
             && let Some(binary) = self.symbolic_binary_op(op)
         {
-            let left = self.dimension_bound(owner, a, true);
-            let right = self.dimension_bound(owner, b, true);
+            let left = self.dimension_bound(owner, a, value_arg);
+            let right = self.dimension_bound(owner, b, value_arg);
             // Lower child intrinsics even inside an opaque array bound.
             // Its source is also used directly by SV and native simulation.
             let source = format!(
@@ -135,7 +135,10 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                 <&'static str>::from(op),
                 Self::nat_operand(right.source())
             );
-            return if value_arg {
+            // A generated range can cover a suffix such as [1, N + 1).
+            // Keep sums as typed arithmetic for the driver checker. The
+            // sized source above remains authoritative for RTL and simulation.
+            return if value_arg || binary == EirBinaryOp::Add {
                 EirBound::new(
                     source,
                     EirExpr::binary(binary, left.expr().clone(), right.expr().clone()),
@@ -147,9 +150,11 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         if let Some((name, args)) = len.builtin()
             && let Some(op) = syl_hir::math::NatBuiltin::resolve(name)
         {
+            // Keep the operands structured so a matching generate loop
+            // and array dimension share the same expression tree.
             let operands = args
                 .iter()
-                .map(|a| self.dimension_bound(owner, a, value_arg))
+                .map(|a| self.dimension_bound(owner, a, true))
                 .collect::<Vec<_>>();
             let texts = operands
                 .iter()

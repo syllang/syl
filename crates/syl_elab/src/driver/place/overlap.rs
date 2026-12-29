@@ -143,7 +143,7 @@ impl<'a> ProjectionOverlap<'a> {
     }
 
     fn indexes_may_overlap(&self, left: &DriverExpr, right: &DriverExpr) -> bool {
-        match (left.as_int(), right.as_int()) {
+        match (left.constant_index(), right.constant_index()) {
             (Some(left), Some(right)) => left == right,
             _ => true,
         }
@@ -157,7 +157,8 @@ impl<'a> ProjectionOverlap<'a> {
         right_width: &DriverBound,
     ) -> bool {
         if left_width == right_width
-            && let (Some(left), Some(right)) = (left_index.as_int(), right_index.as_int())
+            && let (Some(left), Some(right)) =
+                (left_index.constant_index(), right_index.constant_index())
             && left != right
         {
             return false;
@@ -192,7 +193,7 @@ impl<'a> ProjectionOverlap<'a> {
         width: &DriverBound,
         bit_index: &DriverExpr,
     ) -> bool {
-        let Some(bit_index) = bit_index.as_int() else {
+        let Some(bit_index) = bit_index.constant_index() else {
             return true;
         };
         let Some(range) = DriverStaticRange::from_indexed_part(part_index, width) else {
@@ -202,7 +203,7 @@ impl<'a> ProjectionOverlap<'a> {
     }
 
     fn index_may_overlap_range(&self, index: &DriverExpr, range: &DriverBitRange) -> bool {
-        let Some(index) = index.as_int() else {
+        let Some(index) = index.constant_index() else {
             return true;
         };
         range.may_contain_index(index)

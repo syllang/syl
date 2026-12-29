@@ -62,6 +62,9 @@ impl<'a> DriverFactsCollector<'a> {
     fn index_ports(&mut self) {
         self.objects = DriverObjectTable::new();
         for module in self.eir.modules() {
+            for param in module.params().iter().filter(|param| !param.is_bool) {
+                self.objects.mark_parameter(module.name(), param.name());
+            }
             for port in module.ports() {
                 self.objects.intern_with_bound(
                     module.name(),
