@@ -99,8 +99,9 @@ impl TypePhaseChecker {
             self.record_decl_local_type(loop_decl.name, loop_decl.id, loop_decl.span, TirType::Nat),
         );
         Self::record_recoverable(context.errors, self.record_phase(range, Phase::Const));
-        self.check_const_initializer(range, context.errors)?;
-        Self::record_recoverable(context.errors, self.require_const_range(range, context.env));
+        if self.check_const_initializer(range, context.errors)? {
+            Self::record_recoverable(context.errors, self.require_const_range(range, context.env));
+        }
         let loop_env = if let Some(loop_id) = loop_id {
             context
                 .env

@@ -213,6 +213,42 @@ fn transitive_signature_edit_recomputes_the_importing_owner() {
 }
 
 #[test]
+fn typed_global_constant_tracks_the_body_of_its_natural_function() {
+    let fixture = PairFixture::new(
+        "fn diff(n:nat)->nat { return n-3 }\n",
+        "use lib.diff\nconst K:SInt<8> = diff(1)-2\ncell Top()->q:SInt<8>{q:=K}\n",
+    );
+    let mut host = fixture.host();
+    let before = host.snapshot().unwrap();
+    let diagnostics = before.semantic_diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    fixture.write_lib("fn diff(n:nat)->nat { return n+129 }\n");
+    let after = host.snapshot().unwrap();
+    let diagnostics = after.semantic_diagnostics();
+    assert!(
+        diagnostics.iter().any(
+            |d| d.code.as_deref() == Some("E_MIDDLE_LITERAL_OUT_OF_RANGE")
+                && d.message.contains("literal 128 out of range")
+        ),
+        "{diagnostics:?}"
+    );
+    assert!(before.semantic_diagnostics().is_empty());
+
+    fixture.write_lib("fn diff(n:nat)->nat { return n<<64 }\n");
+    let invalid = host.snapshot().unwrap();
+    let diagnostics = invalid.semantic_diagnostics();
+    let [error] = diagnostics.as_slice() else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(error.code.as_deref(), Some("E_MIDDLE_INVALID_CONST_BINARY"));
+    assert_ne!(error.span.source, error.related[0].span.source);
+
+    fixture.write_lib("fn diff(n:nat)->nat { return n+128 }\n");
+    assert!(host.snapshot().unwrap().semantic_diagnostics().is_empty());
+}
+
+#[test]
 fn generic_default_tracks_an_imported_divisor_function_body() {
     let fixture = PairFixture::new(
         "fn divisor() -> nat { return 2 }\n",

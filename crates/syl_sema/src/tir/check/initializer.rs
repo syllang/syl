@@ -7,13 +7,39 @@ use syl_hir::{DefId, HirBodyExpr, HirExprNode, resolution::HirResolution};
 use syl_syntax::{BinaryOp, UnaryOp};
 
 impl TypePhaseChecker {
+    // The backend can lower match/select arms independently. Preserve the
+    // result's arithmetic domain on each arm without typing its operands.
+    pub(super) fn record_const_type(
+        &mut self,
+        expr: &HirBodyExpr,
+        ty: &crate::tir::TirType,
+    ) -> Result<(), CompileError> {
+        self.record_expr_type(expr, ty.clone())?;
+        if crate::tir::ScalarDomain::of(ty).is_none() {
+            return Ok(());
+        }
+        match &expr.node {
+            HirExprNode::Group(inner) => self.record_const_type(inner, ty),
+            HirExprNode::Match { arms, .. } => arms
+                .iter()
+                .try_for_each(|arm| self.record_const_type(&arm.value, ty)),
+            HirExprNode::Select { arms, .. } => arms
+                .iter()
+                .try_for_each(|arm| self.record_const_type(&arm.value, ty)),
+            _ => Ok(()),
+        }
+    }
+
     // Visit every alternative, even when elaboration can select one immediately.
+    // Callers can still record a declaration's type after an error, but should
+    // not try to evaluate a value whose arguments failed validation.
     pub(super) fn check_const_initializer(
         &mut self,
         expr: &HirBodyExpr,
         errors: &mut Vec<CompileError>,
-    ) -> Result<(), CompileError> {
+    ) -> Result<bool, CompileError> {
         let owner = self.current_owner()?;
+        let before = errors.len();
         match &expr.node {
             HirExprNode::Block(block) => self.check_const_block(block, errors)?,
             // A hardware generator may initialize a let, never a constant.
@@ -25,7 +51,11 @@ impl TypePhaseChecker {
             }
             HirExprNode::Match { expr: target, arms } => {
                 self.check_const_initializer(target, errors)?;
-                self.check_patterns(target, &self.infer_expr_type(owner, target), arms, errors);
+                let key_ty = self.infer_expr_type(owner, target);
+                if crate::tir::ScalarDomain::of(&key_ty).is_some() {
+                    self.record_const_type(target, &key_ty)?;
+                }
+                self.check_patterns(target, &key_ty, arms, errors);
                 for arm in arms {
                     self.check_const_initializer(&arm.value, errors)?;
                 }
@@ -45,7 +75,9 @@ impl TypePhaseChecker {
             HirExprNode::CompileError { message: inner }
             | HirExprNode::GenericApp { callee: inner, .. }
             | HirExprNode::Unary { expr: inner, .. }
-            | HirExprNode::Group(inner) => self.check_const_initializer(inner, errors)?,
+            | HirExprNode::Group(inner) => {
+                self.check_const_initializer(inner, errors)?;
+            }
             HirExprNode::Binary { left, right, .. }
             | HirExprNode::Range {
                 start: left,
@@ -79,7 +111,6 @@ impl TypePhaseChecker {
             HirExprNode::Call { callee, args } => {
                 // An argument block may declare locals used by its tail value.
                 // Check it first, then validate the complete call signature.
-                let before = errors.len();
                 // In a.b.method(), only a.b is a value projection.
                 if let Some((receiver, _)) = method_callee(callee) {
                     self.check_const_initializer(receiver, errors)?;
@@ -111,11 +142,9 @@ impl TypePhaseChecker {
             }
             _ => {}
         }
-        Ok(())
+        Ok(errors.len() == before)
     }
 
-    // A failed constant fold may just mean a parameter is still symbolic.
-    // Reject unrepresentable operations only on a selected default's path.
     pub(in crate::tir) fn check_default_arithmetic(
         &self,
         expr: &HirBodyExpr,
@@ -123,22 +152,40 @@ impl TypePhaseChecker {
         natural: bool,
     ) -> Result<(), CompileError> {
         self.check_static_expansion(expr, natural)?;
-        self.check_default_path(expr, env, natural)
+        self.check_static_path(expr, env, natural, "representable natural default")
     }
 
-    fn check_default_path(
+    pub(in crate::tir) fn check_natural_value(
+        &self,
+        expr: &HirBodyExpr,
+        env: &TirConstEnv,
+    ) -> Result<(), CompileError> {
+        self.check_static_path(expr, env, true, "a 64-bit nat")
+    }
+
+    pub(super) fn check_natural_argument(&self, value: &HirBodyExpr) -> Result<(), CompileError> {
+        let owner = self.current_owner()?;
+        // A caller's generic defaults can be overridden. Check concrete
+        // arguments here and leave symbolic arithmetic for specialization.
+        let env = TirConstEnv::from_generics(owner, self.signature_generics(owner), self);
+        self.check_natural_value(value, &env)
+    }
+
+    // A failed constant fold may just mean a parameter is still symbolic.
+    // Reject unrepresentable operations only on the selected path.
+    fn check_static_path(
         &self,
         expr: &HirBodyExpr,
         env: &TirConstEnv,
         natural: bool,
+        expected: &'static str,
     ) -> Result<(), CompileError> {
         use HirExprNode as E;
-        use syl_hir::MirPattern;
-        let visit = |expr: &HirBodyExpr| self.check_default_path(expr, env, natural);
+        let visit = |expr: &HirBodyExpr| self.check_static_path(expr, env, natural, expected);
         let invalid = |actual: String| {
             CompileError::lowering_at(
                 TirError::TypeMismatch {
-                    expected: "representable natural default".into(),
+                    expected: expected.into(),
                     actual,
                 },
                 expr.span(),
@@ -199,7 +246,10 @@ impl TypePhaseChecker {
                         .and_then(syl_hir::math::NatBuiltin::resolve)
                         .is_some();
                 for arg in args {
-                    self.check_default_path(&arg.value, env, math)?;
+                    self.check_static_path(&arg.value, env, math, expected)?;
+                }
+                if natural && !math {
+                    env.check_natural_call(expr, self)?;
                 }
             }
             E::Select { arms, .. } => {
@@ -209,9 +259,9 @@ impl TypePhaseChecker {
                         fallback = Some(&arm.value);
                         continue;
                     }
-                    self.check_default_path(&arm.pattern, env, false)?;
+                    self.check_static_path(&arm.pattern, env, false, expected)?;
                     let selected = env.const_bool_value(&arm.pattern, self).or_else(|| {
-                        env.const_nat_value(&arm.pattern, self)
+                        env.condition_number(&arm.pattern, self)
                             .map(|value| value != 0)
                     });
                     match selected {
@@ -225,21 +275,9 @@ impl TypePhaseChecker {
                 }
             }
             E::Match { expr: target, arms } => {
-                self.check_default_path(target, env, false)?;
-                for arm in arms {
-                    let matched = match &arm.pattern {
-                        MirPattern::Int(n, _) => env.const_nat_value(target, self).map(|v| v == *n),
-                        MirPattern::Bool(b, _) => {
-                            env.const_bool_value(target, self).map(|v| v == *b)
-                        }
-                        MirPattern::Wildcard(_) => Some(true),
-                        _ => None,
-                    };
-                    match matched {
-                        Some(true) => return visit(&arm.value),
-                        Some(false) => {}
-                        None => return Ok(()),
-                    }
+                self.check_static_path(target, env, false, expected)?;
+                if let Some(value) = env.selected_match_value(target, arms, self) {
+                    visit(value)?;
                 }
             }
             _ => {}
@@ -251,20 +289,15 @@ impl TypePhaseChecker {
         &self,
         expr: &HirBodyExpr,
     ) -> Result<Option<i128>, CompileError> {
-        self.fold_integer(self.current_owner()?, expr, 0)
+        self.fold_integer(self.current_owner()?, expr)
     }
 
     // None represents a symbolic operand. Overflow and invalid arithmetic
     // on known operands are errors, never deferred integer conversions.
-    fn fold_integer(
-        &self,
-        owner: DefId,
-        expr: &HirBodyExpr,
-        depth: usize,
-    ) -> Result<Option<i128>, CompileError> {
+    fn fold_integer(&self, owner: DefId, expr: &HirBodyExpr) -> Result<Option<i128>, CompileError> {
         let invalid =
             || CompileError::lowering_at(TirError::InvalidElaborationExpression, expr.span());
-        let eval = |e: &HirBodyExpr| self.fold_integer(owner, e, depth);
+        let eval = |e: &HirBodyExpr| self.fold_integer(owner, e);
         let n = match &expr.node {
             HirExprNode::Int(n) => i128::try_from(*n).map_err(|_| invalid())?,
             HirExprNode::Group(inner) => return eval(inner),
@@ -276,10 +309,17 @@ impl TypePhaseChecker {
                     let Some(item) = self.hir.consts().get(&id) else {
                         return Ok(None);
                     };
-                    if depth >= self.hir.consts().len() {
+                    // A declaration checks its initializer in the natural
+                    // domain. Only the surrounding hardware expression uses
+                    // signed literal folding.
+                    if item
+                        .ty
+                        .as_ref()
+                        .is_some_and(|ty| ty.path_name() != Some("nat"))
+                    {
                         return Ok(None);
                     }
-                    return self.fold_integer(id, &item.value, depth + 1);
+                    return Ok(self.nat_value(id, &item.value).map(i128::from));
                 }
                 _ => return Ok(None),
             },
@@ -299,28 +339,21 @@ impl TypePhaseChecker {
                 let (Some(a), Some(b)) = (eval(left)?, eval(right)?) else {
                     return Ok(None);
                 };
-                match op {
-                    BinaryOp::Add => a.checked_add(b),
-                    BinaryOp::Sub => a.checked_sub(b),
-                    BinaryOp::Mul => a.checked_mul(b),
-                    BinaryOp::Div => a.checked_div(b),
-                    BinaryOp::Rem => a.checked_rem(b),
-                    BinaryOp::AndWord => Some(a & b),
-                    BinaryOp::OrWord => Some(a | b),
-                    BinaryOp::XorWord => Some(a ^ b),
-                    BinaryOp::Shr | BinaryOp::AShr if b >= 0 => Some(a >> b.min(127)),
-                    BinaryOp::Shl => u32::try_from(b)
-                        .ok()
-                        .and_then(|s| 1_i128.checked_shl(s))
-                        .and_then(|factor| a.checked_mul(factor)),
-                    _ => return Ok(None),
-                }
-                .ok_or_else(invalid)?
+                return crate::ir::const_mir::checked_integer_binary(
+                    (*op).into(),
+                    a,
+                    b,
+                    expr.span(),
+                );
             }
             _ => {
-                return Ok(TirConstEnv::from_generics(owner, &[], self)
-                    .const_nat_value(expr, self)
-                    .map(i128::from));
+                let value = self.nat_value(owner, expr);
+                if value.is_none() && matches!(expr.node, HirExprNode::Call { .. }) {
+                    let env =
+                        TirConstEnv::from_generics(owner, self.signature_generics(owner), self);
+                    env.check_natural_call(expr, self)?;
+                }
+                return Ok(value.map(i128::from));
             }
         };
         Ok(Some(n))

@@ -1,7 +1,7 @@
 use super::{
-    BasicBlock, BlockId, ConstExpr, ConstFunction, ConstFunctionParts, ConstLocal, ConstMirBuilder,
-    ConstMirLoweringContext, ConstMirProgram, ConstStmt, ConstStructDef, ConstStructFieldDef,
-    ConstStructKind, Terminator, lower::ExprLowerer,
+    BasicBlock, BlockId, ConstEvalEnv, ConstExpr, ConstFunction, ConstFunctionParts, ConstLocal,
+    ConstMirBuilder, ConstMirLoweringContext, ConstMirProgram, ConstStmt, ConstStructDef,
+    ConstStructFieldDef, ConstStructKind, Terminator, lower::ExprLowerer,
 };
 use crate::{
     CompileError,
@@ -72,7 +72,28 @@ impl<'a> ConstMirBuilder<'a> {
     }
 
     pub fn lower_const_expr(&self, owner: DefId, expr: &HirBodyExpr) -> ConstExpr {
-        ExprLowerer::new(self, owner).lower_expr(expr)
+        // Build only if a guard actually requires evaluation. The normal
+        // checker and fact collector already have a program to reuse below.
+        let program = std::cell::OnceCell::new();
+        ExprLowerer::new(self, owner)
+            .with_guards(&|guard| {
+                let program = program.get_or_init(|| self.build().ok()).as_ref()?;
+                let mut env = ConstEvalEnv::with_owner(Some(owner));
+                program.evaluator().expr_value(guard, &mut env).ok()
+            })
+            .lower_expr(expr)
+    }
+
+    pub(crate) fn lower_const_expr_in(
+        &self,
+        owner: DefId,
+        expr: &HirBodyExpr,
+        program: &ConstMirProgram,
+        env: &ConstEvalEnv,
+    ) -> ConstExpr {
+        ExprLowerer::new(self, owner)
+            .with_guards(&|guard| program.evaluator().expr_value(guard, &mut env.clone()).ok())
+            .lower_expr(expr)
     }
 }
 

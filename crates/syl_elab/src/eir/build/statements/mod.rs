@@ -15,7 +15,7 @@ pub(crate) use request::{
 };
 
 use crate::{
-    CompileError, EirError,
+    CompileError, ConstEvalError, EirError,
     const_eval::ConstValue,
     eir::{EirExpr, EirItem, EirPlace, EirSignalActivity},
     mir::MirTypeRef,
@@ -329,6 +329,12 @@ where
         request: ConstEmit<'_>,
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
+        if let Some((code, ty, word)) =
+            self.hardware_constant(request.value, request.ty.as_ref(), env)
+        {
+            env.insert_hardware_constant(request.name, code, ty, word);
+            return Ok(Vec::new());
+        }
         let ty = request
             .ty
             .unwrap_or_else(|| MirTypeRef::path_type(vec!["nat".to_string()], request.span));
@@ -339,6 +345,14 @@ where
             return Ok(Vec::new());
         }
         let regular_value = self.elab_const_value(request.value, env)?;
+        // Selection may have skipped an arm that reads a hardware port.
+        // Such an expression still cannot initialize a constant.
+        if !self.elab_read_places(request.value, env).is_empty() {
+            return Err(CompileError::lowering_at(
+                ConstEvalError::InvalidElaborationExpression,
+                request.value.span(),
+            ));
+        }
         let numbering_value = Self::numbering_value_for_const_expr(request.value, env);
         let effective_value = match (&regular_value, numbering_value) {
             (ConstValue::Unknown(_), Some(numbering)) => ConstValue::Nat(numbering.value()),

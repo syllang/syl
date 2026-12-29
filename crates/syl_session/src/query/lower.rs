@@ -64,11 +64,11 @@ pub(super) fn demanded_files(
     let mut resolver = DemandResolver::new(db, revision);
     resolver.seed(owner_file, owner, owner_item);
     resolver.resolve(!matches!(owner_item, Item::Use(_)));
-    // A hardware width can depend on the result of a const function. A
-    // signature alone cannot prove that two such widths are equal.
+    // A signature cannot establish a function's value. Both a width check
+    // and a range check on a global constant can depend on its body.
     if matches!(
         owner_item,
-        Item::Cell(_) | Item::Map(_) | Item::ExternCell(_)
+        Item::Cell(_) | Item::Map(_) | Item::ExternCell(_) | Item::Const(_)
     ) {
         resolver.expand_companion_bodies(owner, true);
     }

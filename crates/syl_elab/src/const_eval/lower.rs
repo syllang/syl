@@ -1,12 +1,13 @@
 use syl_hir::DefId;
 use syl_sema::ActualFormalBinder;
 use syl_sema::ir::const_mir::{ConstNamedExpr, ConstStructKind};
+use syl_sema::tir::{TirConstTerm, TirType};
 
 use super::{ConstEvalEnv, ConstKind, ConstValue, ConstValueElaborator};
 use crate::{
     CompileError, ConstEvalError, TirError,
     const_mir::{ConstExpr, ConstFunction, ConstMirProgram},
-    mir::MirTypeRef,
+    mir::{MirPattern, MirSelectMode, MirTypeRef},
     program::{ElabCallArg, ElabExpr, ElabExprNode, ElabNamedExpr, ElabProgram, ElabResolution},
 };
 
@@ -123,6 +124,16 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
     }
 
     fn lower(&self, expr: &ElabExpr) -> Result<ConstExpr, CompileError> {
+        let lowered = self.lower_node(expr)?;
+        // A grouped name still names the declaration whose domain controls
+        // its initializer. Other expressions may carry a local annotation.
+        if matches!(expr.node, ElabExprNode::Group(_)) && expr.wire_name().is_some() {
+            return Ok(lowered);
+        }
+        Ok(lowered.with_origin(expr.id()))
+    }
+
+    fn lower_node(&self, expr: &ElabExpr) -> Result<ConstExpr, CompileError> {
         match &expr.node {
             ElabExprNode::Ident(name) => self.ident_expr(expr, name),
             ElabExprNode::Int(value) => Ok(ConstExpr::nat(
@@ -145,12 +156,67 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
             ElabExprNode::Call { callee, args } => self.call_expr(expr, callee, args),
             ElabExprNode::Aggregate { ty, fields } => self.aggregate_expr(expr, ty, fields),
             ElabExprNode::Field { base, field } => self.field_expr(expr, base, field),
+            ElabExprNode::Match { expr: target, arms } => {
+                let key = self.scalar_value(target)?;
+                for arm in arms {
+                    let matched = match (&key, &arm.pattern) {
+                        (ConstValue::Nat(a), MirPattern::Int(b, _)) => a == b,
+                        (ConstValue::Nat(bits), MirPattern::NegativeInt(n, _)) => {
+                            let Some(TirType::SInt {
+                                width: TirConstTerm::NatLiteral(width @ 1..=64),
+                            }) = self
+                                .owner
+                                .and_then(|owner| self.program.expr_type(owner, target))
+                            else {
+                                return Err(self.invalid(target));
+                            };
+                            // Const MIR carries the target's packed bits.
+                            *bits == n.wrapping_neg() & (u64::MAX >> (64 - width))
+                        }
+                        (ConstValue::Bool(a), MirPattern::Bool(b, _)) => a == b,
+                        (_, MirPattern::Wildcard(_)) => true,
+                        _ => return Err(self.invalid(target)),
+                    };
+                    if matched {
+                        return self.selected_value(&arm.value);
+                    }
+                }
+                Err(self.invalid(expr))
+            }
+            ElabExprNode::Select { mode, arms } => {
+                let mut selected = None;
+                let is_default = |v: &ElabExpr| matches!(&v.node, ElabExprNode::Ident(name) if name == "default");
+                let fallback = arms
+                    .iter()
+                    .rfind(|arm| is_default(&arm.pattern))
+                    .ok_or_else(|| self.invalid(expr))?;
+                for arm in arms {
+                    if is_default(&arm.pattern) {
+                        continue;
+                    }
+                    let matched = match self.scalar_value(&arm.pattern)? {
+                        ConstValue::Bool(value) => value,
+                        ConstValue::Nat(value) => value != 0,
+                        // An unresolved guard may hide a later arm or default.
+                        _ => return Err(self.invalid(&arm.pattern)),
+                    };
+                    if matched {
+                        if *mode == MirSelectMode::Priority {
+                            return self.selected_value(&arm.value);
+                        }
+                        // Leave overlapping unique guards in hardware so
+                        // the simulator can report the violation.
+                        if selected.replace(&arm.value).is_some() {
+                            return Err(self.invalid(expr));
+                        }
+                    }
+                }
+                self.selected_value(selected.unwrap_or(&fallback.value))
+            }
             ElabExprNode::Unsupported => Err(self.invalid(expr)),
             ElabExprNode::Str(_)
             | ElabExprNode::Index { .. }
             | ElabExprNode::Block(_)
-            | ElabExprNode::Match { .. }
-            | ElabExprNode::Select { .. }
             | ElabExprNode::Place { .. }
             | ElabExprNode::For { .. }
             | ElabExprNode::CompileError { .. }
@@ -158,18 +224,40 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
         }
     }
 
+    fn scalar_value(&self, expr: &ElabExpr) -> Result<ConstValue, CompileError> {
+        let lowered = self.lower(expr)?;
+        self.const_mir
+            .evaluator()
+            .expr_value(&lowered, &mut self.env.clone())
+    }
+
+    fn selected_value(&self, value: &ElabExpr) -> Result<ConstExpr, CompileError> {
+        // A name supplies the value of its own declaration. Preserve that
+        // boundary before the surrounding match/select supplies a new type.
+        if value.wire_name().is_some() {
+            match self.scalar_value(value)? {
+                ConstValue::Nat(n) => return Ok(ConstExpr::nat(n, value.span())),
+                ConstValue::Bool(b) => return Ok(ConstExpr::bool_value(b, value.span())),
+                _ => {}
+            }
+        }
+        self.lower(value)
+    }
+
     fn ident_expr(&self, expr: &ElabExpr, name: &str) -> Result<ConstExpr, CompileError> {
         let mut scope = Self { ..*self };
         let mut value = expr;
         let mut local = name;
-        // Follow aliases iteratively, preserving the declaring scope and the
-        // existing environment lookup at every step. TIR has rejected cycles.
+        // Only the original owner can see the caller's locals. Once a
+        // global alias is followed, its initializer uses its own scope.
         for _ in 0..=self.program.consts.len() {
-            if let Some(value) = scope.materialized_struct_local(value, local) {
-                return Ok(value);
-            }
-            if self.env.value(local).is_some() {
-                return Ok(ConstExpr::named_local(local, value.span()));
+            if scope.owner == self.env.owner() {
+                if let Some(value) = scope.materialized_struct_local(value, local) {
+                    return Ok(value);
+                }
+                if self.env.value(local).is_some() {
+                    return Ok(ConstExpr::named_local(local, value.span()));
+                }
             }
             let Some((def, item)) = scope.resolved_const(value) else {
                 return Err(CompileError::lowering_at(

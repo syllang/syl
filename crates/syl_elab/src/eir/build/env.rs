@@ -31,6 +31,7 @@ pub(crate) struct VarInfo {
     pub(crate) is_memory: bool,
     pub(crate) code: EirExpr,
     pub(crate) ty: MirTypeRef,
+    pub(super) constant_word: Option<u64>,
     pub(crate) software_local: bool,
     pub(crate) numbering_value: Option<NumberingValue>,
 }
@@ -112,14 +113,25 @@ impl Env {
 
     pub(crate) fn insert(&mut self, name: impl Into<String>, code: EirExpr, ty: MirTypeRef) {
         let numbering_value = Self::default_numbering_value(&code);
+        self.insert_with_numbering(name, code, ty, numbering_value);
+    }
+
+    pub(super) fn insert_hardware_constant(
+        &mut self,
+        name: &str,
+        code: EirExpr,
+        ty: MirTypeRef,
+        constant_word: Option<u64>,
+    ) {
         self.insert_var(
             name,
             VarInfo {
                 is_memory: false,
                 code,
                 ty,
+                constant_word,
                 software_local: false,
-                numbering_value,
+                numbering_value: None,
             },
         );
     }
@@ -137,6 +149,7 @@ impl Env {
                 is_memory: false,
                 code,
                 ty,
+                constant_word: None,
                 software_local: false,
                 numbering_value,
             },
@@ -156,6 +169,7 @@ impl Env {
                 is_memory: false,
                 code,
                 ty,
+                constant_word: None,
                 software_local: true,
                 numbering_value,
             },
@@ -175,6 +189,7 @@ impl Env {
                 is_memory: false,
                 code,
                 ty,
+                constant_word: None,
                 software_local: true,
                 numbering_value,
             },

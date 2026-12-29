@@ -1,4 +1,4 @@
-use super::{ConstExpr, ConstLocalRef, ConstNamedExpr, ConstStructKind};
+use super::{ConstExpr, ConstLocalRef, ConstNamedExpr, ConstStructKind, ConstValue};
 use crate::{
     ActualFormalBinder,
     hir::resolve::HirResolution,
@@ -14,6 +14,10 @@ use syl_span::Span;
 
 use super::{ConstMirBuilder, ConstMirLoweringContext};
 
+mod branches;
+
+type GuardEvaluator<'a> = dyn Fn(&ConstExpr) -> Option<ConstValue> + 'a;
+
 pub(super) struct ExprLowerer<'a> {
     ctx: &'a dyn ConstMirLoweringContext,
     aliases: &'a crate::hir::const_alias::ConstAliases,
@@ -21,6 +25,7 @@ pub(super) struct ExprLowerer<'a> {
     unsupported: bool,
     unsupported_span: Option<Span>,
     const_stack: BTreeSet<DefId>,
+    guards: Option<&'a GuardEvaluator<'a>>,
 }
 
 struct StructAssignmentRewrite {
@@ -40,12 +45,18 @@ impl<'a> ExprLowerer<'a> {
             owner,
             unsupported: false,
             unsupported_span: None,
+            guards: None,
             const_stack: ctx
                 .is_const_owner(owner)
                 .then_some(owner)
                 .into_iter()
                 .collect(),
         }
+    }
+
+    pub(super) fn with_guards(mut self, guards: &'a GuardEvaluator<'a>) -> Self {
+        self.guards = Some(guards);
+        self
     }
 
     pub(super) fn is_unsupported(&self) -> bool {
@@ -109,7 +120,17 @@ impl<'a> ExprLowerer<'a> {
             HirExprNode::Bool(value) => {
                 ConstExpr::bool_value(*value, expr.span()).with_origin(expr.id())
             }
-            HirExprNode::Group(inner) => self.lower_expr(inner),
+            HirExprNode::Group(inner) => {
+                let lowered = self.lower_expr(inner);
+                if lowered
+                    .origin()
+                    .is_some_and(|id| self.ctx.hir().expr_resolutions().contains_key(&id))
+                {
+                    lowered
+                } else {
+                    lowered.with_origin(expr.id())
+                }
+            }
             HirExprNode::Unary {
                 op, expr: inner, ..
             } => {
@@ -184,6 +205,9 @@ impl<'a> ExprLowerer<'a> {
                         .with_origin(expr.id())
                 })
             }
+            HirExprNode::Match { .. } | HirExprNode::Select { .. } => self
+                .lower_selected_arm(expr)
+                .unwrap_or_else(|| self.unsupported_expr(expr.span(), expr.id())),
             HirExprNode::GenericApp { callee, .. } => self.lower_expr(callee),
             HirExprNode::Unsupported => self.unsupported_expr(expr.span(), expr.id()),
             _ => self.unsupported_expr(expr.span(), expr.id()),

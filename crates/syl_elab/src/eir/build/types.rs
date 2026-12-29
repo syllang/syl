@@ -360,9 +360,36 @@ where
         &self,
         owner: Option<DefId>,
         name: &str,
-    ) -> Option<&ElabConstItem> {
-        let def = self.program.resolve_def_id(owner?, name)?;
-        self.program.const_by_def(def)
+    ) -> Option<(DefId, &ElabConstItem)> {
+        use crate::tir::TirType::{Bit, Bits, SInt, UInt};
+        let mut def = self.program.resolve_def_id(owner?, name)?;
+        // A type-preserving alias needs neither another stack frame nor
+        // another resize. Stop at the first conversion from a natural, as
+        // that declaration supplies the hardware width and signedness.
+        for _ in 0..self.program.consts.len() {
+            let item = self.program.const_by_def(def)?;
+            let Some(next) = item.value.wire_name() else {
+                return Some((def, item));
+            };
+            if item.ty.is_some()
+                && !matches!(
+                    self.program.expr_type(def, &item.value),
+                    Some(UInt { .. } | SInt { .. } | Bits { .. } | Bit)
+                )
+            {
+                return Some((def, item));
+            }
+            let Some(next) = self
+                .program
+                .resolve_def_id(def, next)
+                .filter(|id| self.program.consts.contains_key(id))
+            else {
+                return Some((def, item));
+            };
+            def = next;
+        }
+        // TIR normally rejects cycles before elaboration.
+        None
     }
 
     pub(super) fn type_env(&self, owner: Option<DefId>) -> Env {

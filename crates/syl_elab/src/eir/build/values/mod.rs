@@ -10,7 +10,10 @@ use crate::{
     CompileError,
     const_eval::{ConstEvalEnv, ConstKind, ConstValue},
     eir::{EirBinaryOp, EirExpr, EirSelectArm, EirSelectMode, EirUnaryOp},
-    program::{ElabDefKind, ElabExpr, ElabExprNode, ElabMatchArm, ElabNamedExpr, ElabSelectArm},
+    program::{
+        ElabDefKind, ElabExpr, ElabExprNode, ElabMatchArm, ElabNamedExpr, ElabResolution,
+        ElabSelectArm,
+    },
 };
 use std::collections::{BTreeSet, HashMap};
 use syl_hir::DefId;
@@ -103,6 +106,9 @@ where
     }
 
     fn const_value_for_var(&self, name: &str, var: &VarInfo, env: &Env) -> Option<ConstValue> {
+        if let Some(word) = var.constant_word {
+            return Some(ConstValue::Nat(word));
+        }
         let ty = self.canonicalize_const_eval_type(env.owner, &var.ty);
         let kind = self.const_elaborator.kind_for_type(&ty);
         match &var.code {
@@ -212,23 +218,29 @@ where
         if let Some(var) = env.vars.get(name) {
             return var.code.clone();
         }
-        let Some(owner) = env.owner else {
-            return EirExpr::ident(name);
-        };
-        let Some(item) = self.const_for_name(Some(owner), name) else {
-            return EirExpr::ident(name);
-        };
-        let Some(def) = self.program.resolve_def_id(owner, name) else {
+        let Some((def, item)) = self.const_for_name(env.owner, name) else {
             return EirExpr::ident(name);
         };
         // Same recovery as const MIR: a const that reaches itself is not a value.
         if !self.const_cycle.borrow_mut().insert(def) {
             return EirExpr::const_cycle(name);
         }
-        let value = match self.elab_const_value(&item.value, &self.type_env(Some(def))) {
-            Ok(ConstValue::Nat(n)) => EirExpr::Int(n),
-            Ok(ConstValue::Bool(b)) => EirExpr::Bool(b),
-            _ => self.elab_expr(&item.value, env),
+        let scope = self.type_env(Some(def));
+        let value = if let Some((code, _, _)) =
+            self.hardware_constant(&item.value, item.ty.as_ref(), &scope)
+        {
+            code
+        } else {
+            // A conditional that did not fold to a scalar still belongs to
+            // the declaration's domain when it is emitted as an expression.
+            let natural = match &item.ty {
+                Some(ty) => ty.path_name() == Some("nat"),
+                None => matches!(
+                    self.program.expr_type(def, &item.value),
+                    Some(crate::tir::TirType::Nat)
+                ),
+            };
+            self.parameter_default(&item.value, &scope, natural)
         };
         self.const_cycle.borrow_mut().remove(&def);
         value
@@ -385,14 +397,30 @@ where
             ElabExprNode::Index { base, index } => self.elab_index_expr(base, index, env),
             ElabExprNode::Group(expr) => self.elab_expr(expr, env),
             ElabExprNode::GenericApp { callee, .. } => self.elab_expr(callee, env),
-            ElabExprNode::Call { callee, args } => self.elab_call_expr(callee, args, env),
+            ElabExprNode::Call { callee, args } => {
+                // A function can supply a natural operand of an otherwise
+                // signed expression. Evaluate only the call in the nat domain.
+                if let Some(owner) = env.owner
+                    && let Some(ElabResolution::Def(def)) =
+                        self.program.expr_resolution(owner, callee)
+                    && self.program.def_kind(def) == Some(ElabDefKind::Fn)
+                    && let Ok(ConstValue::Nat(n)) = self.elab_const_value(expr, env)
+                {
+                    return EirExpr::Int(n);
+                }
+                self.elab_call_expr(callee, args, env)
+            }
             ElabExprNode::Place { .. } => EirExpr::unsupported("place is not a value expression"),
             ElabExprNode::For { .. } => {
                 EirExpr::unsupported("for placement is not a value expression")
             }
             ElabExprNode::Aggregate { ty, fields } => self.elab_aggregate_expr(ty, fields, env),
-            ElabExprNode::Match { expr, arms } => self.elab_match_expr(expr, arms, env),
-            ElabExprNode::Select { mode, arms } => self.elab_select_expr(*mode, arms, env),
+            ElabExprNode::Match { expr, arms } => {
+                self.elab_match_expr(expr, arms, env, |v| self.elab_expr(v, env))
+            }
+            ElabExprNode::Select { mode, arms } => {
+                self.elab_select_expr(*mode, arms, env, |v| self.elab_expr(v, env))
+            }
             ElabExprNode::Block(block) => {
                 let _has_tail = block.tail.is_some();
                 EirExpr::unsupported("unsupported hardware value expression")
@@ -442,11 +470,12 @@ where
         target: &ElabExpr,
         arms: &[ElabMatchArm],
         env: &Env,
+        lower_value: impl Fn(&ElabExpr) -> EirExpr,
     ) -> EirExpr {
         let target_enum_def = self.match_target_enum_def(target, env);
         let mut fallback = None;
         for arm in arms.iter().rev() {
-            let value = self.elab_expr(&arm.value, env);
+            let value = lower_value(&arm.value);
             match &arm.pattern {
                 crate::mir::MirPattern::Wildcard(_) => fallback = Some(value),
                 crate::mir::MirPattern::Ident(name, _) if name == "default" => {
@@ -535,6 +564,7 @@ where
         mode: crate::mir::MirSelectMode,
         arms: &[ElabSelectArm],
         env: &Env,
+        lower_value: impl Fn(&ElabExpr) -> EirExpr,
     ) -> EirExpr {
         let mode = match mode {
             crate::mir::MirSelectMode::Priority => EirSelectMode::Priority,
@@ -544,7 +574,7 @@ where
         let mut select_arms = Vec::new();
         let mut default = None;
         for arm in arms {
-            let value = self.elab_expr(&arm.value, env);
+            let value = lower_value(&arm.value);
             match &arm.pattern.node {
                 ElabExprNode::Ident(name) if name == "default" => default = Some(value),
                 _ => select_arms.push(EirSelectArm::new(self.elab_expr(&arm.pattern, env), value)),

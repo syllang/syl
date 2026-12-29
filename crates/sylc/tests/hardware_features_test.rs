@@ -17,6 +17,88 @@ fn reject(src: &str, message: &str) {
 }
 
 #[test]
+fn hardware_constant_aliases_keep_one_width_conversion_per_declaration_boundary() {
+    use std::fmt::Write;
+    let emit_chain = |depth: usize| {
+        let mut source = String::from("const N:nat=127 const G0:SInt<8> = N\n");
+        for i in 0..depth {
+            let ty = if i % 2 == 0 { ":SInt<8>" } else { "" };
+            writeln!(source, "const G{}{ty} = (G{i})", i + 1).unwrap();
+        }
+        writeln!(source, "cell T()->q:SInt<16>{{const L0 = G{depth}").unwrap();
+        for i in 0..depth {
+            let ty = if i % 2 == 0 { "" } else { ":SInt<8>" };
+            writeln!(source, "const L{}{ty} = (L{i})", i + 1).unwrap();
+        }
+        writeln!(source, "q:=resize<16>(L{depth}+1)}}").unwrap();
+        emit(&source)
+    };
+    assert_eq!(emit_chain(512), emit_chain(0));
+}
+
+#[test]
+fn folding_constants_keeps_select_validation_and_unique_guards() {
+    reject(
+        "const K:SInt<8> = select priority{true=>1-3} cell T()->q:SInt<8>{q:=K}",
+        "not supported by hardware value lowering",
+    );
+    let rtl = emit(
+        "const K:SInt<8> = select unique{true=>1-3,true=>7,default=>4}
+         cell T()->q:SInt<8>{q:=K}",
+    );
+    assert!(rtl.contains("/* unique */"), "{rtl}");
+}
+
+#[test]
+fn typed_constants_reject_runtime_reads_and_out_of_range_values() {
+    for expr in [
+        "match true{true=>7,false=>x}",
+        "select priority{Flag=>7,default=>x}",
+    ] {
+        reject(
+            &format!(
+                "cell T(x:in UInt<8>)->q:UInt<8>{{const Flag:Bit=1 const K:UInt<8> = {expr} q:=K}}"
+            ),
+            "not valid in elaboration context",
+        );
+    }
+    reject(
+        "fn pass(a:SInt<8>)->SInt<8>{a}
+         cell T(x:in SInt<8>)->q:SInt<8>{const K=pass(x) q:=K}",
+        "unknown elaboration identifier x",
+    );
+    reject(
+        "cell T(x:in SInt<8>)->q:SInt<8>{const K=x q:=K}",
+        "unknown elaboration identifier",
+    );
+    for expr in ["x", "x+1", "SInt<8>(x)", "(-2)+x"] {
+        reject(
+            &format!("cell T(x:in SInt<8>)->q:SInt<8>{{const K:SInt<8> = {expr} q:=K}}"),
+            "unknown elaboration identifier",
+        );
+    }
+    reject(
+        "cell T(clk:in Clock)->q:UInt<8>{reg x:UInt<8> next x:=0 const K:UInt<8> = x q:=K}",
+        "unknown elaboration identifier",
+    );
+    for (ty, expr) in [("SInt<8>", "-129"), ("UInt<8>", "1-3"), ("Bit", "(1-3)+4")] {
+        let decl = format!("const K:{ty} = {expr}");
+        reject(&format!("{decl} cell T(){{}}"), "out of range");
+        reject(&format!("cell T(){{{decl}}}"), "out of range");
+    }
+    for expr in [
+        "match true{true=>(1-3)+256,false=>7}",
+        "match 1{0=>7,_=>(1-3)+256}",
+        "select priority{true=>(1-3)+256,default=>7}",
+    ] {
+        reject(
+            &format!("const K:nat={expr} cell T()->q:UInt<8>{{q:=K}}"),
+            "literal 256 out of range",
+        );
+    }
+}
+
+#[test]
 fn modern_literals_and_non_generic_interface_views() {
     let rtl = emit(
         "interface Bus { x:Bit view device{ in x } view host{ out x } }

@@ -381,6 +381,88 @@ fn hardware_constants_fold_references_negation_and_bitwise_operators() {
 }
 
 #[test]
+fn natural_constants_saturate_each_subtraction_before_hardware_range_checks() {
+    for init in ["1-3", "diff(1)"] {
+        for annotation in [":nat", ""] {
+            let header = format!(
+                "fn diff(n:nat)->nat{{return n-3}} const A{annotation}={init} const B:nat=A+1"
+            );
+            let cell = |expr, ty| format!("{header} cell T()->q:{ty}{{q:={expr}}}");
+            accepts(&cell("A", "UInt<8>"));
+            accepts(&cell("B", "Bit"));
+            accepts(&cell("B-3", "SInt<8>"));
+            rejects(&cell("B-3", "UInt<8>"), RANGE);
+            rejects(&cell("-B", "UInt<8>"), RANGE);
+            rejects(&cell("B+255", "UInt<8>"), RANGE);
+        }
+    }
+    for (ty, limit) in [
+        ("Bit", 2),
+        ("Bits<3>", 8),
+        ("UInt<8>", 256),
+        ("SInt<8>", 128),
+    ] {
+        let cell = |n| format!("const A:nat=(1-3)+{n} cell T()->q:{ty}{{q:=A}}");
+        accepts(&cell(limit - 1));
+        let errors = diagnostics(&cell(limit));
+        assert!(
+            errors.iter().any(|d| d.code.as_deref() == Some(RANGE)
+                && d.message.contains(&format!("literal {limit} out of range"))),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn invalid_natural_initializers_are_rejected_before_conversion_to_hardware() {
+    for init in [
+        "-1",
+        "-(1+1)",
+        "(18446744073709551616)",
+        "(18446744073709551615+1)-1",
+        "9223372036854775808*2",
+        "1<<64",
+        "2<<63",
+        "min(8,18446744073709551615+1)",
+    ] {
+        for source in [
+            format!("const N:nat={init} cell T(){{}}"),
+            format!("const N={init} cell T(){{}}"),
+            format!("cell T(){{const N:nat={init}}}"),
+            format!("cell T(){{const N={init}}}"),
+        ] {
+            let errors = diagnostics(&source);
+            assert!(
+                errors.iter().any(
+                    |d| d.code.as_deref() == Some(MISMATCH) && d.message.contains("64-bit nat")
+                ),
+                "{source}\n{errors:?}"
+            );
+        }
+    }
+    for op in ["/", "%"] {
+        rejects(
+            &format!("const N:nat=1{op}(1-3) cell T(){{}}"),
+            "E_MIDDLE_INVALID_CONST_BINARY",
+        );
+    }
+    accepts("const A:nat=-(1-3) cell T()->q:UInt<64>{const B:nat=18446744073709551615 q:=B+A}");
+    accepts("const A:nat=select{true=>7,default=>1/0} cell T()->q:UInt<3>{q:=A}");
+    accepts("cell T()->q:SInt<8>{q:=(-3)+1}");
+    for mode in ["place", "inplace"] {
+        let cell = |n| {
+            format!(
+                "cell T<N:nat=0>(){{if N>0 {{const D:nat=1/N const K:nat=18446744073709551614+N}}}}
+                 cell Top(){{{mode} T<{n}>()}}"
+            )
+        };
+        accepts(&cell(0));
+        accepts(&cell(1));
+        rejects(&cell(2), MISMATCH);
+    }
+}
+
+#[test]
 fn dependent_defaults_resolve_in_the_instantiated_scope() {
     for op in ["place", "inplace"] {
         let source = format!(

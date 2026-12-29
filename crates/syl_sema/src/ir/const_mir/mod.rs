@@ -13,12 +13,14 @@ use syl_span::Span;
 
 mod builder;
 mod eval;
+mod integer;
 mod lower;
 mod metrics;
 
 pub(crate) const STEP_LIMIT: usize = 10_000;
 
 pub use eval::{ConstEvalEnv, ConstEvaluator};
+pub(crate) use integer::checked_integer_binary;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]

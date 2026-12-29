@@ -77,8 +77,26 @@ fn deeply_nested_static_expressions_stop_before_materializing_mux_trees() {
         for source in [
             format!("cell Top<X:nat,Y:nat,W:nat={expr}>(){{}}"),
             format!("cell Top<X:nat,Y:nat>(){{const W:nat={expr}}}"),
+            format!("cell Top<X:nat,Y:nat>(){{const W:nat=match true{{true=>{expr},false=>1}}}}"),
+            format!(
+                "const X:nat=1 const Y:nat=2 const W:nat=select unique{{true=>{expr},true=>0,default=>1}} cell Top()->q:UInt<8>{{q:=W}}"
+            ),
         ] {
             reject(&source, "const evaluation exceeded sandbox limit");
+        }
+        // A known match and an unconditional expression both fold to one
+        // literal. No expanded mux tree reaches hardware in either case.
+        let emit = |source: &str| {
+            let design = MiddleCompiler::new().compile_sources(&[source]).unwrap();
+            SystemVerilogBackend::new().emit(&design).unwrap()
+        };
+        let expected = if sub { 1 } else { 2 };
+        let literal = emit(&format!("cell Top()->q:UInt<8>{{q:={expected}}}"));
+        for value in [format!("match true{{true=>{expr},false=>1}}"), expr] {
+            let source = format!(
+                "const X:nat=1 const Y:nat=2 const W:nat={value} cell Top()->q:UInt<8>{{q:=W}}"
+            );
+            assert_eq!(emit(&source), literal);
         }
     }
 }

@@ -33,26 +33,38 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.record_def_binding(owner, BindingKind::Const);
-        self.check_const_initializer(&item.value, errors)?;
-        if let syl_hir::HirExprNode::Int(n) = item.value.node
-            && n > u128::from(u64::MAX)
-        {
-            errors.push(CompileError::lowering_at(
-                crate::TirError::TypeMismatch {
-                    expected: "a 64-bit nat".into(),
-                    actual: n.to_string(),
-                },
-                item.value.span(),
-            ));
+        let valid = self.check_const_initializer(&item.value, errors)?;
+        let natural = match &item.ty {
+            Some(ty) => ty.path_name() == Some("nat"),
+            None => self.infer_expr_type(owner, &item.value) == super::TirType::Nat,
+        };
+        if valid && natural {
+            let env = TirConstEnv::from_generics(owner, &[], self);
+            // A global that folds in const MIR never builds a selector tree.
+            // Bound only expressions that could actually be emitted.
+            if let Err(error) = self.check_static_expansion(&item.value, true)
+                && env.const_mir_value(&item.value, self).is_none()
+            {
+                return Err(error);
+            }
+            Self::record_recoverable(errors, self.check_natural_value(&item.value, &env));
         }
         if let Some(ty) = &item.ty
             && let Some(ty) =
                 Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, ty))
         {
-            Self::record_recoverable(errors, self.check_hardware_type(&ty, &item.value));
+            if valid {
+                Self::record_recoverable(errors, self.check_hardware_type(&ty, &item.value));
+            }
+            if crate::tir::ScalarDomain::of(&ty).is_some() {
+                self.record_const_type(&item.value, &ty)?;
+            }
             self.record_binding_type(BindingRef::Def(owner), ty);
         } else if item.ty.is_none() {
             let inferred = self.infer_expr_type(owner, &item.value);
+            if crate::tir::ScalarDomain::of(&inferred).is_some() {
+                self.record_const_type(&item.value, &inferred)?;
+            }
             self.record_binding_type(BindingRef::Def(owner), inferred);
         }
         Self::record_recoverable(errors, self.record_phase(&item.value, Phase::Const));
@@ -204,9 +216,9 @@ impl TypePhaseChecker {
                     Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, kind))
             {
                 if let Some(default) = &generic.default {
-                    self.check_const_initializer(default, errors)?;
+                    let valid = self.check_const_initializer(default, errors)?;
                     // A specialized call checks only the defaults it actually uses.
-                    if self.pending_specializations.is_none() {
+                    if valid && self.pending_specializations.is_none() {
                         let env = TirConstEnv::from_generics(owner, &[], self);
                         Self::record_recoverable(
                             errors,

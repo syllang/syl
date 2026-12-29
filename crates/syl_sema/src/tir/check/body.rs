@@ -126,20 +126,43 @@ impl TypePhaseChecker {
                             errors,
                             self.record_decl_local_type(name, *id, *span, explicit_ty.clone()),
                         );
-                        Self::record_recoverable(errors, self.record_expr_type(value, explicit_ty));
+                        Self::record_recoverable(
+                            errors,
+                            self.record_const_type(value, &explicit_ty),
+                        );
                     }
-                    self.check_static_expansion(
-                        value,
-                        ty.as_ref().is_none_or(|t| t.path_name() == Some("nat")),
-                    )?;
-                    self.check_const_initializer(value, errors)?;
-                    if ty.is_some() {
-                        self.check_local_value(*id, value, errors);
+                    let valid = self.check_const_initializer(value, errors)?;
+                    let natural = if let Some(ty) = ty {
+                        if valid {
+                            self.check_local_value(*id, value, errors);
+                        }
+                        ty.path_name() == Some("nat")
                     } else {
                         let inferred = self.infer_expr_type(self.current_owner()?, value);
+                        let natural = inferred == TirType::Nat;
+                        if crate::tir::ScalarDomain::of(&inferred).is_some() {
+                            self.record_const_type(value, &inferred)?;
+                        }
                         self.record_decl_local_type(name, *id, *span, inferred)?;
+                        natural
+                    };
+                    self.check_static_expansion(value, natural)?;
+                    if valid && natural {
+                        Self::record_recoverable(errors, self.check_natural_value(value, &env));
                     }
                     Self::record_recoverable(errors, self.record_phase(value, Phase::Const));
+                    if let Some(id) = local_id
+                        && let Some(ty) = self
+                            .expr_types
+                            .get(&value.id())
+                            .and_then(|id| self.type_table.get(*id))
+                        && crate::tir::ScalarDomain::of(ty).is_some()
+                    {
+                        if valid && let Some(bits) = env.word_bits(value, self) {
+                            env.words.insert(id, bits);
+                        }
+                        continue;
+                    }
                     // Preserve generic width identity instead of substituting a default.
                     if let Some(id) = local_id
                         && let syl_hir::HirExprNode::Call { callee, .. } = &value.node

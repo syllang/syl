@@ -25,6 +25,8 @@ pub(super) enum TirConstKind {
 pub(super) struct TirConstEnv {
     owner: DefId,
     bindings: BTreeMap<LocalId, TirConstBinding>,
+    // Packed values are available to const MIR without becoming naturals.
+    pub(super) words: BTreeMap<LocalId, u64>,
     pub(super) visible: BTreeMap<String, LocalId>,
     visited: BTreeSet<DefId>,
     active_exprs: BTreeSet<(DefId, ExprId)>,
@@ -91,6 +93,7 @@ impl TirConstEnv {
         let mut env = Self {
             owner,
             bindings: BTreeMap::new(),
+            words: BTreeMap::new(),
             visible: BTreeMap::new(),
             visited: BTreeSet::new(),
             active_exprs: BTreeSet::new(),
@@ -304,6 +307,11 @@ impl TirConstEnv {
             HirExprNode::Unary { op, expr } => {
                 let kind = self.expr_kind(expr, checker)?;
                 match (op, kind) {
+                    (syl_syntax::UnaryOp::Neg, TirConstKind::Nat)
+                        if self.const_nat_value(expr, checker) == Some(0) =>
+                    {
+                        Some(TirConstKind::Nat)
+                    }
                     (
                         syl_syntax::UnaryOp::Not | syl_syntax::UnaryOp::NotWord,
                         TirConstKind::Bool,
@@ -480,7 +488,7 @@ impl TirConstEnv {
                         env.const_struct_value(&item.value, checker)
                     })
                 }),
-            HirExprNode::Call { .. } => self.const_call_value(expr, checker).and_then(|value| {
+            HirExprNode::Call { .. } => self.const_mir_value(expr, checker).and_then(|value| {
                 if let TirConstValue::Struct(value) = value {
                     Some(value)
                 } else {
