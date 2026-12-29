@@ -308,3 +308,6 @@ mod timer_test;
 
 #[path = "csr_test/wiring_test.rs"]
 mod wiring_test;
+
+#[path = "csr_test/dma_test.rs"]
+mod dma_test;

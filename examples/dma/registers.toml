@@ -53,7 +53,7 @@ offset = 0x14
 description = "Round pixel times gain, add bias, saturate to one byte. Reset selects identity."
 fields = [
     { name = "gain", lsb = 0, width = 8, access = "rw", reset = 128, description = "Unsigned Q1.7." },
-    { name = "bias", lsb = 8, width = 8, access = "rw", reset = 0, description = "Signed two's complement." },
+    { name = "bias", lsb = 8, width = 8, access = "rw", signed = true, reset = 0 },
     { name = "irq_enable", lsb = 16, width = 1, access = "rw", reset = 0, description = "Live level interrupt on any sticky event." },
 ]
 

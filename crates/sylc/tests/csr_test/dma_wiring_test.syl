@@ -1,0 +1,31 @@
+use std.bus.SimpleBus
+use DmaCsr.syl_dmacsr_transform_bias_encode
+use DmaCsrWiring.DmaCsrInputs
+use DmaCsrWiring.DmaCsrOutputs
+use DmaCsrWiring.DmaCsrWiring
+
+cell DmaRegisters<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    bus: in SimpleBus<8, 32>.slave, status: in UInt<7>,
+    start: out Bit, sticky: out UInt<3>,
+    gain: out UInt<8>, bias: out UInt<16>, raw: out UInt<8>, enabled: out Bit,
+) {
+    signal pins: DmaCsrInputs := DmaCsrInputs {
+        ro_status_busy: status[0], ro_status_code: status[6:4],
+        set_status_done: status[1], set_status_error: status[2], set_status_rejected: status[3],
+        ro_completed_bytes: 0, ro_fault_address: 0,
+    }
+    signal regs: DmaCsrOutputs
+    place DmaCsrWiring<D>(
+        clk: clk, rst: rst, bus: bus,
+        inputs: pins, outputs: regs,
+    )
+    start := regs.pulse_command_start
+    sticky[0] := regs.w1c_status_done
+    sticky[1] := regs.w1c_status_error
+    sticky[2] := regs.w1c_status_rejected
+    gain := regs.rw_transform_gain
+    bias := as_uint(sext<16>(regs.rw_transform_bias))
+    raw := syl_dmacsr_transform_bias_encode(regs.rw_transform_bias)
+    enabled := regs.rw_transform_irq_enable
+}
