@@ -216,3 +216,151 @@ fn misplaced_duplicate_and_unknown_overrides_are_rejected() {
     failure(&result);
     assert!(String::from_utf8_lossy(&result.stderr).contains("duplicate resource override"));
 }
+
+#[test]
+fn build_stages_original_bytes_under_the_declared_rtl_name_in_each_directory() {
+    let p = fixture(true);
+    success(&p.run("", &["instance", "--top", "Rom", "--out", "selected.json"]));
+    for cwd in ["first", "second"] {
+        let output = p.run(cwd, &["build", "--instance", "../selected.json", "--json"]);
+        success(&output);
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["memory_images"],
+            json!([{"file":"fw.hex","sha256":digest(IMAGE)}])
+        );
+        let bundle = p.0.join(cwd).join("build");
+        assert_eq!(fs::read(bundle.join("fw.hex")).unwrap(), IMAGE.as_bytes());
+        assert!(
+            fs::read_to_string(bundle.join("Rom.sv"))
+                .unwrap()
+                .contains("$readmemh(\"fw.hex\", words)")
+        );
+        assert!(!bundle.join("unused.hex").exists());
+    }
+    for file in [
+        "fw.hex",
+        "Rom.sv",
+        "filelist.f",
+        "interface.md",
+        "report.json",
+    ] {
+        assert_eq!(
+            fs::read(p.0.join("first/build").join(file)).unwrap(),
+            fs::read(p.0.join("second/build").join(file)).unwrap(),
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn missing_invalid_or_replaced_images_fail_before_packaging_or_synthesis() {
+    let p = fixture(true);
+    let marker = p.write("first/build/report.json", "previous");
+    for command in ["build", "synth"] {
+        let args = [command, "--top", "Rom", JSON];
+        let wrong = p.run(
+            "first",
+            &[&args[..], &["--resource", "fw.hex=fw.hex"]].concat(),
+        );
+        assert!(image_failure(&wrong, "first").contains("SHA-256 mismatch"));
+        let missing = p.run(
+            "first",
+            &[&args[..], &["--resource", "fw.hex=absent.hex"]].concat(),
+        );
+        image_failure(&missing, "absent.hex");
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "previous");
+        assert!(!p.0.join("first/build/Rom.sv").exists());
+    }
+    let p = fixture(false);
+    for command in ["build", "synth"] {
+        for (image, reason) in [("@2 gg", "digit"), ("@2 100", "width"), ("@4 0", "address")] {
+            p.write("images/real fw.hex", image);
+            let failure = p.run("first", &[command, "--top", "Rom", JSON]);
+            assert!(image_failure(&failure, "real fw.hex").contains(reason));
+            assert!(!p.0.join("first/build").exists());
+        }
+    }
+}
+
+#[test]
+fn open_templates_check_syntax_and_concrete_instances_check_selected_dimensions() {
+    let p = fixture(false);
+    let src = SOURCE
+        .replace("cell Rom(", "cell Rom<W:nat,>(")
+        .replace("UInt<8>", "UInt<W>");
+    p.write("src/design.syl", src.split("cell Other").next().unwrap());
+    let args = ["build", "--top", "Rom", JSON];
+    p.write("images/real fw.hex", "malformed");
+    image_failure(&p.run("first", &args), "real fw.hex");
+    p.write("images/real fw.hex", "@2 100");
+    success(&p.run("first", &args));
+    let narrow = p.run("first", &[&args[..], &["--param", "W=8"]].concat());
+    assert!(image_failure(&narrow, "real fw.hex").contains("width"));
+    success(&p.run("first", &[&args[..], &["--param", "W=9"]].concat()));
+}
+
+#[test]
+fn build_protects_mapped_superseded_and_unused_images_from_output_aliases() {
+    let p = fixture(false);
+    let marker = p.write("first/build/Rom.sv", "previous");
+    p.write("images/future.hex", "unused");
+    for name in ["images/real fw.hex", "images/future.hex", "second/fw.hex"] {
+        let input = p.0.join(name);
+        let before = fs::read(&input).unwrap();
+        let alias = p.0.join("first/build/report.json");
+        fs::hard_link(&input, &alias).unwrap();
+        failure(&p.run(
+            "first",
+            &[
+                "build",
+                "--top",
+                "Rom",
+                "--resource",
+                "fw.hex=../second/fw.hex",
+            ],
+        ));
+        assert_eq!(fs::read(&input).unwrap(), before);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "previous");
+        fs::remove_file(alias).unwrap();
+    }
+}
+
+#[test]
+fn synthesis_canonicalizes_the_verified_selection_and_reports_staged_bytes() {
+    if !synth_test::available("yosys", "-V") {
+        return;
+    }
+    let p = fixture(false);
+    let out = p.run(
+        "first",
+        &[
+            "synth",
+            "--top",
+            "Rom",
+            "--resource",
+            "fw.hex=../second/fw.hex",
+            "--json",
+        ],
+    );
+    success(&out);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let bundle = p.0.join("first/build");
+    let staged = fs::read_to_string(bundle.join("fw.hex")).unwrap();
+    assert_eq!(staged, "@2\n2\n");
+    assert_eq!(
+        report["memory_images"],
+        json!([{"file":"fw.hex","sha256":digest(&staged)}])
+    );
+    assert_eq!(
+        fs::read_to_string(p.0.join("second/fw.hex")).unwrap(),
+        "@2 02"
+    );
+    success(
+        &Command::new("yosys")
+            .current_dir(bundle)
+            .args(["-q", "-p", "read_json netlist.json; sat -verify -prove q 2"])
+            .output()
+            .unwrap(),
+    );
+}

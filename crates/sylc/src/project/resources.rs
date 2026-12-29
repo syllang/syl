@@ -4,7 +4,7 @@ use crate::{instance, sim};
 use std::sync::Arc;
 use syl_session::instance::{ResourceSource, image_diagnostic};
 use syl_sim::{SimDesign, SimLoadError};
-use syl_span::Diagnostic;
+use syl_span::{Diagnostic, Span};
 
 impl Analysis<'_> {
     pub(crate) fn read_image(&self, declared: &str) -> Result<Arc<str>, String> {
@@ -17,23 +17,31 @@ impl Analysis<'_> {
                 declared,
                 span,
                 message,
-            } => {
-                let path = self.resources.path(&declared);
-                // Read failures already identify the resolved path. Parse
-                // errors only carry a memory name, image line and explanation.
-                let message = if message.contains(path.to_string_lossy().as_ref()) {
-                    message
-                } else {
-                    format!("memory image {declared:?} at {}: {message}", path.display())
-                };
-                let diagnostic = image_diagnostic(&self.snapshot, span, message);
-                if self.resources.source(&declared) == ResourceSource::Declaration {
-                    Box::new(diagnostic.with_code("E_SIM").with_source("sylc"))
-                } else {
-                    Box::new(diagnostic)
-                }
-            }
+            } => self.image_error(&declared, span, message, "E_SIM"),
             other => sim::design_error(other.into()),
+        }
+    }
+
+    pub(crate) fn image_error(
+        &self,
+        declared: &str,
+        span: Span,
+        message: String,
+        fallback_code: &str,
+    ) -> Box<Diagnostic> {
+        let path = self.resources.path(declared);
+        // Read failures already identify the resolved path. Parse
+        // errors only carry a memory name, image line and explanation.
+        let message = if message.contains(path.to_string_lossy().as_ref()) {
+            message
+        } else {
+            format!("memory image {declared:?} at {}: {message}", path.display())
+        };
+        let diagnostic = image_diagnostic(&self.snapshot, span, message);
+        if self.resources.source(declared) == ResourceSource::Declaration {
+            Box::new(diagnostic.with_code(fallback_code).with_source("sylc"))
+        } else {
+            Box::new(diagnostic)
         }
     }
 

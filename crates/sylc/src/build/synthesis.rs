@@ -11,8 +11,8 @@ use clap::Args;
 use netlist::Netlist;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt::Write};
-use syl_session::{AnalysisSnapshot, instance::InstanceMode};
-use syl_sim::{ParamValue, SimDesign, SimError};
+use syl_session::instance::InstanceMode;
+use syl_sim::{ParamValue, SimDesign, SimError, SimLoadError};
 use syl_span::Diagnostic;
 
 #[derive(Debug, PartialEq, Eq, Args)]
@@ -93,11 +93,7 @@ pub(crate) fn synthesize(analysis: &Analysis, options: &SynthOptions) -> Result<
     }
     let mut bundle = Bundle::emit(analysis, &options.build, target)?;
     let concrete = {
-        let design = specialize(
-            &analysis.snapshot,
-            bundle.selected_top(),
-            &bundle.target.parameters,
-        )?;
+        let design = specialize(analysis, bundle.selected_top(), &bundle.target.parameters)?;
         bundle.canonicalize_images(&design)?;
         ConcreteTop::from_design(&design)?
     };
@@ -155,17 +151,24 @@ pub(crate) fn synthesize(analysis: &Analysis, options: &SynthOptions) -> Result<
 /// Use the native specializer before synthesis. In SV a zero bit width can
 /// silently become a two-bit range. Compare the concrete interface with Yosys.
 pub(super) fn specialize(
-    snapshot: &AnalysisSnapshot,
+    analysis: &Analysis,
     top: &str,
     params: &BTreeMap<String, ParamValue>,
 ) -> Result<SimDesign> {
-    let hw = snapshot
+    let hw = analysis
+        .snapshot
         .hwir()
         .ok_or_else(|| error("missing hardware graph"))?;
-    SimDesign::from_hwir(hw, top, params).map_err(|e| match e {
-        SimError::Invalid(reason) => error(reason),
-        other => error(other.to_string()),
-    })
+    SimDesign::from_hwir_with_images(hw, top, params, |declared| analysis.read_image(declared))
+        .map_err(|e| match e {
+            SimLoadError::Image {
+                declared,
+                span,
+                message,
+            } => analysis.image_error(&declared, span, message, "E_SYNTH"),
+            SimLoadError::Design(SimError::Invalid(reason)) => error(reason),
+            other => error(other.to_string()),
+        })
 }
 
 pub(super) fn port_widths(design: &SimDesign) -> BTreeMap<String, u32> {

@@ -145,7 +145,7 @@ impl SylcApp {
         }
         if !self.common.resources.is_empty() && self.common.instance.is_none() {
             match &mode {
-                RunMode::Instance(_) | RunMode::Sim(_) | RunMode::Check(_) => {}
+                RunMode::Instance(_) | RunMode::Sim(_) | RunMode::Check(_) | RunMode::Build(_) | RunMode::Synth(_) => {}
                 RunMode::Test(options) if options.bench.plan.is_some() => {}
                 _ => return Err("--resource requires a selected instance or a command that consumes memory images".into()),
             }

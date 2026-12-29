@@ -1,7 +1,7 @@
 //! A readmemh path in emitted RTL is relative to the tool working directory.
 //! Preserve it both in the private workspace and in the portable bundle.
 use super::{Bundle, Result, error, report, synthesis};
-use crate::{project_error_io, source_map::sha256};
+use crate::{project::Analysis, project_error_io, source_map::sha256};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -9,7 +9,9 @@ use std::{
     fs, io,
     path::Path,
 };
+use syl_session::instance::ResourceSource;
 use syl_sim::{SimDesign, SimMem};
+use syl_span::Diagnostic;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,25 +109,31 @@ impl Bundle {
         Ok(())
     }
 
-    pub(super) fn attach_images(&mut self, paths: &[&str]) -> Result<()> {
-        for &name in paths {
+    pub(super) fn attach_images(
+        &mut self,
+        analysis: &Analysis,
+        names: &[&str],
+        diagnostic: impl Fn(&str, String) -> Box<Diagnostic>,
+    ) -> Result<()> {
+        for &name in names {
+            let problem = |message| diagnostic(name, message);
             if !portable(name) {
-                return Err(error(format!(
-                    "@mem_init_file requires a portable path relative to the working directory, got {name:?}"
+                return Err(problem(format!(
+                    "@mem_init_file requires a portable path relative to the RTL bundle, got {name:?}"
                 )));
             }
-            let path = Path::new(name);
-            if !path.is_file() {
-                return Err(error(format!("expected a memory image file at {name}")));
+            let contents = analysis.read_image(name).map_err(problem)?;
+            if analysis.resources.source(name) != ResourceSource::Declaration {
+                // Templates retain open branches whose dimensions are not
+                // yet known. Concrete loads also check every width and depth.
+                SimMem::validate_hex_syntax(&contents).map_err(problem)?;
             }
-            let contents = fs::read_to_string(path)
-                .map_err(|e| error(format!("cannot read memory image {name}: {e}")))?;
             self.report.memory_images.push(Image {
                 file: name.to_owned(),
                 sha256: sha256(contents.as_bytes()),
             });
-            self.files.push((name.to_owned(), contents));
-            self.protected.push(path.to_owned());
+            self.files.push((name.to_owned(), contents.to_string()));
+            self.protected.push(analysis.resources.path(name));
         }
         validate(&self.report.memory_images, &self.report.filelist).map_err(|e| error(e.message))
     }
