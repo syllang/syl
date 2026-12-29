@@ -6,6 +6,12 @@ use crate::formal::args as formal;
 use clap::{Command, CommandFactory, FromArgMatches, Parser};
 use std::ffi::OsString;
 
+#[derive(Debug)]
+pub(crate) struct ParseFailure {
+    pub(crate) error: clap::Error,
+    pub(crate) machine: bool,
+}
+
 impl OutputArgs {
     fn merge(self, other: Self) -> Result<Self, String> {
         fn unique<T>(a: Option<T>, b: Option<T>, flag: &str) -> Result<Option<T>, String> {
@@ -39,17 +45,20 @@ impl OutputArgs {
 }
 
 impl SylcApp {
-    pub(crate) fn parse() -> Self {
-        Self::try_parse_from(std::env::args_os()).unwrap_or_else(|error| error.exit())
-    }
-
-    pub(crate) fn try_parse_from<I, T>(args: I) -> Result<Self, clap::Error>
+    pub(crate) fn try_parse_from<I, T>(args: I) -> Result<Self, ParseFailure>
     where
         I: IntoIterator<Item = T>,
         T: Into<OsString>,
     {
-        let mut command = Self::command();
-        let mut args = explicit_option_values(&command, args.into_iter().map(Into::into));
+        let command = Self::command();
+        let (args, machine) = explicit_option_values(&command, args.into_iter().map(Into::into));
+        Self::parse_normalized(command, args).map_err(|error| ParseFailure { error, machine })
+    }
+
+    fn parse_normalized(
+        mut command: Command,
+        mut args: Vec<OsString>,
+    ) -> Result<Self, clap::Error> {
         for option in ["--instance", "--manifest"] {
             normalize_input_option(&mut command, &mut args, option)?;
         }
@@ -196,9 +205,10 @@ impl SylcApp {
 fn explicit_option_values(
     command: &Command,
     args: impl Iterator<Item = OsString>,
-) -> Vec<OsString> {
+) -> (Vec<OsString>, bool) {
     let mut args = args.peekable();
     let mut normalized: Vec<_> = args.next().into_iter().collect();
+    let mut machine = false;
     while let Some(mut arg) = args.next() {
         if arg == "--" {
             normalized.push(arg);
@@ -206,20 +216,26 @@ fn explicit_option_values(
             break;
         }
         if let Some(name) = arg.to_str().and_then(|arg| arg.strip_prefix("--"))
-            && command
+            && let Some(option) = command
                 .get_arguments()
-                .any(|option| option.get_long() == Some(name) && option.get_action().takes_values())
-            && let Some(value) =
-                args.next_if(|value| !value.as_encoded_bytes().starts_with(b"-") || value == "-")
+                .find(|option| option.get_long() == Some(name))
         {
-            // Subcommand precedence must not turn an option value such as
-            // `--manifest check` into a command. Missing values stay clap errors.
-            arg.push("=");
-            arg.push(value);
+            // A parse error leaves no matches. Remember the declared global
+            // flag here, where option values and paths after -- are distinct.
+            machine |= option.get_id() == "machine";
+            if option.get_action().takes_values()
+                && let Some(value) = args
+                    .next_if(|value| !value.as_encoded_bytes().starts_with(b"-") || value == "-")
+            {
+                // Subcommand precedence must not turn an option value such as
+                // `--manifest check` into a command. Missing values stay clap errors.
+                arg.push("=");
+                arg.push(value);
+            }
         }
         normalized.push(arg);
     }
-    normalized
+    (normalized, machine)
 }
 
 // Clap checks conflicts and required alternatives before propagating parent

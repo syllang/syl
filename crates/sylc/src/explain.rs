@@ -32,6 +32,9 @@ struct Explanation {
 #[derive(Serialize)]
 struct Example {
     args: &'static [&'static str],
+    /// A command-line correction replaces the original argument list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after_args: Option<&'static [&'static str]>,
     severity: &'static str,
     file: &'static str,
     before: &'static str,
@@ -96,6 +99,15 @@ pub(crate) fn render(options: &Options) -> Result<String, Box<Diagnostic>> {
         .chain(example.additional_files)
         .map(|file| format!("Supporting file {}\n{}\n", file.file, file.contents))
         .collect::<String>();
+    if let Some(after_args) = example.after_args {
+        return Ok(format!(
+            "{code} — {summary}\n\n{suggestion}\n\n{support}Example in {}\n{}\nReproduce with `sylc {}`.\nVerify with `sylc {}`.\n",
+            example.file,
+            example.before,
+            example.args.join(" "),
+            after_args.join(" ")
+        ));
+    }
     Ok(format!(
         "{code} — {summary}\n\n{suggestion}\n\n{support}Example in {}\n{}\nOne possible correction\n{}\nVerify with `sylc {}`.\n",
         example.file,

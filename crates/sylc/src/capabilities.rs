@@ -26,6 +26,7 @@ pub(crate) fn render(options: &Options) -> String {
     }
     // Resolve derived names, argument arity, global flags and built-in options.
     app.build();
+    let exit_codes = json!({"success": 0, "failure": 1, "usage_error": 2});
     let inventory = json!({
         "schema_version": SCHEMA_VERSION,
         "name": app.get_name(),
@@ -73,7 +74,23 @@ pub(crate) fn render(options: &Options) -> String {
             },
             "usage_error_format": "text",
         },
-        "exit_codes": {"success": 0, "failure": 1, "usage_error": 2},
+        "machine": {
+            "args": ["--machine"],
+            "overrides": ["--diagnostics-format"],
+            "stream": "stderr", "format": "json", "documents": 1,
+            "scope": "all_invocations",
+            "schema_version": diagnostics::SCHEMA_VERSION,
+            "schema_path": "api/cli-result-v1.schema.json",
+            "fields": ["schema_version", "status", "exit_code", "diagnostics"],
+            "optional_fields": ["usage", "test_status"],
+            "status_exit_codes": exit_codes,
+            "stdout": {"success": "command_output", "failure": "optional_command_output", "usage_error": "empty"},
+            "usage_error_code": "E_USAGE",
+            "usage_fields": ["kind", "arguments", "conflicts_with", "values", "valid_values"],
+            "test_status_scope": "completed_native_test",
+            "test_status_exit_codes": {"PASS": 0, "FAIL": 1, "NO_TESTS": 1},
+        },
+        "exit_codes": exit_codes,
     });
     format!("{inventory}\n")
 }

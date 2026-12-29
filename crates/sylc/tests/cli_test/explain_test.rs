@@ -13,6 +13,7 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         .collect();
     assert!(codes.windows(2).all(|pair| pair[0] < pair[1]));
     for code in [
+        "E_USAGE",
         "E_SYNTAX_PARSE",
         "E_MANIFEST_PARSE",
         "E_MIDDLE_TYPE_MISMATCH",
@@ -79,28 +80,28 @@ fn verify_example(code: &str) {
             support["contents"].as_str().unwrap(),
         );
     }
-    let mut args = vec!["--diagnostics-format=json"];
-    args.extend(
-        example["args"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap()),
-    );
-    let run = |source: &str| {
+    let args: Vec<_> = example["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let run = |source: &str, args: &[&str]| {
+        if args.contains(&"deps") {
+            assert!(args.contains(&"--offline"));
+        }
         project.write(example["file"].as_str().unwrap(), source);
         Command::new(env!("CARGO_BIN_EXE_sylc"))
             .current_dir(&project.0)
             .env_remove("SYL_STD_ROOT")
-            .args(&args)
+            .arg("--diagnostics-format=json")
+            .args(args)
             .output()
             .unwrap()
     };
-    if args.contains(&"deps") {
-        assert!(args.contains(&"--offline"));
-    }
-    let before = run(example["before"].as_str().unwrap());
+    let before = run(example["before"].as_str().unwrap(), &args);
     let status = match example["severity"].as_str().unwrap() {
+        "error" if code == "E_USAGE" => 2,
         "error" => 1,
         "warning" => 0,
         severity => panic!("unexpected severity {severity}"),
@@ -125,7 +126,13 @@ fn verify_example(code: &str) {
             "{diagnostics}"
         );
     }
-    let after = run(example["after"].as_str().unwrap());
+    let after_args = example["after_args"]
+        .as_array()
+        .map(|argv| argv.iter().map(|v| v.as_str().unwrap()).collect::<Vec<_>>());
+    let after = run(
+        example["after"].as_str().unwrap(),
+        after_args.as_deref().unwrap_or(&args),
+    );
     success(&after);
     assert_eq!(report(&after)["diagnostics"], json!([]), "{code}");
     check_verdict(code, &project, &args, &before, &after);
@@ -141,6 +148,15 @@ fn check_verdict(
     if code == "E_RESOURCE" {
         assert!(before.stdout.is_empty());
         assert!(String::from_utf8_lossy(&after.stdout).contains("q=01011010"));
+    }
+    if code == "E_USAGE" {
+        assert!(before.stdout.is_empty());
+        assert_eq!(report(before)["usage"]["kind"], "invalid_value");
+        assert_eq!(report(after)["status"], "success");
+        let result: Value = serde_json::from_slice(&after.stdout).unwrap();
+        assert_eq!(result["passed"], 1);
+        assert_eq!(result["failed"], 0);
+        assert_eq!(result["tests"][0]["cycles"], 2);
     }
     if args.contains(&"emit") {
         assert!(before.stdout.is_empty());

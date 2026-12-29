@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use syl_span::{DiagnosticRelatedInfo, SourceId};
 
 fn render(sources: &SourceMap, diagnostics: &[Diagnostic], format: DiagnosticsFormat) -> String {
-    DiagnosticRenderer::new(sources, Path::new("/project")).render(format, diagnostics)
+    DiagnosticRenderer::new(sources, Path::new("/project")).render(format, diagnostics, None)
 }
 
 #[test]

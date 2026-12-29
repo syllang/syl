@@ -2,7 +2,7 @@ use super::*;
 
 fn parse(args: &[&str]) -> Result<CliInvocation, String> {
     SylcApp::try_parse_from(args)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.error.to_string())?
         .into_invocation()
 }
 
@@ -77,7 +77,7 @@ fn deferred_commands_enforce_required_arguments_across_global_options() {
         "--diagnostics-format=json",
         "counter.syl",
     ];
-    let missing = SylcApp::try_parse_from(args).unwrap_err();
+    let missing = SylcApp::try_parse_from(args).unwrap_err().error;
     assert_eq!(
         missing.kind(),
         clap::error::ErrorKind::MissingRequiredArgument
@@ -119,7 +119,7 @@ fn shared_options_appear_in_every_help_screen() {
         vec!["sylc", "check", "--help"],
         vec!["sylc", "emit", "--help"],
     ] {
-        let help = SylcApp::try_parse_from(args).unwrap_err();
+        let help = SylcApp::try_parse_from(args).unwrap_err().error;
         assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
         let help = help.to_string();
         for flag in [
@@ -127,10 +127,35 @@ fn shared_options_appear_in_every_help_screen() {
             "--std-root",
             "--package-root",
             "--diagnostics-format",
+            "--machine",
         ] {
             assert!(help.contains(flag));
         }
     }
+}
+
+#[test]
+fn machine_flag_cannot_be_consumed_as_a_bare_argument_value() {
+    use clap::CommandFactory;
+    fn visit(command: &clap::Command) {
+        for arg in command.get_arguments() {
+            // The error path identifies the bare global option even when
+            // Clap cannot return any matches. Keep this distinction unambiguous.
+            assert!(!arg.is_allow_hyphen_values_set(), "{command} {arg}");
+            assert!(!arg.is_trailing_var_arg_set(), "{command} {arg}");
+        }
+        for child in command.get_subcommands() {
+            visit(child);
+        }
+    }
+    let mut command = SylcApp::command();
+    command.build();
+    visit(&command);
+    assert!(
+        !SylcApp::try_parse_from(["--machine", "--bogus"])
+            .unwrap_err()
+            .machine
+    );
 }
 
 #[test]

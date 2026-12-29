@@ -119,12 +119,12 @@ fn declared_requirements_are_enforced_by_the_parser() {
                 let parsed = SylcApp::try_parse_from(args.iter().copied());
                 if next.is_some() {
                     assert_eq!(
-                        parsed.unwrap_err().kind(),
+                        parsed.unwrap_err().error.kind(),
                         clap::error::ErrorKind::MissingRequiredArgument,
                         "{args:?}"
                     );
                 } else {
-                    parsed.unwrap_or_else(|e| panic!("{args:?} {e}"));
+                    parsed.unwrap_or_else(|e| panic!("{args:?} {}", e.error));
                 }
             }
         }

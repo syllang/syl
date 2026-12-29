@@ -1,11 +1,21 @@
 //! Independent native test traces. Only clocks and resets have implicit drivers.
-use crate::{cli::TestOptions, cli_error, output::write_stdout_line};
+use crate::{Report, cli::TestOptions, cli_error, output::write_stdout_line};
 use serde::Serialize;
 use std::time::Instant;
 use syl_sim::{
     ClockEvent, HwDirection, HwResetPolarity, RuntimeError, SimDesign, SimError, Simulator, Value,
 };
 use syl_span::Diagnostic;
+
+pub(crate) const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub(crate) enum Status {
+    Pass,
+    Fail,
+    NoTests,
+}
 
 #[derive(Serialize)]
 struct Case<'a> {
@@ -20,6 +30,8 @@ struct Case<'a> {
 
 pub(super) fn run<'a>(
     opts: &TestOptions,
+    machine: bool,
+    report: &mut Report,
     names: impl Iterator<Item = &'a str>,
     build: impl Fn(&str) -> Result<SimDesign, SimError>,
 ) -> Result<(), Box<Diagnostic>> {
@@ -63,10 +75,20 @@ pub(super) fn run<'a>(
     }
     let failed = cases.iter().filter(|case| case.message.is_some()).count();
     let passed = cases.len() - failed;
+    let status = match (passed, failed) {
+        (0, 0) => Status::NoTests,
+        (_, 0) => Status::Pass,
+        _ => Status::Fail,
+    };
     if opts.json {
-        write_stdout_line(serde_json::json!({
+        let mut summary = serde_json::json!({
             "tests": cases, "passed": passed, "failed": failed, "reset_cycles": opts.reset_cycles
-        }))?;
+        });
+        if machine {
+            summary["schema_version"] = SCHEMA_VERSION.into();
+            summary["status"] = serde_json::json!(status);
+        }
+        write_stdout_line(summary)?;
     } else {
         for case in &cases {
             for log in &case.logs {
@@ -83,16 +105,17 @@ pub(super) fn run<'a>(
         }
         write_stdout_line(format_args!("{passed} passed, {failed} failed"))?;
     }
-    if cases.is_empty() {
-        return Err(cli_error("E_TEST", "no matching Test* or test_* cells"));
-    }
-    if failed > 0 {
-        return Err(cli_error(
+    // A setup or output error has no completed test report. Record a verdict
+    // only once the selected stdout format has been written successfully.
+    report.test_status = Some(status);
+    match status {
+        Status::Pass => Ok(()),
+        Status::NoTests => Err(cli_error("E_TEST", "no matching Test* or test_* cells")),
+        Status::Fail => Err(cli_error(
             "E_TEST",
             format!("{failed} hardware tests failed"),
-        ));
+        )),
     }
-    Ok(())
 }
 
 fn simulate(

@@ -106,7 +106,7 @@ impl ResolvedProject {
     pub(crate) fn with_analysis(
         mut self,
         report: &mut Report,
-        command: impl FnOnce(&Analysis, &mut Vec<Diagnostic>) -> Result<(), Box<Diagnostic>>,
+        command: impl FnOnce(&Analysis, &mut Report) -> Result<(), Box<Diagnostic>>,
     ) -> Result<(), Box<Diagnostic>> {
         let entries = self
             .resources
@@ -149,7 +149,7 @@ impl ResolvedProject {
         let result = if report.has_errors() {
             Ok(())
         } else {
-            verification.and_then(|()| command(&analysis, &mut report.diagnostics))
+            verification.and_then(|()| command(&analysis, report))
         };
         // The normal success path can render an empty report without copying
         // the text of every source file and its line index.
