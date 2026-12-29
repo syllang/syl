@@ -137,6 +137,8 @@ with skid.sim() as dut:
 
 Pass parameter bindings as `Design(path, top="SkidBuffer", params={"T_WIDTH": 97})` or load a
 saved choice with `Design(path, instance="skid97.json")`. These options are mutually exclusive.
+If moving a single source file changes the top's canonical path, the SDK asks
+`sylc inspect --instance` to confirm that path before accepting a formal report.
 `manifest`, `std_root`, `no_std` and `resources` select project inputs. Simulation also accepts
 `strict_unique`, `fail_on_x` and `mem_init`. Use the same flags for replay.
 

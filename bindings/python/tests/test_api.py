@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import operator
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -207,6 +208,28 @@ class PropertyTests(unittest.TestCase):
         del legacy["properties"]
         with self.assertRaises(ProtocolError):
             run(legacy)
+
+    def test_relocated_top_requires_confirmation_by_the_same_design(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cwd = Path(folder)
+            (cwd / "saved_test.json").write_text(
+                json.dumps({"top": "sample_test.Top", "parameters": {"W": "8"}})
+            )
+            design = Design("moved/sample_test.syl", instance="saved_test.json", cwd=cwd)
+            top = "moved.sample_test.Top"
+            report = proof_report(top=top, parameters={"W": 8})
+            proved = subprocess.CompletedProcess([], 0, json.dumps(report).encode(), b"")
+            for code, schema, selected in ((0, 1, "other.sample_test.Top"), (1, 1, top), (0, True, top)):
+                data = json.dumps({"schema_version": schema, "top": selected})
+                inspect = subprocess.CompletedProcess([], code, data.encode(), b"moved")
+                with patch("subprocess.run", side_effect=[proved, inspect]) as run:
+                    with self.assertRaises(ProtocolError):
+                        design.prove()
+                self.assertEqual(run.call_args.kwargs["cwd"], cwd)
+                self.assertEqual(
+                    run.call_args.args[0][1:],
+                    ["inspect", "moved/sample_test.syl", "--instance", "saved_test.json", "--json"],
+                )
 
     def test_coverage_must_report_the_requested_goal(self):
         report = proof_report(mode="cover", status="covered", goal={"kind": "output_high", "port": "x"})

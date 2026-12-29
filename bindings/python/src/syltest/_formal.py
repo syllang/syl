@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING, Any, Iterable
 
 from ._channel import Json, parse, same_json
@@ -113,17 +114,49 @@ class _Expected:
                     raise ValueError(f"missing assertion {prop['name']}")
 
 
-def _result(
-    design: Design, mode: str, command: list[str], deadline: float, expected: _Expected | None = None
-) -> FormalResult:
+def _invoke(
+    design: Design, mode: str, command: list[str], deadline: float,
+) -> subprocess.CompletedProcess[bytes]:
     try:
-        proc = subprocess.run(
+        return subprocess.run(
             command, cwd=design.cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=deadline
         )
     except subprocess.TimeoutExpired as exc:
         raise SessionTimeout(f"sylc {mode} exceeded its process deadline") from exc
     except OSError as exc:
         raise SylcError(f"could not start {command[0]}: {exc}") from exc
+
+
+def _check_instance(design: Design, report: Json, expires: float) -> None:
+    if design.instance is None:
+        return
+    instance = parse((design.cwd / design.instance).read_bytes())
+    if report["top"] != instance["top"]:
+        # Relocating a single source can change its canonical module path.
+        # Only sylc can decide whether this saved instance still selects it.
+        command = design._command("inspect") + ["--json"]
+        inspected = _invoke(design, "inspect", command, max(0, expires - monotonic()))
+        if inspected.returncode != 0:
+            reason = inspected.stderr.decode("utf-8", errors="replace").strip()
+            raise ValueError(f"could not confirm relocated instance: {reason}")
+        selected = parse(inspected.stdout)
+        if not same_json(selected["schema_version"], 1) or selected["top"] != report["top"]:
+            raise ValueError("unexpected saved instance top")
+    if report["mode"] != "replay":
+        # Saved instances carry naturals as decimal strings and booleans as booleans.
+        params = {
+            k: int(v) if isinstance(v, str) else v
+            for k, v in instance["parameters"].items()
+        }
+        if not same_json(report["parameters"], params):
+            raise ValueError("unexpected saved instance parameters")
+
+
+def _result(
+    design: Design, mode: str, command: list[str], deadline: float, expected: _Expected | None = None
+) -> FormalResult:
+    expires = monotonic() + deadline
+    proc = _invoke(design, mode, command, deadline)
     diagnostics = proc.stderr.decode("utf-8", errors="replace")
     if not proc.stdout.strip():
         raise SylcError(
@@ -141,6 +174,7 @@ def _result(
             or report["schema_version"] != 1
             or report["mode"] != mode
             or not isinstance(report["top"], str)
+            or not report["top"]
             or (design.top is not None and report["top"] != design.top)
             or status not in failures | {_SUCCESS[mode]}
             or proc.returncode != int(status in failures)
@@ -148,18 +182,7 @@ def _result(
             raise ValueError("inconsistent mode, design, status or exit code")
         if expected is not None:
             expected.validate(design, report)
-        if design.instance is not None:
-            instance = parse((design.cwd / design.instance).read_bytes())
-            if report["top"] != instance["top"]:
-                raise ValueError("unexpected saved instance top")
-            if mode != "replay":
-                # Saved instances carry naturals as decimal strings and booleans as booleans.
-                params = {
-                    k: int(v) if isinstance(v, str) else v
-                    for k, v in instance["parameters"].items()
-                }
-                if not same_json(report["parameters"], params):
-                    raise ValueError("unexpected saved instance parameters")
+        _check_instance(design, report, expires)
         native = report.get("native_replay", {})
         if not isinstance(native, dict):
             raise ValueError("invalid native replay")
@@ -171,6 +194,8 @@ def _result(
         ):
             raise ValueError("invalid reproduced counterexample")
         directory = None if mode == "replay" else design.cwd / report["out_dir"]
+    except SessionTimeout:
+        raise
     except (AttributeError, KeyError, OSError, TypeError, ValueError, ProtocolError) as error:
         raise ProtocolError(
             f"invalid sylc {mode} result: {error}", diagnostics=diagnostics,

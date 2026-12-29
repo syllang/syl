@@ -55,6 +55,24 @@ if os.environ.get("SYL_REQUIRE_FORMAL") == "1":
             self.assertEqual(proof.report["parameters"]["T_WIDTH"], 8)
             self.assertEqual(proof.report["environment"]["synchronous_reset"]["cycles"], 2)
 
+        def test_moved_single_source_instance_proof_and_witness(self):
+            source = self.cwd / "register_test.syl"
+            source.write_bytes(Path(__file__).with_name(source.name).read_bytes())
+            subprocess.run(
+                [self.delay.sylc, "instance", source.name, "--top", "Sample", "--param", "W=8",
+                 "--out", "saved.json"],
+                check=True, cwd=self.cwd,
+            )
+            moved = self.cwd / "moved" / source.name
+            moved.parent.mkdir()
+            source.rename(moved)
+            design = Design(moved, instance="saved.json", cwd=self.cwd)
+            q, d = port("q"), port("d")
+            proof = design.prove(check("capture", q == d.past()), **self.options).expect("proved")
+            self.assertEqual(proof.report["top"], "moved.register_test.Sample")
+            failure = design.bmc(check("wrong", q == d), **self.options).expect("failed")
+            failure.replay().expect("reproduced")
+
         def test_bounded(self):
             result = self.skid.bmc(assume_stream=["up"], **self.options)
             result.expect("bounded")
