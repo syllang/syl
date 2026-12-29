@@ -103,7 +103,7 @@ fn nonzero_exit_cannot_be_claimed_as_a_proof() {
 #[test]
 fn inconsistent_memory_metadata_ends_the_session() -> Result<()> {
     let sample = serde_json::json!({
-        "ok":true, "cycle":0, "step":1, "path":"Top.words", "depth":4,
+        "ok":true, "cycle":0, "step":0, "path":"Top.words", "depth":4,
         "canonical_path":"project.Top.words", "address":0, "width":8, "words":["00010001"]
     });
     for (field, invalid) in [
@@ -118,12 +118,7 @@ fn inconsistent_memory_metadata_ends_the_session() -> Result<()> {
     ] {
         let mut reply = sample.clone();
         reply[field] = invalid;
-        let (_tmp, design) = serve(&format!(
-            r#"read -r line
-echo '{{"ok":true,"cycle":0,"step":1,"values":{{}}}}'
-read -r line
-echo '{reply}'"#
-        ));
+        let (_tmp, design) = serve(&format!("read -r line\necho '{reply}'"));
         let mut dut = design.sim()?;
         assert!(
             matches!(dut.memory("words", 0), Err(Error::Protocol(_))),

@@ -248,7 +248,7 @@ impl Session {
         }
     }
 
-    /// Read one settled memory word at a zero-based word address.
+    /// Read one memory word at a zero-based 32-bit word address.
     pub fn memory(&mut self, path: &str, address: usize) -> Result<Bits> {
         self.read_memory(path, address, 1)?
             .pop()
@@ -257,15 +257,14 @@ impl Session {
 
     /// Read 1 to 256 consecutive words in ascending address order.
     ///
-    /// An initial read settles once without pulsing clocks. The observation
-    /// itself changes neither the memory nor the step and cycle counters.
+    /// Memory reads work immediately after launch. They never settle logic,
+    /// check outputs, pulse clocks or change the step and cycle counters.
     pub fn read_memory(&mut self, path: &str, address: usize, count: usize) -> Result<Vec<Bits>> {
         if !(1..=256).contains(&count) {
             return Err(Error::Invalid("memory count must be in 1..=256".into()));
         }
-        if self.steps == 0 {
-            self.apply(Step::new())?;
-        }
+        let address = u32::try_from(address)
+            .map_err(|_| Error::Invalid("memory address must fit in 32 bits".into()))?;
         let req = json!({"op":"memory","path":path,"address":address,"count":count});
         match self.exchange(&req, None)? {
             Reply::Memory(words) => Ok(words),

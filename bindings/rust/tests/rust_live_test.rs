@@ -537,7 +537,7 @@ fn fifo_memory_reads_preserve_time_and_unknown_words() -> Result<()> {
         .param("DEPTH", 4);
     let mut dut = design.simulator().record(&trace).open()?;
     assert_eq!(dut.memory("storage", 0)?.bits(), "xxxxxxxx");
-    assert_eq!((dut.step_count(), dut.cycle()), (1, 0));
+    assert_eq!((dut.step_count(), dut.cycle()), (0, 0));
     dut.reset()?;
     dut.apply(
         Step::new()
@@ -597,5 +597,41 @@ fn replay_detects_a_changed_unobserved_memory_word() -> Result<()> {
     assert!(simulator.clone().replay(&trace)?.failure.is_none());
     std::fs::write(&overlay, "12 56\n")?;
     assert!(matches!(simulator.replay(&trace), Err(Error::Recording(_))));
+    Ok(())
+}
+
+#[test]
+fn initial_memory_reads_skip_output_checks_and_rejections_do_not_advance() -> Result<()> {
+    let tmp = tempdir()?;
+    let trace = tmp.path().join("initial_memory.jsonl");
+    let design = Design::new("examples/std/fifo.syl", "SyncFifo")
+        .cwd(root())
+        .param("T_WIDTH", 8)
+        .param("DEPTH", 4);
+    let sim = design.simulator().fail_on_x();
+    let mut dut = sim.clone().record(&trace).open()?;
+    #[cfg(target_pointer_width = "64")]
+    assert!(matches!(
+        dut.memory("storage", 1usize << 32),
+        Err(Error::Invalid(_))
+    ));
+    for (name, addr, count) in [("missing", 0, 1), ("storage", 4, 1), ("storage", 3, 2)] {
+        let error = dut.read_memory(name, addr, count).unwrap_err();
+        assert_eq!(error.failure().unwrap().code, "invalid");
+    }
+    let words = dut.read_memory("storage", 0, 4)?;
+    assert!(words.iter().all(|word| word.bits() == "xxxxxxxx"));
+    assert_eq!((dut.step_count(), dut.cycle()), (0, 0));
+    // A first signal observation still settles the design and checks outputs.
+    let error = dut.peek("count").unwrap_err();
+    let failure = error.failure().unwrap();
+    assert_eq!(failure.code, "runtime");
+    assert_eq!((failure.step, failure.cycle), (1, 0));
+    assert_eq!(sim.replay(&trace)?.failure.as_ref(), Some(failure));
+    let text = std::fs::read_to_string(trace)?;
+    assert_eq!(text.lines().count(), 4);
+    let first = text.lines().nth(1).unwrap();
+    assert!(first.contains(r#""op":"memory""#));
+    assert!(first.contains(r#""step":0"#));
     Ok(())
 }
