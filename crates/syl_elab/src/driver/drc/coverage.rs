@@ -249,15 +249,11 @@ impl<'a> SignalCoverage<'a> {
         // Only clip to the required range after resolving their projections.
         let whole = DriverStaticRange::new(0, high);
         let extractor = CoverageExtractor::new(self.root.name(), root, whole);
-        let required = match read {
-            None => whole,
-            Some(place) => {
-                let Some(range) = extractor.range_for(place) else {
-                    return false;
-                };
-                range
-            }
-        };
+        // A dynamic read may reach more than one lane. Require every bit of
+        // the root under the read guard. Bounds are checked independently.
+        let required = read
+            .and_then(|place| extractor.range_for(place))
+            .unwrap_or(whole);
         let mut claims = Vec::new();
         for drive in self.drivers() {
             if let Some(range) = extractor.range_for(drive.target_place()) {

@@ -205,7 +205,8 @@ impl TypePhaseChecker {
     ) -> Result<(), CompileError> {
         Self::record_recoverable(errors, self.record_phase(expr, Phase::Hardware));
         match &expr.node {
-            HirExprNode::Ident(_) | HirExprNode::Int(_) | HirExprNode::Str(_) => Ok(()),
+            HirExprNode::Ident(_) => self.check_memory_value(expr, errors),
+            HirExprNode::Int(_) | HirExprNode::Str(_) => Ok(()),
             HirExprNode::Bool(_) => {
                 errors.push(CompileError::lowering_at(
                     TirError::BoolInHardwareValue,
@@ -227,10 +228,11 @@ impl TypePhaseChecker {
             }
             HirExprNode::Index { base, index } => {
                 self.check_array_index(base, index, errors)?;
-                self.check_hardware_value_expr(base, errors)?;
                 if let HirExprNode::Range { start, end } = &index.node {
+                    self.check_hardware_value_expr(base, errors)?;
                     self.check_slice_bounds(base, (start, end), index.span(), errors)
                 } else {
+                    self.check_memory_operand(base, errors)?;
                     self.check_hardware_value_expr(index, errors)
                 }
             }
@@ -310,6 +312,12 @@ impl TypePhaseChecker {
     ) -> Result<(), CompileError> {
         if let Some(result) = self.bit_call(self.current_owner()?, callee, args) {
             Self::record_recoverable(errors, result);
+            if self.expr_name(callee).as_deref() == Some("mem_read_comb")
+                && let Some((mem, rest)) = args.split_first()
+            {
+                self.check_memory_operand(&mem.value, errors)?;
+                return self.check_generator_args(rest, errors);
+            }
             return self.check_generator_args(args, errors);
         }
         if let Some(name) = self.hardware_generator_name(callee) {

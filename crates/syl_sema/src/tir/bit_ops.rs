@@ -275,8 +275,7 @@ impl TypePhaseChecker {
             }
             let actual = self.infer_expr_type(owner, &args[0].value);
             if op == "mem_read_comb" {
-                if !self.root_has_kind(&args[0].value, |k| matches!(k, syl_hir::HirLocalKind::Mem))
-                {
+                if !self.is_memory_reference(&args[0].value) {
                     return Err(err("memory as first argument"));
                 }
                 if let T::Array { len, elem } = actual {
