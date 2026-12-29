@@ -1,7 +1,7 @@
 use super::{EirBound, EirExpr, EirGuard, EirGuardFrame, EirOrigin, EirPlace};
 use super::{
-    EirDesignFacts, EirDirection, EirDrive, EirDriveInput, EirDriveKind, EirInstance, EirItem,
-    EirModule, EirObject, EirObjectKind, EirPort, EirRead, EirSignalActivity,
+    EirConnection, EirDesignFacts, EirDirection, EirDrive, EirDriveInput, EirDriveKind,
+    EirInstance, EirItem, EirModule, EirObject, EirObjectKind, EirPort, EirRead, EirSignalActivity,
 };
 use crate::{CompileError, DriverError, EirError};
 use std::collections::BTreeMap;
@@ -18,6 +18,7 @@ type Roots<'a> = BTreeMap<&'a str, RootKind>;
 /// Signatures are visible throughout the design. Projection indices can
 /// additionally refer to hardware objects already declared in their module.
 struct ModuleIndex<'design> {
+    has_inout: bool,
     ports: BTreeMap<&'design str, &'design [EirPort]>,
     roots: BTreeMap<&'design str, Roots<'design>>,
 }
@@ -51,6 +52,10 @@ impl<'design> EirFactCollector<'design, '_> {
         opaque_summaries: &OpaqueSummaryTable,
     ) -> Result<EirDesignFacts, CompileError> {
         let mut index = ModuleIndex {
+            has_inout: modules
+                .iter()
+                .flat_map(|m| m.ports())
+                .any(|p| p.direction() == EirDirection::InOut),
             ports: modules
                 .iter()
                 .map(|module| (module.name(), module.ports()))
@@ -141,6 +146,7 @@ impl<'design> EirFactCollector<'design, '_> {
                     ..
                 } => {
                     self.drives.push(EirDrive::new(EirDriveInput {
+                        output_port: None,
                         module: self.module.to_owned(),
                         target: lhs.clone(),
                         kind: EirDriveKind::Continuous,
@@ -163,6 +169,7 @@ impl<'design> EirFactCollector<'design, '_> {
                     ..
                 } => {
                     self.drives.push(EirDrive::new(EirDriveInput {
+                        output_port: None,
                         module: self.module.to_owned(),
                         target: target.clone(),
                         kind: EirDriveKind::Next,
@@ -276,6 +283,33 @@ impl<'design> EirFactCollector<'design, '_> {
     }
 
     fn record_instance_facts(&mut self, instance: &EirInstance) -> Result<(), CompileError> {
+        // A physical inout joins two nets for the life of the instance. A
+        // run-time index needs a bidirectional switch, unlike an output
+        // driver whose enable can simply be decoded for each lane.
+        if let Some(&ports) = self.index.ports.get(instance.module()) {
+            for port in ports
+                .iter()
+                .filter(|p| p.direction() == EirDirection::InOut)
+            {
+                let Some(connection) = instance
+                    .connections()
+                    .iter()
+                    .find(|c| c.formal() == port.name())
+                else {
+                    continue;
+                };
+                let mut indices = EirReadPlaceCollector::new(self.index.roots_for(self.module));
+                indices.collect_projection_indices(connection.actual());
+                if !indices.places.is_empty() {
+                    return Err(CompileError::driver_error(
+                        DriverError::DynamicInoutConnection {
+                            port: format!("{}.{}", instance.module(), port.name()),
+                        },
+                        instance.origin().span(),
+                    ));
+                }
+            }
+        }
         if let Some(summary) = self.opaque_summaries.get(instance.module()) {
             return self.record_summary_instance_facts(instance, summary);
         }
@@ -315,11 +349,13 @@ impl<'design> EirFactCollector<'design, '_> {
             let actual = connection.actual();
             match port.direction() {
                 EirDirection::In => self.record_instance_reads(actual, &guard, origin),
-                EirDirection::Out => self.record_instance_drive(actual, &guard, origin, None)?,
+                EirDirection::Out => {
+                    self.record_instance_drive(instance, connection, &guard, None)?
+                }
                 EirDirection::InOut => {
                     self.record_instance_reads(actual, &guard, origin);
                     let unknown = EirExpr::unsupported("instance inout enable is unknown");
-                    self.record_instance_drive(actual, &guard, origin, Some(unknown))?;
+                    self.record_instance_drive(instance, connection, &guard, Some(unknown))?;
                 }
             }
         }
@@ -333,12 +369,12 @@ impl<'design> EirFactCollector<'design, '_> {
     ) -> Result<(), CompileError> {
         let guard = self.guard();
         for path in summary.driven_fields() {
-            let actual = Self::instance_connection(instance, &path.flattened())?;
-            self.record_instance_drive(actual, &guard, instance.origin(), None)?;
+            let connection = Self::instance_connection(instance, &path.flattened())?;
+            self.record_instance_drive(instance, connection, &guard, None)?;
         }
         for path in summary.consumed_fields() {
-            let actual = Self::instance_connection(instance, &path.flattened())?;
-            self.record_instance_reads(actual, &guard, instance.origin());
+            let connection = Self::instance_connection(instance, &path.flattened())?;
+            self.record_instance_reads(connection.actual(), &guard, instance.origin());
         }
         Ok(())
     }
@@ -357,15 +393,18 @@ impl<'design> EirFactCollector<'design, '_> {
 
     fn record_instance_drive(
         &mut self,
-        actual: &EirExpr,
+        instance: &EirInstance,
+        connection: &EirConnection,
         guard: &EirGuard,
-        origin: &EirOrigin,
         value: Option<EirExpr>,
     ) -> Result<(), CompileError> {
-        let target = EirPlace::try_from(actual).map_err(|_| {
+        let origin = instance.origin();
+        let target = EirPlace::try_from(connection.actual()).map_err(|_| {
             CompileError::lowering_at(EirError::UnsupportedHardwareValueExpression, origin.span())
         })?;
         self.drives.push(EirDrive::new(EirDriveInput {
+            output_port: (self.index.has_inout && value.is_none())
+                .then(|| instance.output(connection)),
             module: self.module.to_owned(),
             target,
             kind: EirDriveKind::Continuous,
@@ -379,12 +418,11 @@ impl<'design> EirFactCollector<'design, '_> {
     fn instance_connection<'a>(
         instance: &'a EirInstance,
         formal: &str,
-    ) -> Result<&'a EirExpr, CompileError> {
+    ) -> Result<&'a EirConnection, CompileError> {
         instance
             .connections()
             .iter()
             .find(|connection| connection.formal() == formal)
-            .map(|connection| connection.actual())
             .ok_or_else(|| {
                 CompileError::lowering_at(
                     DriverError::UnknownParameter {

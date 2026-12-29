@@ -126,7 +126,8 @@ impl<'a> SvBackendValidator<'a> {
 
     fn check_expr(module_name: &str, expr: &SvExpr) -> Result<(), CompileError> {
         match expr {
-            SvExpr::Ident(_)
+            SvExpr::Dimension(_)
+            | SvExpr::Ident(_)
             | SvExpr::Int(_)
             | SvExpr::Bool(_)
             | SvExpr::Str(_)

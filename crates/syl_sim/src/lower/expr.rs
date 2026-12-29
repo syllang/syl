@@ -7,6 +7,16 @@ use syl_hw::HwExpr;
 
 impl Lower<'_> {
     pub(super) fn expression(&mut self, expr: &HwExpr, scope: &Scope) -> Result<SimExpr> {
+        self.projection(expr, scope, false)
+    }
+
+    // Reads can use a computed part-select. Drives must keep the original
+    // net and every selector so resolution releases all other lanes.
+    pub(super) fn destination(&mut self, expr: &HwExpr, scope: &Scope) -> Result<SimExpr> {
+        self.projection(expr, scope, true)
+    }
+
+    fn projection(&mut self, expr: &HwExpr, scope: &Scope, target: bool) -> Result<SimExpr> {
         Ok(match expr {
             HwExpr::Ident(name) => {
                 if let Some(value) = scope.params.get(name) {
@@ -96,7 +106,7 @@ impl Lower<'_> {
                 if low > high || high - low == u32::MAX {
                     return invalid(format!("invalid slice [{high}:{low}]"));
                 }
-                let value = self.expression(value, scope)?;
+                let value = self.projection(value, scope, target)?;
                 self.project(value, Selector::Slice { high, low })?
             }
             HwExpr::Index { value, index } => {
@@ -109,8 +119,8 @@ impl Lower<'_> {
                     mem.comb_reads.push(MemCombReadPort { address });
                     SimExpr::MemoryRead { memory, port }
                 } else {
-                    let value = self.expression(value, scope)?;
-                    if matches!(address, SimExpr::Int(_)) {
+                    let value = self.projection(value, scope, target)?;
+                    if target || matches!(address, SimExpr::Int(_)) {
                         self.project(value, index_selector(address, 1)?)?
                     } else {
                         indexed_part(value, address, 1)
@@ -123,9 +133,9 @@ impl Lower<'_> {
                 width,
             } => {
                 let width = dimension(width, &scope.params)?;
-                let value = self.expression(value, scope)?;
+                let value = self.projection(value, scope, target)?;
                 let index = self.expression(index, scope)?;
-                if matches!(index, SimExpr::Int(_)) {
+                if target || matches!(index, SimExpr::Int(_)) {
                     self.project(value, index_selector(index, width)?)?
                 } else {
                     let offset = SimExpr::Binary {

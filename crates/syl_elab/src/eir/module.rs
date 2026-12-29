@@ -1,6 +1,7 @@
 #[path = "disambiguate.rs"]
 mod disambiguate;
 use super::{EirBound, EirExpr, EirOrigin, EirPlace, EirReset, EirSignalActivity};
+use std::sync::Arc;
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub(crate) struct EirModule {
@@ -388,7 +389,7 @@ pub(crate) struct EirInstance {
     params: Vec<EirParamBind>,
     name: String,
     source_name: String,
-    connections: Vec<EirConnection>,
+    connections: Arc<[EirConnection]>,
     origin: EirOrigin,
 }
 
@@ -408,7 +409,7 @@ impl EirInstance {
             params,
             name: name.into(),
             source_name: source_name.into(),
-            connections,
+            connections: connections.into(),
             origin,
         }
     }
@@ -431,6 +432,14 @@ impl EirInstance {
 
     pub(crate) fn connections(&self) -> &[EirConnection] {
         &self.connections
+    }
+
+    pub(crate) fn output(&self, port: &EirConnection) -> Arc<EirOutput> {
+        Arc::new(EirOutput {
+            module: self.module.clone(),
+            formal: port.formal().into(),
+            bindings: Arc::clone(&self.connections),
+        })
     }
 
     pub(crate) fn origin(&self) -> &EirOrigin {
@@ -491,4 +500,12 @@ impl EirConnection {
     pub(crate) fn actual(&self) -> &EirExpr {
         &self.actual
     }
+}
+
+/// Carry the actuals with each placed output so an alias of an input can
+/// be traced back to this instance without conflating sibling placements.
+pub(crate) struct EirOutput {
+    pub(crate) module: String,
+    pub(crate) formal: String,
+    pub(crate) bindings: Arc<[EirConnection]>,
 }

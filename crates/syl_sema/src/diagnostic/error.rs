@@ -477,6 +477,22 @@ pub enum DriverError {
     UndrivenOut { name: String },
     #[error("{place} is outside the bounds of {root}")]
     DriverPlaceOutOfBounds { place: String, root: String },
+    #[error(
+        "inout port {port} requires a static connection. Use a constant index or separate the input, output and drive enable"
+    )]
+    DynamicInoutConnection { port: String },
+    #[error(
+        "dynamic drive of {name} hides a tri-state enable. Select z() directly on the pin and pass the data and enable separately"
+    )]
+    HiddenInoutEnable { name: String },
+    #[error(
+        "dynamic drive of {name} needs {lanes} selectable lanes (limit {limit}). Select a smaller subarray"
+    )]
+    InoutDecodeLimit {
+        name: String,
+        lanes: u64,
+        limit: u64,
+    },
     #[error("{name} is read before it is fully driven")]
     UndrivenRead { name: String },
     #[error("signal {name} is not driven")]
@@ -514,6 +530,9 @@ impl DriverError {
             Self::DuplicateHardwareDriver { .. } => "E_MIDDLE_DUPLICATE_HARDWARE_DRIVER",
             Self::UndrivenOut { .. } => "E_MIDDLE_UNDRIVEN_OUT",
             Self::DriverPlaceOutOfBounds { .. } => "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS",
+            Self::DynamicInoutConnection { .. } => "E_MIDDLE_DYNAMIC_INOUT_CONNECTION",
+            Self::HiddenInoutEnable { .. } => "E_MIDDLE_HIDDEN_INOUT_ENABLE",
+            Self::InoutDecodeLimit { .. } => "E_MIDDLE_INOUT_DECODE_LIMIT",
             Self::UndrivenRead { .. } => "E_MIDDLE_UNDRIVEN_READ",
             Self::UndrivenSignal { .. } => "E_MIDDLE_UNDRIVEN_SIGNAL",
             Self::MissingCellSummary { .. } => "E_MIDDLE_MISSING_CELL_SUMMARY",

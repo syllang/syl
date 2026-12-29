@@ -1,7 +1,7 @@
 use std::{fs, process::Command};
 
 #[path = "simulation_dir_test.rs"]
-mod simulation_dir;
+pub(super) mod simulation_dir;
 use simulation_dir::{SimulationDir, run, tool_available};
 
 pub(super) fn verify(source: &str, stimulus: &[serde_json::Value], bench: &str) {

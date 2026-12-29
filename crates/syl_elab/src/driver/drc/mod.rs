@@ -6,6 +6,7 @@ mod comb;
 mod coverage;
 mod guard;
 mod guard_coverage;
+mod inout;
 mod loop_bounds;
 mod memory;
 mod tristate;

@@ -25,14 +25,20 @@ impl<'a> SvEmitter<'a> {
         &self,
         input: impl Iterator<Item = &'m ParametricHwModule>,
     ) -> Result<SvDesign, CompileError> {
+        let input: Vec<_> = input.collect();
+        let outputs = super::inout::output_ports(&input);
         let mut modules = Vec::new();
-        for module in input.filter(|m| !m.is_extern()) {
-            modules.push(self.lower_module(module)?);
+        for module in input.into_iter().filter(|m| !m.is_extern()) {
+            modules.push(self.lower_module(module, &outputs)?);
         }
         Ok(SvDesign::new(modules))
     }
 
-    fn lower_module(&self, module: &ParametricHwModule) -> Result<SvModule, CompileError> {
+    fn lower_module(
+        &self,
+        module: &ParametricHwModule,
+        outputs: &super::inout::Outputs,
+    ) -> Result<SvModule, CompileError> {
         let params = module
             .params()
             .iter()
@@ -44,6 +50,7 @@ impl<'a> SvEmitter<'a> {
             .map(|port| self.lower_port(port))
             .collect::<Result<Vec<_>, _>>()?;
         let mut items = self.lower_items(module.items())?;
+        super::inout::decode(&mut items, &ports, &params, outputs);
         super::temporaries::prepare(&mut items, &ports);
         let mut comments = Vec::new();
         if self.source_comments {

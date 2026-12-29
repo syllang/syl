@@ -10,7 +10,7 @@ use expand::{Block, Budget};
 use std::collections::{BTreeMap, BTreeSet};
 use syl_elab::specialization::{self, Generate, SourceName};
 use syl_hw::{
-    HwDirection, HwInstance, HwOrigin, HwPortDomain, HwSelection, ParametricHwDesign,
+    HwDirection, HwExpr, HwInstance, HwOrigin, HwPortDomain, HwSelection, ParametricHwDesign,
     ParametricHwModule,
 };
 
@@ -409,7 +409,19 @@ impl<'a> Lower<'a> {
             .map_err(SimError::Invalid)?;
         let mut connections = BTreeMap::new();
         for c in instance.connections() {
-            connections.insert(c.formal().into(), self.expression(c.actual(), scope)?);
+            let output = matches!(
+                c.actual(),
+                HwExpr::Index { .. } | HwExpr::IndexedPartSelect { .. } | HwExpr::Slice { .. }
+            ) && module
+                .ports()
+                .iter()
+                .any(|p| p.name() == c.formal() && p.direction() == HwDirection::Out);
+            let actual = if output {
+                self.destination(c.actual(), scope)?
+            } else {
+                self.expression(c.actual(), scope)?
+            };
+            connections.insert(c.formal().into(), actual);
         }
         if let Some(bindings) = &mut self.physical {
             bindings

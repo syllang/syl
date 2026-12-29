@@ -230,6 +230,7 @@ pub(super) enum SvItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub(super) enum SvExpr {
+    Dimension(String),
     Ident(String),
     Int(u64),
     Bool(bool),
@@ -331,6 +332,7 @@ pub(super) enum SvBinaryOp {
     OrOr,
     AndAnd,
     Eq,
+    CaseEq,
     NotEq,
     Lt,
     LtEq,
@@ -354,6 +356,7 @@ impl From<SvBinaryOp> for &'static str {
             SvBinaryOp::OrOr => "||",
             SvBinaryOp::AndAnd => "&&",
             SvBinaryOp::Eq => "==",
+            SvBinaryOp::CaseEq => "===",
             SvBinaryOp::NotEq => "!=",
             SvBinaryOp::Lt => "<",
             SvBinaryOp::LtEq => "<=",

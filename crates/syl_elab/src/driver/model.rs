@@ -1,7 +1,8 @@
 use crate::{
     driver::place::{DriverObjectTable, DriverPlace},
-    eir::{EirExpr, EirGuard, EirOrigin, EirSignalActivity},
+    eir::{EirExpr, EirGuard, EirOrigin, EirOutput, EirSignalActivity},
 };
+use std::sync::Arc;
 use syl_hw::ObjectId;
 
 #[non_exhaustive]
@@ -54,6 +55,7 @@ impl DriverFacts {
 #[non_exhaustive]
 pub(crate) struct DriveFact {
     module: String,
+    pub(crate) output_source: Option<Arc<EirOutput>>,
     target: DriverPlace,
     effect: DriveEffect,
     value: Option<EirExpr>,
@@ -67,6 +69,7 @@ impl DriveFact {
         module: impl Into<String>,
         target: DriverPlace,
         effect: DriveEffect,
+        output_source: Option<Arc<EirOutput>>,
         value: Option<EirExpr>,
         guard: EirGuard,
         origin: EirOrigin,
@@ -75,6 +78,7 @@ impl DriveFact {
             module: module.into(),
             target,
             effect,
+            output_source,
             value,
             guard,
             origin,
