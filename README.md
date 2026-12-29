@@ -41,6 +41,15 @@ The plan sets `T_WIDTH=8`. The saved instance selects the same eight-bit payload
 
 If you have the extracted toolchain archive, run `python3 -I -B examples/onboarding/run.py --out-dir first-run` from its root with a new output directory. This offline exercise also reproduces a failing test and boots the RV32IM demo.
 
+## Write tests in Python, Rust or Scala
+
+[Start with the verification SDKs](bindings/README.md) to run a live simulation, read
+internal registers and choose the next input from the result. You can also express
+properties in your test language, run a proof or bounded check and replay a
+counterexample. To try one SDK from this checkout, run
+`python3 -B scripts/test_bindings.py --python` or substitute `--rust` or `--scala`.
+Add `--formal` to exercise the solver as well.
+
 ## Automation and diagnostics
 
 ```bash
