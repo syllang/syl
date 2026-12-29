@@ -9,7 +9,10 @@ use crate::{
     eir::{EirDesign, EirExpr, EirGuard, EirGuardFrame, EirGuardLabel, EirOrigin},
 };
 
-use super::loop_bounds::{DriverLoopBounds, DriverLoopGuard, PackedElement};
+use super::{
+    loop_bounds::{DriverLoopBounds, DriverLoopGuard, PackedElement},
+    projection::PackedProjection,
+};
 
 #[non_exhaustive]
 pub(super) struct DriverBoundsChecker<'a> {
@@ -241,8 +244,8 @@ impl<'a> PlaceBounds<'a> {
                 .checked_sub(1),
             D::Ident(name) => {
                 if let Some(n) = DriverLoopGuard::new(self.guard)
-                    .single_loop_bounds()
-                    .and_then(|b| b.upper_bound(name))
+                    .named_loop(name)
+                    .and_then(|(_, b)| b.upper_bound(name))
                 {
                     return Some(n);
                 }
@@ -367,6 +370,10 @@ impl<'a> SymbolicProjectionProof<'a> {
     }
 
     fn is_proven(&self) -> bool {
+        if let Some(projection) = PackedProjection::resolve(self.place, self.objects) {
+            return projection.within_bounds(self.guard, self.objects);
+        }
+
         if let Some(element) = PackedElement::new(self.place)
             && let DriverPlace::Object(object) = element.base
             && let Some(total) = self.objects.width(object.id())

@@ -1,4 +1,5 @@
 mod dimensions;
+mod layout;
 
 use crate::{
     eir::{EirBinaryOp, EirBound, EirExpr},

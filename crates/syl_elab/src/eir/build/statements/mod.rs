@@ -287,7 +287,10 @@ where
             width,
             name: physical_name.clone(),
             activity: EirSignalActivity::Required,
-            origin: env.origin(request.span).with_field(request.name),
+            origin: env
+                .origin(request.span)
+                .with_field(request.name)
+                .with_layout(self.packed_layout(env.owner, &ty)),
         });
         // Initializers read the previous binding, including when it has the
         // same spelling as the new declaration.

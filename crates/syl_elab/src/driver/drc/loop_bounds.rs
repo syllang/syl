@@ -16,6 +16,21 @@ impl<'a> DriverLoopGuard<'a> {
         Self { guard }
     }
 
+    /// The innermost binding shadows any outer loop of the same name.
+    pub(super) fn named_loop(&self, name: &str) -> Option<(usize, DriverLoopBounds<'a>)> {
+        self.guard
+            .frames()
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(pos, frame)| match frame {
+                EirGuardFrame::Loop {
+                    index, start, end, ..
+                } if index == name => Some((pos, DriverLoopBounds::new(index, start, end))),
+                _ => None,
+            })
+    }
+
     pub(super) fn single_loop_bounds(&self) -> Option<DriverLoopBounds<'a>> {
         self.single_loop_after(&EirGuard::root())
             .map(DriverLoopContext::into_bounds)

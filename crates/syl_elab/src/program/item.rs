@@ -108,6 +108,7 @@ impl ElabEnumItem {
 #[derive(Clone)]
 #[non_exhaustive]
 pub(crate) struct ElabFieldDecl {
+    pub(crate) span: Span,
     pub(crate) name: String,
     pub(crate) ty: MirTypeRef,
 }
@@ -115,6 +116,7 @@ pub(crate) struct ElabFieldDecl {
 impl From<&HirFieldDecl> for ElabFieldDecl {
     fn from(value: &HirFieldDecl) -> Self {
         Self {
+            span: value.span,
             name: value.name.clone(),
             ty: value.ty.clone(),
         }

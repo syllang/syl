@@ -9,6 +9,7 @@
 pub(crate) mod build;
 mod core;
 mod design;
+pub(crate) mod layout;
 mod module;
 mod signal;
 
