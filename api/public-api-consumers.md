@@ -9,6 +9,10 @@ below or in a more specific item-level note.
 Stable facade for embedding applications and downstream tools that need parsing, sessions,
 queries, diagnostics, and SystemVerilog emission without depending on compiler internals.
 
+## syl_csr
+
+CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+
 ## syl_elab
 
 Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata,
@@ -82,6 +86,13 @@ right-hand text identifies the consumers that justify keeping that exact public 
 exported; adding or changing a surface line requires updating this section.
 
 <!-- public-api-consumers:start -->
+- `syl_csr|method|syl_csr::RegisterMap::c_header|fn(self: &Self) -> String` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|method|syl_csr::RegisterMap::markdown|fn(self: &Self) -> String` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|method|syl_csr::RegisterMap::name|fn(self: &Self) -> &str` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|method|syl_csr::RegisterMap::parse_toml|fn(file: &SourceFile) -> Result<Self, Vec<Diagnostic>>` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|method|syl_csr::RegisterMap::rust|fn(self: &Self) -> String` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|method|syl_csr::RegisterMap::syl|fn(self: &Self) -> String` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|struct|syl_csr::RegisterMap|public` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
 - `syl_elab|enum|syl_elab::metadata::model::HardwareCellSummaryBuilderError|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|enum|syl_elab::metadata::model::HardwareCreateKind|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|enum|syl_elab::specialization::ParamValue|public` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.

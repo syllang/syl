@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/syl",
+    "crates/syl_csr",
     "crates/syl_syntax",
     "crates/syl_span",
     "crates/syl_sv_names",
@@ -32,6 +33,7 @@ derive_builder = "0.20"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
+syl_csr = { path = "crates/syl_csr", version = "0.1.0" }
 syl_elab = { path = "crates/syl_elab", version = "0.1.0" }
 syl_emit = { path = "crates/syl_emit", version = "0.1.0" }
 syl_hir = { path = "crates/syl_hir", version = "0.1.0" }
