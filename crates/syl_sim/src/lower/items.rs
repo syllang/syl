@@ -51,7 +51,7 @@ impl Lower<'_> {
                     if !init.is_empty() && init.len() != depth as usize {
                         return invalid("initializer length must equal memory depth");
                     }
-                    let mut mem = SimMem {
+                    self.design.memories.push(SimMem {
                         init_file: init_file.clone(),
                         initial: init
                             .iter()
@@ -64,13 +64,7 @@ impl Lower<'_> {
                         writes: vec![],
                         sync_reads: vec![],
                         comb_reads: vec![],
-                    };
-                    if let Some(path) = init_file {
-                        let contents = std::fs::read_to_string(path)
-                            .map_err(|e| SimError::Invalid(format!("cannot read {path}: {e}")))?;
-                        mem.initial = mem.parse_hex(&contents).map_err(SimError::Invalid)?;
-                    }
-                    self.design.memories.push(mem);
+                    });
                 }
                 _ => {}
             }

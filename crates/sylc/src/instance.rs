@@ -57,11 +57,11 @@ impl Saved {
     pub(crate) fn verify(
         &mut self,
         snapshot: &syl_session::AnalysisSnapshot,
-        manifest: Option<&syl_session::ProjectManifest>,
+        resources: &syl_session::instance::ResourceInputs,
     ) -> Result<()> {
         self.description = self
             .description
-            .verified(snapshot, manifest)
+            .verified_with_resources(snapshot, resources)
             .map_err(diagnostic)?;
         Ok(())
     }
@@ -86,6 +86,13 @@ impl CheckOptions {
     pub(crate) fn run(&self, analysis: &Analysis) -> Result<()> {
         if let Some(top) = &self.top {
             resolve(analysis, top, &self.params, InstanceMode::Concrete)?;
+        } else if analysis.instance().is_none()
+            && analysis.resources.override_paths().next().is_some()
+        {
+            return Err(cli_error(
+                "E_CLI",
+                "check --resource requires --top or --instance",
+            ));
         }
         Ok(())
     }
@@ -143,12 +150,12 @@ pub(crate) fn resolve(
         return Err(cli_error("E_CLI", "cannot override a saved instance"));
     }
     let bindings = parse_parameters(params).map_err(|e| cli_error("E_CLI", e))?;
-    Instance::resolve(
+    Instance::resolve_with_resources(
         &analysis.snapshot,
-        analysis.project.manifest.as_ref(),
         top,
         &bindings,
         mode,
+        &analysis.resources,
     )
     .map_err(diagnostic)
 }

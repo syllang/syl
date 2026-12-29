@@ -92,7 +92,12 @@ pub(crate) fn run(
                             .is_none_or(|origin| !dependency_sources.contains(&origin.source()))
                     })
                     .map(|module| module.name()),
-                |name| SimDesign::from_hwir(hwir, name, &Default::default()),
+                |name| {
+                    SimDesign::from_hwir_with_images(hwir, name, &Default::default(), |d| {
+                        analysis.read_image(d)
+                    })
+                    .map_err(Into::into)
+                },
             )
         }),
         RunMode::Formal(command) => {
@@ -102,8 +107,12 @@ pub(crate) fn run(
             let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
             let target =
                 crate::instance::Concrete::select(analysis, args.top.as_deref(), &args.params)?;
-            let mut design = SimDesign::from_hwir(hwir, target.top()?, &target.parameters)
-                .map_err(sim::design_error)?;
+            let top = target.top()?;
+            analysis.validate_resources(top)?;
+            let mut design = SimDesign::from_hwir_with_images(hwir, top, &target.parameters, |d| {
+                analysis.read_image(d)
+            })
+            .map_err(|e| analysis.load_error(e))?;
             let overlays = sim::apply_memory_overlays(&mut design, &args.mem_init)?;
             sim::run(
                 &analysis.snapshot,

@@ -42,6 +42,7 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         "E_CSR_ALIGNMENT",
         "E_CSR_OVERLAP",
         "E_TEST_COVERAGE",
+        "E_RESOURCE",
         "E_SIM",
         "E_TEST",
         "W_SIM_UNIQUE",
@@ -137,6 +138,10 @@ fn check_verdict(
     before: &Output,
     after: &Output,
 ) {
+    if code == "E_RESOURCE" {
+        assert!(before.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&after.stdout).contains("q=01011010"));
+    }
     if args.contains(&"emit") {
         assert!(before.stdout.is_empty());
         assert!(String::from_utf8_lossy(&after.stdout).contains("module Top"));

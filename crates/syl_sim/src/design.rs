@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use syl_elab::ElaborationOutput;
 use syl_hw::{
     HwBinaryOp, HwDirection, HwOrigin, HwResetMode, HwResetPolarity, HwSelectMode, HwUnaryOp,
@@ -245,6 +245,36 @@ pub enum SimError {
     },
 }
 
+/// Specialization failure or a failure reading a declared memory image.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SimLoadError {
+    #[error(transparent)]
+    Design(#[from] SimError),
+    #[error("memory image {declared:?}: {message}")]
+    Image {
+        /// The literal path from `@mem_init_file`, before any redirection.
+        declared: String,
+        span: Span,
+        message: String,
+    },
+}
+
+impl From<SimLoadError> for SimError {
+    fn from(error: SimLoadError) -> Self {
+        match error {
+            SimLoadError::Design(error) => error,
+            SimLoadError::Image { message, .. } => Self::Invalid(message),
+        }
+    }
+}
+
+fn read_image(path: &str) -> Result<Arc<str>, String> {
+    std::fs::read_to_string(path)
+        .map(Arc::from)
+        .map_err(|e| format!("cannot read {path}: {e}"))
+}
+
 /// One unrolled lexical generate scope, independent of any HDL printer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -314,7 +344,7 @@ impl SimDesign {
         let hw = output
             .hwir()
             .ok_or_else(|| SimError::Elaboration(format!("{:?}", output.diagnostics())))?;
-        crate::lower::concretize(hw, top, parameters, None)
+        Self::from_hwir(hw, top, parameters)
     }
 
     pub fn from_hwir(
@@ -322,7 +352,19 @@ impl SimDesign {
         top: &str,
         parameters: &BTreeMap<String, ParamValue>,
     ) -> Result<Self, SimError> {
-        crate::lower::concretize(hw, top, parameters, None)
+        Self::from_hwir_with_images(hw, top, parameters, read_image).map_err(Into::into)
+    }
+
+    /// Specialize using the supplied image reader instead of accessing the filesystem.
+    /// Only instantiated memories request images. The same declaration may occur at
+    /// several widths, each checked independently against the supplied contents.
+    pub fn from_hwir_with_images(
+        hw: &syl_hw::ParametricHwDesign,
+        top: &str,
+        parameters: &BTreeMap<String, ParamValue>,
+        load: impl FnMut(&str) -> Result<Arc<str>, String>,
+    ) -> Result<Self, SimLoadError> {
+        crate::lower::concretize(hw, top, parameters, None)?.initialize_images(load)
     }
 
     /// Specialize a design and retain the HWIR names needed to join emitted
@@ -332,8 +374,20 @@ impl SimDesign {
         top: &str,
         parameters: &BTreeMap<String, ParamValue>,
     ) -> Result<(Self, PhysicalBindings), SimError> {
+        Self::from_hwir_with_bindings_and_images(hw, top, parameters, read_image)
+            .map_err(Into::into)
+    }
+
+    /// Like [`Self::from_hwir_with_images`], retaining physical bindings for RTL traces.
+    pub fn from_hwir_with_bindings_and_images(
+        hw: &syl_hw::ParametricHwDesign,
+        top: &str,
+        parameters: &BTreeMap<String, ParamValue>,
+        load: impl FnMut(&str) -> Result<Arc<str>, String>,
+    ) -> Result<(Self, PhysicalBindings), SimLoadError> {
         let mut bindings = PhysicalBindings::default();
-        let design = crate::lower::concretize(hw, top, parameters, Some(&mut bindings))?;
+        let design = crate::lower::concretize(hw, top, parameters, Some(&mut bindings))?
+            .initialize_images(load)?;
         Ok((design, bindings))
     }
 

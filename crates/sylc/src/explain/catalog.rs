@@ -517,6 +517,44 @@ cell Top(q: inout [4] Bit, d: in Bit) {
         },
     },
     Explanation {
+        code: "E_RESOURCE",
+        summary: "The selected memory image is missing, malformed or inconsistent with the requested instance.",
+        suggestion: "Match the resource key to the exact @mem_init_file path. Resolve project paths from the manifest directory and --resource paths from the working directory. Verify the file bytes against the expected SHA-256. An override must still match a project pin.",
+        example: Example {
+            file: "firmware.hex",
+            severity: "error",
+            args: &[
+                "sim",
+                "--no-std",
+                "--manifest",
+                "syl.toml",
+                "top.syl",
+                "--top",
+                "Top",
+                "--cycles",
+                "1",
+            ],
+            before: "a5\n",
+            after: "5a\n",
+            supporting_file: Some(Fixture {
+                file: "top.syl",
+                contents: r#"cell Top(clk: in Clock) -> q: UInt<8> {
+    @mem_init_file("rom.hex") mem words: [1] UInt<8>
+    q := mem_read_comb(words, 0)
+}
+"#,
+            }),
+            additional_files: &[Fixture {
+                file: "syl.toml",
+                contents: r#"schema_version = 1
+[resources."rom.hex"]
+path = "firmware.hex"
+sha256 = "78920d88476cd69fb408660be4e354456f1eef451f709832dafb1fe2b1141a68"
+"#,
+            }],
+        },
+    },
+    Explanation {
         code: "E_SIM",
         summary: "Simulation setup or execution failed.",
         suggestion: "Check the reported step or cycle. Verify stimulus port names, widths and clock pulses. For a reference model mismatch, compare the expected and observed bits at the reported sample. In this example ready must be high after one active edge.",

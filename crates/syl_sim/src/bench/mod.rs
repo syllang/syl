@@ -67,6 +67,12 @@ impl PlanError {
 pub struct TestPlan(schema::Document);
 
 impl TestPlan {
+    /// The module selector exactly as written in the plan. Callers can
+    /// validate top-specific inputs before reading any declared images.
+    pub fn top(&self) -> &str {
+        &self.0.top
+    }
+
     /// Reject unknown fields, duplicate names, positional records and
     /// unsupported schema versions. Semantic checks occur in `compile`.
     pub fn parse(bytes: &[u8]) -> Result<Self, PlanError> {
@@ -103,6 +109,15 @@ impl TestPlan {
     /// when it identifies a unique module in the project.
     pub fn design(&self, hw: &syl_hw::ParametricHwDesign) -> Result<SimDesign, SimError> {
         SimDesign::from_hwir(hw, &self.0.top, &self.0.params)
+    }
+
+    /// Use the plan's top and parameters with the caller's memory image reader.
+    pub fn design_with_images(
+        &self,
+        hw: &syl_hw::ParametricHwDesign,
+        load: impl FnMut(&str) -> Result<std::sync::Arc<str>, String>,
+    ) -> Result<SimDesign, crate::SimLoadError> {
+        SimDesign::from_hwir_with_images(hw, &self.0.top, &self.0.params, load)
     }
 
     /// Bind names, widths, ownership and execution limits for every step,

@@ -1,11 +1,13 @@
 //! Resolve project inputs once. Commands that need Syl semantics share the same
 //! snapshot, diagnostic order and complete set of files to protect from writes.
+mod resources;
 
 use crate::{Report, cli::CommonArgs, cli_error, diagnostics::project_error, instance};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
+use syl_session::instance::ResourceInputs;
 use syl_session::{AnalysisHost, AnalysisSnapshot, FsVfs, ProjectConfig, ProjectManifest, Vfs};
 use syl_span::{Diagnostic, SourceId};
 
@@ -19,6 +21,8 @@ pub(crate) struct ResolvedProject {
     pub(crate) manifest: Option<ProjectManifest>,
     config: ProjectConfig,
     instance: Option<instance::Saved>,
+    cwd: PathBuf,
+    resources: Vec<String>,
 }
 
 impl ResolvedProject {
@@ -47,6 +51,8 @@ impl ResolvedProject {
             inputs,
             manifest,
             config,
+            cwd: cwd.to_path_buf(),
+            resources: common.resources.clone(),
             instance: common
                 .instance
                 .as_deref()
@@ -87,16 +93,36 @@ impl ResolvedProject {
                         .map(PathBuf::as_path),
                 )
                 .chain(manifest.dependency_inputs().iter().map(PathBuf::as_path))
+                .chain(
+                    manifest
+                        .resource_paths()
+                        .filter(|path| path.try_exists().unwrap_or(true)),
+                )
         })
     }
 
     /// Run the command only after both loading and semantic analysis succeed.
     /// Keep source locations for errors and warnings from any stage.
     pub(crate) fn with_analysis(
-        self,
+        mut self,
         report: &mut Report,
         command: impl FnOnce(&Analysis, &mut Vec<Diagnostic>) -> Result<(), Box<Diagnostic>>,
     ) -> Result<(), Box<Diagnostic>> {
+        let entries = self
+            .resources
+            .iter()
+            .map(|arg| {
+                let (declared, path) = arg.split_once('=').ok_or_else(|| {
+                    cli_error(
+                        "E_CLI",
+                        format!("expected --resource DECLARED=PATH, got {arg}"),
+                    )
+                })?;
+                Ok((declared.to_owned(), PathBuf::from(path)))
+            })
+            .collect::<Result<Vec<_>, Box<Diagnostic>>>()?;
+        let resources = ResourceInputs::with_overrides(self.manifest.as_ref(), &self.cwd, entries)
+            .map_err(instance::diagnostic)?;
         let inputs = self.require_inputs()?;
         let mut host = AnalysisHost::with_config(self.config.clone());
         if let Some(manifest) = &self.manifest {
@@ -108,16 +134,22 @@ impl ResolvedProject {
         if !report.has_errors() {
             report.diagnostics.extend(snapshot.semantic_diagnostics());
         }
-        let mut analysis = Analysis {
-            project: self,
+        let verification = if report.has_errors() {
+            Ok(())
+        } else {
+            self.instance
+                .as_mut()
+                .map_or(Ok(()), |saved| saved.verify(&snapshot, &resources))
+        };
+        let analysis = Analysis {
+            project: &self,
             snapshot,
+            resources,
         };
         let result = if report.has_errors() {
             Ok(())
         } else {
-            analysis
-                .verify_instance()
-                .and_then(|()| command(&analysis, &mut report.diagnostics))
+            verification.and_then(|()| command(&analysis, &mut report.diagnostics))
         };
         // The normal success path can render an empty report without copying
         // the text of every source file and its line index.
@@ -128,25 +160,19 @@ impl ResolvedProject {
     }
 }
 
-pub(crate) struct Analysis {
-    pub(crate) project: ResolvedProject,
+pub(crate) struct Analysis<'a> {
+    pub(crate) project: &'a ResolvedProject,
     pub(crate) snapshot: AnalysisSnapshot,
+    pub(crate) resources: ResourceInputs<'a>,
 }
 
-impl Analysis {
+impl Analysis<'_> {
     /// The project verifies the selected instance before invoking any command.
     pub(crate) fn instance(&self) -> Option<&syl_session::instance::Instance> {
         self.project
             .instance
             .as_ref()
             .map(|saved| saved.description())
-    }
-
-    fn verify_instance(&mut self) -> Result<(), Box<Diagnostic>> {
-        if let Some(saved) = &mut self.project.instance {
-            saved.verify(&self.snapshot, self.project.manifest.as_ref())?;
-        }
-        Ok(())
     }
 
     pub(crate) fn dependency_sources(&self) -> BTreeSet<SourceId> {
@@ -172,13 +198,22 @@ impl Analysis {
             .iter()
             .filter_map(|file| file.path())
             .chain(self.project.protected())
-            // Images resolve from the command's working directory. They may
-            // be produced after RTL emission, so skip only known-missing files.
+            .chain(
+                self.resources
+                    .override_paths()
+                    .filter(|path| path.try_exists().unwrap_or(true)),
+            )
+            // Unconfigured images resolve from the working directory and may
+            // only be produced after RTL emission.
             .chain(
                 self.snapshot
                     .hwir()
                     .into_iter()
                     .flat_map(|design| design.memory_init_files())
+                    .filter(|declared| {
+                        self.resources.source(declared)
+                            == syl_session::instance::ResourceSource::Declaration
+                    })
                     .map(Path::new)
                     .filter(|path| path.try_exists().unwrap_or(true)),
             )

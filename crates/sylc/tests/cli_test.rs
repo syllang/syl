@@ -228,3 +228,6 @@ mod explain_test;
 
 #[path = "cli_test/agent_example_test.rs"]
 mod agent_example_test;
+
+#[path = "cli_test/resource_test.rs"]
+mod resource_test;

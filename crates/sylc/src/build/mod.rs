@@ -26,8 +26,11 @@ use std::{
     path::{Path, PathBuf},
 };
 use syl_emit::{EmitOptions, EmittedSvBundle};
-use syl_session::{AnalysisSnapshot, instance::InstanceMode};
-use syl_span::Diagnostic;
+use syl_session::{
+    AnalysisSnapshot,
+    instance::{InstanceMode, ResourceSource},
+};
+use syl_span::{Diagnostic, Span};
 pub(crate) use synthesis::{SynthOptions, synthesize};
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -78,14 +81,27 @@ pub(crate) fn run(analysis: &Analysis, options: &BuildOptions) -> Result<()> {
         ));
     }
     let mut bundle = Bundle::emit(analysis, options, target)?;
-    if let Some(path) = &options.board {
-        let design = synthesis::specialize(
-            &analysis.snapshot,
-            bundle.selected_top(),
-            &bundle.target.parameters,
-        )
-        .map_err(|e| board::error(e.message))?;
-        bundle.attach_board(path, &synthesis::port_widths(&design))?;
+    // Validate configured images against fixed hardware before publishing.
+    // An open generic template has no single memory width or depth.
+    let fixed = bundle.target.mode == InstanceMode::Concrete
+        || bundle.report.interface.parameters.is_empty();
+    let check_images = fixed
+        && bundle
+            .report
+            .memory_images
+            .iter()
+            .any(|image| analysis.resources.source(&image.file) != ResourceSource::Declaration);
+    if options.board.is_some() || check_images {
+        let design =
+            synthesis::specialize(analysis, bundle.selected_top(), &bundle.target.parameters)
+                .map_err(|e| match e.code.as_deref() {
+                    Some("E_SYNTH") if options.board.is_some() => board::error(e.message),
+                    Some("E_SYNTH") => error(e.message),
+                    _ => e,
+                })?;
+        if let Some(path) = &options.board {
+            bundle.attach_board(path, &synthesis::port_widths(&design))?;
+        }
     }
     bundle.publish(&analysis.snapshot, options, analysis.protected())
 }
@@ -125,6 +141,10 @@ impl Bundle {
         let selection = hwir
             .select_top(selector)
             .map_err(|e| error(e.to_string()))?;
+        analysis
+            .resources
+            .validate(&selection)
+            .map_err(crate::instance::diagnostic)?;
         let top = selection.top();
         let imports = binding::Imports::resolve(
             snapshot,
@@ -212,7 +232,13 @@ impl Bundle {
             files,
             protected: imports.protected,
         };
-        bundle.attach_images(selection.memory_init_files())?;
+        bundle.attach_images(analysis, selection.memory_init_files(), |name, message| {
+            let Some(origin) = selection.memory_init_origin(name) else {
+                return error(message);
+            };
+            let span = Span::new_in(origin.source(), origin.span_start(), origin.span_end());
+            analysis.image_error(name, span, message, "E_BUILD")
+        })?;
         Ok(bundle)
     }
 
