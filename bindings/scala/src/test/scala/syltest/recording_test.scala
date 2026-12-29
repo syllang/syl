@@ -102,6 +102,30 @@ class RealSimRecordingTests extends munit.FunSuite:
     }
   }
 
+  test("initial memory reads and rejections never settle unrelated unknown outputs") {
+    temporary { dir =>
+      val file = dir.resolve("initial_memory_test.jsonl")
+      val strict = fifo.copy(failOnX = true)
+      strict.sim(record = Some(file)) { dut =>
+        intercept[IllegalArgumentException](dut.memory("storage", -1L))
+        intercept[IllegalArgumentException](dut.memory("storage", 0x100000000L))
+        for (path, address, count) <- Seq(("missing", 0L, 1), ("storage", 3L, 2),
+            ("storage", 0xffffffffL, 1)) do
+          val err = intercept[SimulationFailure](dut.readMemory(path, address, count))
+          assert(!err.terminal)
+          assertEquals((err.code, err.step, err.cycle), ("invalid", 0L, 0L))
+        val page = dut.readMemory("storage", 0, 4)
+        assert(page.forall(_.bits == "xxxxxxxx"))
+        assertEquals(dut.memory(page.canonicalPath, 1), page(1))
+        assertEquals((dut.steps, dut.cycle), (0L, 0L))
+      }
+      val ops = Files.readString(file).linesIterator.map(Json.parse).filter(_.has("request"))
+        .map(_.path("request").path("op").stringValue()).toList
+      assertEquals(ops, List("memory", "memory"))
+      assertEquals(strict.replaySession(file), ReplayReport(2L, 0L, 0L, None))
+    }
+  }
+
   test("changed source, memory overlays, settings and returned words invalidate verification") {
     temporary { dir =>
       val file = dir.resolve("fifo_test.jsonl")
@@ -125,12 +149,18 @@ class RealSimRecordingTests extends munit.FunSuite:
       Files.writeString(hex,"11\n22\n")
       val design = Design("rom_test.syl","Rom",cwd = dir,resources = Map("image_test.hex" -> "words_test.hex"))
       val romFile = dir.resolve("rom_test.jsonl")
-      design.sim(Some(romFile))(_.expect("y",17))
-      assertEquals(design.replaySession(romFile).cycle,0L)
+      design.sim(Some(romFile)) { dut =>
+        assertEquals(dut.memory("storage", 1).toInt, 34)
+        assertEquals((dut.steps, dut.cycle), (0L, 0L))
+        assertEquals(dut.peek("y").toInt, 17)
+        assertEquals((dut.steps, dut.cycle), (1L, 0L))
+      }
+      assertEquals(design.replaySession(romFile), ReplayReport(2L, 1L, 0L, None))
       Files.writeString(hex,"11\n33\n")
       intercept[ReplayError](design.replaySession(romFile))
       design.copy(memInits = Map("storage" -> "words_test.hex")).sim() { dut =>
         assertEquals(dut.memory("storage",1).toInt,51)
+        assertEquals((dut.steps, dut.cycle), (0L, 0L))
       }
       Files.writeString(hex,"11\n22\n")
       Files.writeString(rom, Files.readString(rom).replace("storage,0","storage,1"))

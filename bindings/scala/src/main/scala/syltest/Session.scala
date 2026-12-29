@@ -195,10 +195,10 @@ final class SimSession private[syltest] (
       offset = page.nextOffset
     result.result()
 
+  /** Read the current words directly, including at step zero before the first settle. */
   def readMemory(path: String, address: Long, count: Int): MemoryRead =
     require(path.nonEmpty && address >= 0 && address <= 0xffffffffL && count >= 1 && count <= 256,
       "expected a memory path, unsigned word address and 1..256 words")
-    if steps == 0 then transaction()
     send(Json.obj().put("op","memory").put("path",path).put("address",address).put("count",count)) match
       case Answer.ReadMemory(result) => result
       case _ => throw ProtocolError("expected memory data")

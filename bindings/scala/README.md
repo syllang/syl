@@ -119,6 +119,12 @@ one known bit.
 In the same sbt project, save this as `src/main/scala/FifoTest.scala` and
 run `sbt -batch 'runMain FifoTest'`. A memory read returns consecutive
 words, the selected path, the canonical path, the width and the depth.
+Use an unsigned 32-bit word address and a count of 1 to 256.
+
+Both `memory` and `readMemory` can read initial contents immediately. They
+never settle the circuit or advance the step and cycle counters. Invalid
+reads leave the session usable. Even with `failOnX = true`, uninitialized
+words retain their unknown bits. A first signal `peek` still settles once.
 
 ```scala
 import java.nio.file.Path
@@ -129,6 +135,8 @@ object FifoTest:
     val design = Design("examples/std/fifo.syl", "SyncFifo",
       params = Map("T_WIDTH" -> 8, "DEPTH" -> 4), cwd = Path.of(sys.env("SYL_ROOT")))
     design.sim() { dut =>
+      assert(dut.memory("storage", 0).hasUnknown)
+      assert(dut.steps == 0 && dut.cycle == 0)
       dut.reset(drive = Map("push" -> 0, "pop" -> 0, "wdata" -> 0))
       dut.step(drive = Map("push" -> 1, "wdata" -> 17))
       val page = dut.readMemory("storage", 0, 4)
