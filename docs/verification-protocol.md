@@ -137,14 +137,25 @@ explicit backends and external models. A saved instance can replace `--top` and
 
 ## Record and verify a session
 
-The [Python, Rust and Scala clients](../bindings/README.md) share a JSON Lines
-format. Select the same design explicitly when recording and verifying. For
-example, use `examples/formal/checked_skid.syl` with top `CheckedSkid` in both
-processes. Choose a new file when opening the recording session and close the
-session after the last check. Existing files are never replaced.
+The [language clients](../bindings/README.md) use the JSON Lines format below
+to exchange recordings. Select the same design explicitly when recording and
+verifying. For example, use `examples/formal/checked_skid.syl` with top
+`CheckedSkid` in both processes. Choose a new file when opening the recording
+session and close the session after the last check. Existing files are never
+replaced.
+
+| Client | Record with a selected `design` | Verify on a fresh session |
+|---|---|---|
+| [Python](../bindings/python/README.md#record-once-check-again) | `with design.sim(record=path) as dut:` | `design.replay_session(path)` |
+| [Rust](../bindings/rust/README.md#failures-and-portable-recordings) | `let mut dut = design.simulator().record(path).open()?;` then `dut.close()?;` | `design.simulator().replay(path)?` |
+
+Both clients return a replay report whose `failure` field identifies a
+reproduced terminal error. A verified recording can therefore contain a
+failing assertion or mismatch.
 
 Write one UTF-8 object per line with an LF after every object, including the
-last. Use exactly these records in order.
+last. The [record schema](../api/session-record-v1.schema.json) describes a
+single line. Use exactly these records in order.
 
 1. The header has `"kind":"syltest.session"`, `"schema_version":1` and `ready`
    containing the entire greeting, including any extra fields.
