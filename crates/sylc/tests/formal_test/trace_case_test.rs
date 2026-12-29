@@ -1,4 +1,5 @@
 use super::{Output, Project, Value, json, report, result};
+use std::{fmt::Write, process::Command};
 
 const DUT: &str = include_str!("../../../../examples/verification/backpressure_test.syl");
 const PLAN: &str = include_str!("../../../../examples/verification/backpressure_test.json");
@@ -43,6 +44,129 @@ fn query(p: &Project, extra: &[&str]) -> Output {
 
 fn compare(p: &Project, clock: &str) -> Output {
     query(p, &["--compare", "peer.vcd", "--clock", clock])
+}
+
+fn monitor(case: &Value) -> String {
+    let mut tb = String::from(
+        r#"module Tb;
+    reg clk=0, rst, active, ready;
+    wire valid;
+    wire [7:0] payload;
+    BackpressureProbe BackpressureProbe(.*);
+    initial begin
+        $dumpfile("peer.vcd");
+        $dumpvars(0, Tb.BackpressureProbe);
+"#,
+    );
+    for step in case["stimulus"].as_array().unwrap() {
+        assert_eq!(step["clocks"], json!(["clk"]));
+        for (pin, value) in step["drive"].as_object().unwrap() {
+            let bit = value.as_str().unwrap();
+            assert!(matches!(pin.as_str(), "active" | "ready" | "rst"));
+            assert!(matches!(bit, "0" | "1"));
+            writeln!(tb, "        {pin}=1'b{bit};").unwrap();
+        }
+        tb.push_str("        #1 clk=1; #1 clk=0; #1;\n");
+    }
+    tb.push_str("        $finish;\n    end\nendmodule\n");
+    tb
+}
+
+#[test]
+fn the_reduced_case_distinguishes_two_independently_emitted_implementations_in_icarus() {
+    for tool in ["iverilog", "vvp"] {
+        if Command::new(tool).arg("-V").output().is_err() {
+            assert!(
+                std::env::var_os("SYL_REQUIRE_RTL").is_none(),
+                "{tool} missing"
+            );
+            eprintln!("skipping RTL recording because {tool} is missing");
+            return;
+        }
+    }
+    let (p, case) = capture(DUT, PLAN);
+    p.write("monitor_test.sv", &monitor(&case));
+    let run = |program: &str, args: &[&str]| {
+        let out = Command::new(program)
+            .current_dir(p.0.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{program}: {out:?}");
+    };
+    let trace = |map: &str| {
+        query(
+            &p,
+            &[
+                "--compare",
+                "peer.vcd",
+                "--compare-scope",
+                "Tb",
+                "--clock",
+                "BackpressureProbe.clk",
+                "--source-map",
+                map,
+            ],
+        )
+    };
+    for inject in [true, false] {
+        let name = if inject { "fault" } else { "fixed" };
+        let rtl = format!("{name}_test.sv");
+        run(
+            env!("CARGO_BIN_EXE_sylc"),
+            &[
+                "emit",
+                "--top",
+                "BackpressureProbe",
+                "--param",
+                &format!("INJECT={inject}"),
+                "--out",
+                &rtl,
+                "--source-map",
+                &format!("{name}.map.json"),
+            ],
+        );
+        run(
+            "iverilog",
+            &[
+                "-g2012",
+                "-DSYNTHESIS",
+                "-s",
+                "Tb",
+                "-o",
+                "monitor_test.vvp",
+                &rtl,
+                "monitor_test.sv",
+            ],
+        );
+        run("vvp", &["monitor_test.vvp"]);
+        let status = if inject {
+            "matched_samples"
+        } else {
+            "different_samples"
+        };
+        let data = result(&trace("fault.map.json"), status, inject);
+        assert_eq!(data["assertion"]["original_cycle"], 19);
+        assert_eq!(data["assertion"]["native_tick"], "10");
+        assert_eq!(data["assertion"]["phase"], "rising_pre_update");
+        assert_eq!(data["limits"]["peer_origin"], "unverified");
+        let diff = &data["comparison"]["first_difference"];
+        if inject {
+            assert!(diff.is_null());
+        } else {
+            assert_eq!(
+                diff,
+                &json!({
+                    "path":"BackpressureProbe.payload","cycle":3,"phase":"after_rising",
+                    "native_tick":"7","peer_tick":"7","native_value":"00000001","peer_value":"00000000"
+                })
+            );
+        }
+    }
+    // The peer has matching port widths but its map binds the opposite parameter.
+    let wrong = trace("fixed.map.json");
+    assert!(wrong.stdout.is_empty());
+    assert_eq!(report(&wrong)["diagnostics"][0]["code"], "E_TRACE_MAP");
 }
 
 #[test]

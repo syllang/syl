@@ -69,8 +69,8 @@ fn project() -> Project {
     p
 }
 
-fn query(p: &Project, args: &[&str]) -> Output {
-    p.command(&[
+fn witness_query(p: &Project) -> std::process::Command {
+    let mut command = p.command(&[
         "trace",
         "--manifest",
         "syl.toml",
@@ -80,19 +80,26 @@ fn query(p: &Project, args: &[&str]) -> Output {
         "CheckedSkid",
         "--vcd",
         "native.vcd",
-        "--compare",
-        "peer.vcd",
-        "--compare-scope",
-        "Tb",
         "--witness",
         "counterexample.json",
-        "--clock",
-        "CheckedSkid.clk",
-    ])
-    .args(args)
-    .env("PATH", p.0.path())
-    .output()
-    .unwrap()
+    ]);
+    command.env("PATH", p.0.path());
+    command
+}
+
+fn query(p: &Project, args: &[&str]) -> Output {
+    witness_query(p)
+        .args([
+            "--compare",
+            "peer.vcd",
+            "--compare-scope",
+            "Tb",
+            "--clock",
+            "CheckedSkid.clk",
+        ])
+        .args(args)
+        .output()
+        .unwrap()
 }
 
 fn evidence(p: &Project) -> Output {
@@ -108,6 +115,28 @@ fn code(out: &Output, expected: &str) -> Value {
 
 fn hash(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
+}
+
+#[test]
+fn a_single_witness_sample_still_requires_the_entire_exact_replay() {
+    let p = project();
+    let early = || {
+        witness_query(&p)
+            .args(["--signal", PAYLOAD, "--at", "7"])
+            .output()
+            .unwrap()
+    };
+    let sampled = early();
+    assert!(sampled.status.success(), "{sampled:?}");
+    let trace: Value = serde_json::from_slice(&sampled.stdout).unwrap();
+    assert_eq!(trace["kind"], "syl.trace");
+    assert_eq!(trace["signals"][0]["value"], "00000000");
+    assert_eq!(trace["vcd"]["provenance"]["status"], "verified");
+
+    p.write("native.vcd", &format!("{}\n", p.read("native.vcd")));
+    let bad = early();
+    code(&bad, "E_TRACE_STALE");
+    assert!(bad.stdout.is_empty());
 }
 
 #[test]
