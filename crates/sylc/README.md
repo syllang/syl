@@ -86,7 +86,8 @@ directory such as `sylc check examples/std/cdc.syl`.
 `emit` checks first and writes SystemVerilog to stdout, `--out`, or `--out-dir` (one file per
 module and a dependency-ordered filelist). Optional `emit` flags include `--top`, `--filelist`
 (requiring `--out-dir`), `--source-map`, and `--source-comments`. Use a dotted Syl path for
-ambiguous top names. `--top` includes reachable definitions and keeps generics parameterized.
+ambiguous top names. A bare `--top` includes reachable definitions and keeps generics
+parameterized. Add `--param K=V` for concrete RTL or supply a saved concrete instance.
 Link external implementations separately. A bundle defaults to `filelist.f` under its output
 directory. Error diagnostics and project or output errors exit with status 1. Warnings alone
 do not fail checking.
@@ -99,6 +100,16 @@ occurrence.
 
 ### Additional commands
 
+- `sylc instance design.syl --top Top --param N=4 --out top.json` records a concrete top
+  with its effective parameters, port widths and input digests. Use `--template` without
+  parameter overrides to record a template. Pass the project sources again when using
+  `--instance top.json`. The saved selection does not bundle source files.
+  Check `sylc capabilities --json` for commands that support saved instances or
+  `--resource DECLARED=PATH` overrides. Override paths resolve from the working directory.
+- `sylc fix --json` can preview a redundant output drive removal. With the same inputs,
+  pass `--verify candidate.json --plan plan.json` to check the proposed change in memory
+  and replay the selected plan. Review the result before editing your source files.
+
 - `sylc inspect [FILE_OR_DIR ...]` reports hierarchy, drivers, consumers, structural latency
   and clock crossings. Set `--top NAME` when several roots exist. Select one full or
   top-relative path with `--signal ID`. Use `--json` for the [inspection
@@ -109,8 +120,8 @@ occurrence.
   Repeat with the same options and `--cursor TOKEN` from `page.next` until
   it is null. A changed design or selection invalidates the cursor. Path
   enumeration has its own `--max-depth` and `--max-paths` limits.
-- `sylc trace --vcd FILE` inspects four-state signals. Passing Syl sources requires
-  `--top NAME`. Repeat `--signal PATH` to select signals and add `--changes` to list
+- `sylc trace --vcd FILE` inspects four-state signals. When passing Syl sources, select the design
+  with `--top NAME`, `--instance FILE` or `--case FILE`. Repeat `--signal PATH` to select signals and add `--changes` to list
   transitions. `--compare OTHER.vcd` compares settled timestamps by default. Use `--by-tick`
   for raw ticks or `--clock PATH` for edge alignment. A difference or unmatched tail exits 1.
 - `sylc build --top NAME [FILE_OR_DIR ...]` writes RTL, `filelist.f`, `interface.md` and
@@ -133,7 +144,7 @@ occurrence.
   on stdout. Set `GIT_SSL_CAINFO` to a trusted CA bundle path for a private HTTPS CA.
 - `sylc csr --check MAP.toml` validates a versioned TOML register map. Use
   `sylc csr --out-dir DIR MAP.toml` to generate a `SimpleBus` cell, C header, Rust constants
-  and a Markdown register reference.
+  and a Markdown register reference. Add `--wiring` to generate typed connections.
 - `sylc capabilities` prints CLI help text without loading a project, and
   `sylc capabilities --json` writes a schema v1 command, argument, and output inventory to
   stdout. `sylc explain CODE` prints an offline explanation and checked example correction for
@@ -292,6 +303,12 @@ document to stderr, including on successful checks and on project or emission er
 {"schema_version":1,"diagnostics":[]}
 ```
 
+For automation, `--machine` also covers parsing failures. Read the
+[command result](../../api/cli-result-v1.schema.json) from stderr and confirm that
+`exit_code` agrees with the process status. Usage errors return 2. For native tests,
+`sylc --machine test --json` writes a [versioned report](../../api/native-test-v1.schema.json)
+to stdout with `PASS`, `FAIL` or `NO_TESTS`. Test plans have a separate report format.
+
 Each diagnostic has `severity`, nullable `code` and `source`, `message`, nullable `location`,
 and a `related` array. Severity is `error`, `warning`, `information`, or `hint`. A location
 contains `file`, `uri`, raw zero-based `byte_start` and `byte_end`, and one-based
@@ -334,9 +351,16 @@ sylc sim examples/std/skid.syl --top SkidBuffer --param T_WIDTH=8 --stimulus ski
 ```
 
 `--plan` excludes `--cycles`, `--reset-cycles` and `--filter`. Override the plan seed with
-`--seed`. Add `--minimize` to `--replay FILE` to shrink a failing assertion or mismatch. A
+`--seed`. Use `--minimize` with `--replay FILE`
+or `--case-out FILE` to shrink a failing assertion or mismatch. A
 `plan_only` verdict requires the original plan. `--failure-vcd FILE` writes a waveform through
 the failing sample on failure.
+
+Use `--case-out case.json` to preserve the input identity, concrete parameters and expected
+failure alongside the recorded steps. Run `sylc replay design.syl --case case.json` to
+check the first failure against the saved case. Success means the same failure occurred.
+Use `sylc trace design.syl --case case.json --vcd failure.vcd` to connect the verified
+waveform to the source. See the [case schema](../../api/test-case-v1.schema.json).
 
 `--std-root` and manifest roots override implicit standard library lookup. `--no-std` disables
 discovery, including `SYL_STD_ROOT` and the embedded cache.

@@ -14,6 +14,8 @@ cell Increment(x: in UInt<8>, y: out UInt<8>) {
 
 Visit the [Syl documentation](https://syllang.com) for the language guide and use the examples in this checkout with the matching compiler.
 
+The [upgrade guide](docs/upgrade.md) maps changes in this checkout to commands, examples and compatibility notes.
+
 ## Quick start
 
 Install Rust with `rustup`. The minimum supported version is 1.88. These commands use a Unix shell, the repository root and Cargo's default target directory. They run entirely on the native simulator.
@@ -23,18 +25,21 @@ The example is a two-entry skid buffer. When the receiver pauses, the buffer mus
 ```sh
 cargo build --locked -p sylc
 mkdir -p target/tour
-target/debug/sylc check examples/std/skid.syl
+target/debug/sylc instance examples/std/skid.syl --top SkidBuffer --param T_WIDTH=8 --out target/tour/skid8.json
+target/debug/sylc check examples/std/skid.syl --instance target/tour/skid8.json
 target/debug/sylc test examples/std/skid.syl --plan examples/verification/skid_test.json --replay target/tour/skid.json
-target/debug/sylc sim examples/std/skid.syl --top SkidBuffer --param T_WIDTH=8 --stimulus target/tour/skid.json --vcd target/tour/skid.vcd
-target/debug/sylc trace examples/std/skid.syl --top SkidBuffer --param T_WIDTH=8 --vcd target/tour/skid.vcd --signal SkidBuffer.down.payload --changes
-target/debug/sylc emit examples/std/skid.syl --top SkidBuffer --out target/tour/skid.sv --source-map target/tour/skid.map.json
+target/debug/sylc sim examples/std/skid.syl --instance target/tour/skid8.json --stimulus target/tour/skid.json --vcd target/tour/skid.vcd
+target/debug/sylc trace examples/std/skid.syl --instance target/tour/skid8.json --vcd target/tour/skid.vcd --signal std.skid.SkidBuffer.down.payload --changes
+target/debug/sylc emit examples/std/skid.syl --instance target/tour/skid8.json --out target/tour/skid.sv --source-map target/tour/skid.map.json
 ```
 
 The plan uses seed `42`. Over seven rising edges the scoreboard matches both payloads in order, and the coverage report counts two stalled samples and two transfers. The replay contains ten steps, including input changes between edges.
 
-The trace links `SkidBuffer.down.payload` to its Syl source. Look for `00010001` at tick `#4` and `00100010` at `#15`. Those timestamps mark changes in the data. A transfer requires both `valid` and `ready` on the active clock edge.
+The trace links `std.skid.SkidBuffer.down.payload` to its Syl source. Look for `00010001` at tick `#4` and `00100010` at `#15`. Those timestamps mark changes in the data. A transfer requires both `valid` and `ready` on the active clock edge.
 
-Simulation and trace use `T_WIDTH=8`. The generated `skid.sv` stays parameterized with a default width of `1`. Override `T_WIDTH` to `8` when instantiating it to match this run. The [source map](crates/sylc/src/source_map.rs) relates generated RTL names to Syl declarations.
+The plan sets `T_WIDTH=8`. The saved instance selects the same eight-bit payload for checking, simulation, tracing and RTL emission. To generate a reusable template instead, replace `--instance target/tour/skid8.json` with `--top SkidBuffer` in the emit command. The template defaults to one bit. The [source map](crates/sylc/src/source_map.rs) relates generated RTL names to Syl declarations.
+
+If you have the extracted toolchain archive, run `python3 -I -B examples/onboarding/run.py --out-dir first-run` from its root with a new output directory. This offline exercise also reproduces a failing test and boots the RV32IM demo.
 
 ## Automation and diagnostics
 
@@ -44,7 +49,7 @@ target/debug/sylc explain E_MIDDLE_DUPLICATE_HARDWARE_DRIVER --json
 python3 -I -B -O examples/agent/diagnose.py --sylc target/debug/sylc
 ```
 
-`capabilities --json` describes the commands and outputs of the installed compiler. `explain` gives a cause, a suggested correction and an example for a known diagnostic. Use `--diagnostics-format json` to collect a versioned diagnostic report on stderr separately from command output. Argument parsing errors can still be plain text.
+`capabilities --json` describes the commands and outputs of the installed compiler. `explain` gives a cause, a suggested correction and an example for a known diagnostic. Use `--diagnostics-format json` to collect a versioned diagnostic report on stderr separately from command output. For scripts that also handle argument errors, use `--machine` and read the structured status on stderr alongside the exit code.
 
 The optional [Python 3 example](examples/agent/diagnose.py) checks the source locations of a duplicate driver before editing its own disposable project. It tests the result and checks the waveform and RTL mapping. It needs no model service.
 

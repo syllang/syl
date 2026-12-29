@@ -4,26 +4,24 @@
 //! cargo test -p sylc --release --test query_perf_test -- --ignored --nocapture
 //! ```
 
-use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use syl_emit::SystemVerilogBackend;
 use syl_query::AnalysisQueries;
 use syl_session::{AnalysisHost, CancellationToken, DocumentUri, DocumentVersion, ProjectConfig};
 use syl_span::SourcePosition;
 
-const SAMPLES: usize = 7;
+#[path = "../../syl_session/src/cutover_tests/perf_support_test.rs"]
+mod perf_support_test;
+use perf_support_test::{IDE_SAMPLES, SAMPLES, stats, workspace_root};
 
 #[test]
 #[ignore = "prints SYL_PERF_EMIT json; not part of the quality gate"]
 fn cold_mvp_emit_measurements() {
     let mut samples = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
-        samples.push(cold_emit_us());
+        samples.push(cold_emit());
     }
-    samples.sort_unstable();
-    let p50 = rank(&samples, 0.50);
-    let p95 = rank(&samples, 0.95);
     let profile = if cfg!(debug_assertions) {
         "debug"
     } else {
@@ -34,17 +32,12 @@ fn cold_mvp_emit_measurements() {
     for _ in 0..IDE_SAMPLES {
         query.push(query_once(&query_snapshot));
     }
-    query.sort_unstable();
-    let query_p50 = rank(&query, 0.50);
-    let query_p95 = rank(&query, 0.95);
     println!(
-        "SYL_PERF_EMIT {{\"profile\":\"{profile}\",\"cold_mvp_emit_us\":{{\"n\":{},\"p50\":{p50},\"p95\":{p95}}},\"repeat_query_us\":{{\"n\":{},\"p50\":{query_p50},\"p95\":{query_p95}}}}}",
-        samples.len(),
-        query.len()
+        "SYL_PERF_EMIT {{\"profile\":\"{profile}\",\"cold_mvp_emit_us\":{},\"repeat_query_us\":{}}}",
+        stats(&samples),
+        stats(&query)
     );
 }
-
-const IDE_SAMPLES: usize = 21;
 
 struct QueryFixture {
     snapshot: syl_session::AnalysisSnapshot,
@@ -65,7 +58,7 @@ fn query_snapshot() -> QueryFixture {
     }
 }
 
-fn query_once(fixture: &QueryFixture) -> u128 {
+fn query_once(fixture: &QueryFixture) -> Duration {
     let token = CancellationToken::new();
     let started = Instant::now();
     let hover = fixture
@@ -84,7 +77,7 @@ fn query_once(fixture: &QueryFixture) -> u128 {
         .snapshot
         .document_diagnostics_with_token(&fixture.uri, &token)
         .expect("diagnostics");
-    let elapsed = started.elapsed().as_micros();
+    let elapsed = started.elapsed();
     assert!(hover.is_some(), "hover must hit the query API");
     assert!(definition.is_some(), "definition must hit the query API");
     assert!(
@@ -109,7 +102,7 @@ fn utf16_at(source: &str, needle: &str) -> SourcePosition {
     SourcePosition::new(line, character)
 }
 
-fn cold_emit_us() -> u128 {
+fn cold_emit() -> Duration {
     let workspace = workspace_root();
     let started = Instant::now();
     let mut host = AnalysisHost::with_config(
@@ -125,19 +118,7 @@ fn cold_emit_us() -> u128 {
     let hwir = snapshot.hwir().expect("mvp hwir");
     let verilog = SystemVerilogBackend::new().emit(hwir).expect("mvp emit");
     assert!(verilog.contains("module"));
-    started.elapsed().as_micros()
-}
-
-fn rank(ordered: &[u128], fraction: f64) -> u128 {
-    let index = ((ordered.len() - 1) as f64 * fraction).round() as usize;
-    ordered[index]
-}
-
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("workspace root")
+    started.elapsed()
 }
 
 // Compile the same pure source generator used by the session measurements.
@@ -169,23 +150,21 @@ fn scale_emit_measurements() {
             let hwir = snapshot.hwir().expect("scale HWIR");
             assert_eq!(hwir.modules().len(), file_count / 10 * 13);
             let verilog = SystemVerilogBackend::new().emit(hwir).expect("scale emit");
-            samples.push(started.elapsed().as_micros());
+            samples.push(started.elapsed());
             assert_eq!(verilog.matches("\nmodule ").count(), hwir.modules().len());
             if emitted_bytes != 0 {
                 assert_eq!(emitted_bytes, verilog.len());
             }
             emitted_bytes = verilog.len();
         }
-        samples.sort_unstable();
-        let p50 = rank(&samples, 0.50);
-        let p95 = rank(&samples, 0.95);
         let profile = if cfg!(debug_assertions) {
             "debug"
         } else {
             "release"
         };
         println!(
-            "SYL_PERF_SCALE_EMIT {{\"profile\":\"{profile}\",\"file_count\":{file_count},\"cold_load_emit_us\":{{\"n\":{SAMPLES},\"p50\":{p50},\"p95\":{p95}}},\"emitted_bytes\":{emitted_bytes}}}"
+            "SYL_PERF_SCALE_EMIT {{\"profile\":\"{profile}\",\"file_count\":{file_count},\"cold_load_emit_us\":{},\"emitted_bytes\":{emitted_bytes}}}",
+            stats(&samples)
         );
     }
 }

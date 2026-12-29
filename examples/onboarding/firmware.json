@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "toolchain": "LLVM 22.1.8",
+  "rebuild": [
+    "examples/rv32/firmware/build.py",
+    "rom"
+  ],
+  "image_sha256": "8bf2cf24f18cca56324c19cfe34b7822fcab4a03e0124899df202910b2d3c0b7",
+  "sources_sha256": {
+    "examples/rv32/firmware/build.py": "e571fe75dcec694358b5743e2ba58975136bea8e46576b9c0fdd872ea0a019e7",
+    "examples/rv32/firmware/demo.c": "ff8293425eccdcee28770442f83a43dfcc9b93c14a9aa2e8d5dcb6d6caf5d5f7",
+    "examples/rv32/firmware/memory.ld": "944f7eb2b3db38f433d38968b3291f954893e74fcd09397e3afea98e289b79fe",
+    "examples/rv32/firmware/soc.h": "c08ce5d87fc66813508afe425edb0332abc0772d0da904f50dc853a71d80a314",
+    "examples/rv32/firmware/start.S": "c833754e9b89bf70ff657ab78dbdfb4343d6186ebefcb376a0551dbf9fd90d1a"
+  }
+}

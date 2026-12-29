@@ -123,6 +123,33 @@ def build_vsix(staging: Path, output: Path, version: str, offline: bool) -> None
         archive(output, {name: vsix.read(name) for name in vsix.namelist()}, set())
 
 
+def onboarding_files(root: Path) -> dict[str, bytes]:
+    # Only include the exercise inputs. In particular a partial examples/std
+    # directory would shadow the complete library embedded in both programs.
+    paths = (
+        "onboarding/run.py", "onboarding/firmware.hex", "onboarding/firmware.json",
+        "verification/skid_test.json",
+        "verification/backpressure_test.json", "verification/backpressure_test.syl",
+        "rv32/core.syl", "rv32/core_decode.syl", "rv32/core_execute.syl",
+        "rv32/core_fetch.syl", "rv32/core_muldiv.syl", "rv32/soc.syl",
+        "rv32/soc_bus.syl", "rv32/soc_mmio.syl",
+    )
+    files = {f"examples/{path}": (root / "examples" / path).read_bytes() for path in paths}
+    files["examples/onboarding/skid.syl"] = (root / "examples/std/skid.syl").read_bytes()
+    firmware = json.loads(files["examples/onboarding/firmware.json"])
+    sources = {
+        f"examples/rv32/firmware/{name}": (root / "examples/rv32/firmware" / name).read_bytes()
+        for name in ("build.py", "demo.c", "memory.ld", "soc.h", "start.S")
+    }
+    if (
+        firmware["schema_version"] != 1
+        or firmware["image_sha256"] != digest(files["examples/onboarding/firmware.hex"])
+        or firmware["sources_sha256"] != {name: digest(data) for name, data in sources.items()}
+    ):
+        raise ValueError("Rebuild the RV32 demo ROM and update examples/onboarding/firmware.json")
+    return files | sources
+
+
 def installation(version: str, prefix: str) -> bytes:
     if os.name == "nt":
         python = "python"
@@ -168,6 +195,46 @@ the compiler's JSON diagnostics, removes that specific duplicate, and
 checks both inverter inputs against the simulator. It links the resulting
 waveform to the source and generated RTL. It uses no model or network.
 
+Try a complete design handoff with the same Python installation
+
+    {python} -I -B examples/onboarding/run.py --out-dir first-run
+
+Use a new directory outside any other Syl project. Open first-run/report.json
+for the commands, tool versions, resource hashes and expected outcomes.
+In first-run, skid.json selects the same 8-bit SkidBuffer for inspection,
+simulation and RTL. Use ip/filelist.f for delivery. The separate template.sv
+still accepts a width override and defaults to 1 bit.
+
+The intentional backpressure fault at cycle 19 reduces to cycle 4. Copy the
+reproduction directory to a clean location to replay it with the same Syl
+version. To try this in place, run the following from the installation.
+
+    cd first-run/reproduction
+    sylc replay examples/verification/backpressure_test.syl --case case.json --json
+    cd ../..
+
+For this case, exit code 0 and status reproduced confirm the expected
+fault. The payload changes on rising edge 3. The assertion fires before
+the update on edge 4. The control simulation with INJECT=false passes
+on the same four steps. Changing the received source or supplying a
+conflicting parameter produces input_mismatch. The comparison in
+first-run/logs/waveforms.json covers the recorded and replayed samples
+through the failure. It does not prove correctness for other inputs.
+
+The RV32IM demo boots from the image pinned in first-run/system/syl.toml.
+The included ROM needs no external compiler. To rebuild it with LLVM 22.1.8
+(clang, ld.lld and llvm-objcopy), use a separate new directory.
+
+    {python} -I -B examples/rv32/firmware/build.py rom
+
+Compare rom/firmware.hex with examples/onboarding/firmware.hex. The demo
+writes the exit status and executes EBREAK. The core halts on traps and
+omits interrupts and privileged execution. This exercise
+does not run an RTL simulator or access a physical board. Cold-start and
+incremental measurements require a separate Linux source checkout. In the
+performance command in first-run/report.json, replace BASELINE with a
+trusted local Git revision that supports the same benchmarks.
+
 To enable VS Code, install editor/syl-{version}.vsix via Install from VSIX,
 then open a .syl file in a trusted workspace. Restart VS Code after changing
 PATH or set syl.lsp.path in user settings to the absolute syl_lsp executable
@@ -193,6 +260,7 @@ def package(staging: Path, output: Path, offline: bool) -> None:
     (output / "INSTALL.txt").write_bytes(files["INSTALL.txt"])
     files["examples/increment.syl"] = (ASSETS / "increment.syl").read_bytes()
     files["examples/agent/diagnose.py"] = (ROOT / "examples/agent/diagnose.py").read_bytes()
+    files.update(onboarding_files(ROOT))
 
     std = ROOT / "examples/std"
     manifest = pretty(
