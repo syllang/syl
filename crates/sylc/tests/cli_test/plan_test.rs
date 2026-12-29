@@ -299,6 +299,7 @@ fn invalid_plan_data_and_legacy_option_conflicts_are_actionable() {
         &["--plan", "plan.json", "--minimize"],
         &["--seed", "3"],
         &["--replay", "oops.json"],
+        &["--case-out", "oops.json"],
         &["--failure-vcd", "oops.vcd"],
     ] {
         let out = p.run("", &[&["test", "top.syl"][..], args].concat());
@@ -498,6 +499,7 @@ fn neither_success_nor_failure_can_overwrite_declared_memory_images() {
         ] {
             for args in [
                 &["--replay", path][..],
+                &["--case-out", path],
                 &["--replay", "previous.json", "--failure-vcd", path],
             ] {
                 let out = test(&p, args);

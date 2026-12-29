@@ -19,6 +19,7 @@ use syl_span::Diagnostic;
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
 #[derive(Debug, PartialEq, Eq, Args)]
+#[command(group(clap::ArgGroup::new("capture").args(["replay", "case_out"]).multiple(true)))]
 pub(crate) struct PlanArgs {
     /// Run a version 1 JSON test plan (see examples/verification/skid_test.json).
     #[arg(long, value_name = "FILE", conflicts_with_all = ["cycles", "reset_cycles", "filter"])]
@@ -29,8 +30,11 @@ pub(crate) struct PlanArgs {
     /// Export concrete steps for sim --stimulus. Plan-only verdicts require --plan.
     #[arg(long, requires = "plan", value_name = "FILE")]
     pub replay: Option<PathBuf>,
+    /// Save a versioned test case with design inputs, seed and expected failure.
+    #[arg(long, requires = "plan", value_name = "FILE")]
+    pub case_out: Option<PathBuf>,
     /// Shrink a concrete failing replay while preserving the first mismatch or assertion.
-    #[arg(long, requires = "replay")]
+    #[arg(long, requires = "capture")]
     pub minimize: bool,
     /// Write the replay waveform only on failure, through the failing sample.
     #[arg(long, requires = "plan", value_name = "FILE")]
@@ -53,11 +57,11 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
     let bench = plan.compile(&design).map_err(error)?;
     let run_options = RunOptions {
         seed: args.seed,
-        capture: args.replay.is_some(),
+        capture: args.replay.is_some() || args.case_out.is_some(),
         minimize: args.minimize,
     };
     let mut vcd = WaveBuffer::default();
-    let report = if args.failure_vcd.is_some() {
+    let mut report = if args.failure_vcd.is_some() {
         let writer = crate::trace::with_provenance(&mut vcd, &analysis.snapshot, &design)
             .map_err(crate::project_error_io)?;
         bench.run_with_failure_vcd(run_options, writer)
@@ -72,6 +76,11 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
         replay = json(&report.stimulus)?;
         outputs.push((file.clone(), Some(replay.as_str())));
     }
+    let case;
+    if let Some(file) = &args.case_out {
+        case = crate::case::export(analysis, &design, &plan, bytes, &mut report)?;
+        outputs.push((file.clone(), Some(case.as_str())));
+    }
     if let Some(file) = &args.failure_vcd {
         let text = std::str::from_utf8(&vcd.0).map_err(|e| cli_error("E_IO", e.to_string()))?;
         outputs.push((file.clone(), report.failure.is_some().then_some(text)));
@@ -80,7 +89,7 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
         output::write_conditional_outputs(
             outputs,
             analysis.protected().chain([path]),
-            "--replay and --failure-vcd require different destinations",
+            "--replay, --case-out and --failure-vcd require different destinations",
         )?;
     }
 

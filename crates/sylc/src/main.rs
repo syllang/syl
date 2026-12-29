@@ -1,5 +1,6 @@
 mod build;
 mod capabilities;
+mod case;
 mod cli;
 mod csr;
 mod deps;

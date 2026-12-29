@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl native test case v1",
+  "description": "A captured four-state prefix and its original verdict. Validate all inputs against the supplied design before checking the first failure.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "instance", "instance_sha256", "memory_sha256", "top", "seed", "plan_sha256", "kind", "original_steps", "replay_cycle", "expected", "stimulus", "sha256"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "instance": {"allOf": [
+      {"$ref": "instance-v1.schema.json"},
+      {"properties": {"mode": {"const": "concrete"}}}
+    ]},
+    "instance_sha256": {"$ref": "#/$defs/digest"},
+    "memory_sha256": {
+      "$ref": "#/$defs/digest",
+      "description": "Digest of the loaded four-state image data, including addresses, memory paths and dimensions."
+    },
+    "top": {"type": "string", "minLength": 1, "description": "Simulator spelling retained for hierarchical paths."},
+    "seed": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+    "plan_sha256": {"$ref": "#/$defs/digest"},
+    "plan_json": {"type": "string", "minLength": 1, "description": "Exact UTF-8 plan text for a verdict that requires the plan runner."},
+    "kind": {"enum": ["pass", "assertion", "mismatch", "plan_only"]},
+    "original_steps": {"type": "integer", "minimum": 1, "maximum": 524288},
+    "replay_cycle": {"type": ["integer", "null"], "minimum": 0},
+    "expected": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/failure"}]},
+    "stimulus": {"type": "array", "minItems": 1, "maxItems": 524288, "items": {"$ref": "#/$defs/step"}},
+    "sha256": {
+      "$ref": "#/$defs/digest",
+      "description": "SHA-256 of the compiler's compact JSON representation with this field omitted. Detects accidental edits."
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"kind": {"const": "pass"}}},
+      "then": {"properties": {"expected": {"type": "null"}}},
+      "else": {"properties": {"expected": {"type": "object"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "plan_only"}}},
+      "then": {"required": ["plan_json"]},
+      "else": {"not": {"required": ["plan_json"]}}
+    },
+    {
+      "if": {"properties": {"kind": {"enum": ["pass", "plan_only"]}}},
+      "then": {"properties": {"replay_cycle": {"type": "null"}}},
+      "else": {"properties": {"replay_cycle": {"type": "integer"}, "expected": {"properties": {
+        "path": {"type": "string"}, "location": {"type": "object"}
+      }}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "assertion"}}},
+      "then": {"properties": {"expected": {"properties": {
+        "code": {"const": "E_TEST_ASSERT"}, "phase": {"enum": ["drive", "rising", "falling"]}
+      }}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "mismatch"}}},
+      "then": {"properties": {"expected": {"properties": {
+        "code": {"enum": ["E_TEST_EXPECT", "E_TEST_MONITOR", "E_TEST_SCOREBOARD", "E_TEST_TIMEOUT"]},
+        "phase": {"enum": ["pre", "post"]},
+        "expected": {"$ref": "#/$defs/bits"}, "observed": {"$ref": "#/$defs/bits"}
+      }}}}
+    }
+  ],
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "bits": {"type": "string", "pattern": "^[01xz]+$"},
+    "values": {"type": "object", "additionalProperties": {"$ref": "#/$defs/bits"}},
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "drive": {"$ref": "#/$defs/values"},
+        "clocks": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "expect": {"$ref": "#/$defs/values"}
+      }
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["module", "byte_start", "byte_end", "line", "column"],
+      "properties": {
+        "module": {"type": "string", "minLength": 1},
+        "byte_start": {"type": "integer", "minimum": 0},
+        "byte_end": {"type": "integer", "minimum": 0},
+        "line": {"type": "integer", "minimum": 1},
+        "column": {"type": "integer", "minimum": 1, "description": "Unicode scalar column."}
+      }
+    },
+    "failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "step", "iteration", "tick", "cycle", "phase", "path", "message", "location", "observer", "transaction", "expected", "observed"],
+      "properties": {
+        "code": {"type": "string", "pattern": "^E_TEST_[A-Z_]+$"},
+        "step": {"type": "integer", "minimum": 0},
+        "iteration": {"type": "integer", "minimum": 0},
+        "tick": {"type": "integer", "minimum": 0},
+        "cycle": {"type": "integer", "minimum": 0, "description": "Original attempted edge for a DUT assertion, otherwise committed rising groups."},
+        "phase": {"enum": ["drive", "pre", "rising", "falling", "post", "finish"]},
+        "path": {"type": ["string", "null"]},
+        "message": {"type": "string"},
+        "location": {"oneOf": [{"$ref": "#/$defs/location"}, {"type": "null"}]},
+        "observer": {"type": ["string", "null"]},
+        "transaction": {"type": ["integer", "null"], "minimum": 0},
+        "expected": {"oneOf": [{"$ref": "#/$defs/bits"}, {"type": "null"}]},
+        "observed": {"oneOf": [{"$ref": "#/$defs/bits"}, {"type": "null"}]}
+      }
+    }
+  }
+}
