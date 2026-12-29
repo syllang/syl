@@ -13,6 +13,22 @@ from urllib.parse import unquote
 
 CODE = "E_MIDDLE_DUPLICATE_HARDWARE_DRIVER"
 FILE = Path("src/invert.syl")
+CONDITIONS = {
+    "unchanged_document_version",
+    "unchanged_source_and_workspace",
+    "single_error",
+    "adjacent_identical_output_drives",
+    "writable_unlinked_workspace_file",
+    "clean_recheck",
+    "passing_plan_observing_output",
+}
+PLAN = json.dumps(
+    {
+        "schema_version": 1,
+        "top": "Invert",
+        "steps": [{"drive": {"x": x}, "expect": {"y": 1 - x}} for x in (0, 1)],
+    }
+).encode("utf-8")
 SOURCE = """// Inverter — diagnostic spans count UTF-8 bytes.
 cell Invert(x: in Bit, y: out Bit) {
     y := not x
@@ -42,7 +58,7 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def remove_duplicate(path, diagnostic):
+def remove_duplicate(path, diagnostic, query):
     # This rule applies only to this fixture, with two identical adjacent drives.
     require(not path.is_symlink() and path.stat().st_nlink == 1, "Linked source")
     source = path.read_bytes()
@@ -73,7 +89,43 @@ def remove_duplicate(path, diagnostic):
         ),
         "Missing matching driver location",
     )
-    path.write_bytes(source[:line_start] + source[end + 1 :])
+    # Match the compiler's proposal against this local rule before verifying
+    # it. Never interpret a suggestion or an arbitrary path as an instruction.
+    proposal = query("fix")
+    edit = proposal["candidate"]
+    require(proposal["status"] == "candidate" and proposal["verification"] is None, proposal)
+    require(edit["schema_version"] == 1 and edit["document_version"] == 0, edit)
+    require(edit["kind"] == "remove_duplicate_output_drive" and edit["code"] == CODE, edit)
+    require(set(edit["requires"]) == CONDITIONS, "Unknown applicability conditions")
+    require(edit["uri"] == location["uri"] and edit["output"] == "y", edit)
+    require(edit["remove"]["byte_start"] == line_start, edit)
+    require(edit["remove"]["byte_end"] == end + 1, edit)
+    require(edit["expected_text"].encode("utf-8") == line and edit["new_text"] == "", edit)
+    edited = source[:line_start] + source[end + 1 :]
+    require(edit["source_sha256"] == hashlib.sha256(source).hexdigest(), edit)
+    require(edit["edited_sha256"] == hashlib.sha256(edited).hexdigest(), edit)
+    proof = query(
+        "fix", "--verify", "-", "--plan", "plan.json",
+        stdin=json.dumps(proposal).encode("utf-8"),
+    )
+    require(proof["status"] == "verified" and proof["candidate"] == edit, proof)
+    result = proof["verification"]
+    require(result["status"] == "PASS" and result["replay"] == "pass", result)
+    require(result["observations"] == result["checks"] == 2, result)
+    require(result["plan_sha256"] == hashlib.sha256(PLAN).hexdigest(), result)
+    require((path.parent.parent / "plan.json").read_bytes() == PLAN, "Changed plan")
+    require(query("fix") == proposal, "Changed workspace")
+
+    # Only replace the generated file in this private temporary project.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as staged:
+        staged.write(edited)
+    pending = Path(staged.name)
+    try:
+        require(not path.is_symlink() and path.stat().st_nlink == 1, "Linked source")
+        require(path.read_bytes() == source, "Changed source")
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def repair(path, report, explainable, query):
@@ -93,12 +145,13 @@ def repair(path, report, explainable, query):
         guide = query("explain", CODE)
         require(guide["code"] == CODE, "Wrong explanation")
         require(isinstance(guide["suggestion"], str) and guide["suggestion"], "No advice")
-        remove_duplicate(path, issue)
-    except (KeyError, TypeError, ValueError, RuntimeError, OSError):
-        # A changed compiler may reject explain even after advertising this code.
+        remove_duplicate(path, issue, query)
+    except (KeyError, TypeError, ValueError, AttributeError, RuntimeError, OSError):
+        # Preserve the original report if discovery, explanation or verification fails.
         raise Unresolved(report) from None
     print(f"{CODE} on line {issue['location']['start_line']}")
     print(guide["suggestion"])
+    print("Verified both inputs on the compiler overlay before replacing the fixture")
 
 
 def verify(project, invoke, query):
@@ -109,12 +162,6 @@ def verify(project, invoke, query):
     require(case["cycles"] == 5, case)
     print(f"{case['name']} passed in {case['cycles']} cycles")
 
-    plan = {
-        "schema_version": 1,
-        "top": "Invert",
-        "steps": [{"drive": {"x": x}, "expect": {"y": 1 - x}} for x in (0, 1)],
-    }
-    (project / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     result = query("test", "--plan", "plan.json", "--replay", "steps.json")
     require(result["status"] == "PASS" and result["checks"] == 2, result)
     require(result["replay"]["kind"] == "pass", result)
@@ -148,8 +195,8 @@ def verify(project, invoke, query):
 
 
 def diagnose(sylc, project):
-    def run(*args):
-        return subprocess.run([sylc, *args], cwd=project, capture_output=True)
+    def run(*args, stdin=None):
+        return subprocess.run([sylc, *args], cwd=project, capture_output=True, input=stdin)
 
     discovery = run("capabilities", "--json")
     discovery.check_returncode()
@@ -161,8 +208,8 @@ def diagnose(sylc, project):
     location = diagnostics["location"]
     require(location["byte_base"] == 0 and location["end_exclusive"], "Unexpected spans")
 
-    def invoke(*args, expected=0):
-        result = run("--no-std", *diagnostics["args"], *args)
+    def invoke(*args, expected=0, stdin=None):
+        result = run("--no-std", *diagnostics["args"], *args, stdin=stdin)
         require(result.returncode == expected, result.stderr.decode("utf-8", "replace"))
         report = json.loads(result.stderr)
         require(
@@ -173,7 +220,7 @@ def diagnose(sylc, project):
             require(not report["diagnostics"], report["diagnostics"])
         return result.stdout, report
 
-    def query(name, *args):
+    def query(name, *args, stdin=None):
         # test --json and test --plan FILE --json have distinct reports.
         flags = set(args) | {"--json"}
         (contract,) = (
@@ -184,7 +231,7 @@ def diagnose(sylc, project):
             and flags.issuperset(output.get("when_present", []))
             and flags.isdisjoint(output.get("when_absent", []))
         )
-        text, _ = invoke(name, *args, "--json")
+        text, _ = invoke(name, *args, "--json", stdin=stdin)
         data = json.loads(text)
         version = contract["schema_version"]
         if version is None:
@@ -200,6 +247,7 @@ def diagnose(sylc, project):
     path = project / FILE
     path.parent.mkdir()
     path.write_bytes(SOURCE)
+    (project / "plan.json").write_bytes(PLAN)
     _, report = invoke("check", expected=capabilities["exit_codes"]["failure"])
     repair(path, report, diagnostics.get("explainable_codes", []), query)
     invoke("check")

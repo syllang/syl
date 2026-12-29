@@ -10,11 +10,12 @@ from pathlib import Path
 
 
 def exercise(project, agent, compiler):
-    def run(*args, expected):
+    def run(*args, expected, stdin=None):
         result = subprocess.run(
             [compiler, "--no-std", "--diagnostics-format=json", *args],
             cwd=project,
             capture_output=True,
+            input=stdin,
         )
         assert result.returncode == expected, result
         return result
@@ -72,6 +73,56 @@ def exercise(project, agent, compiler):
         refuse(stale, lambda *_: guide)
     path.write_bytes(agent.SOURCE + b"// edited after check\n")
     refuse(original, lambda *_: guide)
+
+    path.write_bytes(agent.SOURCE)
+    plan = project / "plan.json"
+    plan.write_bytes(agent.PLAN)
+    proposal = json.loads(run("fix", "--json", expected=0).stdout)
+
+    def query(*args, stdin=None):
+        assert path.read_bytes() == agent.SOURCE, "verification must precede any edit"
+        return json.loads(run(*args, "--json", expected=0, stdin=stdin).stdout)
+
+    def broken_plan(*args, stdin=None):
+        if not stdin:
+            return query(*args)
+        assert json.loads(stdin) == proposal
+        failed = run(*args, "--json", expected=1, stdin=stdin)
+        assert json.loads(failed.stderr)["diagnostics"][-1]["code"] == "E_TEST_EXPECT"
+        raise RuntimeError(failed.stderr)
+
+    plan.write_bytes(agent.PLAN.replace(b'"y": 1', b'"y": 0'))
+    refuse(original, broken_plan)
+    plan.write_bytes(agent.PLAN)
+
+    for key, value in (
+        ("new_text", "// injected"),
+        ("requires", ["unknown_condition"]),
+        ("document_version", 42),
+        ("source_sha256", "0" * 64),
+        ("edited_sha256", "0" * 64),
+    ):
+        damaged = copy.deepcopy(proposal)
+        damaged["candidate"][key] = value
+        refuse(original, lambda name, *_: guide if name == "explain" else damaged)
+
+    def unverified(*args, stdin=None):
+        data = query(*args, stdin=stdin)
+        if stdin:
+            data["verification"]["observations"] = 0
+        return data
+
+    refuse(original, unverified)
+
+    def superseded(*args, stdin=None):
+        data = query(*args, stdin=stdin)
+        if stdin:
+            (project / "src/other.syl").write_text("cell Other() {}\n", encoding="utf-8")
+        return data
+
+    refuse(original, superseded)
+    (project / "src/other.syl").unlink()
+    assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
 
     # An edit that only removes the structural diagnostic must still fail verification.
     path.write_bytes(agent.SOURCE.replace(b"y := not x\n    y := not x", b"y := x"))
