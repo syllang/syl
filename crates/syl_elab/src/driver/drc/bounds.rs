@@ -1,9 +1,11 @@
 mod instances;
 
+use std::{cell::OnceCell, collections::BTreeMap};
+
 use crate::{
     CompileError, DriverError,
     driver::place::{DriverBound, DriverObjectTable, DriverPlace, DriverStaticRange},
-    eir::{EirExpr, EirGuard, EirOrigin},
+    eir::{EirDesign, EirExpr, EirGuard, EirGuardFrame, EirGuardLabel, EirOrigin},
 };
 
 use super::loop_bounds::{DriverLoopBounds, DriverLoopGuard, PackedElement};
@@ -11,21 +13,52 @@ use super::loop_bounds::{DriverLoopBounds, DriverLoopGuard, PackedElement};
 #[non_exhaustive]
 pub(super) struct DriverBoundsChecker<'a> {
     objects: &'a DriverObjectTable,
+    design: &'a EirDesign,
+    defaults: OnceCell<BTreeMap<&'a str, BTreeMap<EirGuardLabel, bool>>>,
 }
 
 impl<'a> DriverBoundsChecker<'a> {
-    pub(super) fn new(objects: &'a DriverObjectTable) -> Self {
-        Self { objects }
+    pub(super) fn new(design: &'a EirDesign, objects: &'a DriverObjectTable) -> Self {
+        Self {
+            objects,
+            design,
+            defaults: OnceCell::new(),
+        }
+    }
+
+    // A missing choice is unresolved. Only a known opposite branch or
+    // empty loop rules out a projection at the module's defaults.
+    fn inactive_by_default(&self, module: &str, guard: &EirGuard) -> bool {
+        if guard.is_root() {
+            return false;
+        }
+        let defaults = self.defaults.get_or_init(|| {
+            self.design
+                .modules()
+                .iter()
+                .map(|m| (m.name(), instances::default_branches(m)))
+                .collect()
+        });
+        let Some(choices) = defaults.get(module) else {
+            return false;
+        };
+        guard.frames().iter().any(|frame| match frame {
+            EirGuardFrame::IfThen { label } | EirGuardFrame::Loop { label, .. } => {
+                choices.get(label) == Some(&false)
+            }
+            EirGuardFrame::IfElse { label } => choices.get(label) == Some(&true),
+        })
     }
 
     pub(super) fn check_place(
         &self,
+        module: &str,
         place: &DriverPlace,
         guard: &EirGuard,
         origin: &EirOrigin,
     ) -> Result<(), CompileError> {
         let checker = PlaceBounds::new(place, guard, self.objects);
-        if checker.is_within_bounds() {
+        if checker.is_within_bounds(|| self.inactive_by_default(module, guard)) {
             return Ok(());
         }
         Err(CompileError::driver_error(
@@ -56,7 +89,7 @@ impl<'a> PlaceBounds<'a> {
         }
     }
 
-    fn is_within_bounds(&self) -> bool {
+    fn is_within_bounds(&self, inactive_by_default: impl FnOnce() -> bool) -> bool {
         match self.range_for(self.place) {
             BoundsResult::Valid(_) => true,
             BoundsResult::Unknown => {
@@ -64,7 +97,11 @@ impl<'a> PlaceBounds<'a> {
                     return true;
                 }
                 if let Some(width) = self.root_width().and_then(DriverBound::default_width) {
-                    return self.fits_width(width);
+                    // Only the root width can grow at placement. A bad
+                    // selection within an element is invalid at any width.
+                    // Concrete placements check their active branches again.
+                    return self.fits_width(width)
+                        || (self.fits_width(u64::MAX) && inactive_by_default());
                 }
                 self.is_symbolic_slice_projection(self.place)
             }

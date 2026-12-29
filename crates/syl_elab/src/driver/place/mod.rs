@@ -422,17 +422,20 @@ impl DriverExpr {
 
     // Unrolling a generate loop substitutes its index but preserves the
     // enclosing additions. Collect at most one name and a checked offset.
-    fn index_sum(&self) -> Option<(Option<&str>, u64)> {
+    fn index_sum(&self, resolve: &impl Fn(&str) -> Option<u64>) -> Option<(Option<&str>, u64)> {
         match self {
             Self::Int(value) => Some((None, *value)),
-            Self::Ident(name) => Some((Some(name), 0)),
+            Self::Ident(name) => match resolve(name) {
+                Some(value) => Some((None, value)),
+                None => Some((Some(name), 0)),
+            },
             Self::Binary {
                 op: EirBinaryOp::Add,
                 left,
                 right,
             } => {
-                let (a, x) = left.index_sum()?;
-                let (b, y) = right.index_sum()?;
+                let (a, x) = left.index_sum(resolve)?;
+                let (b, y) = right.index_sum(resolve)?;
                 if a.is_some() && b.is_some() {
                     return None;
                 }
@@ -443,15 +446,28 @@ impl DriverExpr {
     }
 
     pub(crate) fn constant_index(&self) -> Option<u64> {
-        let (name, offset) = self.index_sum()?;
+        let (name, offset) = self.index_sum(&|_| None)?;
         name.is_none().then_some(offset)
     }
 
     // The caller must establish that the name is a static parameter or the
     // current generate index. Runtime arithmetic could wrap.
     pub(crate) fn index_with_offset(&self) -> Option<(&str, u64)> {
-        let (name, offset) = self.index_sum()?;
+        let (name, offset) = self.index_sum(&|_| None)?;
         Some((name?, offset))
+    }
+
+    /// Resolve static parameters in a sum with exactly one occurrence of
+    /// the induction variable. The loop shadows any outer binding of its name.
+    pub(crate) fn static_index_offset(
+        &self,
+        index: &str,
+        resolve: impl Fn(&str) -> Option<u64>,
+    ) -> Option<u64> {
+        let (name, offset) = self.index_sum(&|name| {
+            if name == index { None } else { resolve(name) }
+        })?;
+        (name == Some(index)).then_some(offset)
     }
 
     pub(crate) fn as_int(&self) -> Option<u64> {

@@ -53,6 +53,7 @@ impl DriverDrcReport {
 pub(crate) struct DriverDrcChecker<'a> {
     eir: &'a EirDesign,
     facts: &'a DriverFacts,
+    bounds: DriverBoundsChecker<'a>,
     opaque_summaries: &'a syl_sema::OpaqueSummaryTable,
     errors: Vec<CompileError>,
 }
@@ -66,6 +67,7 @@ impl<'a> DriverDrcChecker<'a> {
         Self {
             eir,
             facts,
+            bounds: DriverBoundsChecker::new(eir, facts.objects()),
             opaque_summaries,
             errors: Vec::new(),
         }
@@ -186,8 +188,8 @@ impl<'a> DriverDrcChecker<'a> {
             DriveEffect::Continuous => drive.target_place(),
             DriveEffect::Next { storage_target } => storage_target,
         };
-        DriverBoundsChecker::new(self.facts.objects())
-            .check_place(target, drive.guard(), drive.origin())
+        self.bounds
+            .check_place(drive.module(), target, drive.guard(), drive.origin())
             .err()
     }
 
@@ -223,8 +225,8 @@ impl<'a> DriverDrcChecker<'a> {
         {
             source = base;
         }
-        DriverBoundsChecker::new(self.facts.objects())
-            .check_place(source, read.guard(), read.origin())
+        self.bounds
+            .check_place(read.module(), source, read.guard(), read.origin())
             .err()
     }
 
