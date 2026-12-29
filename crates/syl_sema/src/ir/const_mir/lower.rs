@@ -192,7 +192,7 @@ impl<'a> ExprLowerer<'a> {
                             let [width] = args.as_slice() else {
                                 return self.unsupported_expr(expr.span(), expr.id());
                             };
-                            let Some(n) = self.conversion_width(width) else {
+                            let Some(n) = self.conversion_width(expr, width) else {
                                 return self.unsupported_expr(expr.span(), expr.id());
                             };
                             Some(n)
@@ -236,8 +236,14 @@ impl<'a> ExprLowerer<'a> {
         }
     }
 
-    fn conversion_width(&self, arg: &MirTypeRef) -> Option<u64> {
+    fn conversion_width(&self, expr: &HirBodyExpr, arg: &MirTypeRef) -> Option<u64> {
         if let Some(n) = arg.path_name().and_then(|name| name.parse().ok()) {
+            return Some(n);
+        }
+        if let Some(ty) = self.ctx.expr_type(self.owner, expr)
+            && let Some(crate::tir::ScalarDomain::Word { width: Some(n), .. }) =
+                crate::tir::ScalarDomain::of(ty)
+        {
             return Some(n);
         }
         let bits = MirTypeRef::path_type(vec!["Bits".into()], arg.span());

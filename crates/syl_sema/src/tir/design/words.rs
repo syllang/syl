@@ -21,7 +21,7 @@ impl ScalarDomain {
         Some(magnitude.wrapping_neg() & (u64::MAX >> (64 - width)))
     }
 
-    pub(in crate::tir) fn of(ty: &TirType) -> Option<Self> {
+    pub(crate) fn of(ty: &TirType) -> Option<Self> {
         let width = match ty {
             TirType::Bit => Some(1),
             TirType::SInt { width } | TirType::UInt { width } | TirType::Bits { width } => {

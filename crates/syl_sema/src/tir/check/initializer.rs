@@ -124,8 +124,14 @@ impl TypePhaseChecker {
                     self.check_const_initializer(&arg.value, errors)?;
                 }
                 if errors.len() == before {
-                    if let Some(result) = self.bit_call(owner, callee, args) {
-                        Self::record_recoverable(errors, result);
+                    if let Some(result) = self.bit_call(owner, callee, args)
+                        && let Some(ty) = Self::record_recoverable(errors, result)
+                        && crate::tir::ScalarDomain::of(&ty).is_some()
+                        && !self.expr_types.contains_key(&expr.id())
+                    {
+                        // A nested conversion has no declaration of its own.
+                        // Keep the layout resolved in this lexical scope.
+                        self.record_expr_type(expr, ty)?;
                     }
                     Self::record_recoverable(errors, self.check_call_types(callee, args));
                     if self.fn_expr_is_void(expr) {

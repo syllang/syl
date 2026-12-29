@@ -271,3 +271,33 @@ fn memory_initializers_never_silently_discard_high_bits() {
     assert!(error.message.contains("128-bit inline memory image"));
     assert_eq!(&invalid[error.span.start..error.span.end], "Word");
 }
+
+#[test]
+fn conversions_use_the_lexical_width_inside_a_call_argument() {
+    for width in ["W", "max(1,W)", "min(pow2(7),W)"] {
+        for shadowed in ["", "const W:nat=65"] {
+            let source = format!(
+                r#"
+                fn keep(v:UInt<127>)->UInt<127>{{v}}
+                fn same(a:UInt<127>,b:UInt<127>)->bool{{a==b}}
+                const Full:UInt<127>=(1 << 127)-1
+                const Byte:UInt<8>=255
+                {shadowed}
+                cell T()->q:UInt<8>{{
+                    const W:nat=127
+                    const Y=keep(sext<{width}>(Byte))
+                    const Good:bool=same(Y,Full)
+                    if Good{{q:=257}}else{{q:=0}}
+                }}
+            "#
+            );
+            // Filling the high bits of a 65-bit word would leave the
+            // comparison false when the global W shadows the local width.
+            reject(&source, "E_MIDDLE_LITERAL_OUT_OF_RANGE", "257");
+            let valid = source.replace("q:=257", "q:=1").replace("q:=0", "q:=257");
+            let files = [SourceParser::new(&valid).parse_file().unwrap()];
+            let diagnostics = SemanticSession::new(&files).diagnostics();
+            assert!(diagnostics.is_empty(), "{valid} {diagnostics:?}");
+        }
+    }
+}
