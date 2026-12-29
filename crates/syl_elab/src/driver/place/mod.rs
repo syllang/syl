@@ -8,7 +8,7 @@ mod overlap;
 
 pub(crate) use bounds::layout::{DriverField, DriverLayout, LayoutKind};
 pub(crate) use bounds::{DriverBitRange, DriverBound, DriverStaticRange};
-pub(crate) use conditions::{LoopEndpoint, StaticTest};
+pub(crate) use conditions::{LoopEndpoint, StaticTest, expression_inputs};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]

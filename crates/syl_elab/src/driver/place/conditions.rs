@@ -28,8 +28,7 @@ pub(crate) struct StaticChoice {
 impl StaticChoice {
     fn parse(module: &EirModule, expr: &EirExpr) -> Option<Self> {
         Self::exact(module, expr).or_else(|| {
-            let mut inputs = BTreeSet::new();
-            collect_inputs(expr, &mut inputs)?;
+            let inputs = expression_inputs(expr)?;
             Some(Self {
                 test: StaticTest::Dependencies(inputs),
                 positive: true,
@@ -96,12 +95,18 @@ impl StaticChoice {
 // Even without proving the truth of a predicate we can prove that it
 // is invariant along a particular axis. Unknown expressions conservatively
 // depend on every enclosing loop, including references in width operands.
+pub(crate) fn expression_inputs(expr: &EirExpr) -> Option<BTreeSet<String>> {
+    let mut inputs = BTreeSet::new();
+    collect_inputs(expr, &mut inputs)?;
+    Some(inputs)
+}
+
 fn collect_inputs(expr: &EirExpr, inputs: &mut BTreeSet<String>) -> Option<()> {
     match expr {
         EirExpr::Ident(name) => {
             inputs.insert(name.clone());
         }
-        EirExpr::Int(_) | EirExpr::Bool(_) | EirExpr::Zero => {}
+        EirExpr::Int(_) | EirExpr::Bool(_) | EirExpr::Zero | EirExpr::HighZ | EirExpr::Str(_) => {}
         EirExpr::Unary { expr, .. } => collect_inputs(expr, inputs)?,
         EirExpr::Binary { left, right, .. } => {
             collect_inputs(left, inputs)?;
@@ -116,7 +121,37 @@ fn collect_inputs(expr: &EirExpr, inputs: &mut BTreeSet<String>) -> Option<()> {
             collect_inputs(then_value, inputs)?;
             collect_inputs(else_value, inputs)?;
         }
-        _ => return None,
+        EirExpr::Index { value, index } => {
+            collect_inputs(value, inputs)?;
+            collect_inputs(index, inputs)?;
+        }
+        EirExpr::IndexedPartSelect {
+            value,
+            index,
+            width,
+        } => {
+            collect_inputs(value, inputs)?;
+            collect_inputs(index, inputs)?;
+            collect_inputs(width.expr(), inputs)?;
+        }
+        EirExpr::Slice { value, high, low } => {
+            collect_inputs(value, inputs)?;
+            collect_inputs(high.expr(), inputs)?;
+            collect_inputs(low.expr(), inputs)?;
+        }
+        EirExpr::Select { arms, default, .. } => {
+            for arm in arms {
+                collect_inputs(arm.guard(), inputs)?;
+                collect_inputs(arm.value(), inputs)?;
+            }
+            collect_inputs(default, inputs)?;
+        }
+        EirExpr::Call { args, .. } | EirExpr::Concat(args) => {
+            for arg in args {
+                collect_inputs(arg, inputs)?;
+            }
+        }
+        EirExpr::Unsupported { .. } => return None,
     }
     Some(())
 }

@@ -15,6 +15,7 @@ use crate::{
     eir::{EirExpr, EirGuard},
 };
 pub(super) use conditions::{Predicate, coverage_choice};
+pub(super) use replication::same_enable;
 use std::fmt::Write as _;
 use syl_hw::ObjectId;
 use syl_span::Span;
