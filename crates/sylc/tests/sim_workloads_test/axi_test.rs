@@ -1,3 +1,5 @@
+#[path = "dma_control_test.rs"]
+mod control;
 #[path = "dma_engine_test.rs"]
 mod engine;
 #[path = "dma_memory_test.rs"]

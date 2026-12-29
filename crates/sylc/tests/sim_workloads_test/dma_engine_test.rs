@@ -50,9 +50,37 @@ fn finish(dut: &mut Bench, count: u32, code: u8, address: u32) {
     dut.expect(&[("done", 0), ("error", 0), ("rejected", 0)]);
 }
 
+// Keep X values out of the binary replay trace. In native four-state
+// simulation the padding of a readable source word may be uninitialized.
+fn check_unknown_padding(workload: &Workload) {
+    for bytes in 1..=3 {
+        let mut dut = Bench::new(workload);
+        start(&mut dut, Job::copy(0x20, 0x40, bytes));
+        dut.step(&[("bus_arready", 1)]);
+        dut.expect(&[("bus_rready", 1)]);
+        dut.set(&[("bus_arready", 0), ("bus_rvalid", 1), ("bus_rlast", 1)]);
+        let bits = bytes * 8;
+        let pixel = Value::from_u64(bits, 0xa5_6f_93);
+        let word = Value::concat(&[Value::x(32 - bits), pixel.clone()]).unwrap();
+        dut.sim.drive_named("bus_rdata", word).unwrap();
+        dut.sim.tick("clk").unwrap();
+        dut.set(&[("bus_rvalid", 0), ("bus_rlast", 0)]);
+        for _ in 0..2 {
+            dut.sim.tick("clk").unwrap();
+        }
+        dut.expect(&[
+            ("bus_wvalid", 1),
+            ("bus_wlast", 1),
+            ("bus_wstrb", (1 << bytes) - 1),
+            ("bus_wdata", pixel.as_u64().unwrap()),
+        ]);
+    }
+}
+
 #[test]
 fn dma_handles_byte_tails_delayed_responses_errors_and_reset() {
     let workload = Workload::example("dma/engine.syl", "DmaEngine");
+    check_unknown_padding(&workload);
     let mut dut = Bench::new(&workload);
     let mut memory = Memory::new(0xfe12_d4a5);
     idle(&dut, 0, 0, 0);
@@ -130,6 +158,7 @@ fn dma_handles_byte_tails_delayed_responses_errors_and_reset() {
         ),
         (Inject::EarlyLast, 6, 0x478),
         (Inject::LateLast, 6, 0x47c),
+        (Inject::Write(1), 7, 0x840),
         (Inject::Write(2), 7, 0x840),
         (Inject::Write(3), 7, 0x840),
     ] {

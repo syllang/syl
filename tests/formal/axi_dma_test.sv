@@ -108,8 +108,11 @@ module AxiDmaTest(
                  {1'b0, bus_awaddr[11:2]} + {3'd0, bus_awlen} < 11'd1024));
     wire mask_ok = bus_wstrb == 15 || (bus_wlast &&
                    (bus_wstrb == 1 || bus_wstrb == 3 || bus_wstrb == 7));
+    wire zero_tail = (bus_wstrb[1] || bus_wdata[15:8] == 0) &&
+                     (bus_wstrb[2] || bus_wdata[23:16] == 0) &&
+                     (bus_wstrb[3] || bus_wdata[31:24] == 0);
     wire w_ok = bus_wvalid == (need_w && pipeline[1]) &&
-                (!bus_wvalid || (bus_wlast == (written == length) && mask_ok));
+                (!bus_wvalid || (bus_wlast == (written == length) && mask_ok && zero_tail));
     wire channels_ok = bus_rready == reading && bus_bready == (writing && !need_aw && !need_w) &&
                        busy == (reading || writing || bus_arvalid);
     wire status_ok = rejected == denied &&

@@ -148,7 +148,10 @@ pub fn compare(work: &SimulationDir, backends: &[Backend], trace: &str, cycles: 
     for backend in backends {
         let out = run(&mut backend.command(work), "RTL comparison");
         let log = String::from_utf8(out.stdout).unwrap();
-        assert!(!log.contains("assert failed"), "{backend:?}: {log}");
+        assert!(
+            !log.contains("assert failed") && !log.contains("ERROR:"),
+            "{backend:?}: {log}"
+        );
         // Verilator 5.032 can constant-fold a timing-loop counter to zero after
         // the loop. Count completed comparisons from inside the loop instead.
         let checked = log
@@ -160,10 +163,20 @@ pub fn compare(work: &SimulationDir, backends: &[Backend], trace: &str, cycles: 
     }
 }
 
-pub fn expect_assertion(work: &SimulationDir, backends: &[Backend], trace: &str, cycle: u64) {
-    fs::write(work.0.join("trace"), trace).unwrap();
-    for backend in backends {
-        let out = backend.command(work).arg("+log_edges").output().unwrap();
+pub(super) fn expect_assertion(
+    workload: &super::Workload,
+    trace: &str,
+    cycle: u64,
+    message: &str,
+    instance: &str,
+) {
+    fs::write(workload.dir.0.join("trace"), trace).unwrap();
+    for backend in &workload.backends {
+        let out = backend
+            .command(&workload.dir)
+            .arg("+log_edges")
+            .output()
+            .unwrap();
         let log = format!(
             "{}{}",
             String::from_utf8_lossy(&out.stdout),
@@ -171,7 +184,7 @@ pub fn expect_assertion(work: &SimulationDir, backends: &[Backend], trace: &str,
         );
         // Icarus can continue after $error. Locate the first assertion in the edge log.
         let (before, _) = log
-            .split_once("assert failed")
+            .split_once(message)
             .unwrap_or_else(|| panic!("{backend:?}: {log}"));
         assert_eq!(
             before
@@ -181,7 +194,7 @@ pub fn expect_assertion(work: &SimulationDir, backends: &[Backend], trace: &str,
             Some(cycle.to_string().as_str()),
             "{backend:?}: {log}"
         );
-        assert!(log.contains("guard_inst"), "{backend:?}: {log}");
+        assert!(log.contains(instance), "{backend:?}: {log}");
         if matches!(backend, Backend::Verilator) {
             assert!(!out.status.success(), "Verilator missed the assertion");
         }

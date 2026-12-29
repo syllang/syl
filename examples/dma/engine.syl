@@ -121,8 +121,17 @@ cell DmaEngine<D: Domain>(
     bus.awburst := 1
     bus.awprot := 2
     bus.wvalid := adjusted.valid
-    bus.wdata := as_uint(pack(adjusted.payload.pixels))
-    for i in 0..4 { bus.wstrb[i] := adjusted.payload.keep[i] }
+    // A partial source word can include adjacent pixels. Suppress their
+    // values even on inactive WDATA lanes.
+    signal data: [4] UInt<8>
+    for i in 0..4 {
+        bus.wstrb[i] := adjusted.payload.keep[i]
+        data[i] := select priority {
+            adjusted.payload.keep[i] => adjusted.payload.pixels[i],
+            default => 0,
+        }
+    }
+    bus.wdata := as_uint(pack(data))
     bus.wlast := adjusted.payload.last
     adjusted.ready := bus.wready
     next aw_sent := writing and (aw_sent or bus.awready)
