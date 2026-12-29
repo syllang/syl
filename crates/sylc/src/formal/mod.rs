@@ -16,7 +16,6 @@ use crate::{
     cli_error,
     output::{write_outputs, write_stdout},
     project::{Analysis, missing_graph},
-    sim,
 };
 use plan::{Goal, Mode, Plan};
 use serde::Serialize;
@@ -68,8 +67,10 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
     } else {
         selected.top().name()
     };
-    let design =
-        &SimDesign::from_hwir(hwir, sim_top, &target.parameters).map_err(sim::design_error)?;
+    let design = &SimDesign::from_hwir_with_images(hwir, sim_top, &target.parameters, |d| {
+        analysis.read_image(d)
+    })
+    .map_err(|e| analysis.load_error(e))?;
     let (options, mode, goal) = match command {
         args::Command::Prove(p) => (
             &p.options,

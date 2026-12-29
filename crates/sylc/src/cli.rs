@@ -20,6 +20,9 @@ pub(crate) struct CommonArgs {
     /// Verify a saved instance against the selected project before checking it.
     #[arg(long, value_name = "JSON", global = true)]
     pub instance: Option<PathBuf>,
+    /// Select a memory image relative to the working directory. Repeat per declared file. Project SHA-256 pins still apply.
+    #[arg(long = "resource", value_name = "DECLARED=PATH", global = true)]
+    pub resources: Vec<String>,
     /// Search this standard library root before manifest roots.
     #[arg(long = "std-root", value_name = "PATH", global = true)]
     pub std_roots: Vec<PathBuf>,

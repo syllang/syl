@@ -58,21 +58,28 @@ impl SylcApp {
             Self::from_arg_matches_mut(&mut matches).map_err(|error| error.format(&mut command))?;
 
         // Clap propagates the deepest global value back to its parents, replacing
-        // earlier occurrences even for Append. Only if roots were lost, replay
+        // earlier occurrences even for Append. Only if values were lost, replay
         // the validated options together so clap retains their order and OS paths.
-        let roots: Vec<_> = args
+        let repeated: Vec<_> = args
             .iter()
             .skip(1)
             .take_while(|arg| *arg != "--")
             .filter(|arg| {
                 arg.as_encoded_bytes().starts_with(b"--std-root=")
                     || arg.as_encoded_bytes().starts_with(b"--package-root=")
+                    || arg.as_encoded_bytes().starts_with(b"--resource=")
             })
             .collect();
-        if roots.len() > app.common.std_roots.len() + app.common.package_roots.len() {
-            let roots = <Self as Parser>::try_parse_from(args.first().into_iter().chain(roots))?;
-            app.common.std_roots = roots.common.std_roots;
-            app.common.package_roots = roots.common.package_roots;
+        if repeated.len()
+            > app.common.std_roots.len()
+                + app.common.package_roots.len()
+                + app.common.resources.len()
+        {
+            let parsed =
+                <Self as Parser>::try_parse_from(args.first().into_iter().chain(repeated))?;
+            app.common.std_roots = parsed.common.std_roots;
+            app.common.package_roots = parsed.common.package_roots;
+            app.common.resources = parsed.common.resources;
         }
         Ok(app)
     }
@@ -135,6 +142,13 @@ impl SylcApp {
         };
         if let RunMode::Emit(output) = &mode {
             output.validate()?;
+        }
+        if !self.common.resources.is_empty() && self.common.instance.is_none() {
+            match &mode {
+                RunMode::Instance(_) | RunMode::Sim(_) | RunMode::Check(_) => {}
+                RunMode::Test(options) if options.bench.plan.is_some() => {}
+                _ => return Err("--resource requires a selected instance or a command that consumes memory images".into()),
+            }
         }
         if self.common.instance.is_some()
             && !matches!(
