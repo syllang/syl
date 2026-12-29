@@ -298,6 +298,7 @@ impl<'checker> TirConstTermResolver<'checker> {
         // dimension instead requires checked arithmetic at every step.
         let left = if natural
             && op == MirBinaryOp::Sub
+            && right != TirConstTerm::NatLiteral(0)
             && left != right
             && !matches!(&left, TirConstTerm::Builtin { name, args }
                 if name == "max" && args.contains(&right))

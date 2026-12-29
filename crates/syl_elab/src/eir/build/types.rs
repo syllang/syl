@@ -548,7 +548,7 @@ where
         }
         if let Some((len, elem)) = ty.array() {
             return MirTypeRef::array_type(
-                len.clone(),
+                self.canonical_length(owner, len, bind),
                 self.canonicalize_type_for_owner(owner, elem, bind),
                 ty.span(),
             );

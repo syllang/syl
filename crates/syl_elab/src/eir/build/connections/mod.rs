@@ -123,15 +123,12 @@ where
                 let width = spec
                     .array_len
                     .map(|len| {
+                        let count = self.length_bound(env.owner, len);
                         EirBound::new(
-                            format!(
-                                "({})*({})",
-                                self.array_len_key(env.owner, len),
-                                field_width.source()
-                            ),
+                            format!("({})*({})", count.source(), field_width.source()),
                             EirExpr::binary(
                                 EirBinaryOp::Mul,
-                                self.array_len_expr(env.owner, len),
+                                count.expr().clone(),
                                 field_width.expr().clone(),
                             ),
                         )

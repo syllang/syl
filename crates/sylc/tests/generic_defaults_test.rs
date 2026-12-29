@@ -329,6 +329,59 @@ fn open_array_lengths_follow_renamed_defaults_through_another_cell() {
 }
 
 #[test]
+fn array_bounds_lower_nested_math_and_compare_positive_lengths() {
+    for mode in ["place", "inplace"] {
+        for (default, lanes) in [
+            ("N-1", "A-1"),
+            ("N-0", "A"),
+            ("N-1", "max(A,1)-1"),
+            ("max(1,clog2(N))+1", "max(1,clog2(A))+1"),
+        ] {
+            let src = format!(
+                "cell Pass<N:nat=8,W:nat={default}>(x:in [W]Bit)->q:[W]Bit{{q:=x}}
+                 cell Top<A:nat=8,B:nat=8>(x:in [{lanes}]Bit)->y:[{lanes}]Bit{{
+                     let v={mode} Pass<A,_>(x:x)
+                     y:=v
+                 }}"
+            );
+            let design = MiddleCompiler::new()
+                .compile_sources(&[&src])
+                .unwrap_or_else(|e| panic!("{e}\n{src}"));
+            let rtl = SystemVerilogBackend::new().emit(&design).unwrap();
+            assert!(!rtl.contains("max("), "{rtl}");
+            if default.contains("clog2") {
+                assert!(rtl.contains("$clog2("), "{rtl}");
+            }
+            for a in [2u64, 3, 8, 17] {
+                let width = match default {
+                    "N-1" => a as u32 - 1,
+                    "N-0" => a as u32,
+                    _ => (64 - (a - 1).leading_zeros()).max(1) + 1,
+                };
+                let params = [("A".into(), ParamValue::Nat(a))].into();
+                let d = SimDesign::from_hwir(&design, "Top", &params).unwrap();
+                let mut sim = Simulator::new(&d);
+                let x = Value::from_u64(width, u64::MAX);
+                sim.drive_named("x", x.clone()).unwrap();
+                sim.eval_comb().unwrap();
+                assert_eq!(sim.read_named("y").unwrap(), &x);
+            }
+            reject(&src.replace("Pass<A,_>", "Pass<B,_>"), "type mismatch");
+            if default == "N-1" {
+                reject(&src.replace("W:nat=N-1", "W:nat=N-2"), "type mismatch");
+            }
+            if lanes == "A-1" {
+                // Saturating an intermediate subtraction changes the length at A=0.
+                reject(
+                    &src.replace("A-1", "A-1+2").replace("N-1", "N-1+2"),
+                    "type mismatch",
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn natural_choices_fold_after_prior_arguments_or_require_an_explicit_override() {
     let decl = "cell Word<N:nat,W:nat=select priority{N eq 0=>1,default=>N,}>(
         x:in UInt<W>)->q:UInt<W>{q:=x}";
@@ -402,6 +455,52 @@ fn nested_inplace_arguments_are_substituted_once() {
                 sim.read_named("y").unwrap().as_u64(),
                 Some((1 << width) - 2)
             );
+        }
+    }
+}
+
+#[test]
+fn array_results_and_type_arguments_resolve_constants_before_crossing_packages() {
+    let child = "
+        const M:nat=2
+        const EXTRA:nat=2
+        cell Pass<N:nat=8>(x:in [clog2(N+EXTRA)+1]Bit)->q:[clog2(N+EXTRA)+1]Bit{q:=x}
+        cell Relay<T>(x:in T)->q:T{signal intermediate:T:=x q:=intermediate}
+    ";
+    for mode in ["place", "inplace"] {
+        let top = format!(
+            "use child.Pass
+             use child.Relay
+             const EXTRA:nat=7
+             cell Top<M:nat=8>(
+                 x:in [clog2(M+2)+1]Bit, y:out [clog2(M+2)+1]Bit,
+                 a:in [M+7]Bit, b:out [M+7]Bit
+             ){{
+                 let result={mode} Pass<M>(x:x)
+                 let copy={mode} Relay<[M+EXTRA]Bit>(x:a)
+                 y:=result
+                 b:=copy
+             }}"
+        );
+        let design = MiddleCompiler::new()
+            .compile_sources_with_paths(&[
+                (vec!["child".into()], child),
+                (vec!["user".into()], &top),
+            ])
+            .unwrap_or_else(|e| panic!("{e}\n{top}"));
+        let rtl = SystemVerilogBackend::new().emit(&design).unwrap();
+        assert!(!rtl.contains("EXTRA"), "{rtl}");
+        for m in [1u64, 6, 7, 14, 15] {
+            let params = [("M".into(), ParamValue::Nat(m))].into();
+            let d = SimDesign::from_hwir(&design, "Top", &params).unwrap();
+            let mut sim = Simulator::new(&d);
+            let x = Value::from_u64(65 - (m + 1).leading_zeros(), u64::MAX);
+            let a = Value::from_u64(m as u32 + 7, u64::MAX);
+            sim.drive_named("x", x.clone()).unwrap();
+            sim.drive_named("a", a.clone()).unwrap();
+            sim.eval_comb().unwrap();
+            assert_eq!(sim.read_named("y").unwrap(), &x);
+            assert_eq!(sim.read_named("b").unwrap(), &a);
         }
     }
 }

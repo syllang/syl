@@ -89,7 +89,7 @@ impl TypePhaseChecker {
     ) -> bool {
         use TirType::{Array, View};
         let same_shape = match (expected, actual) {
-            (Array { len: a, .. }, Array { len: b, .. }) => self.const_terms_compatible(a, b),
+            (Array { len: a, .. }, Array { len: b, .. }) => self.same_array_length(a, b),
             (View { .. }, View { .. }) => true,
             _ => false,
         };
@@ -121,7 +121,7 @@ impl TypePhaseChecker {
             | (Bits { width: a }, Bits { width: b })
             | (SInt { width: a }, SInt { width: b }) => self.const_terms_compatible(a, b),
             (Array { len: a, elem: ae }, Array { len: b, elem: be }) => {
-                self.const_terms_compatible(a, b) && self.types_compatible_for_return(ae, be, false)
+                self.same_array_length(a, b) && self.types_compatible_for_return(ae, be, false)
             }
             (View { base: a, view: av }, View { base: b, view: bv }) => {
                 av == bv && self.types_compatible_for_return(a, b, false)
@@ -178,6 +178,38 @@ impl TypePhaseChecker {
                 )
             }),
         }
+    }
+
+    // A complete array length must be positive. On that domain, N-K and
+    // max(N,K)-K have the same value. Never strip a clamp inside a larger
+    // expression, where an intermediate zero might turn into a positive size.
+    fn same_array_length(&self, a: &TirConstTerm, b: &TirConstTerm) -> bool {
+        fn difference(term: &TirConstTerm) -> Option<(&TirConstTerm, &TirConstTerm)> {
+            use TirConstTerm::{Binary, Builtin};
+            let Binary {
+                op: syl_hir::MirBinaryOp::Sub,
+                left,
+                right,
+            } = term
+            else {
+                return None;
+            };
+            if let Builtin { name, args } = &**left
+                && name == "max"
+                && let [a, b] = args.as_slice()
+            {
+                if a == right.as_ref() {
+                    return Some((b, right));
+                }
+                if b == right.as_ref() {
+                    return Some((a, right));
+                }
+            }
+            Some((left, right))
+        }
+        let a = self.evaluated_const_term(a);
+        let b = self.evaluated_const_term(b);
+        a == b || matches!((difference(&a), difference(&b)), (Some(x), Some(y)) if x == y)
     }
 
     fn const_terms_compatible(&self, a: &TirConstTerm, b: &TirConstTerm) -> bool {
