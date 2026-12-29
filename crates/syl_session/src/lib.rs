@@ -6,6 +6,7 @@ mod cutover_tests;
 mod database;
 mod document;
 mod error;
+pub mod hardware;
 mod host;
 mod import_resolver;
 mod manifest;

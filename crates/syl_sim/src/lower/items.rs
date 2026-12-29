@@ -247,7 +247,7 @@ impl Lower<'_> {
                 let clock = self.clock(clock, scope)?;
                 let trigger = self.expression(trigger, scope)?;
                 let message = self.message(message, scope)?;
-                let source = scope.location("", "", origin);
+                let source = scope.binding("", origin);
                 self.design.logs.push(SimLog {
                     source,
                     clock,
