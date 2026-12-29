@@ -1,9 +1,11 @@
 //! Compile one reachable design. All artifacts are preflighted together before publishing.
 mod binding;
+mod board;
 mod image;
 mod interface;
 mod report;
 mod resources;
+mod route;
 mod synthesis;
 mod tool;
 
@@ -45,6 +47,9 @@ pub(crate) struct BuildOptions {
     /// Link a checked import-sv binding. Repeat for each reachable external cell.
     #[arg(long = "binding", value_name = "PATH")]
     bindings: Vec<PathBuf>,
+    /// Validate a board.toml or its directory and emit board.pcf and board.sdc.
+    #[arg(long, value_name = "PATH")]
+    board: Option<PathBuf>,
     /// Print the report as a versioned JSON document.
     #[arg(long)]
     json: bool,
@@ -55,7 +60,12 @@ pub(crate) fn run<'a>(
     options: &BuildOptions,
     protected: impl Iterator<Item = &'a Path>,
 ) -> Result<()> {
-    let bundle = Bundle::emit(snapshot, options)?;
+    let mut bundle = Bundle::emit(snapshot, options)?;
+    if let Some(path) = &options.board {
+        let design = synthesis::specialize(snapshot, &bundle.report.top, &Default::default())
+            .map_err(|e| board::error(e.message))?;
+        bundle.attach_board(path, &synthesis::port_widths(&design))?;
+    }
     bundle.publish(snapshot, options, protected)
 }
 
@@ -132,6 +142,8 @@ impl Bundle {
         let report = BuildReport {
             schema_version: 1,
             synthesis: None,
+            board: None,
+            place_route: None,
             top: top.name().into(),
             modules: sv
                 .files()

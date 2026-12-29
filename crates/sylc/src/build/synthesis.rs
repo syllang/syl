@@ -2,7 +2,7 @@
 mod netlist;
 
 use super::{
-    BuildOptions, Bundle, Result, report,
+    BuildOptions, Bundle, Result, board, report,
     resources::{Resources, Target},
     tool::Workspace,
 };
@@ -19,9 +19,12 @@ use syl_span::Diagnostic;
 pub(crate) struct SynthOptions {
     #[command(flatten)]
     build: BuildOptions,
-    /// Map generic 4-LUTs or use the specified FPGA family.
-    #[arg(long, value_enum, default_value_t = Target::Generic)]
-    target: Target,
+    /// Map this family (defaults to the board target or generic 4-LUTs).
+    #[arg(long, value_enum)]
+    target: Option<Target>,
+    /// Run nextpnr-ice40 using --board and write routed.asc and route.json.
+    #[arg(long)]
+    place_route: bool,
     /// Override a top-level natural number or boolean parameter. Repeat for multiple parameters.
     #[arg(long = "param", value_name = "NAME=VALUE")]
     params: Vec<String>,
@@ -73,6 +76,9 @@ pub(crate) fn synthesize<'a>(
     options: &SynthOptions,
     protected: impl Iterator<Item = &'a Path>,
 ) -> Result<()> {
+    if options.place_route && options.build.board.is_none() {
+        return Err(board::error("--place-route requires --board"));
+    }
     let mut bundle = Bundle::emit(snapshot, &options.build)?;
     let params = crate::sim::parameters(&options.params).map_err(|e| error(e.message))?;
     let concrete = {
@@ -80,7 +86,17 @@ pub(crate) fn synthesize<'a>(
         bundle.canonicalize_images(&design)?;
         ConcreteTop::from_design(&design)?
     };
-    let script = build_script(&bundle.report, options.target, &params);
+    if let Some(path) = &options.build.board {
+        bundle.attach_board(path, &concrete.widths)?;
+    }
+    let board_target = bundle.report.board.as_ref().map(|board| board.target);
+    if let (Some(target), Some(required)) = (options.target, board_target)
+        && target != required
+    {
+        return Err(board::error("--target does not match the selected board"));
+    }
+    let target = options.target.or(board_target).unwrap_or(Target::Generic);
+    let script = build_script(&bundle.report, target, &params);
     bundle.files.push(("synth.ys".into(), script));
     let workspace = Workspace::new(bundle.artifacts())?;
     let log = workspace.run("yosys", &["-Q", "-T", "-q", "-s", "synth.ys"])?;
@@ -99,12 +115,12 @@ pub(crate) fn synthesize<'a>(
         .map(str::to_owned)
         .collect();
     bundle.report.synthesis = Some(Synthesis {
-        target: options.target,
+        target,
         parameters: concrete.parameters,
         port_widths: concrete.widths,
         memories: design.memories(),
         rtl_path: RtlPath::read(top, &path),
-        resources: Resources::count(options.target, &cells)?,
+        resources: Resources::count(target, &cells)?,
         cells,
         warnings,
         yosys: post.creator,
@@ -115,6 +131,9 @@ pub(crate) fn synthesize<'a>(
         ("netlist.json".into(), mapped),
         ("yosys.log".into(), log),
     ]);
+    if options.place_route {
+        bundle.place_and_route(&workspace)?;
+    }
     bundle.publish(snapshot, &options.build, protected)
 }
 
@@ -211,7 +230,10 @@ fn build_script(
         Target::Generic => "synth -flatten -lut 4",
         Target::Xc7 => "synth_xilinx -flatten -family xc7",
         Target::Ecp5 => "synth_ecp5",
-        Target::Ice40 => "synth_ice40",
+        Target::Ice40 => report
+            .board
+            .as_ref()
+            .map_or("synth_ice40", board::Board::mapper),
     };
     writeln!(
         script,

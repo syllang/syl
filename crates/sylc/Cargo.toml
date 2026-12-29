@@ -18,6 +18,7 @@ path = "src/main.rs"
 roxmltree = "0.21"
 same-file = "1"
 tempfile = "3.10"
+toml.workspace = true
 syl_sim.workspace = true
 clap.workspace = true
 serde.workspace = true

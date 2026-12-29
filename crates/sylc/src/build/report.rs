@@ -2,10 +2,12 @@
 use super::{
     Result,
     binding::{self, External},
+    board::Board,
     identifier,
     image::{self, Image},
     interface::{Interface, Role},
     resources::Resources,
+    route::Placement,
     synthesis::{ParameterValue, Synthesis},
     write_stdout,
 };
@@ -59,7 +61,9 @@ pub(super) struct BuildReport {
     pub memory_images: Vec<Image>,
     pub filelist: Vec<String>,
     pub interface: Interface,
+    pub board: Option<Board>,
     pub synthesis: Option<Synthesis>,
+    pub place_route: Option<Placement>,
 }
 
 impl BuildReport {
@@ -79,7 +83,9 @@ impl BuildReport {
             fs::read(&path).map_err(|e| error(format!("cannot read {}: {e}", path.display())))?;
         let report: Self = serde_json::from_slice(&bytes)
             .map_err(|e| error(format!("invalid {}: {e}", path.display())))?;
-        report.validate()?;
+        report
+            .validate()
+            .map_err(|e| error(format!("invalid {}: {}", path.display(), e.message)))?;
         Ok(report)
     }
 
@@ -90,8 +96,24 @@ impl BuildReport {
                 self.schema_version
             )));
         }
+        if let Some(board) = &self.board {
+            board.validate(&self.interface)?;
+            if self
+                .synthesis
+                .as_ref()
+                .is_some_and(|s| s.target != board.target)
+            {
+                return Err(error("synthesis target differs from board"));
+            }
+        }
         if let Some(synthesis) = &self.synthesis {
             synthesis.validate(&self.interface)?;
+        }
+        if let Some(route) = &self.place_route {
+            let (Some(board), Some(_)) = (&self.board, &self.synthesis) else {
+                return Err(error("placement requires board and synthesis data"));
+            };
+            route.validate(board)?;
         }
         let unique: BTreeSet<_> = self.modules.iter().collect();
         if !unique.contains(&self.top)
@@ -155,9 +177,16 @@ impl BuildReport {
                 text.push('\n');
             }
         }
+        if let Some(board) = &self.board {
+            board.describe(&mut text);
+        }
         if let Some(synthesis) = &self.synthesis {
             synthesis.describe(&mut text)?;
-            text.push_str("Physical timing unavailable without place and route.\n");
+            if let Some(route) = &self.place_route {
+                route.describe(&mut text);
+            } else {
+                text.push_str("Physical timing unavailable without place and route.\n");
+            }
         } else {
             text.push_str("Synthesis and timing unavailable for an RTL-only build.\n");
         }
@@ -197,6 +226,9 @@ impl BuildReport {
         let (Some(current), Some(prior)) = (&self.synthesis, &previous.synthesis) else {
             return Err(error("--compare requires two synthesis reports"));
         };
+        if self.board.as_ref().map(Board::mapper) != previous.board.as_ref().map(Board::mapper) {
+            return Err(error("cannot compare reports for different board mappings"));
+        }
         if current.target != prior.target {
             return Err(error(
                 "cannot compare reports for different synthesis targets",
