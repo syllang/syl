@@ -553,6 +553,7 @@ cell Top(q: inout [4] Bit, d: in Bit) {
         suggestion: "Match the resource key to the exact @mem_init_file path. Resolve project paths from the manifest directory and --resource paths from the working directory. Verify the file bytes against the expected SHA-256. An override must still match a project pin.",
         example: Example {
             file: "firmware.hex",
+            after_args: None,
             severity: "error",
             args: &[
                 "sim",
