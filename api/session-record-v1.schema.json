@@ -73,6 +73,7 @@
     "footer": {
       "type": "object",
       "additionalProperties": false,
+      "description": "Write only after the final response, stdout EOF without trailing bytes and the expected process exit. A terminal error requires exit 1. Close or clean input EOF requires exit 0.",
       "required": ["end"],
       "properties": {"end": {"type": "integer", "minimum": 0}}
     }

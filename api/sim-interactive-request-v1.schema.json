@@ -25,6 +25,7 @@
       }
     },
     "peek": {
+      "description": "Read settled signals after a completed step. A memory read does not satisfy this requirement.",
       "type": "object",
       "additionalProperties": false,
       "required": ["op", "read"],
@@ -34,7 +35,7 @@
       }
     },
     "memory": {
-      "description": "Read consecutive words after a completed step. The whole range must fit in the memory and contain at most 8388608 bits.",
+      "description": "Read consecutive words without settling, starting immediately after ready. The whole range must fit in the memory and contain at most 8388608 bits.",
       "type": "object",
       "additionalProperties": false,
       "required": ["op", "path", "address"],

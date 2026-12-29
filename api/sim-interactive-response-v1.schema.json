@@ -87,6 +87,7 @@
       }
     },
     "memory": {
+      "description": "The counters are unchanged. Before any step they are both zero and the words reflect the initial contents after image loading and overlays.",
       "type": "object",
       "required": ["ok", "step", "cycle", "path", "canonical_path", "width", "depth", "address", "words"],
       "properties": {
@@ -150,11 +151,13 @@
       }
     },
     "closed": {
+      "description": "The close acknowledgement is the final stdout line. Require stdout EOF immediately after its LF and exit code 0.",
       "type": "object",
       "required": ["ok"],
       "properties": {"ok": {"const": true}, "step": false, "cycle": false, "signals": false, "values": false, "error": false}
     },
     "failure": {
+      "description": "When terminal is true, require stdout EOF immediately after the line's LF and exit code 1. A nonterminal error permits another request.",
       "type": "object",
       "required": ["ok", "terminal", "step", "cycle", "error"],
       "properties": {

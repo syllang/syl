@@ -68,7 +68,7 @@ fields. Use a fresh process to start a new trajectory.
 | `describe` | `paths` array | Resolved `signals` in request order |
 | `step` | Optional `drive`, `clocks`, `repeat`, `read` and `expect` | `step`, `cycle` and `values` keyed by the requested names |
 | `peek` | `read` array after a completed step | Same fields as a step, with unchanged counters |
-| `memory` | `path`, `address` and optional `count` after a completed step | Addressed `words`, memory shape and unchanged counters |
+| `memory` | `path`, `address` and optional `count`, available immediately after `ready` | Addressed `words`, memory shape and unchanged counters |
 | `close` | Only `op` | `{"ok":true}` and process exit |
 
 Each signal entry includes the full `path`, `width`, `kind` (`port`, `register` or
@@ -119,7 +119,7 @@ for physical top inputs and inouts other than clocks. Drive clocks through
   The simulator retains up to 64 warnings and 64 KiB of encoded warning data
   per request. A later `peek` carries neither warnings nor logs.
 
-### Read a memory after a write
+### Read memory before and after a write
 
 Start a separate session on the four-word synchronous FIFO.
 
@@ -130,6 +130,7 @@ sylc sim examples/std/fifo.syl --std-root examples/std --top SyncFifo --param T_
 Wait for `ready` and exchange these records one at a time.
 
 ```jsonl
+{"op":"memory","path":"storage","address":0}
 {"op":"step","drive":{"rst":"1","push":"0","pop":"0","wdata":"0"},"clocks":["clk"]}
 {"op":"step","drive":{"rst":"0","push":"1","wdata":"10001"},"clocks":["clk"]}
 {"op":"memory","path":"storage","address":0,"count":4}
@@ -137,8 +138,9 @@ Wait for `ready` and exchange these records one at a time.
 {"op":"close"}
 ```
 
-The third reply shows the written byte followed by three uninitialized words.
-The next `peek` still reports step 2 and cycle 2.
+The first reply contains `"words":["xxxxxxxx"]` with `step` and `cycle` both
+zero. The fourth reply shows the written byte followed by three uninitialized
+words. The next `peek` still reports step 2 and cycle 2.
 
 ```json
 {"ok":true,"step":2,"cycle":2,"path":"SyncFifo.storage","canonical_path":"std.fifo.SyncFifo.storage","width":8,"depth":4,"address":0,"words":["00010001","xxxxxxxx","xxxxxxxx","xxxxxxxx"]}
@@ -151,10 +153,12 @@ by removing `ready.top` and the following dot from `path`. `signals` lists
 individual signals without memory words. `memory` takes an unsigned 32-bit
 word address starting at zero. `count` defaults to 1 and accepts 1 to 256.
 The whole range must fit in the memory and contain at most 8,388,608 bits.
-A read before the first completed step or outside the memory returns
-`invalid`. Reads return full-width words in increasing address order without
-settling, writing or advancing time. Record accepted memory reads just like
-`peek` so verification checks the contents.
+The first read can inspect the initial contents after image loading and
+overlays. It returns full-width words in increasing address order. An
+out-of-range read returns `invalid`. Successful and rejected memory reads
+leave the state and counters unchanged. They never settle the circuit, pulse
+a clock or trigger `--fail-on-x`. A wire `peek` still requires a completed
+`step`, even after a successful `memory` request.
 
 ### Handle failures and shutdown
 
@@ -174,11 +178,23 @@ Use `--strict-unique` to make overlapping guards a terminal runtime error.
 bits after every iteration. On the final sample, an explicit expectation
 mismatch takes precedence over the unknown-output check.
 
-On a terminal error the process exits nonzero. On `close` or clean EOF it exits
-normally. Check the exit status even after the last response. A startup failure
-can produce only a diagnostic on stderr. If a response is lost, replay the
-accepted prefix and the failing request in a fresh process with the same inputs,
-parameters and images. Retrying a pulse in place could advance the circuit twice.
+After `ready`, check the last response, stdout and the process exit together.
+
+| End of session | Last response | Required exit code |
+|---|---|---|
+| `close` | `{"ok":true}` | 0 |
+| Clean stdin EOF | No additional reply | 0 |
+| `terminal=true` | The error reply, without a subsequent `close` | 1 |
+
+Require every expected reply and a final LF followed by stdout EOF with no
+trailing bytes. Bound the wait for replies, EOF and process exit. A timeout,
+truncated line, extra output, signal termination or any other exit code makes
+verification fail, even when the last JSON value matches.
+
+A startup failure can produce only a diagnostic on stderr. If a response is
+lost, replay the accepted prefix and the failing request in a fresh process
+with the same inputs, parameters and images. Retrying a pulse in place could
+advance the circuit twice.
 
 Use `--diagnostics-format json` for final diagnostics on stderr. Interactive mode
 rejects `--machine`, fixed cycle counts, stimulus files, waveforms, batch controls,
@@ -234,14 +250,18 @@ single line. Use exactly these records in order.
 2. Each accepted interaction has `request` and `reply` containing the full wire
    objects. Omit `close` and recoverable rejections. A terminal failure, if
    present, must be the last exchange.
-3. The footer has just `end`, the number of exchanges including any terminal
-   one. Zero exchanges are valid. No bytes may follow this line.
+3. Write the footer only after [checking shutdown](#handle-failures-and-shutdown).
+   It has just `end`, the number of exchanges including any terminal one.
+   Zero exchanges are valid. No bytes may follow this line.
 
 To verify a recording, start a fresh process with the caller's chosen arguments.
 Require an exact greeting match, then send each recorded request and compare the
 whole reply before continuing. Compare JSON values, ignoring object member
 order and preserving types (`false` differs from `0`). A terminal failure must
-recur exactly. Check the exchange count, final LF and clean end of file.
+recur exactly. Check the exchange count, final LF, clean end of file and the
+fresh process's shutdown. Record accepted `memory` reads even at step zero.
+Older recordings can include an explicit empty `step` before the first read.
+Replay it exactly as recorded to preserve its settling effects and counters.
 Truncated data, an altered observation or a missing failure invalidate the run.
 Verification covers the recorded interactions. Run the original program again
 to execute its callbacks and host-side assertions.

@@ -22,7 +22,7 @@ fn schema(path: &Value) -> Value {
     )
 }
 
-fn interactive(p: &TestProject, args: &[&str], input: &str) -> Vec<Value> {
+fn session_output(p: &TestProject, args: &[&str], input: &str) -> std::process::Output {
     let mut proc = Command::new(env!("CARGO_BIN_EXE_sylc"))
         .current_dir(&p.0)
         .args(["sim", "--interactive", JSON])
@@ -37,9 +37,14 @@ fn interactive(p: &TestProject, args: &[&str], input: &str) -> Vec<Value> {
         .unwrap()
         .write_all(input.as_bytes())
         .unwrap();
-    let out = proc.wait_with_output().unwrap();
+    proc.wait_with_output().unwrap()
+}
+
+fn interactive(p: &TestProject, args: &[&str], input: &str) -> Vec<Value> {
+    let out = session_output(p, args, input);
     success(&out);
     assert_eq!(report(&out)["diagnostics"], json!([]));
+    assert!(out.stdout.ends_with(b"\n"));
     String::from_utf8(out.stdout)
         .unwrap()
         .lines()
@@ -138,12 +143,49 @@ fn session_inventory_and_wire_examples_agree() {
 }
 
 #[test]
+fn session_shutdown_matches_the_advertised_status_and_stdout_boundary() {
+    let p = TestProject::new();
+    p.write("dut_test.syl", CLEAN);
+    let data = inventory(&p);
+    let spec = &named(&data["commands"], "sim")["interactive_protocol"];
+    assert_eq!(spec["requires_stdout_eof"], true);
+    let codes = &spec["exit_codes"];
+    assert_eq!(codes, &json!({"close":0,"clean_eof":0,"terminal":1}));
+    for (end, input) in [
+        ("clean_eof", ""),
+        ("close", "{\"op\":\"close\"}\n"),
+        (
+            "terminal",
+            "{\"op\":\"step\",\"drive\":{\"a\":\"1\"},\"expect\":{\"y\":\"0\"}}\n",
+        ),
+    ] {
+        let out = session_output(&p, &["dut_test.syl", "--top", "Top"], input);
+        assert_eq!(json!(out.status.code().unwrap()), codes[end]);
+        let mut lines = out.stdout.split(|b| *b == b'\n');
+        let ready: Value = serde_json::from_slice(lines.next().unwrap()).unwrap();
+        assert_eq!(ready["event"], "ready");
+        if end != "clean_eof" {
+            let reply: Value = serde_json::from_slice(lines.next().unwrap()).unwrap();
+            if end == "close" {
+                assert_eq!(reply, json!({"ok":true}));
+            } else {
+                assert_eq!(reply["terminal"], true);
+                assert_eq!(reply["error"]["code"], "mismatch");
+            }
+        }
+        assert_eq!(lines.next(), Some(&b""[..]));
+        assert!(lines.next().is_none());
+    }
+}
+
+#[test]
 fn fifo_example_reads_the_whole_memory_without_an_extra_settle() {
     let p = TestProject::new();
     let data = inventory(&p);
     let spec = &named(&data["commands"], "sim")["interactive_protocol"];
     assert_eq!(spec["memory"]["read_only"], true);
-    assert_eq!(spec["memory"]["requires_step"], true);
+    assert_eq!(spec["memory"]["requires_step"], false);
+    assert_eq!(spec["peek"]["requires_step"], true);
     assert_eq!(spec["memory"]["address_unit"], "word");
     let req = schema(&spec["request_schema_path"]);
     let res = schema(&spec["response_schema_path"]);
@@ -165,16 +207,19 @@ fn fifo_example_reads_the_whole_memory_without_an_extra_settle() {
     let lines = interactive(&p, &args, guide_block("jsonl", "\"memory\""));
     let sample: Value = serde_json::from_str(guide_block("json", "\"words\"")).unwrap();
     assert_fields(&sample, &res["$defs"]["memory"]["required"]);
-    assert_eq!(lines.len(), 6);
-    assert_eq!(lines[3], sample);
+    assert_eq!(lines.len(), 7);
+    assert_eq!(lines[1]["words"], json!(["xxxxxxxx"]));
+    assert_eq!(lines[4], sample);
     assert_eq!(
-        lines[4]["values"],
+        lines[5]["values"],
         json!({"count":"001","rdata":"00010001"})
     );
     for counter in ["step", "cycle"] {
-        assert_eq!(lines[2][counter], sample[counter]);
-        assert_eq!(lines[4][counter], sample[counter]);
+        assert_eq!(lines[1][counter], 0);
+        assert_eq!(lines[3][counter], sample[counter]);
+        assert_eq!(lines[5][counter], sample[counter]);
     }
+    assert_eq!(lines[6], json!({"ok":true}));
 }
 
 #[test]
@@ -307,10 +352,25 @@ fn saved_instance_and_direct_sessions_use_the_same_image_before_the_first_step()
     for selection in [["--instance", "instance_test.json"], ["--top", "Rom"]] {
         let records = interactive(
             &p,
-            &[&load[..], &selection].concat(),
-            "{\"op\":\"step\",\"read\":[\"q\"]}\n{\"op\":\"close\"}\n",
+            &[&load[..], &selection, &["--fail-on-x"]].concat(),
+            r#"{"op":"memory","path":"words","address":2}
+{"op":"memory","path":"words","address":4}
+{"op":"peek","read":["q"]}
+{"op":"step","read":["q"]}
+{"op":"close"}
+"#,
         );
-        assert_eq!(records[1]["values"]["q"], "01011010");
+        assert_eq!(records[1]["words"], json!(["01011010"]));
+        for record in &records[1..4] {
+            assert_eq!(record["step"], 0);
+            assert_eq!(record["cycle"], 0);
+        }
+        for record in &records[2..4] {
+            assert_eq!(record["error"]["code"], "invalid");
+            assert_eq!(record["terminal"], false);
+        }
+        assert_eq!(records[4]["step"], 1);
+        assert_eq!(records[4]["values"]["q"], "01011010");
     }
 }
 
