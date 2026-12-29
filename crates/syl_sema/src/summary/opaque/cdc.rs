@@ -1,5 +1,5 @@
 /// Implementation strategy promised by a CDC trust boundary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SummaryCdcKind {
     TwoFlopSync,
@@ -9,7 +9,7 @@ pub enum SummaryCdcKind {
 }
 
 /// One input-to-output channel synchronized to the named destination clock.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct SummaryCdcCrossing {
     input_port: String,

@@ -10,7 +10,7 @@ use std::{
     collections::BTreeSet,
     fmt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::{Arc, Mutex, OnceLock, RwLock},
 };
 use syl_hw::ParametricHwDesign;
 use syl_sema::{HirAnalysis, OpaqueSummaryTable, TirAnalysis};
@@ -21,6 +21,8 @@ use super::package_semantics::{PackageSemanticIndex, PackageSemanticShard};
 use super::retain::{self, Retained};
 use super::workspace::WorkspaceSnapshot;
 
+#[path = "digest.rs"]
+mod digest;
 #[path = "elab_diagnostics.rs"]
 mod elab_diagnostics;
 
@@ -236,6 +238,7 @@ pub struct AnalysisSnapshot {
     inflight: Arc<RwLock<()>>,
     publish_order: Vec<usize>,
     frozen_opaque: OpaqueSummaryTable,
+    content_digest: OnceLock<String>,
     owned: Arc<Mutex<Option<Arc<Mutex<Generation>>>>>,
     answers: Mutex<Retained>,
     pub(crate) source_map: SourceMap,
@@ -253,6 +256,7 @@ impl Clone for AnalysisSnapshot {
             inflight: Arc::clone(&self.inflight),
             publish_order: self.publish_order.clone(),
             frozen_opaque: self.frozen_opaque.clone(),
+            content_digest: self.content_digest.clone(),
             owned: Arc::clone(&self.owned),
             answers: Mutex::new(Retained::default()),
             source_map: self.source_map.clone(),
@@ -352,6 +356,7 @@ impl AnalysisSnapshot {
             inflight,
             publish_order,
             frozen_opaque,
+            content_digest: OnceLock::new(),
             owned: Arc::new(Mutex::new(None)),
             answers: Mutex::new(Retained::default()),
             source_map,

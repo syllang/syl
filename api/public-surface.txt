@@ -3035,6 +3035,7 @@ syl_session|method|syl_session::snapshot::model::AnalysisFile::uri_str|fn(self: 
 syl_session|method|syl_session::snapshot::model::AnalysisFile::uri|fn(self: &Self) -> &DocumentUri
 syl_session|method|syl_session::snapshot::model::AnalysisFile::version|fn(self: &Self) -> DocumentVersion
 syl_session|method|syl_session::snapshot::model::AnalysisSnapshot::ast_files|fn(self: &Self) -> Vec<AstFile>
+syl_session|method|syl_session::snapshot::model::AnalysisSnapshot::content_digest|fn(self: &Self, token: &CancellationToken) -> Result<String, ProjectError>
 syl_session|method|syl_session::snapshot::model::AnalysisSnapshot::diagnostics|fn(self: &Self) -> &[Diagnostic]
 syl_session|method|syl_session::snapshot::model::AnalysisSnapshot::elaboration_diagnostics_with_token|fn(self: &Self, token: &CancellationToken) -> Result<&[Diagnostic], ProjectError>
 syl_session|method|syl_session::snapshot::model::AnalysisSnapshot::file_by_uri|fn(self: &Self, uri: &DocumentUri) -> Option<&AnalysisFile>

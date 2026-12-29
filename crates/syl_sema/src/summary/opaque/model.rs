@@ -5,7 +5,7 @@ use crate::{
 };
 use derive_builder::Builder;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum OpaqueItemKind {
     SourceCell,
@@ -13,7 +13,7 @@ pub enum OpaqueItemKind {
     PrecompiledCell,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct SummaryPath {
     root: String,
@@ -58,7 +58,7 @@ impl SummaryPath {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SummaryDirection {
     In,
@@ -77,7 +77,7 @@ impl From<HirPortDirection> for SummaryDirection {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SummaryFieldDirection {
     In,
@@ -95,7 +95,7 @@ impl From<&crate::facts::ProtocolFieldDirection> for SummaryFieldDirection {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct SummaryViewField {
     name: String,
@@ -119,7 +119,7 @@ impl SummaryViewField {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct SummaryView {
     name: String,
@@ -143,7 +143,7 @@ impl SummaryView {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct SummaryProtocol {
     name: String,
@@ -197,7 +197,7 @@ impl From<&crate::facts::ProtocolSummary> for SummaryProtocol {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SummaryLayoutConst {
     Known(u64),
@@ -218,7 +218,7 @@ impl From<&TirConstTerm> for SummaryLayoutConst {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SummaryWordEncoding {
     UInt,
@@ -226,7 +226,7 @@ pub enum SummaryWordEncoding {
     SInt,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SummaryLayout {
     Unknown,
@@ -263,7 +263,7 @@ pub enum SummaryLayout {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SummaryDomain {
     Named(String),
@@ -271,7 +271,7 @@ pub enum SummaryDomain {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SummaryCapability {
     Unknown,
@@ -290,7 +290,7 @@ pub enum SummaryCapability {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct SummaryEndpoint {
     name: String,
@@ -342,7 +342,7 @@ impl SummaryEndpoint {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SummaryDomainBehavior {
     Unknown,
@@ -359,7 +359,7 @@ impl SummaryDomainBehavior {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SummaryLatencyClass {
     Unknown,
@@ -373,7 +373,7 @@ impl SummaryLatencyClass {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SummaryProtocolPreservation {
     Unknown,
@@ -387,7 +387,7 @@ impl SummaryProtocolPreservation {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum BackendConstraint {
     RequiresBackend { backend: String },
@@ -395,7 +395,7 @@ pub enum BackendConstraint {
     ForbidsRetiming,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TrustBoundary {
     SourceDerived,
@@ -410,7 +410,7 @@ impl TrustBoundary {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Builder)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Builder)]
 #[builder(pattern = "owned", build_fn(name = "try_build"))]
 #[non_exhaustive]
 pub struct OpaqueItemSummary {
