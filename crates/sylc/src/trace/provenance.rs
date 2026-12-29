@@ -24,7 +24,7 @@ pub(crate) fn with_provenance<W: Write>(
     Ok(out)
 }
 
-pub(super) fn source_digest(snapshot: &AnalysisSnapshot, design: &SimDesign) -> io::Result<String> {
+pub(crate) fn source_digest(snapshot: &AnalysisSnapshot, design: &SimDesign) -> io::Result<String> {
     let family = design
         .instances
         .first()

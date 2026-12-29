@@ -377,3 +377,51 @@ fn log_budget_counts_utf8_bytes_and_only_keeps_complete_lines() {
     assert!(bytes + 1024 > 65536);
     assert_eq!(r[1]["logs_truncated"], true);
 }
+
+#[test]
+fn greeting_binds_source_specialization_and_strict_flags_with_identical_ports() {
+    let source = "cell Top<Invert:bool=false>(i:in Bit)-> y:Bit { if Invert { y := not i } else { y := i } }";
+    let hello = |s: &str, options: &[&str]| run(s, "Top", options, "", true).remove(0);
+    let base = hello(source, &[]);
+    let strict = hello(source, &["--strict-unique", "--fail-on-x"]);
+    let changed = hello(&source.replace("y := i", "y := 0"), &[]);
+    let specialized = hello(source, &["--param", "Invert=true"]);
+    assert_eq!(base["strict_unique"], false);
+    assert_eq!(base["fail_on_x"], false);
+    assert_eq!(strict["strict_unique"], true);
+    assert_eq!(strict["fail_on_x"], true);
+    for key in ["source_sha256", "memory_sha256"] {
+        assert_eq!(base[key].as_str().unwrap().len(), 64);
+        assert_eq!(base[key], strict[key]);
+    }
+    for other in [changed, specialized] {
+        assert_eq!(other["ports"], base["ports"]);
+        assert_ne!(other["source_sha256"], base["source_sha256"]);
+        assert_eq!(other["memory_sha256"], base["memory_sha256"]);
+    }
+}
+
+#[test]
+fn greeting_covers_overlays_even_without_a_declared_memory_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("overlay_test.hex");
+    let spec = format!("words={}", file.display());
+    let load = |contents| {
+        fs::write(&file, contents).unwrap();
+        run(
+            "cell Top() -> q: UInt<8> { mem words: [4] UInt<8> q:=mem_read_comb(words,2) }",
+            "Top",
+            &["--mem-init", &spec],
+            r#"{"op":"step","read":["q"]}"#,
+            true,
+        )
+    };
+    let original = load("@2 5a");
+    let equivalent = load("@02 5A // same words\n");
+    let changed = load("@2 ff");
+    assert_eq!(original[1]["values"]["q"], "01011010");
+    assert_eq!(changed[1]["values"]["q"], "11111111");
+    assert_eq!(original[0], equivalent[0]);
+    assert_eq!(original[0]["source_sha256"], changed[0]["source_sha256"]);
+    assert_ne!(original[0]["memory_sha256"], changed[0]["memory_sha256"]);
+}

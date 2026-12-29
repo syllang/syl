@@ -58,7 +58,7 @@ impl<'d> Session<'d> {
         })
     }
 
-    fn ready(&self) -> Result<Json> {
+    fn ready(&self, snapshot: &AnalysisSnapshot) -> Result<Json> {
         let design = self.sim.design();
         let mut ports = Vec::new();
         for port in design.top_ports() {
@@ -87,6 +87,9 @@ impl<'d> Session<'d> {
         Ok(json!({
             "schema_version":1, "event":"ready", "ports":ports,
             "top":design.instances[0].source.path,
+            "source_sha256":crate::trace::source_digest(snapshot, design).map_err(error)?,
+            "memory_sha256":crate::case::live_memory_digest(design),
+            "strict_unique":self.sim.strict_unique, "fail_on_x":self.fail_on_x,
         }))
     }
 
@@ -242,7 +245,7 @@ pub(super) fn run(snapshot: &AnalysisSnapshot, design: &SimDesign, args: &SimArg
         .set_log_sink(|line| logs.borrow_mut().push(line));
     let mut reader = io::stdin().lock();
     let mut writer = io::stdout().lock();
-    send(&mut writer, session.ready()?)?;
+    send(&mut writer, session.ready(snapshot)?)?;
     let mut line = Vec::new();
     loop {
         line.clear();
