@@ -16,7 +16,6 @@ path = "src/main.rs"
 
 [dependencies]
 roxmltree = "0.21"
-same-file = "1"
 tempfile = "3.10"
 toml.workspace = true
 syl_sim.workspace = true

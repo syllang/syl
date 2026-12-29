@@ -2,7 +2,7 @@
 //! request. Init and finish return empty outputs. Eval returns every output,
 //! including each inout's own drive, as MSB-first packed four-state bits.
 use super::{Sample, Target, process::Process};
-use crate::sim::json::{Object, PortMap};
+use crate::{sim::json::PortMap, strict_json::Object};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;

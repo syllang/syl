@@ -180,8 +180,10 @@ fn shared_sources_keep_binding_order_and_contradictory_orders_fail() {
         args.extend(sources);
         success(&p.run("", &args));
     };
+    // Distinct imports can name the same file by either hard link.
+    fs::hard_link(p.0.join("vendor.sv"), p.0.join("alias.sv")).unwrap();
     import("Left", ["vendor.sv", "helper.sv"]);
-    import("Right", ["vendor.sv", "helper.sv"]);
+    import("Right", ["alias.sv", "helper.sv"]);
     p.write(
         "top.syl",
         r#"use generated.Left.Left
@@ -207,6 +209,35 @@ cell Top(a: in Bit, y: out Bit, z: out Bit) {
     success(&first);
     let json: Value = serde_json::from_slice(&first.stdout).unwrap();
     assert_eq!(json["filelist"].as_array().unwrap().len(), 5);
+    let bindings = json["bindings"].as_array().unwrap();
+    assert_eq!(bindings.len(), 2);
+    for (i, binding) in bindings.iter().enumerate() {
+        let sources = binding["sources"].as_array().unwrap();
+        assert_eq!(sources.len(), 3);
+        assert_eq!(sources[0], "external.0.sv");
+        assert_eq!(sources[1], "external.1.sv");
+        assert_eq!(sources[2], format!("external.{}.sv", i + 2));
+        let adapter = format!("generated/{}.sv", binding["cell"].as_str().unwrap());
+        let staged = p.0.join("build").join(sources[2].as_str().unwrap());
+        assert_eq!(
+            fs::read(staged).unwrap(),
+            fs::read(p.0.join(adapter)).unwrap()
+        );
+    }
+    success(
+        &Command::new("verilator")
+            .current_dir(p.0.join("build"))
+            .args([
+                "--lint-only",
+                "--sv",
+                "--top-module",
+                "Top",
+                "-f",
+                "filelist.f",
+            ])
+            .output()
+            .unwrap(),
+    );
     args.swap(6, 8);
     let second = p.run("", &args);
     success(&second);

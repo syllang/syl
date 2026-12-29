@@ -1,12 +1,13 @@
 //! Binding paths are relative to the JSON file. The fingerprints detect stale
 //! inputs and edits, and carry no assertion about the origin of third-party IP.
 use super::{Result, abi::Abi, frontend::Frontend, invalid, options::syl_identifier};
-use crate::project_error_io;
+use crate::{file_identity::FileIdentity, project_error_io};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
-    fs, io,
+    collections::HashMap,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -27,24 +28,30 @@ struct Artifact {
     sha256: String,
 }
 
+/// Identity and verified bytes come from the same open file.
+pub(crate) struct VerifiedFile {
+    pub path: PathBuf,
+    pub identity: FileIdentity,
+    bytes: Vec<u8>,
+}
+
 pub(crate) struct Binding {
     pub cell: String,
     /// Compilation order, with the generated adapter last.
-    pub sources: Vec<PathBuf>,
+    pub sources: Vec<VerifiedFile>,
     pub declaration: PathBuf,
     manifest: PathBuf,
-    contents: Vec<Vec<u8>>,
     declaration_text: String,
 }
 
 impl Binding {
     /// The exact source bytes whose fingerprints were checked on load.
     pub fn source_text(&self, index: usize) -> Result<&str> {
-        let bytes = self
-            .contents
+        let source = self
+            .sources
             .get(index)
             .ok_or_else(|| invalid(format!("binding source index {index} is out of range")))?;
-        std::str::from_utf8(bytes)
+        std::str::from_utf8(&source.bytes)
             .map_err(|err| invalid(format!("SV binding source {index} is not UTF-8: {err}")))
     }
 
@@ -55,7 +62,7 @@ impl Binding {
     pub fn protected(&self) -> impl Iterator<Item = &Path> {
         self.sources
             .iter()
-            .map(PathBuf::as_path)
+            .map(|source| source.path.as_path())
             .chain([self.declaration.as_path(), self.manifest.as_path()])
     }
 }
@@ -67,21 +74,34 @@ fn fingerprint(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+fn register_source(
+    seen: &mut HashMap<FileIdentity, PathBuf>,
+    path: &Path,
+    identity: FileIdentity,
+) -> Result<()> {
+    if !path.is_file() || !matches!(path.extension().and_then(|s| s.to_str()), Some("v" | "sv")) {
+        return Err(invalid(format!(
+            "expected a regular .sv or .v source file, got {}",
+            path.display()
+        )));
+    }
+    if let Some(previous) = seen.insert(identity, path.to_owned()) {
+        return Err(invalid(format!(
+            "duplicate SV source {} refers to the same file as {}",
+            path.display(),
+            previous.display()
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn source_files(inputs: &[PathBuf]) -> Result<Vec<PathBuf>> {
-    let mut seen = HashSet::new();
+    let mut seen = HashMap::new();
     let mut out = Vec::new();
     for source in inputs {
         let path = source.canonicalize().map_err(project_error_io)?;
-        if !path.is_file() || !matches!(path.extension().and_then(|s| s.to_str()), Some("v" | "sv"))
-        {
-            return Err(invalid(format!(
-                "expected a regular .sv or .v source file, got {}",
-                path.display()
-            )));
-        }
-        if !seen.insert(same_file::Handle::from_path(&path).map_err(project_error_io)?) {
-            return Err(invalid(format!("duplicate SV source {}", path.display())));
-        }
+        let identity = FileIdentity::at(&path).map_err(project_error_io)?;
+        register_source(&mut seen, &path, identity)?;
         out.push(path);
     }
     if out.is_empty() {
@@ -119,18 +139,21 @@ impl Artifact {
         }
     }
 
-    fn check_output(&self, dir: &Path, abi: &Abi) -> Result<(PathBuf, Vec<u8>)> {
-        let (path, contents) = self.check(dir)?;
-        if !contents.starts_with(super::render::header(abi).as_bytes()) {
+    fn check_output(&self, dir: &Path, abi: &Abi) -> Result<VerifiedFile> {
+        let file = self.check(dir)?;
+        if !file
+            .bytes
+            .starts_with(super::render::header(abi).as_bytes())
+        {
             return Err(invalid(format!(
                 "binding ABI does not match {}",
-                path.display()
+                file.path.display()
             )));
         }
-        Ok((path, contents))
+        Ok(file)
     }
 
-    fn check(&self, dir: &Path) -> Result<(PathBuf, Vec<u8>)> {
+    fn check(&self, dir: &Path) -> Result<VerifiedFile> {
         if self.path.is_absolute() || self.path.has_root() {
             return Err(invalid("binding paths must be relative to the manifest"));
         }
@@ -145,11 +168,18 @@ impl Artifact {
             return Err(stale());
         }
         let canonical = path.canonicalize().map_err(project_error_io)?;
-        let bytes = fs::read(&canonical).map_err(project_error_io)?;
+        let mut file = fs::File::open(&canonical).map_err(project_error_io)?;
+        let identity = FileIdentity::opened(&canonical, &file).map_err(project_error_io)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(project_error_io)?;
         if format!("{:x}", Sha256::digest(&bytes)) != self.sha256 {
             return Err(stale());
         }
-        Ok((canonical, bytes))
+        Ok(VerifiedFile {
+            path: canonical,
+            identity,
+            bytes,
+        })
     }
 }
 
@@ -280,13 +310,15 @@ pub(crate) fn read_binding(path: &Path) -> Result<Binding> {
         .map(|source| source.check(dir))
         .collect::<Result<Vec<_>>>()?;
     records.push(manifest.adapter.check_output(dir, &manifest.abi)?);
-    let (paths, contents): (Vec<_>, Vec<_>) = records.into_iter().unzip();
-    let (declaration, text) = manifest.declaration.check_output(dir, &manifest.abi)?;
+    let mut seen = HashMap::new();
+    for file in &records {
+        register_source(&mut seen, &file.path, file.identity.clone())?;
+    }
+    let declaration = manifest.declaration.check_output(dir, &manifest.abi)?;
     Ok(Binding {
-        sources: source_files(&paths)?,
-        contents,
-        declaration,
-        declaration_text: String::from_utf8(text)
+        sources: records,
+        declaration: declaration.path,
+        declaration_text: String::from_utf8(declaration.bytes)
             .map_err(|err| invalid(format!("binding declaration is not UTF-8: {err}")))?,
         cell: manifest.abi.cell,
         manifest: path,
