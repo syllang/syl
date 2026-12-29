@@ -1,9 +1,8 @@
 use std::{
-    env, fs,
+    fs,
     io::ErrorKind,
     path::PathBuf,
     process::{Command, Output},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub fn run(command: &mut Command, stage: &str) -> Output {
@@ -24,12 +23,14 @@ pub struct SimulationDir(pub PathBuf);
 
 impl SimulationDir {
     pub fn new(top: &str) -> Self {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock must follow Unix epoch")
-            .as_nanos();
-        let path = env::temp_dir().join(format!("syl-sim-{top}-{}-{nonce}", std::process::id()));
-        fs::create_dir(&path).expect("simulation scratch directory must be creatable");
+        // Two tests of the same top can start within one clock tick.
+        // Let tempfile create the directory atomically. This wrapper owns
+        // cleanup so callers can continue using the path directly.
+        let path = tempfile::Builder::new()
+            .prefix(&format!("syl-sim-{top}-"))
+            .tempdir()
+            .expect("simulation scratch directory must be creatable")
+            .keep();
         Self(path)
     }
 }
