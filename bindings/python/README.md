@@ -75,8 +75,8 @@ input. Internal paths such as `buffered.head` are read-only.
 - `dut.step(5)` sends one transaction that pulses the only clock five times.
   `dut.step(clock=["a", "b"])` pulses two domains as a simultaneous group.
   `dut.reset(2, clock="a", signal="rst_n")` asserts the selected reset according to its
-  declared polarity, clocks twice and releases without an extra pulse. Multiple clocks or
-  resets require an explicit choice.
+  declared polarity, clocks twice and releases without an extra pulse. Select a reset with
+  `signal=` if several are available. For clocked resets, select `clock=` if several exist.
 - `dut.expect("buffered.head", 17)` settles and checks without a pulse. `dut.step(expect=...)`
   checks after the chosen pulse group. `dut.wait_until("down_payload", 34, timeout=8)`
   checks now and after each pulse, returning the pulse count or raising `WaitTimeout`.
@@ -141,6 +141,27 @@ If moving a single source file changes the top's canonical path, the SDK asks
 `sylc inspect --instance` to confirm that path before accepting a formal report.
 `manifest`, `std_root`, `no_std` and `resources` select project inputs. Simulation also accepts
 `strict_unique`, `fail_on_x` and `mem_init`. Use the same flags for replay.
+
+## Assert and release an asynchronous reset
+
+Use `dut.reset(cycles=0)` for two clock-free settles. The first asserts the reset at its
+declared polarity and applies any other inputs in `drive`. The second releases the reset
+and leaves those inputs in place. Omit `clock=` even on a multi-clock design. Passing a
+nonempty clock group raises `ValueError`. Synchronous registers need a clock edge to
+sample reset, so use one or more cycles for them. `dut.step(0)` remains invalid.
+
+```python
+from syltest import Design
+
+sync = Design("examples/std/cdc.syl", top="Sync2FFAsyncLow")
+with sync.sim() as dut:
+    dut.reset(cycles=0, drive={"async_in": 1})
+    assert (dut.steps, dut.cycle) == (2, 0)
+    assert dut.dst_rst_n.peek() == 1
+    assert dut.sync_out.peek() == 0
+    dut.step(expect={"stage1": 1, "sync_out": 0})
+    dut.step(expect={"sync_out": 1})
+```
 
 ## Inspect a FIFO's storage
 

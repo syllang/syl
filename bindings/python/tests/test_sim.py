@@ -179,6 +179,68 @@ class RealSimTests(unittest.TestCase):
             self.assertEqual(dut.q.peek(), "0001")
             self.assertNotEqual(dut.q.peek(), "1")
 
+    def test_clock_free_async_reset_uses_declared_polarity(self):
+        sync = Design(ROOT / "examples/std/cdc.syl", "Sync2FFAsyncLow", cwd=self.cwd)
+        with sync.sim(record="async.jsonl") as dut:
+            dut.reset(cycles=0, drive={"async_in": 1})
+            self.assertEqual((dut.steps, dut.cycle), (2, 0))
+            self.assertEqual(
+                dut.read("dst_rst_n", "async_in", "stage1", "stage2", "sync_out"),
+                {"dst_rst_n": 1, "async_in": 1, "stage1": 0, "stage2": 0, "sync_out": 0},
+            )
+            dut.step(expect={"stage1": 1, "sync_out": 0})
+            dut.step(expect={"sync_out": 1})
+            dut.reset(0, clock=())
+            self.assertEqual(dut.sync_out.peek(), 0)
+            self.assertEqual((dut.steps, dut.cycle), (6, 2))
+        rows = [json.loads(row) for row in (self.cwd / "async.jsonl").read_bytes().splitlines()]
+        self.assertEqual(rows[1]["request"]["drive"], {"dst_rst_n": "0", "async_in": "1"})
+        self.assertEqual(rows[2]["request"]["drive"], {"dst_rst_n": "1"})
+        self.assertEqual(rows[1]["request"]["clocks"], [])
+        self.assertEqual(rows[2]["request"]["clocks"], [])
+        replayed = sync.replay_session("async.jsonl")
+        self.assertEqual((replayed.steps, replayed.cycle), (6, 2))
+
+    def test_clock_free_reset_does_not_sample_synchronous_registers(self):
+        with Design(FIXTURE, "Pair").sim() as dut:
+            dut.step(clock=["a", "b"], drive={"ra": 0, "rb": 0, "da": 1, "db": 1})
+            with self.assertRaisesRegex(ValueError, "single reset"):
+                dut.reset(cycles=0)
+            dut.reset(cycles=0, signal="ra", drive={"da": 0, "db": 0})
+            self.assertEqual((dut.steps, dut.cycle), (3, 1))
+            self.assertEqual(
+                dut.read("ra", "rb", "qa", "qb"), {"ra": 0, "rb": 0, "qa": 1, "qb": 1}
+            )
+            dut.step(clock="a", expect={"qa": 0, "qb": 1})
+
+    def test_invalid_reset_and_aliases_apply_no_partial_drive(self):
+        with self.skid.sim() as dut:
+            dut.reset(drive={"up.valid": 0, "up.payload": 17, "down.ready": 1})
+            before = dut.read("rst", "up.valid", "up.payload", "down.ready", "buffered.head")
+            at = (dut.steps, dut.cycle)
+            for count in (False, True, -1, 0.0, 100001):
+                with self.subTest(count=count), self.assertRaises(ValueError):
+                    dut.reset(count)
+            for clock in ("clk", ["clk"], iter(["clk"])):
+                with self.assertRaises(ValueError):
+                    dut.reset(0, clock=clock, drive={"up.payload": 34})
+            for count in (0, 1):
+                for conflict in ("rst", "CheckedSkid.rst"):
+                    with self.subTest(count=count, conflict=conflict), self.assertRaises(ValueError):
+                        dut.reset(count, drive={
+                            "up.valid": 1, "up.payload": 34, "down.ready": 0, conflict: 0,
+                        })
+            with self.assertRaises(ValueError):
+                dut.reset(0, drive={"up.payload": 34, "up_payload": 35, "down.ready": 0})
+            for count in (0, True, False):
+                with self.assertRaises(ValueError):
+                    dut.step(count)
+            self.assertEqual((dut.steps, dut.cycle), at)
+            self.assertEqual(dut.read(*before), before)
+            dut.reset(0, drive={"up.valid": 1, "up.payload": 34, "down.ready": 0})
+            self.assertEqual(dut.rst.peek(), 0)
+            dut.step(expect={"buffered.head": 34})
+
     def test_dual_clock_and_no_clock(self):
         with Design(FIXTURE, "Pair").sim() as dut:
             with self.assertRaisesRegex(ValueError, "single clock"):

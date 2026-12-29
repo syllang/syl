@@ -430,7 +430,9 @@ class Simulation:
         clock: str | Iterable[str] | None = None,
         drive: Mapping[str, Driven] | None = None,
     ) -> None:
-        """Pulse with the selected reset asserted, then release it without an extra pulse."""
+        """Assert then release the selected reset. Use cycles=0 for two clock-free settles."""
+        if type(cycles) is not int or not 0 <= cycles <= 100000:
+            raise ValueError("reset cycles must be an integer in 0..100000")
         resets = {p.name: p.reset for p in self.ports.values() if p.reset is not None}
         if signal is None:
             signal = _unique(resets, "reset")
@@ -441,7 +443,12 @@ class Simulation:
             raise ValueError(f"conflicting drive for reset {signal!r}")
         active = resets[signal] == "high"
         values[signal] = active
-        self.step(cycles, clock=clock, drive=values)
+        if cycles == 0:
+            if clock is not None and _paths(clock):
+                raise ValueError("reset(cycles=0) requires an empty clock group")
+            self.transaction(drive=values)
+        else:
+            self.step(cycles, clock=clock, drive=values)
         self.poke(signal, not active)
 
     def poke(self, *args: Any, **signals: Driven) -> None:
