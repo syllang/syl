@@ -19,7 +19,30 @@ fn axi_lite_checks_each_channel_on_native_and_emitted_rtl() {
     let p = Probe::new("axi_test.syl", "AxiProbe");
     stalls(&p);
     responses(&p);
-    roles_and_transparency(&p);
+    // Each role ignores the other side's violations, but still checks its own.
+    p.check(&[&[("master_bvalid", 1), ("slave_awvalid", 1)], &[]], None);
+    p.check(&[&[("master_awvalid", 1)], &[]], Some("AWVALID dropped"));
+    p.check(
+        &[&[("slave_bvalid", 1)]],
+        Some("BVALID without accepted AW"),
+    );
+    checked_transfers(&p, 24, 0x8765_4321, 9, 0xf00d);
+}
+
+#[test]
+fn checked_axi_lite_forwards_high_address_data_and_strobe_bits() {
+    let p = Probe::from_source(
+        std_root().join("contract/axi.syl"),
+        "CheckedAxi4Lite",
+        &[("ADDR_W", 17), ("DATA_W", 64), ("COUNT_W", 1)],
+    );
+    checked_transfers(
+        &p,
+        0x1_0018,
+        0x8000_0000_8765_4321,
+        0x89,
+        0x8000_0000_0000_f00d,
+    );
 }
 
 fn stalls(p: &Probe) {
@@ -97,34 +120,26 @@ fn responses(p: &Probe) {
     p.check(&[&[("bus_rresp", 1), ("bus_bresp", 1)]], None);
 }
 
-fn roles_and_transparency(p: &Probe) {
-    // Each role ignores the other side's violations, but still checks its own.
-    p.check(&[&[("master_bvalid", 1), ("slave_awvalid", 1)], &[]], None);
-    p.check(&[&[("master_awvalid", 1)], &[]], Some("AWVALID dropped"));
-    p.check(
-        &[&[("slave_bvalid", 1)]],
-        Some("BVALID without accepted AW"),
-    );
-
+fn checked_transfers(p: &Probe, address: u64, wdata: u64, mask: u64, rdata: u64) {
     let request: Edge<'_> = &[
-        ("up_awaddr", 24),
-        ("down_awaddr", 24),
+        ("up_awaddr", address),
+        ("down_awaddr", address),
         ("up_awprot", 3),
         ("down_awprot", 3),
         ("up_awvalid", 1),
         ("down_awvalid", 1),
         ("down_awready", 1),
         ("up_awready", 1),
-        ("up_wdata", 0x8765_4321),
-        ("down_wdata", 0x8765_4321),
-        ("up_wstrb", 9),
-        ("down_wstrb", 9),
+        ("up_wdata", wdata),
+        ("down_wdata", wdata),
+        ("up_wstrb", mask),
+        ("down_wstrb", mask),
         ("up_wvalid", 1),
         ("down_wvalid", 1),
         ("down_wready", 1),
         ("up_wready", 1),
-        ("up_araddr", 72),
-        ("down_araddr", 72),
+        ("up_araddr", address + 48),
+        ("down_araddr", address + 48),
         ("up_arprot", 4),
         ("down_arprot", 4),
         ("up_arvalid", 1),
@@ -139,8 +154,8 @@ fn roles_and_transparency(p: &Probe) {
         ("up_bresp", 2),
         ("up_bready", 1),
         ("down_bready", 1),
-        ("down_rdata", 0xf00d),
-        ("up_rdata", 0xf00d),
+        ("down_rdata", rdata),
+        ("up_rdata", rdata),
         ("down_rresp", 3),
         ("up_rresp", 3),
         ("down_rvalid", 1),
@@ -148,9 +163,118 @@ fn roles_and_transparency(p: &Probe) {
         ("up_rready", 1),
         ("down_rready", 1),
     ];
-    p.check(&[request, &[request, response].concat(), response], None);
+    let replace = [request, response].concat();
+    p.check(&[request, &replace, response], None);
+    // Stall all five offers, then retire and replace at COUNT_W=1 capacity.
+    let mut wait = replace.clone();
+    for (pin, value) in &mut wait {
+        if pin.ends_with("ready") {
+            *value = 0;
+        }
+    }
+    p.check(&[request, &wait, &wait, &replace, response], None);
+    p.check(&[request, &wait, &[("rst", 1)], &[]], None);
+    p.check(&[request, request], Some("AW tracking capacity exceeded"));
+    for field in [
+        "awaddr", "awprot", "wdata", "wstrb", "araddr", "arprot", "bresp", "rdata", "rresp",
+    ] {
+        // Flip the highest asserted bit on each side of the adapter.
+        for last in [&wait, &replace] {
+            let mut corrupt = last.clone();
+            for (pin, value) in &mut corrupt {
+                if pin.ends_with(field) {
+                    *value ^= 1 << value.ilog2();
+                }
+            }
+            let expected = format!("{} changed during stall", field.to_uppercase());
+            p.check(&[request, &wait, &corrupt], Some(&expected));
+        }
+    }
     p.check(&[&[("up_awvalid", 1)], &[]], Some("AWVALID dropped"));
     p.check(&[&[("down_rvalid", 1)]], Some("RVALID without accepted AR"));
+}
+
+#[test]
+fn checked_axi_lite_locates_each_enabled_rule_at_its_assertion() {
+    use serde_json::{Value, json};
+    let file = std_root().join("contract/axi.syl");
+    let source = fs::read_to_string(&file).unwrap();
+    let work = SimulationDir::new("axi_trace");
+    let stimulus = work.0.join("stall_test.json");
+    let reset = json!({
+        "rst": 1, "up_awaddr": 0, "up_awprot": 0, "up_awvalid": 0, "down_awready": 0,
+        "up_wdata": 0, "up_wstrb": 0, "up_wvalid": 0, "down_wready": 0,
+        "down_bresp": 0, "down_bvalid": 0, "up_bready": 0,
+        "up_araddr": 0, "up_arprot": 0, "up_arvalid": 0, "down_arready": 0,
+        "down_rdata": 0, "down_rresp": 0, "down_rvalid": 0, "up_rready": 0
+    });
+    for (role, change, fault) in [
+        (
+            "Master",
+            json!({"up_awaddr": 0}),
+            "AWADDR changed during stall",
+        ),
+        (
+            "Slave",
+            json!({"down_bvalid": 1}),
+            "BVALID without accepted AW",
+        ),
+    ] {
+        let trace = json!([
+            {"drive": reset, "clocks": ["clk"]},
+            {"drive": {"rst": 0, "up_awvalid": 1, "up_awaddr": 65536}, "clocks": ["clk"]},
+            {"drive": {}, "clocks": ["clk"]},
+            {"drive": change, "clocks": ["clk"]}
+        ]);
+        fs::write(&stimulus, trace.to_string()).unwrap();
+        for enabled in [false, true] {
+            let out = Command::new(env!("CARGO_BIN_EXE_sylc"))
+                .args([
+                    "sim",
+                    "--backend",
+                    "cpu-ref",
+                    "--diagnostics-format",
+                    "json",
+                ])
+                .args(["--fail-on-x", "--std-root"])
+                .arg(std_root())
+                .arg(&file)
+                .args(["--top", "CheckedAxi4Lite", "--param", "ADDR_W=17"])
+                .args(["--param", "DATA_W=64", "--param"])
+                .arg(format!("CHECK_{}={enabled}", role.to_uppercase()))
+                .arg("--stimulus")
+                .arg(&stimulus)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(i32::from(enabled)), "{out:?}");
+            if !enabled {
+                continue;
+            }
+            let diagnostics: Value = serde_json::from_slice(&out.stderr).unwrap();
+            assert_eq!(diagnostics["diagnostics"].as_array().unwrap().len(), 1);
+            let diag = &diagnostics["diagnostics"][0];
+            let message = diag["message"].as_str().unwrap();
+            assert_eq!(diag["code"], "E_SIM");
+            assert!(
+                message.starts_with("cycle 4, CheckedAxi4Lite.Axi4LiteContract_0.Axi4LitePins_0."),
+                "{message}"
+            );
+            assert!(
+                message.contains(&format!(".Axi4Lite{role}Rules_0.assert[")),
+                "{message}"
+            );
+            assert!(message.ends_with(fault), "{message}");
+            let location = &diag["location"];
+            assert_eq!(location["file"], file.to_str().unwrap());
+            let start = location["byte_start"].as_u64().unwrap() as usize;
+            let end = location["byte_end"].as_u64().unwrap() as usize;
+            let assertion = &source[start..end];
+            assert!(
+                assertion.starts_with("assert(") && assertion.contains(fault),
+                "{assertion}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -149,8 +149,8 @@ cell Axi4LiteContract<ADDR_W: nat = 8, DATA_W: nat = 32, COUNT_W: nat = 4, D: Do
     )
 }
 
-// Zero-cycle connection for mixed-direction endpoints. Observe each field
-// where it is readable. This adapter adds no drivers to the observed pins.
+// Forward each pin in its own direction without buffering. The read-only
+// tap sees both directions on the connected upstream endpoint.
 cell CheckedAxi4Lite<ADDR_W: nat = 8, DATA_W: nat = 32, COUNT_W: nat = 4, D: Domain, CHECK_MASTER: bool = true, CHECK_SLAVE: bool = true,>(
     clk: in Clock<D>, rst: in Reset<D>,
     up: in Axi4Lite<ADDR_W, DATA_W>.slave,
@@ -174,12 +174,7 @@ cell CheckedAxi4Lite<ADDR_W: nat = 8, DATA_W: nat = 32, COUNT_W: nat = 4, D: Dom
     up.rresp := down.rresp
     up.rvalid := down.rvalid
     down.rready := up.rready
-    place Axi4LitePins<ADDR_W, DATA_W, COUNT_W, D, CHECK_MASTER, CHECK_SLAVE>(
-        clk: clk, rst: rst,
-        awaddr: up.awaddr, awprot: up.awprot, awvalid: up.awvalid, awready: down.awready,
-        wdata: up.wdata, wstrb: up.wstrb, wvalid: up.wvalid, wready: down.wready,
-        bresp: down.bresp, bvalid: down.bvalid, bready: up.bready,
-        araddr: up.araddr, arprot: up.arprot, arvalid: up.arvalid, arready: down.arready,
-        rdata: down.rdata, rresp: down.rresp, rvalid: down.rvalid, rready: up.rready,
+    place Axi4LiteContract<ADDR_W, DATA_W, COUNT_W, D, CHECK_MASTER, CHECK_SLAVE>(
+        clk: clk, rst: rst, bus: up,
     )
 }

@@ -60,13 +60,6 @@ cell SerialLogger<D: Domain, CLOCKS_PER_BIT: nat = 1,>(
         clk: clk, we: host_write or launch, waddr: addr, wdata: data, wmask: mask,
         re: host_read, raddr: bus.addr,
     )
-    signal word: UInt<16>
-    signal lo: UInt<8> := logged[0]
-    signal hi: UInt<8> := logged[1]
-    for i in 0..8 {
-        word[i] := lo[i]
-        const j: nat = i + 8
-        word[j] := hi[i]
-    }
+    signal word: UInt<16> := as_uint(pack(logged))
     bus.rdata := select priority { reading => word, default => 0, }
 }
