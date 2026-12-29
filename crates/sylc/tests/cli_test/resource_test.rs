@@ -135,6 +135,16 @@ fn trace_uses_the_verified_image_and_rejects_a_decoy_before_linking() {
         "fw.hex=copy.hex",
     ]));
     failure(&run(&["--resource", "fw.hex=copy.hex"]));
+    // A typo must be diagnosed before consulting the now missing default image.
+    fs::remove_file(p.0.join("images/real fw.hex")).unwrap();
+    let typo = run(&["--top", "Rom", "--resource", "fW.hex=copy.hex"]);
+    failure(&typo);
+    assert!(typo.stdout.is_empty());
+    let message = report(&typo)["diagnostics"][0]["message"].to_string();
+    assert!(
+        message.contains("fW.hex") && message.contains("not declared"),
+        "{message}"
+    );
 }
 
 #[test]

@@ -70,6 +70,10 @@ impl<'a> Links<'a> {
         let selected = hwir
             .select_top_including_extern(top)
             .map_err(|err| error(err.to_string()))?;
+        analysis
+            .resources
+            .validate(&selected)
+            .map_err(crate::instance::diagnostic)?;
         let module = selected.top();
         let mut alternate_roots = vec![module.name().to_owned(), module.canonical_path().join(".")];
         alternate_roots.dedup();
@@ -81,7 +85,6 @@ impl<'a> Links<'a> {
             |declared| analysis.read_image(declared),
         )
         .map_err(|e| analysis.load_error(e))?;
-        analysis.validate_resources(&design)?;
         let map = options
             .source_map
             .as_deref()
