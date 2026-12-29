@@ -34,7 +34,10 @@ impl TirConstEnv {
         {
             return Ok(Some(bits.clone()));
         }
-        match self.evaluate_mir(expr, checker) {
+        // Standalone operands of a static guard may have no contextual
+        // declaration. Use the inferred hardware type in that case.
+        let domain = crate::tir::ScalarDomain::of(&checker.infer_expr_type(self.owner, expr));
+        match self.evaluate_mir_in(expr, checker, domain) {
             Ok(Some(value @ (TirConstValue::Nat(_) | TirConstValue::Word(_)))) => Ok(Some(value)),
             Err(error) if is_word_failure(&error) => Err(error),
             _ => Ok(None),

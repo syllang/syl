@@ -149,7 +149,7 @@ impl TypePhaseChecker {
                     };
                     self.check_static_expansion(value, natural)?;
                     if valid {
-                        Self::record_recoverable(errors, env.check_unique_arguments(value, self));
+                        Self::record_recoverable(errors, env.check_constant_arguments(value, self));
                     }
                     if valid && natural {
                         Self::record_recoverable(errors, self.check_natural_value(value, &env));

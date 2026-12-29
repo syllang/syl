@@ -1,5 +1,5 @@
+mod arguments;
 mod call_eval;
-mod unique;
 mod values;
 
 use super::TypePhaseChecker;
@@ -28,7 +28,7 @@ pub(super) struct TirConstEnv {
     bindings: BTreeMap<LocalId, TirConstBinding>,
     // Packed values are available to const MIR without becoming naturals.
     pub(super) words: BTreeMap<LocalId, TirConstValue>,
-    overlapping_words: BTreeMap<LocalId, syl_span::Span>,
+    unavailable_words: BTreeMap<LocalId, arguments::WordFailure>,
     pub(super) visible: BTreeMap<String, LocalId>,
     visited: BTreeSet<DefId>,
     active_exprs: BTreeSet<(DefId, ExprId)>,
@@ -97,7 +97,7 @@ impl TirConstEnv {
             owner,
             bindings: BTreeMap::new(),
             words: BTreeMap::new(),
-            overlapping_words: BTreeMap::new(),
+            unavailable_words: BTreeMap::new(),
             visible: BTreeMap::new(),
             visited: BTreeSet::new(),
             active_exprs: BTreeSet::new(),

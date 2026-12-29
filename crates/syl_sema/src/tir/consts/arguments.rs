@@ -1,9 +1,48 @@
 use super::{HirBodyExpr, HirExprNode, HirResolution, TirConstEnv, TypePhaseChecker};
-use crate::{CompileError, TirError};
+use crate::{CompileError, ConstEvalError, TirError, tir::ScalarDomain};
 use std::collections::BTreeSet;
 use syl_hir::{DefId, LocalId, MirSelectMode};
 use syl_span::Span;
 use syl_syntax::BinaryOp;
+
+// Hardware may represent an unknown value. An evaluated constant function
+// argument must instead have one unambiguous value. Preserve the cause while
+// tracing aliases so the diagnostic can identify both the call and the fault.
+#[derive(Clone, Copy)]
+pub(super) enum WordFailure {
+    Overlap(Span),
+    ZeroDivisor(Span),
+}
+
+impl WordFailure {
+    fn diagnostic(self, argument: Span) -> CompileError {
+        match self {
+            Self::Overlap(span) => CompileError::lowering_with_related(
+                TirError::TypeMismatch {
+                    expected: "one value for a constant function argument".into(),
+                    actual: "overlapping guards in select unique".into(),
+                },
+                argument,
+                [(span, "this guard is also true".into())],
+            ),
+            Self::ZeroDivisor(span) => {
+                let direct = argument.source == span.source
+                    && argument.start <= span.start
+                    && argument.end >= span.end;
+                let (primary, related, reason) = if direct {
+                    (span, argument, "this function argument divides by zero")
+                } else {
+                    (argument, span, "the divisor of this argument is zero")
+                };
+                CompileError::lowering_with_related(
+                    ConstEvalError::InvalidConstBinaryExpression,
+                    primary,
+                    [(related, reason.into())],
+                )
+            }
+        }
+    }
+}
 
 impl TirConstEnv {
     pub(in crate::tir) fn record_word(
@@ -14,72 +53,84 @@ impl TirConstEnv {
     ) -> Result<(), CompileError> {
         if let Some(bits) = self.word_value(value, checker)? {
             self.words.insert(id, bits);
-        } else if let Ok(Some(span)) =
-            self.selected_overlap(value, checker, true, &mut BTreeSet::new())
+        } else if let Ok(Some(failure)) =
+            self.selected_failure(value, checker, true, &mut BTreeSet::new())
         {
-            self.overlapping_words.insert(id, span);
+            self.unavailable_words.insert(id, failure);
         }
         Ok(())
     }
 
-    // A unique select is valid hardware even if its runtime check can
-    // fail. A constant function, however, needs one unambiguous argument.
-    pub(in crate::tir) fn check_unique_arguments(
+    pub(in crate::tir) fn check_constant_arguments(
         &self,
         expr: &HirBodyExpr,
         checker: &TypePhaseChecker,
     ) -> Result<(), CompileError> {
         if !checker.hir.fns().is_empty() {
-            self.selected_overlap(expr, checker, false, &mut BTreeSet::new())?;
+            self.selected_failure(expr, checker, false, &mut BTreeSet::new())?;
         }
         Ok(())
     }
 
     // Follow names only when tracing the value of an argument or a local
     // word. Check calls in a named initializer at its declaration, once.
-    fn selected_overlap(
+    fn selected_failure(
         &self,
         expr: &HirBodyExpr,
         checker: &TypePhaseChecker,
         trace_value: bool,
         seen: &mut BTreeSet<DefId>,
-    ) -> Result<Option<Span>, CompileError> {
+    ) -> Result<Option<WordFailure>, CompileError> {
         let mut visit =
-            |inner: &HirBodyExpr| self.selected_overlap(inner, checker, trace_value, seen);
+            |inner: &HirBodyExpr| self.selected_failure(inner, checker, trace_value, seen);
         match &expr.node {
             HirExprNode::Group(inner) | HirExprNode::Unary { expr: inner, .. } => visit(inner),
             HirExprNode::Binary { op, left, right } => {
-                if let Some(span) = visit(left)? {
-                    return Ok(Some(span));
+                if let Some(failure) = visit(left)? {
+                    return Ok(Some(failure));
                 }
                 if matches!(op, BinaryOp::AndAnd | BinaryOp::OrOr)
                     && self.const_bool_value(left, checker) != Some(*op == BinaryOp::AndAnd)
                 {
                     return Ok(None);
                 }
-                visit(right)
+                if let Some(failure) = visit(right)? {
+                    return Ok(Some(failure));
+                }
+                if trace_value
+                    && matches!(op, BinaryOp::Div | BinaryOp::Rem)
+                    && [left, right].iter().any(|arg| {
+                        ScalarDomain::of(&checker.infer_expr_type(self.owner, arg)).is_some()
+                    })
+                    && self.condition_bit(right, checker) == Some(false)
+                    && self.condition_bit(left, checker).is_some()
+                {
+                    return Ok(Some(WordFailure::ZeroDivisor(right.span())));
+                }
+                Ok(None)
             }
             HirExprNode::Call { callee, args } if self.fn_item(callee, checker).is_some() => {
                 for arg in args {
-                    if let Some(span) = self.selected_overlap(&arg.value, checker, true, seen)? {
-                        return Err(CompileError::lowering_with_related(
-                            TirError::TypeMismatch {
-                                expected: "one value for a constant function argument".into(),
-                                actual: "overlapping guards in select unique".into(),
-                            },
-                            arg.value.span(),
-                            [(span, "this guard is also true".into())],
-                        ));
+                    if let Some(failure) = self.selected_failure(&arg.value, checker, true, seen)? {
+                        return Err(failure.diagnostic(arg.value.span()));
+                    }
+                }
+                Ok(None)
+            }
+            HirExprNode::Call { args, .. } => {
+                for arg in args {
+                    if let Some(failure) = visit(&arg.value)? {
+                        return Ok(Some(failure));
                     }
                 }
                 Ok(None)
             }
             HirExprNode::Ident(_) if trace_value => {
                 Ok(match checker.hir.expr_resolutions().get(&expr.id()) {
-                    Some(HirResolution::Local(id)) => self.overlapping_words.get(id).copied(),
+                    Some(HirResolution::Local(id)) => self.unavailable_words.get(id).copied(),
                     Some(HirResolution::Def(def)) if seen.insert(*def) => {
                         self.follow_const(expr, checker, |env, item| {
-                            env.selected_overlap(&item.value, checker, true, seen)
+                            env.selected_failure(&item.value, checker, true, seen)
                                 .ok()
                                 .flatten()
                         })
@@ -88,8 +139,8 @@ impl TirConstEnv {
                 })
             }
             HirExprNode::Match { expr: target, arms } => {
-                if let Some(span) = visit(target)? {
-                    return Ok(Some(span));
+                if let Some(failure) = visit(target)? {
+                    return Ok(Some(failure));
                 }
                 if self.const_bool_value(target, checker).is_none()
                     && self.condition_bit(target, checker).is_none()
@@ -110,8 +161,8 @@ impl TirConstEnv {
                         fallback = Some(&arm.value);
                         continue;
                     }
-                    if let Some(span) = visit(&arm.pattern)? {
-                        return Ok(Some(span));
+                    if let Some(failure) = visit(&arm.pattern)? {
+                        return Ok(Some(failure));
                     }
                     let Some(active) = self
                         .const_bool_value(&arm.pattern, checker)
@@ -129,7 +180,7 @@ impl TirConstEnv {
                     }
                 }
                 if conflict.is_some() {
-                    return Ok(conflict.filter(|_| trace_value));
+                    return Ok(conflict.filter(|_| trace_value).map(WordFailure::Overlap));
                 }
                 if let Some(arm) = selected.or(fallback) {
                     return visit(arm);

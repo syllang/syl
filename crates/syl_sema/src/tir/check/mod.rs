@@ -42,7 +42,7 @@ impl TypePhaseChecker {
         };
         if valid {
             let env = TirConstEnv::from_generics(owner, &[], self);
-            Self::record_recoverable(errors, env.check_unique_arguments(&item.value, self));
+            Self::record_recoverable(errors, env.check_constant_arguments(&item.value, self));
             if natural {
                 // A global that folds in const MIR never builds a selector tree.
                 // Bound only expressions that could actually be emitted.
