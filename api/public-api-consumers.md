@@ -2815,6 +2815,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveLow|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_session|assoc_const|syl_session::manifest::ProjectManifest::FILE_NAME|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|constant|syl_session::hardware::model::SCHEMA_VERSION|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|constant|syl_session::instance::SCHEMA_VERSION|u32` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
 - `syl_session|constant|syl_session::manifest::MANIFEST_FILE_NAME|&str` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|constant|syl_session::manifest::dependencies::lock::LOCK_FILE_NAME|&str` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
 - `syl_session|enum|syl_session::config::ProjectConfigBuilderError|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2832,6 +2833,10 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|enum|syl_session::hardware::model::ResetPolarity|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|enum|syl_session::hardware::model::Role|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|enum|syl_session::hardware::model::SignalKind|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::instance::InstanceError|public` - CLI and replay clients distinguish invalid parameters, stale instances, and located design errors.
+- `syl_session|enum|syl_session::instance::InstanceMode|public` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
+- `syl_session|enum|syl_session::instance::inputs::InputKind|public` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
+- `syl_session|enum|syl_session::instance::resources::ResourceSource|public` - Firmware consumers match selected RTL declarations with image provenance before running or packaging a design.
 - `syl_session|field|syl_session::hardware::InspectOptions::max_depth|usize` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|field|syl_session::hardware::InspectOptions::max_paths|usize` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|field|syl_session::hardware::InspectOptions::signal|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
@@ -2898,6 +2903,10 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|field|syl_session::hardware::model::Signal::source|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|field|syl_session::hardware::model::Signal::unknown_clock|bool` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|field|syl_session::hardware::model::Signal::width|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::instance::inputs::InstanceInput::kind|InputKind` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
+- `syl_session|field|syl_session::instance::inputs::InstanceInput::module|Option<String>` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
+- `syl_session|field|syl_session::instance::inputs::InstanceInput::path|String` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
+- `syl_session|field|syl_session::instance::inputs::InstanceInput::sha256|String` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
 - `syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::dependencies|std::collections::BTreeMap<String, String>` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
 - `syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::ip_files|std::collections::BTreeMap<String, String>` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
 - `syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::packages|Vec<LockedPackage>` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
@@ -2916,6 +2925,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|field|syl_session::manifest::dependencies::source::GitDependency::local_repository|Option<std::path::PathBuf>` - The CLI materializes a validated Git commit in the project-local cache.
 - `syl_session|field|syl_session::manifest::dependencies::source::GitDependency::package|String` - The CLI materializes a validated Git commit in the project-local cache.
 - `syl_session|field|syl_session::manifest::dependencies::source::GitDependency::rev|String` - The CLI materializes a validated Git commit in the project-local cache.
+- `syl_session|function|syl_session::instance::inputs::source_digest|fn(snapshot: &crate::AnalysisSnapshot) -> String` - Editor clients can compare source snapshots without binding a top or retaining host paths.
+- `syl_session|function|syl_session::instance::parse_parameters|fn(args: &[String]) -> std::result::Result<syl_elab::specialization::Bindings, String>` - Simulation, inspection, and export callers share explicit nat and bool parameter choices and evaluated source defaults.
 - `syl_session|method|syl_session::cancel::CancellationToken::cancel|fn(self: &Self)` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::cancel::CancellationToken::is_cancelled|fn(self: &Self) -> bool` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::cancel::CancellationToken::new|fn() -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -3012,6 +3023,22 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|method|syl_session::import_resolver::ImportResolver::resolve_use|fn(self: &Self, parts: &[String], overlay_exists: F) -> Option<PathBuf>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::import_resolver::ImportResolver::vfs|fn(self: &Self) -> &V` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::import_resolver::ImportResolver::with_vfs|fn(config: ProjectConfig, vfs: V) -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|method|syl_session::instance::Instance::defaulted|fn(self: &Self) -> &[String]` - Simulation, inspection, and export callers share explicit nat and bool parameter choices and evaluated source defaults.
+- `syl_session|method|syl_session::instance::Instance::digest|fn(self: &Self) -> String` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
+- `syl_session|method|syl_session::instance::Instance::inputs|fn(self: &Self) -> &[InstanceInput]` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
+- `syl_session|method|syl_session::instance::Instance::mode|fn(self: &Self) -> InstanceMode` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
+- `syl_session|method|syl_session::instance::Instance::module|fn(self: &Self) -> &str` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
+- `syl_session|method|syl_session::instance::Instance::overrides|fn(self: &Self) -> Bindings` - Simulation, inspection, and export callers share explicit nat and bool parameter choices and evaluated source defaults.
+- `syl_session|method|syl_session::instance::Instance::parameters|fn(self: &Self) -> &Bindings` - Simulation, inspection, and export callers share explicit nat and bool parameter choices and evaluated source defaults.
+- `syl_session|method|syl_session::instance::Instance::port_widths|fn(self: &Self) -> &BTreeMap<String, u64>` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
+- `syl_session|method|syl_session::instance::Instance::resolve|fn(snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>, top: &str, overrides: &Bindings, mode: InstanceMode) -> std::result::Result<Self, InstanceError>` - CLI and replay clients distinguish invalid parameters, stale instances, and located design errors.
+- `syl_session|method|syl_session::instance::Instance::resources|fn(self: &Self) -> &[InstanceResource]` - Firmware consumers match selected RTL declarations with image provenance before running or packaging a design.
+- `syl_session|method|syl_session::instance::Instance::top|fn(self: &Self) -> &str` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
+- `syl_session|method|syl_session::instance::Instance::verify|fn(self: &Self, snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>) -> std::result::Result<(), InstanceError>` - CLI and replay clients distinguish invalid parameters, stale instances, and located design errors.
+- `syl_session|method|syl_session::instance::resources::InstanceResource::declared|fn(self: &Self) -> &str` - Firmware consumers match selected RTL declarations with image provenance before running or packaging a design.
+- `syl_session|method|syl_session::instance::resources::InstanceResource::path|fn(self: &Self) -> &str` - Firmware consumers match selected RTL declarations with image provenance before running or packaging a design.
+- `syl_session|method|syl_session::instance::resources::InstanceResource::sha256|fn(self: &Self) -> Option<&str>` - Firmware consumers match selected RTL declarations with image provenance before running or packaging a design.
+- `syl_session|method|syl_session::instance::resources::InstanceResource::source|fn(self: &Self) -> ResourceSource` - Firmware consumers match selected RTL declarations with image provenance before running or packaging a design.
 - `syl_session|method|syl_session::manifest::ProjectManifest::dependency_inputs|fn(self: &Self) -> &[PathBuf]` - The CLI protects manifests, locks, Syl sources and IP against writes through output aliases.
 - `syl_session|method|syl_session::manifest::ProjectManifest::dependency_lock|fn(self: &Self) -> &DependencyLock` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
 - `syl_session|method|syl_session::manifest::ProjectManifest::dependency_roots|fn(self: &Self) -> &[PathBuf]` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
@@ -3145,6 +3172,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|struct|syl_session::hardware::model::Signal|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|struct|syl_session::host::AnalysisHost|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::import_resolver::ImportResolver|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|struct|syl_session::instance::Instance|public` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
+- `syl_session|struct|syl_session::instance::inputs::InstanceInput|public` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
+- `syl_session|struct|syl_session::instance::resources::InstanceResource|public` - Firmware consumers match selected RTL declarations with image provenance before running or packaging a design.
 - `syl_session|struct|syl_session::manifest::ProjectManifest|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::manifest::dependencies::lock::DependencyLock|public` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
 - `syl_session|struct|syl_session::manifest::dependencies::lock::LockedPackage|public` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
@@ -3199,8 +3229,11 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|GitDependency|named|source=manifest::GitDependency` - The CLI materializes a validated Git commit in the project-local cache.
 - `syl_session|use|GitDependency|named|source=source::GitDependency` - The CLI materializes a validated Git commit in the project-local cache.
 - `syl_session|use|ImportResolver|named|source=import_resolver::ImportResolver` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|InputKind|named|source=inputs::InputKind` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
 - `syl_session|use|Inspection|named|source=model::Inspection` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|InstanceInput|named|source=inputs::InstanceInput` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
 - `syl_session|use|InstanceKind|named|source=model::InstanceKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|InstanceResource|named|source=resources::InstanceResource` - Firmware consumers match selected RTL declarations with image provenance before running or packaging a design.
 - `syl_session|use|Instance|named|source=model::Instance` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|LOCK_FILE_NAME|named|source=dependencies::LOCK_FILE_NAME` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
 - `syl_session|use|LOCK_FILE_NAME|named|source=lock::LOCK_FILE_NAME` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
@@ -3231,6 +3264,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|Reset|named|source=model::Reset` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|ResolvedSnapshot|named|source=model::ResolvedSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|ResolvedSnapshot|named|source=snapshot::ResolvedSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|ResourceSource|named|source=resources::ResourceSource` - Firmware consumers match selected RTL declarations with image provenance before running or packaging a design.
 - `syl_session|use|Role|named|source=model::Role` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|SCHEMA_VERSION|named|source=model::SCHEMA_VERSION` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|SignalKind|named|source=model::SignalKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
@@ -3247,6 +3281,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|WorkspacePackage|named|source=workspace::WorkspacePackage` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|WorkspaceSnapshot|named|source=snapshot::WorkspaceSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|WorkspaceSnapshot|named|source=workspace::WorkspaceSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|source_digest|named|source=inputs::source_digest` - Editor clients can compare source snapshots without binding a top or retaining host paths.
 - `syl_session|variant|syl_session::config::ProjectConfigBuilderError::UninitializedField|(&str)` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::config::ProjectConfigBuilderError::ValidationError|(::derive_builder::export::core::string::String)` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::document::DocumentOrigin::Disk|unit` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -3340,6 +3375,18 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|variant|syl_session::hardware::model::SignalKind::Output|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::model::SignalKind::Register|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::model::SignalKind::Wire|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::instance::InstanceError::Diagnostic|(Box<syl_span::Diagnostic>)` - CLI and replay clients distinguish invalid parameters, stale instances, and located design errors.
+- `syl_session|variant|syl_session::instance::InstanceError::Invalid|(String)` - CLI and replay clients distinguish invalid parameters, stale instances, and located design errors.
+- `syl_session|variant|syl_session::instance::InstanceError::Mismatch|(String)` - CLI and replay clients distinguish invalid parameters, stale instances, and located design errors.
+- `syl_session|variant|syl_session::instance::InstanceMode::Concrete|unit` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
+- `syl_session|variant|syl_session::instance::InstanceMode::Template|unit` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
+- `syl_session|variant|syl_session::instance::inputs::InputKind::DependencyLock|unit` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
+- `syl_session|variant|syl_session::instance::inputs::InputKind::Dependency|unit` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
+- `syl_session|variant|syl_session::instance::inputs::InputKind::Manifest|unit` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
+- `syl_session|variant|syl_session::instance::inputs::InputKind::OpaqueSummary|unit` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
+- `syl_session|variant|syl_session::instance::inputs::InputKind::Source|unit` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
+- `syl_session|variant|syl_session::instance::inputs::InputKind::StandardLibrary|unit` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
+- `syl_session|variant|syl_session::instance::resources::ResourceSource::Declaration|unit` - Firmware consumers match selected RTL declarations with image provenance before running or packaging a design.
 - `syl_sim|constant|syl_sim::bench::MAX_PLAN_BYTES|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|constant|syl_sim::vcd::compare::DEFAULT_VALUE_BYTES|u64` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
 - `syl_sim|enum|syl_sim::backend::CpuSimdMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
