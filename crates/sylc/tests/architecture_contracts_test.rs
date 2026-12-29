@@ -248,9 +248,16 @@ fn crate_contracts() -> &'static [CrateContract] {
             readme_mentions: &["`std` only", "syl_syntax", "syl_sema", "syl_elab", "syl_hw"],
         },
         CrateContract {
+            name: "syl_sv_names",
+            rank: 0,
+            dependencies: &[],
+            dev_dependencies: &[],
+            readme_mentions: &["`std` only", "SystemVerilog", "syl_elab", "syl_emit"],
+        },
+        CrateContract {
             name: "syl_syntax",
             rank: 1,
-            dependencies: &["syl_span"],
+            dependencies: &["syl_span", "syl_sv_names"],
             dev_dependencies: &[],
             readme_mentions: &[
                 "syl_span",
@@ -292,7 +299,7 @@ fn crate_contracts() -> &'static [CrateContract] {
         CrateContract {
             name: "syl_elab",
             rank: 4,
-            dependencies: &["syl_hir", "syl_hw", "syl_sema", "syl_span"],
+            dependencies: &["syl_hir", "syl_hw", "syl_sema", "syl_span", "syl_sv_names"],
             dev_dependencies: &["syl_syntax"],
             readme_mentions: &[
                 "syl_hir",
@@ -327,7 +334,7 @@ fn crate_contracts() -> &'static [CrateContract] {
         CrateContract {
             name: "syl_emit",
             rank: 5,
-            dependencies: &["syl_hw"],
+            dependencies: &["syl_hw", "syl_sv_names"],
             dev_dependencies: &[],
             readme_mentions: &["syl_hw", "syl_elab", "SystemVerilog", "backend entry point"],
         },

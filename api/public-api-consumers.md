@@ -64,6 +64,11 @@ Reference and accelerated simulation engines consume concrete design arenas, sou
 All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and
 diagnostics.
 
+## syl_sv_names
+
+Module naming in elaboration and SystemVerilog emission share keyword rules.
+External-IP adapters can require a simple identifier when they lack escape support.
+
 ## syl_syntax
 
 Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST,
@@ -3462,6 +3467,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_span|variant|syl_span::DiagnosticSeverity::Hint|unit` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|variant|syl_span::DiagnosticSeverity::Information|unit` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|variant|syl_span::DiagnosticSeverity::Warning|unit` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
+- `syl_sv_names|function|syl_sv_names::is_reserved|fn(name: &str) -> bool` - EIR module disambiguation and the RTL printer must agree which raw names collide with reserved words.
+- `syl_sv_names|function|syl_sv_names::is_simple_identifier|fn(name: &str) -> bool` - The IP importer uses this check for names used verbatim in adapter declarations and named port bindings.
 - `syl_syntax|enum|syl_syntax::ast::BinaryOp|public` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|enum|syl_syntax::ast::BundleItemBuilderError|public` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|enum|syl_syntax::ast::CallableItemBuilderError|public` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.

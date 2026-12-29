@@ -54,9 +54,8 @@ where
         env: &mut Env,
         compile_error_as_sv: bool,
     ) -> Result<Vec<EirItem>, CompileError> {
-        // Reserve declarations before any numbering, including declarations
-        // that occur after the memory operation in the source.
-        env.reserved.extend(env.vars.keys().cloned());
+        // A generated name must also avoid declarations later in this body.
+        env.reserve_visible_names();
         for stmt in &body.stmts {
             match stmt {
                 ElabStmt::Let { name, .. }
@@ -64,7 +63,7 @@ where
                 | ElabStmt::Mem { name, .. }
                 | ElabStmt::Reg { name, .. }
                 | ElabStmt::Const { name, .. } => {
-                    env.reserved.insert(env.local_name(name));
+                    env.reserve_local(name);
                 }
                 _ => {}
             }

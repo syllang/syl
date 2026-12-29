@@ -24,7 +24,7 @@ produces validated hardware graph output.
 
 ## Allowed Dependencies
 
-- normal dependencies: `syl_hir`, `syl_sema`, `syl_hw`, `syl_span`
+- normal dependencies: `syl_hir`, `syl_sema`, `syl_hw`, `syl_span`, `syl_sv_names`
 - test-only parser dependency: `syl_syntax`
 
 ## Forbidden Dependencies

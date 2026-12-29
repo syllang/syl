@@ -1358,6 +1358,7 @@ dependencies = [
  "syl_hw",
  "syl_sema",
  "syl_span",
+ "syl_sv_names",
  "syl_syntax",
 ]
 
@@ -1366,6 +1367,7 @@ name = "syl_emit"
 version = "0.1.0"
 dependencies = [
  "syl_hw",
+ "syl_sv_names",
  "thiserror",
 ]
 
@@ -1492,6 +1494,10 @@ name = "syl_span"
 version = "0.1.0"
 
 [[package]]
+name = "syl_sv_names"
+version = "0.1.0"
+
+[[package]]
 name = "syl_syntax"
 version = "0.1.0"
 dependencies = [
@@ -1499,6 +1505,7 @@ dependencies = [
  "strum",
  "strum_macros",
  "syl_span",
+ "syl_sv_names",
 ]
 
 [[package]]

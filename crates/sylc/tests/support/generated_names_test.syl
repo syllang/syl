@@ -1,0 +1,21 @@
+cell module(input: in Bit) -> output: Bit {
+    output := input
+}
+cell syl_module(input: in Bit) -> output: Bit {
+    output := not input
+}
+cell Wrap(input: in Bit) -> output: Bit {
+    let device = place syl_module(input: input)
+    output := device
+}
+cell Top<E: bool = true,>(
+    input: in Bit, device_inst_0: in Bit, outer_device_inst: in Bit,
+    gen_if_0_else: in Bit, output: out Bit,
+) {
+    signal device_inst: Bit := input
+    let device = place module(input: device_inst)
+    signal device_inst_1: Bit := device_inst_0
+    let outer = inplace Wrap(input: outer_device_inst)
+    if E { output := device xor device_inst_1 xor outer }
+    else { output := gen_if_0_else }
+}

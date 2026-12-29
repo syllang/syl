@@ -429,6 +429,7 @@ fn wide_radix_literals_and_negative_images_have_separate_limits() {
 #[test]
 fn sv_attributes_reject_reserved_identifiers_and_block_delimiters() {
     for key in [
+        "attr$1",
         "module",
         "endmodule",
         "wire",

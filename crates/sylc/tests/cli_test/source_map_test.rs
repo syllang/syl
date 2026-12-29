@@ -121,6 +121,113 @@ fn combined_split_and_stdout_maps_reference_exact_output_text() {
 }
 
 #[test]
+fn escaped_identifiers_map_to_their_raw_abi_names() {
+    let project = TestProject::new();
+    let input = r#"// Unicode offset 😀
+cell module<parameter: nat = 4,>(input: in UInt<parameter>, output: out UInt<parameter>) {
+    signal wire: UInt<parameter> := input
+    output := wire
+}
+"#;
+    project.write("main.syl", input);
+    let output = project.run(
+        ".",
+        &[
+            "emit",
+            "--top",
+            "main.module",
+            "main.syl",
+            "--source-comments",
+            "--source-map",
+            "map.json",
+        ],
+    );
+    success(&output);
+    let sv = String::from_utf8(output.stdout).unwrap();
+    let map: Value =
+        serde_json::from_slice(&fs::read(project.0.join("map.json")).unwrap()).unwrap();
+    let module = &map["modules"][0];
+    assert_eq!(module["name"], "syl_module");
+    let symbols = module["symbols"].as_array().unwrap();
+    for name in ["parameter", "input", "output", "wire"] {
+        let symbol = symbols.iter().find(|s| s["name"] == name).unwrap();
+        let generated = &symbol["generated"];
+        assert_eq!(slice(&sv, generated), name);
+        let start = generated["start_byte"].as_u64().unwrap() as usize;
+        assert!(sv[..start].ends_with('\\'));
+        assert_eq!(symbol["source_name"], name);
+        if name != "parameter" {
+            assert!(slice(input, &symbol["source"]).contains(name));
+        }
+    }
+}
+
+#[test]
+fn colliding_generated_names_preserve_top_selection_and_instance_origins() {
+    let project = TestProject::new();
+    let input = include_str!("../support/generated_names_test.syl");
+    project.write("main.syl", input);
+    let args = [
+        "emit",
+        "--top",
+        "Top",
+        "main.syl",
+        "--source-map",
+        "map.json",
+    ];
+    let output = project.run(".", &args);
+    success(&output);
+    let rtl = String::from_utf8(output.stdout).unwrap();
+    let bytes = fs::read(project.0.join("map.json")).unwrap();
+    let map: Value = serde_json::from_slice(&bytes).unwrap();
+    let modules = map["modules"].as_array().unwrap();
+    assert_eq!(modules.len(), 3);
+    let portably_named = modules
+        .iter()
+        .find(|m| m["canonical_path"] == json!(["main", "module"]))
+        .unwrap()["name"]
+        .as_str()
+        .unwrap();
+    assert_ne!(portably_named, "syl_module");
+    assert_ne!(portably_named, "module");
+    let top = modules.last().unwrap();
+    assert_eq!(top["name"], "Top");
+    let symbols = top["symbols"].as_array().unwrap();
+    for (name, target, source) in [
+        (
+            "device_inst_2",
+            portably_named,
+            "place module(input: device_inst)",
+        ),
+        (
+            "outer_device_inst_0",
+            "syl_module",
+            "place syl_module(input: input)",
+        ),
+    ] {
+        let symbol = symbols.iter().find(|s| s["name"] == name).unwrap();
+        assert_eq!(symbol["source_name"], "device");
+        assert_eq!(symbol["target"], target);
+        assert_eq!(slice(&rtl, &symbol["generated"]), name);
+        assert_eq!(slice(input, &symbol["source"]), source);
+    }
+    for (selector, expected) in [
+        ("module", portably_named),
+        ("main.module", portably_named),
+        (portably_named, portably_named),
+        ("syl_module", "syl_module"),
+    ] {
+        let selected = project.run(".", &["emit", "--top", selector, "main.syl"]);
+        success(&selected);
+        let text = String::from_utf8(selected.stdout).unwrap();
+        assert_eq!(text.matches("\nmodule ").count(), 1);
+        assert!(text.contains(&format!("\nmodule {expected} (")), "{text}");
+    }
+    success(&project.run(".", &args));
+    assert_eq!(fs::read(project.0.join("map.json")).unwrap(), bytes);
+}
+
+#[test]
 fn map_and_rtl_files_share_preflight_and_never_overwrite_inputs() {
     let project = TestProject::new();
     let input = project.write("main.syl", CLEAN);

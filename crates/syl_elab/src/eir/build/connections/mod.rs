@@ -288,7 +288,8 @@ where
                 caller_env: request.env,
             });
         }
-        let safe_name = self.sanitize(&format!("{}_inst", request.inst_name));
+        let preferred = self.sanitize(&format!("{}_inst", request.inst_name));
+        let safe_name = request.env.instance_label(preferred, request.span);
         let params = self.generic_actuals_for_elab(callable_def, request.callee, request.env);
         let mut conns = Vec::new();
         let mut used_conns = BTreeSet::new();
@@ -356,9 +357,8 @@ where
     ) -> Result<Vec<EirItem>, CompileError> {
         let call_span = self.call_span(request.callee, request.args);
         let physical = self.sanitize(request.inst_name);
-        let mut cell_env = Env::with_prefix(&physical);
+        let mut cell_env = request.caller_env.inline_scope(&physical);
         cell_env.owner = Some(request.callable_def);
-        cell_env.expansion_stack = request.caller_env.expansion_stack.clone();
         let binding = request.source_name.unwrap_or_else(|| {
             request
                 .caller_env

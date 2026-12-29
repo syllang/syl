@@ -12,4 +12,5 @@ readme = "README.md"
 
 [dependencies]
 syl_hw.workspace = true
+syl_sv_names.workspace = true
 thiserror.workspace = true
