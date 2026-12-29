@@ -59,3 +59,22 @@ final case class Design(
       memInits.toVector.sortBy(_._1).flatMap { (name, file) =>
         Vector("--mem-init", s"$name=$file")
       }
+
+  /** Manual lifecycle for test frameworks. Call close to check process exit. */
+  def open(record: Option[Path] = None): SimSession =
+    val channel = Channel.start(this)
+    try
+      val ready = channel.greeting()
+      val ports = Protocol.greeting(ready, this)
+      SimSession(channel, ready, ports, record.map(path => Recorder.create(path, ready)))
+    catch
+      case e: Throwable =>
+        channel.close()
+        throw e
+
+  /** Scope a fresh process to one test and preserve the first failure. */
+  def sim[A](record: Option[Path] = None)(test: SimSession => A): A =
+    scala.util.Using.resource(open(record))(test)
+
+  /** Verify all recorded interactions in a fresh process on this design. */
+  def replaySession(path: Path): ReplayReport = Replay.verify(this, path)

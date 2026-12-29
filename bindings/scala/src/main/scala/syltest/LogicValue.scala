@@ -23,7 +23,10 @@ object LogicValue:
     case v: LogicValue => v.bits
     case bits: String => LogicValue(bits).bits
     case flag: Boolean => if flag then "1" else "0"
-    case n =>
-      val number = BigInt(n.toString)
-      require(number.signum >= 0, "expected an unsigned value")
-      number.toString(2)
+    case n: Int => unsigned(BigInt(n))
+    case n: Long => unsigned(BigInt(n))
+    case n: BigInt => unsigned(n)
+
+  private def unsigned(number: BigInt): String =
+    require(number.signum >= 0, "expected an unsigned value")
+    number.toString(2)

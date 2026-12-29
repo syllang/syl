@@ -1,0 +1,17 @@
+cell Register<W:nat=257>(clk:in Clock, rst_n:in Reset<Sync, ActiveLow>, data:in UInt<W>) -> q:UInt<W> {
+    reg value: UInt<W> reset(rst_n, 0)
+    next value := data
+    q := value
+}
+
+cell Echo(data: in UInt<4>) -> value: UInt<4> {
+    value := data
+}
+
+cell Overlap(clk: in Clock, i: in Bit) -> y: Bit {
+    y := select unique { i => 1, i => 0, default => 0, }
+}
+
+cell Logger(clk: in Clock) {
+    log("sampled")
+}
