@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "top": "SkidBuffer",
+  "params": { "T_WIDTH": 8 },
+  "seed": 42,
+  "clocks": { "clk": { "period": 1 } },
+  "resets": { "rst": { "ticks": 1 } },
+  "steps": [
+    { "drive": { "up_valid": 0, "up_payload": 0, "down_ready": 0 } },
+    { "drive": { "up_valid": 1, "up_payload": 17 } },
+    { "drive": { "up_payload": 34 } },
+    { "drive": { "up_valid": 0 }, "expect": { "up_ready": 0 } },
+    {
+      "repeat": 2,
+      "random": { "down_ready": { "min": 0, "max": 1 } },
+      "handshake": {
+        "clock": "clk",
+        "valid": "down_valid",
+        "ready": "down_ready",
+        "timeout": 16
+      }
+    },
+    {
+      "drive": { "down_ready": 1 },
+      "wait": { "until": { "down_valid": 0 }, "timeout": 4 }
+    }
+  ],
+  "monitors": {
+    "full_head": {
+      "clock": "clk",
+      "when": { "rst": 0, "up_ready": 0, "down_ready": 0 },
+      "expect": { "down_valid": 1, "down_payload": 17 }
+    }
+  },
+  "scoreboards": {
+    "received": {
+      "clock": "clk",
+      "when": { "down_valid": 1, "down_ready": 1 },
+      "port": "down_payload",
+      "expected": [17, 34]
+    }
+  },
+  "coverage": {
+    "stall": {
+      "clock": "clk",
+      "when": { "rst": 0, "down_valid": 1, "down_ready": 0 },
+      "min_hits": 2
+    },
+    "transfer": {
+      "clock": "clk",
+      "when": { "rst": 0, "down_valid": 1, "down_ready": 1 },
+      "min_hits": 2
+    }
+  }
+}

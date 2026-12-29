@@ -1,4 +1,6 @@
 //! Clap declarations and the normalized commands accepted by the driver.
+use crate::build::{BuildOptions, ReportOptions, SynthOptions};
+use crate::formal::args as formal;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
@@ -43,8 +45,27 @@ pub(crate) struct SylcApp {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum SylcCommand {
+    /// Validate a TOML register map or generate a SimpleBus cell, C, Rust and Markdown.
+    Csr(crate::csr::CsrArgs),
+    /// Verify dependencies offline or explicitly refresh syl.lock.
+    Deps(crate::deps::Options),
     /// Type-check and run elaboration DRC without emitting SystemVerilog.
     Check(CheckArgs),
+    /// Bind a SystemVerilog module to an extern cell using Verilator.
+    ImportSv {
+        #[command(flatten)]
+        options: crate::import_sv::Options,
+        /// Standalone .v or .sv files in compilation order.
+        #[arg(required = true, value_name = "SOURCE")]
+        inputs: Vec<PathBuf>,
+    },
+    /// Inspect hierarchy, drivers, consumers, structural latency and clock crossings.
+    Inspect {
+        #[command(flatten)]
+        options: crate::inspect::Options,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
     /// Create a project in the current directory or at PATH.
     Init {
         #[arg(default_value = ".")]
@@ -59,15 +80,59 @@ pub(crate) enum SylcCommand {
         #[command(flatten)]
         files: CheckArgs,
     },
-    /// Simulate self-contained Test* and test_* cells.
+    /// Run native Test* and test_* cells or a declarative test plan.
     Test {
         #[command(flatten)]
         options: TestOptions,
         #[command(flatten)]
         files: CheckArgs,
     },
+    /// Prove the selected top's Syl assertions by k-induction, or run bounded checks.
+    Prove {
+        #[command(flatten)]
+        options: formal::ProveOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Find a bounded witness for an explicit post-reset output or Stream goal.
+    Cover {
+        #[command(flatten)]
+        options: formal::CoverOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Reproduce the expected first assertion failure on the native simulator.
+    Replay {
+        #[command(flatten)]
+        options: formal::ReplayOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
     /// Simulate a single trace or a deterministic batch.
-    Sim(SimArgs),
+    Sim(Box<SimArgs>),
+    /// Build a dependency-ordered RTL bundle and document its top-level interface.
+    Build {
+        #[command(flatten)]
+        options: BuildOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Synthesize one reachable top with Yosys and report mapped primitives.
+    Synth {
+        #[command(flatten)]
+        options: SynthOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Read a saved hardware report without loading a project.
+    Report(ReportOptions),
+    /// Inspect four-state VCD signals or compare recordings with optional source links.
+    Trace {
+        #[command(flatten)]
+        options: crate::trace::TraceArgs,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
     /// Check and emit SystemVerilog to stdout or --out.
     Emit(EmitArgs),
 }
@@ -81,8 +146,11 @@ pub(crate) struct TestOptions {
     /// Only run cells whose names contain this substring.
     #[arg(long)]
     pub filter: Option<String>,
+    /// Write one machine-readable test report to stdout.
     #[arg(long)]
     pub json: bool,
+    #[command(flatten)]
+    pub bench: crate::plan::PlanArgs,
 }
 
 fn cpu_mode_parser() -> impl TypedValueParser<Value = syl_sim::CpuSimdMode> {
@@ -107,15 +175,18 @@ pub(crate) struct SimArgs {
     #[arg(long = "mem-init", value_name = "MEMORY=FILE")]
     pub mem_init: Vec<String>,
     /// JSON array of steps with drive, clocks and expect fields.
+    /// Use each port once per map. Unsigned values must fit the port.
     #[arg(long)]
     pub stimulus: Option<PathBuf>,
     #[arg(long)]
     pub vcd: Option<PathBuf>,
     #[arg(long)]
     pub strict_unique: bool,
-    /// Reject X or Z on a top output after a stimulus step or automatic cycle.
+    /// Reject X or Z on top outputs after a step and on assertion conditions or resets at sampling edges.
     #[arg(long)]
     pub fail_on_x: bool,
+    #[command(flatten)]
+    pub models: crate::sim::ModelOptions,
     /// Simulation backend (default auto).
     #[arg(long,value_parser=["auto","cpu-ref","cpu-simd","cpu-jit","gpu-cuda"])]
     pub backend: Option<String>,
@@ -159,6 +230,9 @@ pub(crate) struct EmitArgs {
 
 #[derive(Debug, Default, PartialEq, Eq, Args)]
 pub(crate) struct OutputArgs {
+    /// Emit only this cell and its dependencies. Use a dotted Syl path for ambiguous names.
+    #[arg(long, value_name = "NAME")]
+    pub top: Option<String>,
     /// Write a single SystemVerilog file.
     #[arg(long = "out", value_name = "OUTPUT", conflicts_with = "out_dir")]
     pub out_path: Option<PathBuf>,
@@ -168,6 +242,9 @@ pub(crate) struct OutputArgs {
     /// Set the filelist path (defaults to `<out-dir>/filelist.f`).
     #[arg(long, value_name = "PATH")]
     pub filelist: Option<PathBuf>,
+    /// Write a versioned JSON map of generated identifiers and Syl source locations.
+    #[arg(long, value_name = "PATH")]
+    pub source_map: Option<PathBuf>,
     /// Include Syl source locations in the SystemVerilog.
     #[arg(long)]
     pub source_comments: bool,
@@ -175,12 +252,21 @@ pub(crate) struct OutputArgs {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RunMode {
+    Deps(crate::deps::Options),
+    ImportSv(crate::import_sv::Options),
+    Csr(crate::csr::CsrArgs),
     Init(PathBuf),
     Fmt(bool),
     Test(TestOptions),
+    Formal(Box<formal::Command>),
     Check,
+    Inspect(crate::inspect::Options),
     Emit(OutputArgs),
     Sim(Box<SimArgs>),
+    Build(BuildOptions),
+    Synth(SynthOptions),
+    Report(ReportOptions),
+    Trace(Box<crate::trace::TraceArgs>),
 }
 #[derive(Debug)]
 pub(crate) struct CliInvocation {

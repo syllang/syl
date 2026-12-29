@@ -31,7 +31,8 @@ pub struct TypePhaseChecker {
     pub(super) enum_variant_values: BTreeMap<HirEnumVariantKey, u64>,
     pub(super) expr_phases: BTreeMap<ExprId, Phase>,
     pub(super) expr_types: BTreeMap<ExprId, TypeId>,
-    pub(super) specialization_stack: std::collections::BTreeSet<DefId>,
+    pub(super) remaining_iterations: usize,
+    pub(super) pending_specializations: Option<Vec<super::specialization::Specialization>>,
     pub(super) specialized_types: BTreeMap<LocalId, TirType>,
     pub(super) local_widths: BTreeMap<LocalId, super::TirConstTerm>,
     pub(super) local_bools: BTreeMap<LocalId, bool>,
@@ -54,7 +55,8 @@ impl TypePhaseChecker {
             enum_variant_values: BTreeMap::new(),
             expr_phases: BTreeMap::new(),
             expr_types: BTreeMap::new(),
-            specialization_stack: Default::default(),
+            remaining_iterations: crate::ir::const_mir::STEP_LIMIT,
+            pending_specializations: None,
             specialized_types: BTreeMap::new(),
             local_widths: BTreeMap::new(),
             local_bools: BTreeMap::new(),
@@ -330,8 +332,12 @@ impl TypePhaseChecker {
         }
         self.current_owner = None;
         self.current_owner_span = None;
+        let resolve_method = |owner, callee: &HirBodyExpr| {
+            self.extension_method_call(owner, callee)
+                .map(|call| call.method)
+        };
         if errors.is_empty()
-            && let Err(error) = CapabilityChecker::new(self.hir()).check()
+            && let Err(error) = CapabilityChecker::new(self.hir(), &resolve_method).check()
         {
             errors.push(error);
         }

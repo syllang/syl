@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn imported_type_annotations_navigate_to_the_other_file() {
+    use crate::AnalysisQueries;
+    let types = "bundle Packet { data: Bit }\n";
+    let user = "use types.Packet\nbundle Frame { payload: Packet }\ncell Top(pkt: in Packet) {}\n";
+    let (snapshot, uris) = workspace(&[("types", types), ("app", user)]);
+    for needle in ["Packet }", "Packet)"] {
+        let target = snapshot
+            .definition_at(&uris[1], position(user, needle))
+            .unwrap();
+        assert_eq!(target.uri, uris[0], "{needle}");
+        assert_eq!(target.range.start, SourcePosition::new(0, 0));
+    }
+}
+
+#[test]
 fn cross_package_definitions_imports_and_named_ports_are_exact() {
     let util = "const WIDTH = 8; bundle Word { bits: UInt<WIDTH> } fn helper(x: nat) -> nat { x } extern cell Sub(x: in Bit)
 ";

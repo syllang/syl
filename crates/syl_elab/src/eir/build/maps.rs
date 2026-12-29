@@ -4,27 +4,24 @@ use crate::{
         MapArg, MapBinaryOp, MapExpr, MapFunction, MapGenericArg, MapMatchArm, MapNamedExpr,
         MapPattern, MapSelectArm, MapTypeRef, MapUnaryOp,
     },
+    mir::{MirTypeRef, MirTypeRefExt},
     program::{ElabCallArg, ElabDefKind, ElabExpr, ElabExprNode, ElabResolution},
 };
 use std::collections::HashMap;
 use syl_hir::DefId;
+use syl_sema::binding::ActualFormalBinder;
 
 use super::{EirBuilder, Env, types::MapTypeLowerer};
 
-struct MapElabArgBinding<'a> {
-    map: &'a MapFunction,
-    args: &'a [ElabCallArg],
-    caller_env: &'a Env,
-    map_env: &'a mut Env,
-    replacements: &'a HashMap<String, MapTypeRef>,
+enum MapActual<'a> {
+    Hardware(&'a ElabExpr),
+    Map(&'a MapExpr),
 }
 
 struct MapArgBinding<'a> {
     map: &'a MapFunction,
-    args: &'a [MapArg],
     caller_env: &'a Env,
     map_env: &'a mut Env,
-    replacements: &'a HashMap<String, MapTypeRef>,
 }
 
 impl<'a, C> EirBuilder<'a, C>
@@ -37,28 +34,10 @@ where
         args: &[ElabCallArg],
         env: &Env,
     ) -> EirExpr {
-        let Some((map_id, map_name)) = self.map_callee_from_elab(callee, env) else {
+        let Some((map_id, _)) = self.map_callee_from_elab(callee, env) else {
             return self.unknown_call_from_elab(callee, args, env);
         };
-        let Some(map) = self.map_ir.get(map_id) else {
-            return EirExpr::call(
-                map_name,
-                args.iter()
-                    .map(|arg| self.elab_expr(&arg.value, env))
-                    .collect(),
-            );
-        };
-        let mut map_env = Env::with_owner(map_id);
-        let generic_args = self.elab_generic_type_args(callee);
-        let replacements = self.map_generic_replacements(map, &generic_args);
-        self.bind_map_elab_args(MapElabArgBinding {
-            map,
-            args,
-            caller_env: env,
-            map_env: &mut map_env,
-            replacements: &replacements,
-        });
-        self.inline_map(map_id, || self.map_expr(map.body(), &map_env))
+        self.map_extension_call_expr(map_id, &self.elab_generic_type_args(callee), args, env)
     }
 
     pub(super) fn map_call_expr(
@@ -78,14 +57,18 @@ where
             );
         };
         let mut map_env = Env::with_owner(callee);
-        let replacements = self.map_generic_replacements(map, generic_args);
-        self.bind_map_args(MapArgBinding {
-            map,
-            args,
-            caller_env: env,
-            map_env: &mut map_env,
-            replacements: &replacements,
-        });
+        map_env.type_replacements = self.map_generic_replacements(map, generic_args, env);
+        if let Err(error) = self.bind_map_args(
+            MapArgBinding {
+                map,
+                caller_env: env,
+                map_env: &mut map_env,
+            },
+            args.iter()
+                .map(|arg| (arg.name(), MapActual::Map(arg.value()))),
+        ) {
+            return EirExpr::unsupported(error.to_string());
+        }
         self.inline_map(callee, || self.map_expr(map.body(), &map_env))
     }
 
@@ -106,14 +89,18 @@ where
             );
         };
         let mut map_env = Env::with_owner(callee);
-        let replacements = self.map_generic_replacements(map, generic_args);
-        self.bind_map_elab_args(MapElabArgBinding {
-            map,
-            args,
-            caller_env: env,
-            map_env: &mut map_env,
-            replacements: &replacements,
-        });
+        map_env.type_replacements = self.map_generic_replacements(map, generic_args, env);
+        if let Err(error) = self.bind_map_args(
+            MapArgBinding {
+                map,
+                caller_env: env,
+                map_env: &mut map_env,
+            },
+            args.iter()
+                .map(|arg| (arg.name.as_deref(), MapActual::Hardware(&arg.value))),
+        ) {
+            return EirExpr::unsupported(error.to_string());
+        }
         self.inline_map(callee, || self.map_expr(map.body(), &map_env))
     }
 
@@ -151,78 +138,80 @@ where
         )
     }
 
-    fn bind_map_elab_args(&self, request: MapElabArgBinding<'_>) {
-        let MapElabArgBinding {
-            map,
-            args,
-            caller_env,
-            map_env,
-            replacements,
-        } = request;
-        let mut type_lowerer = MapTypeLowerer::new();
-        for (name, ty) in replacements {
-            map_env
-                .type_replacements
-                .insert(name.clone(), type_lowerer.lower_type_ref(ty));
-        }
-        for (idx, param) in map.params().iter().enumerate() {
-            let actual = args
-                .iter()
-                .find(|arg| arg.name.as_deref() == Some(param.name()))
-                .or_else(|| args.get(idx));
-            if let Some(actual) = actual {
-                let ty = param.ty().subst(replacements);
-                map_env.insert(
-                    param.name(),
-                    self.elab_expr(&actual.value, caller_env),
-                    type_lowerer.lower_type_ref(&ty),
-                );
-            }
-        }
-    }
-
-    fn bind_map_args(&self, request: MapArgBinding<'_>) {
+    fn bind_map_args<'b>(
+        &self,
+        request: MapArgBinding<'_>,
+        actuals: impl Iterator<Item = (Option<&'b str>, MapActual<'b>)>,
+    ) -> Result<(), crate::CompileError> {
         let MapArgBinding {
             map,
-            args,
             caller_env,
             map_env,
-            replacements,
         } = request;
         let mut type_lowerer = MapTypeLowerer::new();
-        for (name, ty) in replacements {
-            map_env
-                .type_replacements
-                .insert(name.clone(), type_lowerer.lower_type_ref(ty));
-        }
-        for (idx, param) in map.params().iter().enumerate() {
-            let actual = args
-                .iter()
-                .find(|arg| arg.name() == Some(param.name()))
-                .or_else(|| args.get(idx));
-            if let Some(actual) = actual {
-                let ty = param.ty().subst(replacements);
-                map_env.insert(
-                    param.name(),
-                    self.map_expr(actual.value(), caller_env),
-                    type_lowerer.lower_type_ref(&ty),
-                );
+        let formals: Vec<_> = map
+            .params()
+            .iter()
+            .map(|param| {
+                let ty = type_lowerer.lower_type_ref(param.ty());
+                (
+                    param.name().to_owned(),
+                    ty.subst(&map_env.type_replacements),
+                )
+            })
+            .collect();
+        // Use the same binding order as type and capability checks. Positional
+        // arguments following a named argument fill the next unused formal.
+        let mut binder = ActualFormalBinder::new(&formals);
+        for (label, actual) in actuals {
+            let (name, ty) = binder.resolve("map", label, syl_span::Span::default())?;
+            let value = match actual {
+                MapActual::Hardware(expr) => self.elab_expr(expr, caller_env),
+                MapActual::Map(expr) => self.map_expr(expr, caller_env),
+            };
+            map_env.insert(name, value, ty.clone());
+            if let Some((base, view, _)) = ty.view_shape()
+                && let Some(interface) = self.interface_for_type(map_env.owner, base)
+                && let Some(decl) = interface.views.iter().find(|v| v.name == view)
+            {
+                for field in &decl.fields {
+                    if let Some(field_ty) = self.view_field_type(map_env.owner, ty, &field.name) {
+                        let code = match actual {
+                            MapActual::Hardware(expr) => {
+                                self.elab_actual_view_field(expr, &field.name, caller_env)
+                            }
+                            MapActual::Map(expr) => {
+                                self.map_field_expr(expr, &field.name, caller_env)
+                            }
+                        };
+                        map_env.insert(format!("{name}.{}", field.name), code, field_ty);
+                    }
+                }
             }
         }
+        Ok(())
     }
 
     fn map_generic_replacements(
         &self,
         map: &MapFunction,
         args: &[MapGenericArg],
-    ) -> HashMap<String, MapTypeRef> {
-        let mut replacements = HashMap::new();
-        for (idx, generic) in map.generics().iter().enumerate() {
-            if let Some(arg) = args.get(idx) {
-                replacements.insert(generic.to_string(), arg.ty().clone());
-            }
-        }
-        replacements
+        caller: &Env,
+    ) -> HashMap<String, MirTypeRef> {
+        let mut lowerer = MapTypeLowerer::new();
+        map.generics()
+            .iter()
+            .zip(args)
+            .map(|(name, arg)| {
+                let actual = lowerer
+                    .lower_type_ref(arg.ty())
+                    .subst(&caller.type_replacements);
+                (
+                    name.clone(),
+                    self.canonicalize_callsite_type(caller.owner, &actual),
+                )
+            })
+            .collect()
     }
 
     pub(super) fn elab_generic_type_args(&self, expr: &ElabExpr) -> Vec<MapGenericArg> {
@@ -251,25 +240,14 @@ where
     }
 
     fn map_signed(&self, expr: &MapExpr, env: &Env) -> bool {
-        match expr {
-            MapExpr::Ident(l) => env
-                .var(l.name())
-                .is_some_and(|v| v.ty.type_name() == Some("SInt")),
-            MapExpr::Unary { expr, .. } => self.map_signed(expr, env),
-            MapExpr::Binary { left, .. } => self.map_signed(left, env),
-            MapExpr::BitCall { name, args, .. } => {
-                matches!(name.as_str(), "as_sint" | "SInt")
-                    || matches!(name.as_str(), "sext" | "zext" | "truncate" | "resize")
-                        && args
-                            .first()
-                            .is_some_and(|a| self.map_signed(a.value(), env))
-            }
-            MapExpr::Call { callee, .. } => self
-                .callable_result_for(*callee)
-                .is_some_and(|r| r.ty.type_name() == Some("SInt")),
-            _ => false,
-        }
+        // A cast fixes the sign even if a map operand (e.g. zero) has
+        // lost its width by the time it reaches the map IR.
+        matches!(expr, MapExpr::BitCall { name, .. } if name == "as_sint" || name == "SInt")
+            || self
+                .map_value_type(expr, env)
+                .is_some_and(|ty| ty.array().is_none() && ty.type_name() == Some("SInt"))
     }
+
     fn map_expr(&self, expr: &MapExpr, env: &Env) -> EirExpr {
         match expr {
             MapExpr::Ident(local) => env
@@ -291,15 +269,18 @@ where
                 let Ok(op) = EirBinaryOp::try_from(*op) else {
                     return EirExpr::unsupported("unsupported map binary operator");
                 };
+                let operand_type = |expr| self.map_value_type(expr, env);
                 self.hardware_binary(
                     op,
-                    self.map_expr(left, env),
-                    self.map_expr(right, env),
+                    self.integer_operand(op, self.map_expr(left, env), env, || operand_type(right)),
+                    self.integer_operand(op, self.map_expr(right, env), env, || operand_type(left)),
                     self.map_signed(left, env)
-                        || (!matches!(op, EirBinaryOp::Shl | EirBinaryOp::Shr)
+                        || (!matches!(op, EirBinaryOp::Shl | EirBinaryOp::Shr | EirBinaryOp::AShr)
                             && self.map_signed(right, env)),
                 )
             }
+            MapExpr::BitCall { name, .. } if name == "z" => EirExpr::high_z(),
+            MapExpr::BitCall { name, .. } if name == "zero" => EirExpr::zero(),
             MapExpr::BitCall {
                 name,
                 generic_args,
@@ -310,15 +291,21 @@ where
                         .lower_type_ref(a.ty())
                         .subst(&env.type_replacements)
                 });
+                let mut values = args
+                    .iter()
+                    .map(|a| self.map_expr(a.value(), env))
+                    .collect::<Vec<_>>();
                 if let Some(op) = syl_hir::math::NatBuiltin::resolve(name) {
-                    return self.math_expr(
-                        op,
-                        args.iter().map(|a| self.map_expr(a.value(), env)).collect(),
-                    );
+                    return self.math_expr(op, values);
+                }
+                if name == "$part_select"
+                    && let Some(value) = values.first_mut()
+                {
+                    self.size_part_source(value, env, || self.map_value_type(args[0].value(), env));
                 }
                 self.bit_builtin(
                     (name, ty.as_ref()),
-                    args.iter().map(|a| self.map_expr(a.value(), env)).collect(),
+                    values,
                     args.first()
                         .is_some_and(|a| self.map_signed(a.value(), env)),
                     env,
@@ -334,15 +321,14 @@ where
             MapExpr::Aggregate { ty, fields } => self.map_aggregate_expr(ty, fields, env),
             MapExpr::Field { base, field } => self.map_field_expr(base, field, env),
             MapExpr::Index { base, index } => {
-                let code = self.map_expr(base, env);
+                let ty = self.map_value_type(base, env);
+                let width = ty.as_ref().and_then(|ty| {
+                    ty.array()
+                        .map(|(_, elem)| self.width_bound(env.owner, elem))
+                });
                 let index = self.map_expr(index, env);
-                if let MapExpr::Ident(local) = base.as_ref()
-                    && let Some((_, elem)) = env.var(local.name()).and_then(|v| v.ty.array())
-                {
-                    EirExpr::indexed_part_select(code, index, self.width_bound(env.owner, elem))
-                } else {
-                    EirExpr::index(code, index)
-                }
+                let base = self.index_source(self.map_expr(base, env), Some(&index), env, || ty);
+                self.array_index_expr(base, index, width)
             }
             MapExpr::Match { value, arms } => self.map_match_expr(value, arms, env),
             MapExpr::Select { mode, arms } => self.map_select_expr(*mode, arms, env),
@@ -358,7 +344,12 @@ where
         let mut parts = Vec::new();
         for field in &bundle.fields {
             if let Some(value) = fields.iter().find(|value| value.name() == field.name) {
-                parts.push(self.map_expr(value.value(), env));
+                parts.push(self.aggregate_part(
+                    &ty,
+                    &field.ty,
+                    self.map_expr(value.value(), env),
+                    env,
+                ));
             } else {
                 parts.push(EirExpr::unsupported(format!(
                     "missing map aggregate field {}",
@@ -369,32 +360,140 @@ where
         EirExpr::Concat(parts)
     }
 
+    // Map expressions do not carry HIR expression IDs. Recover the concrete
+    // layout from their typed bindings, declarations and call signatures.
+    fn map_value_type(&self, value: &MapExpr, env: &Env) -> Option<MirTypeRef> {
+        match value {
+            MapExpr::Ident(local) => Some(env.var(local.name())?.ty.clone()),
+            MapExpr::Unary {
+                op: MapUnaryOp::Neg | MapUnaryOp::NotWord,
+                expr,
+            } => self.map_value_type(expr, env),
+            MapExpr::Binary { op, left, right } => {
+                use MapBinaryOp::*;
+                match op {
+                    Shl | Shr | AShr => self.map_value_type(left, env),
+                    Add | Sub | Mul | Div | Rem | BitAnd | BitOr | BitXor => self
+                        .map_value_type(left, env)
+                        .or_else(|| self.map_value_type(right, env)),
+                    _ => None,
+                }
+            }
+            MapExpr::BitCall {
+                name,
+                generic_args,
+                args,
+            } => self.map_conversion_type(name, generic_args, args, env),
+            MapExpr::Aggregate { ty, .. } => Some(
+                MapTypeLowerer::new()
+                    .lower_type_ref(ty)
+                    .subst(&env.type_replacements),
+            ),
+            MapExpr::Field { base, field } => {
+                let ty = self.map_value_type(base, env)?;
+                if let Some(field_ty) = self.view_field_type(env.owner, &ty, field) {
+                    return Some(field_ty);
+                }
+                let bundle = self.bundle_for_type(env.owner, &ty)?;
+                let decl = bundle.fields.iter().find(|decl| decl.name == *field)?;
+                Some(self.subst_field_type(env.owner, &ty, &decl.ty))
+            }
+            MapExpr::Index { base, .. } => Some(self.map_value_type(base, env)?.array()?.1.clone()),
+            MapExpr::Call {
+                callee,
+                generic_args,
+                ..
+            } => {
+                let map = self.map_ir.get(*callee)?;
+                let ty = self.program.map_return_types.get(callee)?;
+                let ty = self.tir_to_mir_type(ty, syl_span::Span::default())?;
+                Some(ty.subst(&self.map_generic_replacements(map, generic_args, env)))
+            }
+            MapExpr::Match { arms, .. } => arms
+                .iter()
+                .find_map(|arm| self.map_value_type(arm.value(), env)),
+            MapExpr::Select { arms, .. } => arms
+                .iter()
+                .find_map(|arm| self.map_value_type(arm.value(), env)),
+            _ => None,
+        }
+    }
+
+    // A cast replaces the vector kind. An extension, resize or truncation
+    // keeps the operand kind and replaces its width.
+    fn map_conversion_type(
+        &self,
+        name: &str,
+        generic_args: &[MapGenericArg],
+        args: &[MapArg],
+        env: &Env,
+    ) -> Option<MirTypeRef> {
+        let explicit = generic_args.first().map(|arg| {
+            MapTypeLowerer::new()
+                .lower_type_ref(arg.ty())
+                .subst(&env.type_replacements)
+        });
+        let input = || self.map_value_type(args.first()?.value(), env);
+        let (kind, width) = match name {
+            "unpack" | "zero" | "z" => return explicit,
+            "UInt" | "Bits" | "SInt" => (name, explicit?),
+            "as_uint" | "as_bits" | "as_sint" | "pack" => {
+                let ty = input()?;
+                let span = ty.span();
+                let width = MirTypeRef::generic_type(
+                    MirTypeRef::path_type(vec!["bits_of".into()], span),
+                    vec![ty],
+                    span,
+                );
+                let kind = match name {
+                    "as_uint" => "UInt",
+                    "as_sint" => "SInt",
+                    _ => "Bits",
+                };
+                (kind, width)
+            }
+            "sext" | "zext" | "truncate" | "resize" => {
+                let kind = match input()?.type_name() {
+                    Some("SInt") => "SInt",
+                    Some("UInt") => "UInt",
+                    _ => "Bits",
+                };
+                (kind, explicit?)
+            }
+            _ => return None,
+        };
+        let span = width.span();
+        Some(MirTypeRef::generic_type(
+            MirTypeRef::path_type(vec![kind.into()], span),
+            vec![width],
+            span,
+        ))
+    }
+
     fn map_field_expr(&self, base: &MapExpr, field: &str, env: &Env) -> EirExpr {
+        if let MapExpr::Ident(local) = base
+            && let Some(expr) = self.view_field_projection(local.name(), None, field, env)
+        {
+            return expr;
+        }
+        if let MapExpr::Index { base, index } = base
+            && let MapExpr::Ident(local) = base.as_ref()
+            && let Some(expr) = self.view_field_projection(
+                local.name(),
+                Some(self.map_expr(index, env)),
+                field,
+                env,
+            )
+        {
+            return expr;
+        }
         let base_code = self.map_expr(base, env);
-        let base_key = base_code.fact_key();
-        if let MapExpr::Ident(local) = base
-            && let Some(var) = env.vars.get(local.name())
-            && let Some(expr) = self.view_field_ref(&var.code, &var.ty, field)
+        if let Some(ty) = self.map_value_type(base, env)
+            && let Some(expr) = self.bundle_field_ref(env.owner, &base_code, &ty, field)
         {
             return expr;
         }
-        if let MapExpr::Ident(local) = base
-            && let Some(var) = env.vars.get(local.name())
-            && let Some(expr) = self.bundle_field_ref(env.owner, &var.code, &var.ty, field)
-        {
-            return expr;
-        }
-        if let Some(var) = env.vars.get(&base_key)
-            && let Some(expr) = self.view_field_ref(&var.code, &var.ty, field)
-        {
-            return expr;
-        }
-        if let Some(var) = env.vars.get(&base_key)
-            && let Some(expr) = self.bundle_field_ref(env.owner, &var.code, &var.ty, field)
-        {
-            return expr;
-        }
-        EirExpr::ident(format!("{base_key}_{field}"))
+        EirExpr::unsupported(format!("unresolved map field {field}"))
     }
 
     fn map_match_expr(&self, target: &MapExpr, arms: &[MapMatchArm], env: &Env) -> EirExpr {

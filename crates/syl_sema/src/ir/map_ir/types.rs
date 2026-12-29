@@ -196,6 +196,20 @@ impl MapTypeRef {
                 },
                 span: Span::default(),
             },
+            TirType::UInt { width } | TirType::SInt { width } | TirType::Bits { width } => {
+                let name = match ty {
+                    TirType::UInt { .. } => "UInt",
+                    TirType::SInt { .. } => "SInt",
+                    _ => "Bits",
+                };
+                Self {
+                    kind: MapTypeKind::Generic {
+                        base: Box::new(Self::from_const_label(name.to_owned())),
+                        args: vec![Self::from_const_label(width.label())],
+                    },
+                    span: Span::default(),
+                }
+            }
             _ => Self {
                 kind: MapTypeKind::Path(vec![ty.label()]),
                 span: Span::default(),

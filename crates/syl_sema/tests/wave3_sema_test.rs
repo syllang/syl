@@ -211,6 +211,8 @@ fn memory_element_lets_and_grouped_operands_keep_read_and_write_capabilities() {
     for body in [
         "mem_write((storage), clk, we, addr, data); mem_read_sync(((storage)), clk, we, addr, y);",
         "mem_write(storage, clk, we, addr, data); let word = storage[addr]; y := word;",
+        "mem_write(storage, clk, we, addr, data); let word = (storage)[addr]; y := word;",
+        "mem_write(storage, clk, we, addr, data); y := mem_read_comb(((storage)), addr);",
         "mem_write(storage, clk, we, addr, data); let word: UInt<8> = storage[addr]; let forwarded = word; y := forwarded;",
     ] {
         let source = format!(
@@ -231,4 +233,51 @@ fn memory_element_lets_and_grouped_operands_keep_read_and_write_capabilities() {
             "E_MIDDLE_MEMORY_TARGET_NOT_MEM",
         );
     }
+}
+
+#[test]
+fn unpacked_memories_require_word_reads_in_value_contexts() {
+    for body in [
+        "y := storage",
+        "let q = (storage) y := q",
+        "let q = storage y := zero()",
+        "place Copy(x:storage, y:y)",
+        "y := select { enable => storage, default => zero() }",
+        "let q = pack(storage) y := zero()",
+        "let q = storage[3:0] y := zero()",
+    ] {
+        let source = format!(
+            "cell Copy(x:in [2]UInt<4>, y:out [2]UInt<4>) {{y:=x}}
+             cell Ram(enable:in Bit, y:out [2]UInt<4>) {{ mem storage:[2]UInt<4> {body} }}"
+        );
+        let output = check(&source);
+        let error = output
+            .diagnostics()
+            .iter()
+            .find(|d| {
+                d.code.as_deref() == Some("E_MIDDLE_TYPE_MISMATCH")
+                    && d.message.contains("storage[i]")
+            })
+            .unwrap_or_else(|| panic!("{source}\n{:?}", output.diagnostics()));
+        assert_eq!(&source[error.span.start..error.span.end], "storage");
+    }
+}
+
+#[test]
+fn array_valued_memory_words_are_values_and_cannot_be_reused_as_memories() {
+    let source = "cell Ram(i:in UInt<1>,y:out [2]Bit) {mem storage:[2][2]Bit y:=(storage)[i]}";
+    let output = check(source);
+    assert!(
+        output.diagnostics().is_empty(),
+        "{:?}",
+        output.diagnostics()
+    );
+    rejects(
+        "cell Ram(i:in UInt<1>,y:out Bit) {mem storage:[2][2]Bit y:=mem_read_comb(storage[i],i)}",
+        "E_MIDDLE_TYPE_MISMATCH",
+    );
+    rejects(
+        "cell Ram(clk:in Clock,i:in UInt<1>) {mem storage:[2][2]Bit mem_write(storage[i],clk,1,i,0)}",
+        "E_MIDDLE_MEMORY_TARGET_NOT_MEM",
+    );
 }

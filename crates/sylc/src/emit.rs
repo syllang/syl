@@ -6,10 +6,14 @@ use crate::{
     output::{write_outputs, write_stdout},
     project::{Analysis, missing_graph},
     project_error_io,
+    source_map::{Artifact, SourceLookup},
 };
-use std::{fs, path::Path};
-use syl_emit::{EmitOptions, SourceLocation, SourceLocationLookup, SystemVerilogBackend};
-use syl_span::{Diagnostic, SourceMap, Span};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use syl_emit::{EmitOptions, SystemVerilogBackend};
+use syl_span::Diagnostic;
 
 pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Diagnostic>> {
     let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
@@ -17,9 +21,11 @@ pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Dia
     let options = EmitOptions::new().with_source_comments(output.source_comments);
     let lookup = SourceLookup(analysis.snapshot.source_map());
     if let Some(dir) = output.out_dir {
-        let bundle = backend
-            .emit_files_with_options(hwir, &options, Some(&lookup))
-            .map_err(|err| cli_error("E_EMIT", err.to_string()))?;
+        let bundle = match output.top.as_deref() {
+            Some(top) => backend.emit_top_files_with_options(hwir, top, &options, Some(&lookup)),
+            None => backend.emit_files_with_options(hwir, &options, Some(&lookup)),
+        }
+        .map_err(emit_error)?;
         let list = output.filelist.unwrap_or_else(|| dir.join("filelist.f"));
         fs::create_dir_all(&dir).map_err(|err| {
             cli_error("E_IO", format!("failed to create {}: {err}", dir.display()))
@@ -35,16 +41,7 @@ pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Dia
         for file in bundle.files() {
             outputs.push((dir.join(file.file_name()), file.content()));
             if list_dir != directory {
-                let path = directory.join(file.file_name());
-                let entry = path.to_string_lossy();
-                if entry.contains(char::is_whitespace) {
-                    filelist.push('"');
-                    filelist.push_str(&entry);
-                    filelist.push('"');
-                } else {
-                    filelist.push_str(&entry);
-                }
-                filelist.push('\n');
+                append_filelist_path(&mut filelist, &directory.join(file.file_name()))?;
             }
         }
         outputs.push((
@@ -55,24 +52,102 @@ pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Dia
                 &filelist
             },
         ));
+        let map;
+        if let Some(path) = output.source_map {
+            map = Artifact::Split(&bundle).json(
+                analysis.snapshot.source_map(),
+                Some(&directory),
+                output.top.is_some(),
+                output.source_comments,
+            )?;
+            outputs.push((path, &map));
+        }
         return write_outputs(outputs, analysis.protected());
     }
-    let verilog = backend
-        .emit_with_options(hwir, &options, Some(&lookup))
-        .map_err(|err| cli_error("E_EMIT", err.to_string()))?;
-    if let Some(path) = output.out_path {
-        write_outputs(vec![(path, &verilog)], analysis.protected())
+    if let Some(path) = output.source_map {
+        let mapped = backend
+            .emit_mapped_with_options(hwir, output.top.as_deref(), &options, Some(&lookup))
+            .map_err(emit_error)?;
+        let map = Artifact::Combined(&mapped).json(
+            analysis.snapshot.source_map(),
+            output.out_path.as_deref(),
+            output.top.is_some(),
+            output.source_comments,
+        )?;
+        return write_source(
+            analysis,
+            output.out_path,
+            mapped.content(),
+            Some((path, &map)),
+        );
+    }
+    let verilog = match output.top.as_deref() {
+        Some(top) => backend.emit_top_with_options(hwir, top, &options, Some(&lookup)),
+        None => backend.emit_with_options(hwir, &options, Some(&lookup)),
+    }
+    .map_err(emit_error)?;
+    write_source(analysis, output.out_path, &verilog, None)
+}
+
+fn write_source(
+    analysis: &Analysis,
+    output: Option<PathBuf>,
+    verilog: &str,
+    map: Option<(PathBuf, &str)>,
+) -> Result<(), Box<Diagnostic>> {
+    if let Some(path) = output {
+        let mut files = vec![(path, verilog)];
+        files.extend(map);
+        write_outputs(files, analysis.protected())
     } else {
-        write_stdout(&verilog)
+        if let Some(map) = map {
+            write_outputs(vec![map], analysis.protected())?;
+        }
+        write_stdout(verilog)
     }
 }
 
-struct SourceLookup<'a>(&'a SourceMap);
-impl SourceLocationLookup for SourceLookup<'_> {
-    fn lookup(&self, index: usize, offset: usize) -> Option<SourceLocation> {
-        let id = syl_span::SourceId::new(index);
-        let file = self.0.file(id)?;
-        let position = file.utf16_range(Span::new_in(id, offset, offset))?.start;
-        Some(SourceLocation::new(file.uri(), position.line + 1))
+/// External command files contain absolute paths. A lossy path, line break,
+/// quote or environment substitution can silently select a different source.
+fn append_filelist_path(list: &mut String, path: &Path) -> Result<(), Box<Diagnostic>> {
+    let unrepresentable = || {
+        cli_error(
+            "E_CLI",
+            format!(
+                "use a filelist inside --out-dir because an external filelist cannot represent {path:?}"
+            ),
+        )
+    };
+    let entry = path.to_str().ok_or_else(unrepresentable)?;
+    let expands_variable = entry.split('$').skip(1).any(|suffix| {
+        suffix.starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '{' | '('))
+    });
+    if entry.contains(['"', '\n', '\r']) || expands_variable {
+        return Err(unrepresentable());
     }
+    let quote = entry.contains(char::is_whitespace);
+    if quote {
+        list.push('"');
+    }
+    for ch in entry.chars() {
+        // A component beginning with '*' would start a block comment even
+        // inside quotes in a Verilator command file.
+        if matches!(ch, '\\' | '*') {
+            list.push('\\');
+        }
+        list.push(ch);
+    }
+    if quote {
+        list.push('"');
+    }
+    list.push('\n');
+    Ok(())
+}
+
+fn emit_error(error: syl_emit::CompileError) -> Box<Diagnostic> {
+    let code = match error {
+        syl_emit::CompileError::Top(_) => "E_EMIT_TOP",
+        _ => "E_EMIT",
+    };
+    cli_error(code, error.to_string())
 }

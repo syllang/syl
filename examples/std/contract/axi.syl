@@ -1,0 +1,185 @@
+// AXI4-Lite safety checks at a synchronous boundary. Apply reset for an
+// edge before traffic. Reset discards outstanding work and masks assertions.
+// No checks for analog reset timing, combinational paths or eventual service.
+// Drive known values on the controls and on all fields of valid channels.
+// Unknown values can mask a violation in four-state simulation.
+use std.bus.Axi4Lite
+
+map outstanding<COUNT_W: nat>(pending: UInt<COUNT_W>, accepted: Bit, retired: Bit) -> UInt<COUNT_W> = select priority {
+    accepted and not retired => pending + 1,
+    retired and not accepted => pending - 1,
+    default => pending,
+}
+
+// Address, protection bits, data and byte enables are all part of an offer.
+cell Axi4LiteMasterRules<ADDR_W: nat, DATA_W: nat, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    awaddr: in UInt<ADDR_W>, awprot: in UInt<3>, awvalid: in Bit, awready: in Bit,
+    wdata: in UInt<DATA_W>, wstrb: in [DATA_W / 8] Bit, wvalid: in Bit, wready: in Bit,
+    araddr: in UInt<ADDR_W>, arprot: in UInt<3>, arvalid: in Bit, arready: in Bit,
+) {
+    reg aw_wait: Bit reset(rst, 0)
+    reg aw_address: UInt<ADDR_W> reset(rst, 0)
+    reg aw_protection: UInt<3> reset(rst, 0)
+    next aw_wait := awvalid and not awready
+    next aw_address := awaddr
+    next aw_protection := awprot
+    assert(not aw_wait or awvalid, "AXI4-Lite AWVALID dropped during stall")
+    assert(not aw_wait or (awaddr eq aw_address), "AXI4-Lite AWADDR changed during stall")
+    assert(not aw_wait or (awprot eq aw_protection), "AXI4-Lite AWPROT changed during stall")
+
+    reg w_wait: Bit reset(rst, 0)
+    reg w_data: UInt<DATA_W> reset(rst, 0)
+    reg w_strobes: [DATA_W / 8] Bit reset(rst, zero())
+    next w_wait := wvalid and not wready
+    next w_data := wdata
+    next w_strobes := wstrb
+    assert(not w_wait or wvalid, "AXI4-Lite WVALID dropped during stall")
+    assert(not w_wait or (wdata eq w_data), "AXI4-Lite WDATA changed during stall")
+    assert(not w_wait or (wstrb eq w_strobes), "AXI4-Lite WSTRB changed during stall")
+
+    reg ar_wait: Bit reset(rst, 0)
+    reg ar_address: UInt<ADDR_W> reset(rst, 0)
+    reg ar_protection: UInt<3> reset(rst, 0)
+    next ar_wait := arvalid and not arready
+    next ar_address := araddr
+    next ar_protection := arprot
+    assert(not ar_wait or arvalid, "AXI4-Lite ARVALID dropped during stall")
+    assert(not ar_wait or (araddr eq ar_address), "AXI4-Lite ARADDR changed during stall")
+    assert(not ar_wait or (arprot eq ar_protection), "AXI4-Lite ARPROT changed during stall")
+}
+
+// aw, w and ar indicate accepted requests, not just asserted VALID.
+cell Axi4LiteSlaveRules<DATA_W: nat, COUNT_W: nat, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, aw: in Bit, w: in Bit, ar: in Bit,
+    bresp: in UInt<2>, bvalid: in Bit, bready: in Bit,
+    rdata: in UInt<DATA_W>, rresp: in UInt<2>, rvalid: in Bit, rready: in Bit,
+) {
+    reg b_wait: Bit reset(rst, 0)
+    reg b_response: UInt<2> reset(rst, 0)
+    next b_wait := bvalid and not bready
+    next b_response := bresp
+    assert(not b_wait or bvalid, "AXI4-Lite BVALID dropped during stall")
+    assert(not b_wait or (bresp eq b_response), "AXI4-Lite BRESP changed during stall")
+
+    reg r_wait: Bit reset(rst, 0)
+    reg r_data: UInt<DATA_W> reset(rst, 0)
+    reg r_response: UInt<2> reset(rst, 0)
+    next r_wait := rvalid and not rready
+    next r_data := rdata
+    next r_response := rresp
+    assert(not r_wait or rvalid, "AXI4-Lite RVALID dropped during stall")
+    assert(not r_wait or (rdata eq r_data), "AXI4-Lite RDATA changed during stall")
+    assert(not r_wait or (rresp eq r_response), "AXI4-Lite RRESP changed during stall")
+
+    // Responses require prior handshakes, even if READY is low. AW and
+    // W may arrive in either order. Retire only on a response handshake.
+    reg addresses: UInt<COUNT_W> reset(rst, 0)
+    reg writes: UInt<COUNT_W> reset(rst, 0)
+    reg reads: UInt<COUNT_W> reset(rst, 0)
+    signal b: Bit := bvalid and bready
+    signal r: Bit := rvalid and rready
+    next addresses := outstanding<COUNT_W>(addresses, aw, b)
+    next writes := outstanding<COUNT_W>(writes, w, b)
+    next reads := outstanding<COUNT_W>(reads, ar, r)
+    assert(not bvalid or not (addresses eq 0), "AXI4-Lite BVALID without accepted AW")
+    assert(not bvalid or not (writes eq 0), "AXI4-Lite BVALID without accepted W")
+    assert(not rvalid or not (reads eq 0), "AXI4-Lite RVALID without accepted AR")
+    assert(not bvalid or not (bresp eq 1), "AXI4-Lite BRESP cannot be EXOKAY")
+    assert(not rvalid or not (rresp eq 1), "AXI4-Lite RRESP cannot be EXOKAY")
+
+    // 2^COUNT_W - 1 is the configured observation bound per channel,
+    // not a protocol maximum. Report overflow instead of wrapping.
+    signal limit: UInt<COUNT_W> := zero<UInt<COUNT_W>>() - 1
+    assert(not aw or b or not (addresses eq limit), "AXI4-Lite AW tracking capacity exceeded")
+    assert(not w or b or not (writes eq limit), "AXI4-Lite W tracking capacity exceeded")
+    assert(not ar or r or not (reads eq limit), "AXI4-Lite AR tracking capacity exceeded")
+}
+
+// A master owns AW, W and AR. A slave owns B and R, and controls acceptance
+// of requests. Each selected role is asserted. Disabling a role makes no
+// assumptions about it. To constrain an environment use a formal harness.
+cell Axi4LitePins<ADDR_W: nat = 8, DATA_W: nat = 32, COUNT_W: nat = 4, D: Domain, CHECK_MASTER: bool = true, CHECK_SLAVE: bool = true,>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    awaddr: in UInt<ADDR_W>, awprot: in UInt<3>, awvalid: in Bit, awready: in Bit,
+    wdata: in UInt<DATA_W>, wstrb: in [DATA_W / 8] Bit, wvalid: in Bit, wready: in Bit,
+    bresp: in UInt<2>, bvalid: in Bit, bready: in Bit,
+    araddr: in UInt<ADDR_W>, arprot: in UInt<3>, arvalid: in Bit, arready: in Bit,
+    rdata: in UInt<DATA_W>, rresp: in UInt<2>, rvalid: in Bit, rready: in Bit,
+) {
+    if ADDR_W < 1 || DATA_W != 32 && DATA_W != 64 {
+        compile_error("AXI4-Lite requires ADDR_W >= 1 and DATA_W of 32 or 64")
+    }
+    if COUNT_W < 1 {
+        compile_error("AXI4-Lite requires COUNT_W >= 1")
+    }
+    if !CHECK_MASTER && !CHECK_SLAVE {
+        compile_error("AXI4-Lite requires a checked role")
+    }
+
+    if CHECK_MASTER {
+        place Axi4LiteMasterRules<ADDR_W, DATA_W, D>(
+            clk: clk, rst: rst,
+            awaddr: awaddr, awprot: awprot, awvalid: awvalid, awready: awready,
+            wdata: wdata, wstrb: wstrb, wvalid: wvalid, wready: wready,
+            araddr: araddr, arprot: arprot, arvalid: arvalid, arready: arready,
+        )
+    }
+    if CHECK_SLAVE {
+        place Axi4LiteSlaveRules<DATA_W, COUNT_W, D>(
+            clk: clk, rst: rst,
+            aw: awvalid and awready, w: wvalid and wready, ar: arvalid and arready,
+            bresp: bresp, bvalid: bvalid, bready: bready,
+            rdata: rdata, rresp: rresp, rvalid: rvalid, rready: rready,
+        )
+    }
+}
+
+// The passive form can share a tap with application-specific assertions.
+cell Axi4LiteContract<ADDR_W: nat = 8, DATA_W: nat = 32, COUNT_W: nat = 4, D: Domain, CHECK_MASTER: bool = true, CHECK_SLAVE: bool = true,>(
+    clk: in Clock<D>, rst: in Reset<D>, bus: in Axi4Lite<ADDR_W, DATA_W>.tap,
+) {
+    place Axi4LitePins<ADDR_W, DATA_W, COUNT_W, D, CHECK_MASTER, CHECK_SLAVE>(
+        clk: clk, rst: rst,
+        awaddr: bus.awaddr, awprot: bus.awprot, awvalid: bus.awvalid, awready: bus.awready,
+        wdata: bus.wdata, wstrb: bus.wstrb, wvalid: bus.wvalid, wready: bus.wready,
+        bresp: bus.bresp, bvalid: bus.bvalid, bready: bus.bready,
+        araddr: bus.araddr, arprot: bus.arprot, arvalid: bus.arvalid, arready: bus.arready,
+        rdata: bus.rdata, rresp: bus.rresp, rvalid: bus.rvalid, rready: bus.rready,
+    )
+}
+
+// Zero-cycle connection for mixed-direction endpoints. Observe each field
+// where it is readable. This adapter adds no drivers to the observed pins.
+cell CheckedAxi4Lite<ADDR_W: nat = 8, DATA_W: nat = 32, COUNT_W: nat = 4, D: Domain, CHECK_MASTER: bool = true, CHECK_SLAVE: bool = true,>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    up: in Axi4Lite<ADDR_W, DATA_W>.slave,
+) -> down: Axi4Lite<ADDR_W, DATA_W>.master {
+    down.awaddr := up.awaddr
+    down.awprot := up.awprot
+    down.awvalid := up.awvalid
+    up.awready := down.awready
+    down.wdata := up.wdata
+    down.wstrb := up.wstrb
+    down.wvalid := up.wvalid
+    up.wready := down.wready
+    up.bresp := down.bresp
+    up.bvalid := down.bvalid
+    down.bready := up.bready
+    down.araddr := up.araddr
+    down.arprot := up.arprot
+    down.arvalid := up.arvalid
+    up.arready := down.arready
+    up.rdata := down.rdata
+    up.rresp := down.rresp
+    up.rvalid := down.rvalid
+    down.rready := up.rready
+    place Axi4LitePins<ADDR_W, DATA_W, COUNT_W, D, CHECK_MASTER, CHECK_SLAVE>(
+        clk: clk, rst: rst,
+        awaddr: up.awaddr, awprot: up.awprot, awvalid: up.awvalid, awready: down.awready,
+        wdata: up.wdata, wstrb: up.wstrb, wvalid: up.wvalid, wready: down.wready,
+        bresp: down.bresp, bvalid: down.bvalid, bready: up.bready,
+        araddr: up.araddr, arprot: up.arprot, arvalid: up.arvalid, arready: down.arready,
+        rdata: down.rdata, rresp: down.rresp, rvalid: down.rvalid, rready: up.rready,
+    )
+}

@@ -1,3 +1,7 @@
+#[path = "sim_workloads_test/axi_test.rs"]
+mod axi;
+#[path = "../../../examples/dma/driver.rs"]
+pub mod dma_driver;
 #[path = "sim_workloads_test/rtl_test.rs"]
 mod rtl;
 #[path = "support/simulation_dir_test.rs"]
@@ -23,9 +27,13 @@ struct Workload {
 
 impl Workload {
     fn new(file: &str, top: &str) -> Self {
+        Self::example(&format!("benchmarks/{file}"), top)
+    }
+
+    fn example(file: &str, top: &str) -> Self {
         let dir = SimulationDir::new(top);
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/benchmarks")
+            .join("../../examples")
             .join(file);
         run(
             Command::new(env!("CARGO_BIN_EXE_sylc"))
@@ -36,7 +44,9 @@ impl Workload {
             "sylc check",
         );
         let mut host = AnalysisHost::with_config(
-            ProjectConfig::new().with_std_root(path.parent().unwrap().join("../std")),
+            ProjectConfig::new()
+                .with_workspace_root(path.parent().unwrap().to_owned())
+                .with_std_root(path.parent().unwrap().join("../std")),
         );
         let snapshot = host.load(std::slice::from_ref(&path)).unwrap();
         let design =
@@ -68,19 +78,24 @@ impl Workload {
         for cycle in 1..=cycles {
             drive(&mut sim, "rst", u64::from(cycle == 1));
             stimulus(cycle, &mut sim);
-            sim.eval_comb().unwrap();
-            let input = rtl::pins(&sim, HwDirection::In);
-            let before = if cycle == 1 {
-                "0".into()
-            } else {
-                rtl::pins(&sim, HwDirection::Out)
-            };
-            sim.tick("clk").unwrap();
-            let after = rtl::pins(&sim, HwDirection::Out);
-            writeln!(rows, "{cycle} {input} {before} {after}").unwrap();
+            record_edge(&mut sim, &mut rows);
         }
         rtl::compare(&self.dir, &self.backends, &rows, cycles);
     }
+}
+
+fn record_edge(sim: &mut Simulator, rows: &mut String) {
+    let cycle = sim.cycle() + 1;
+    sim.eval_comb().unwrap();
+    let input = rtl::pins(sim, HwDirection::In);
+    let before = if cycle == 1 {
+        "0".into()
+    } else {
+        rtl::pins(sim, HwDirection::Out)
+    };
+    sim.tick("clk").unwrap();
+    let after = rtl::pins(sim, HwDirection::Out);
+    writeln!(rows, "{cycle} {input} {before} {after}").unwrap();
 }
 
 fn drive(sim: &mut Simulator, name: &str, n: u64) {
@@ -238,7 +253,7 @@ fn fault_sequence_matches_rtl_and_replays_with_source_location() {
             writeln!(fault_trace, "{cycle} {input} {before} 0").unwrap();
         }
     }
-    rtl::expect_assertion(&w.dir, &w.backends, &fault_trace, 20);
+    rtl::expect_assertion(&w, &fault_trace, 20, "assert failed", "guard_inst");
     fs::write(
         w.dir.0.join("stimulus.json"),
         serde_json::to_vec(&steps).unwrap(),

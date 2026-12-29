@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const test = require('node:test')
 const fs = require('node:fs')
 const path = require('node:path')
-const { spawn } = require('node:child_process')
+const { server } = require('./server-test')
 const tm = require('vscode-textmate')
 const onig = require('vscode-oniguruma')
 const manifest = require('../package.json')
@@ -43,25 +43,8 @@ test('TextMate tokenizes a complete Syl fragment including formatted captures', 
 })
 
 test('real language server negotiates editor capabilities over stdio', { timeout: 10000 }, async t => {
-  const local = path.resolve(__dirname, '../../../target/debug/syl_lsp')
-  const command = process.env.SYL_LSP || (fs.existsSync(local) ? local : 'syl_lsp')
-  const child = spawn(command, [], { stdio: ['pipe', 'pipe', 'inherit'] })
-  t.after(() => child.kill())
-  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { capabilities: {} } })
-  child.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body)
-  const reply = await new Promise((resolve, reject) => {
-    child.once('error', reject)
-    child.once('exit', code => reject(new Error('server exited ' + code)))
-    let bytes = Buffer.alloc(0)
-    child.stdout.on('data', chunk => {
-      bytes = Buffer.concat([bytes, chunk])
-      const end = bytes.indexOf('\r\n\r\n')
-      if (end < 0) return
-      const size = Number(/Content-Length: (\d+)/i.exec(bytes.subarray(0, end).toString())[1])
-      if (bytes.length >= end + 4 + size) resolve(JSON.parse(bytes.subarray(end + 4, end + 4 + size)))
-    })
-  })
-  const caps = reply.result.capabilities
+  const client = await server(t)
+  const caps = client.initializeResult.capabilities
   assert.equal(caps.documentFormattingProvider, true)
   assert.deepEqual(caps.completionProvider.triggerCharacters, ['.', ':'])
   assert.equal(caps.renameProvider.prepareProvider, true)

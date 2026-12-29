@@ -2,9 +2,12 @@
 //! snapshot, diagnostic order and complete set of files to protect from writes.
 
 use crate::{Report, cli::CommonArgs, cli_error, diagnostics::project_error};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 use syl_session::{AnalysisHost, AnalysisSnapshot, FsVfs, ProjectConfig, ProjectManifest, Vfs};
-use syl_span::Diagnostic;
+use syl_span::{Diagnostic, SourceId};
 
 pub(crate) struct ResolvedProject {
     pub(crate) inputs: Vec<PathBuf>,
@@ -25,12 +28,9 @@ impl ResolvedProject {
         );
         let std_roots = merged_roots(&common.std_roots, config.std_roots(), cwd)?;
         let package_roots = merged_roots(&common.package_roots, config.package_roots(), cwd)?;
-        let config = ProjectConfig::builder()
-            .workspace_roots(config.workspace_roots().to_vec())
-            .std_roots(std_roots)
-            .no_std(common.no_std)
-            .package_roots(package_roots)
-            .build();
+        let config = config
+            .with_search_roots(std_roots, package_roots)
+            .with_no_std(common.no_std);
         if inputs.is_empty()
             && let Some(manifest) = &manifest
         {
@@ -57,13 +57,24 @@ impl ResolvedProject {
         self.inputs
             .iter()
             .map(PathBuf::as_path)
-            .chain(self.manifest.iter().map(ProjectManifest::manifest_path))
-            .chain(
-                self.manifest
-                    .iter()
-                    .flat_map(|manifest| manifest.opaque_summary_paths())
-                    .map(PathBuf::as_path),
-            )
+            .chain(self.metadata_inputs())
+    }
+
+    /// Include inputs even when the module was never imported by a design.
+    /// Formatting may edit project Syl files, but must preserve these paths.
+    pub(crate) fn metadata_inputs(&self) -> impl Iterator<Item = &Path> {
+        self.manifest.iter().flat_map(|manifest| {
+            std::iter::once(manifest.manifest_path())
+                .chain(
+                    manifest
+                        .opaque_summary_paths()
+                        .iter()
+                        // Formatting does not require summaries to exist.
+                        .filter(|path| path.try_exists().unwrap_or(true))
+                        .map(PathBuf::as_path),
+                )
+                .chain(manifest.dependency_inputs().iter().map(PathBuf::as_path))
+        })
     }
 
     /// Run the command only after both loading and semantic analysis succeed.
@@ -108,12 +119,39 @@ pub(crate) struct Analysis {
 }
 
 impl Analysis {
+    pub(crate) fn dependency_sources(&self) -> BTreeSet<SourceId> {
+        let roots = self
+            .project
+            .manifest
+            .as_ref()
+            .map_or(&[][..], ProjectManifest::dependency_roots);
+        self.snapshot
+            .files()
+            .iter()
+            .filter(|file| {
+                file.path()
+                    .is_some_and(|path| roots.iter().any(|root| path.starts_with(root)))
+            })
+            .map(|file| file.source_id())
+            .collect()
+    }
+
     pub(crate) fn protected(&self) -> impl Iterator<Item = &Path> {
         self.snapshot
             .files()
             .iter()
             .filter_map(|file| file.path())
             .chain(self.project.protected())
+            // Images resolve from the command's working directory. They may
+            // be produced after RTL emission, so skip only known-missing files.
+            .chain(
+                self.snapshot
+                    .hwir()
+                    .into_iter()
+                    .flat_map(|design| design.memory_init_files())
+                    .map(Path::new)
+                    .filter(|path| path.try_exists().unwrap_or(true)),
+            )
     }
 }
 

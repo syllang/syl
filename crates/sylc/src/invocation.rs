@@ -2,25 +2,24 @@
 //! Only this module reconciles arguments on both sides of a command name.
 
 use crate::cli::{CliInvocation, OutputArgs, RunMode, SylcApp, SylcCommand};
+use crate::formal::args as formal;
 use clap::{Command, CommandFactory, FromArgMatches, Parser};
-use std::{ffi::OsString, path::PathBuf};
+use std::ffi::OsString;
 
 impl OutputArgs {
     fn merge(self, other: Self) -> Result<Self, String> {
-        fn path(
-            a: Option<PathBuf>,
-            b: Option<PathBuf>,
-            flag: &str,
-        ) -> Result<Option<PathBuf>, String> {
+        fn unique<T>(a: Option<T>, b: Option<T>, flag: &str) -> Result<Option<T>, String> {
             if a.is_some() && b.is_some() {
                 return Err(format!("{flag} was specified more than once"));
             }
             Ok(a.or(b))
         }
         Ok(Self {
-            out_path: path(self.out_path, other.out_path, "--out")?,
-            out_dir: path(self.out_dir, other.out_dir, "--out-dir")?,
-            filelist: path(self.filelist, other.filelist, "--filelist")?,
+            top: unique(self.top, other.top, "--top")?,
+            out_path: unique(self.out_path, other.out_path, "--out")?,
+            out_dir: unique(self.out_dir, other.out_dir, "--out-dir")?,
+            filelist: unique(self.filelist, other.filelist, "--filelist")?,
+            source_map: unique(self.source_map, other.source_map, "--source-map")?,
             source_comments: self.source_comments || other.source_comments,
         })
     }
@@ -74,14 +73,44 @@ impl SylcApp {
     pub(crate) fn into_invocation(self) -> Result<CliInvocation, String> {
         self.validate_legacy_arguments()?;
         let (mode, inputs) = match self.command {
+            Some(SylcCommand::Csr(args)) => {
+                let inputs = vec![args.map.clone()];
+                (RunMode::Csr(args), inputs)
+            }
+            Some(SylcCommand::Deps(options)) => (RunMode::Deps(options), Vec::new()),
             Some(SylcCommand::Init { path } | SylcCommand::New { path }) => {
                 (RunMode::Init(path), Vec::new())
             }
+            Some(SylcCommand::ImportSv { options, inputs }) => (RunMode::ImportSv(options), inputs),
             Some(SylcCommand::Fmt { check, files }) => (RunMode::Fmt(check), files.inputs),
+            Some(SylcCommand::Inspect { options, files }) => {
+                (RunMode::Inspect(options), files.inputs)
+            }
             Some(SylcCommand::Test { options, files }) => (RunMode::Test(options), files.inputs),
+            Some(SylcCommand::Build { options, files }) => (RunMode::Build(options), files.inputs),
+            Some(SylcCommand::Synth { options, files }) => (RunMode::Synth(options), files.inputs),
+            Some(SylcCommand::Report(options)) => (RunMode::Report(options), Vec::new()),
+            Some(SylcCommand::Trace { options, files }) => {
+                if options.top.is_none() && !files.inputs.is_empty() {
+                    return Err("trace source inputs require --top".into());
+                }
+                (RunMode::Trace(Box::new(options)), files.inputs)
+            }
+            Some(SylcCommand::Prove { options, files }) => (
+                RunMode::Formal(Box::new(formal::Command::Prove(options))),
+                files.inputs,
+            ),
+            Some(SylcCommand::Cover { options, files }) => (
+                RunMode::Formal(Box::new(formal::Command::Cover(options))),
+                files.inputs,
+            ),
+            Some(SylcCommand::Replay { options, files }) => (
+                RunMode::Formal(Box::new(formal::Command::Replay(options))),
+                files.inputs,
+            ),
             Some(SylcCommand::Sim(args)) => {
                 let inputs = vec![args.input.clone()];
-                (RunMode::Sim(Box::new(args)), inputs)
+                (RunMode::Sim(args), inputs)
             }
             Some(SylcCommand::Check(args)) => (RunMode::Check, args.inputs),
             Some(SylcCommand::Emit(args)) => (

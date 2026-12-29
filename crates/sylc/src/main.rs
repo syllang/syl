@@ -1,12 +1,24 @@
+mod build;
 mod cli;
+mod csr;
+mod deps;
 mod diagnostics;
 mod dispatch;
 mod emit;
+mod file_identity;
+mod formal;
+mod import_sv;
+mod inspect;
 mod invocation;
 mod output;
+mod plan;
 mod project;
 mod runner;
 mod sim;
+pub mod source_map;
+mod strict_json;
+mod tool_workspace;
+mod trace;
 mod workflow;
 
 use cli::SylcApp;

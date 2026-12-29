@@ -1,8 +1,10 @@
 [workspace]
 members = [
     "crates/syl",
+    "crates/syl_csr",
     "crates/syl_syntax",
     "crates/syl_span",
+    "crates/syl_sv_names",
     "crates/syl_hir",
     "crates/syl_sema",
     "crates/syl_hw",
@@ -31,6 +33,7 @@ derive_builder = "0.20"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
+syl_csr = { path = "crates/syl_csr", version = "0.1.0" }
 syl_elab = { path = "crates/syl_elab", version = "0.1.0" }
 syl_emit = { path = "crates/syl_emit", version = "0.1.0" }
 syl_hir = { path = "crates/syl_hir", version = "0.1.0" }
@@ -40,6 +43,7 @@ syl_sema = { path = "crates/syl_sema", version = "0.1.0" }
 syl_session = { path = "crates/syl_session", version = "0.1.0" }
 syl_sim = { path = "crates/syl_sim", version = "0.1.0" }
 syl_span = { path = "crates/syl_span", version = "0.1.0" }
+syl_sv_names = { path = "crates/syl_sv_names", version = "0.1.0" }
 syl_syntax = { path = "crates/syl_syntax", version = "0.1.0" }
 thiserror = "1"
 tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "sync", "time", "test-util"] }

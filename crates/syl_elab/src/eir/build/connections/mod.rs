@@ -1,8 +1,9 @@
 pub(crate) mod request;
 
 pub(crate) use request::{
-    CellArgBindingRequest, CellInlineRequest, ConnectionPushRequest, InstanceEmitRequest, PortSpec,
-    ResultConnectionRequest, ViewArgConnectionRequest, ViewPortSpec, ViewSignalSpec,
+    BoundCall, CellArgBindingRequest, CellInlineRequest, ConnectionPushRequest,
+    InstanceEmitRequest, PortSpec, ResultConnectionRequest, ViewArgConnectionRequest, ViewPortSpec,
+    ViewSignalSpec,
 };
 
 use crate::{
@@ -13,11 +14,11 @@ use crate::{
     },
     mir::{MirTypeRef, MirTypeRefExt},
     program::{
-        ElabBlock, ElabCallArg, ElabCallable, ElabCallableItem, ElabExpr, ElabExprNode,
-        ElabPortDirection, ElabStmt, ElabViewDirection,
+        ElabBlock, ElabCallArg, ElabCallable, ElabExpr, ElabPortDirection, ElabStmt,
+        ElabViewDirection,
     },
 };
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use syl_sema::binding::ActualFormalBinder;
 use syl_span::Span;
 
@@ -105,7 +106,7 @@ where
                 .fields
                 .iter()
                 .find(|decl| decl.name == field.name)
-                .map(|decl| self.subst_interface_field_type(env.owner, spec.base, &decl.ty));
+                .map(|decl| self.subst_field_type(env.owner, spec.base, &decl.ty));
             if let Some(field_ty) = field_ty {
                 let direction = match field.direction {
                     ElabViewDirection::In => EirDirection::In,
@@ -158,50 +159,28 @@ where
         Ok(())
     }
 
-    pub(super) fn subst_interface_field_type(
-        &self,
-        owner: Option<syl_hir::DefId>,
-        interface_ty: &MirTypeRef,
-        field_ty: &MirTypeRef,
-    ) -> MirTypeRef {
-        let Some(args) = self.type_args(interface_ty) else {
-            return field_ty.clone();
-        };
-        let Some(interface) = self.interface_for_type(owner, interface_ty) else {
-            return field_ty.clone();
-        };
-        let mut replacements: HashMap<String, MirTypeRef> = HashMap::new();
-        for (idx, generic) in interface.generics.iter().enumerate() {
-            if let Some(arg) = args.get(idx) {
-                replacements.insert(generic.name.clone(), arg.clone());
-            }
-        }
-        self.subst_type_vars(field_ty, &replacements)
-    }
-
     pub(super) fn emit_result_signals(
         &self,
-        prefix: &str,
-        ty: &MirTypeRef,
-        span: Span,
+        spec: ViewSignalSpec<'_>,
         env: &mut Env,
     ) -> Vec<EirItem> {
-        self.emit_view_signals(
-            ViewSignalSpec {
-                binding: prefix,
-                physical_prefix: prefix,
-                ty,
-                span,
-            },
-            env,
-        )
-        .unwrap_or_else(|| {
+        let ViewSignalSpec {
+            binding,
+            physical_prefix,
+            ty,
+            span,
+        } = spec;
+        self.emit_view_signals(spec, env).unwrap_or_else(|| {
+            let mut origin = env.origin(span);
+            if binding != physical_prefix {
+                origin = origin.with_field(binding);
+            }
             vec![EirItem::Signal {
                 domain: self.port_domain(ty),
                 width: self.width_bound(env.owner, ty),
-                name: prefix.to_string(),
+                name: physical_prefix.to_owned(),
                 activity: EirSignalActivity::Optional,
-                origin: env.origin(span),
+                origin,
             }]
         })
     }
@@ -275,6 +254,7 @@ where
                 ));
             }
             return self.emit_cell_inline(CellInlineRequest {
+                generic_env: &request.binding.env,
                 source_name: request.source_name,
                 callable_def,
                 inst_name: request.inst_name,
@@ -285,12 +265,17 @@ where
                 caller_env: request.env,
             });
         }
-        let safe_name = self.sanitize(&format!("{}_inst", request.inst_name));
-        let params = self.generic_actuals_for_elab(callable_def, request.callee, request.env);
+        let preferred = self.sanitize(&format!("{}_inst", request.inst_name));
+        let safe_name = request.env.instance_label(preferred, request.span);
+        let params = request.binding.params;
+        let replacements = &request.binding.env.type_replacements;
         let mut conns = Vec::new();
         let mut used_conns = BTreeSet::new();
-        let formals =
-            self.callable_params_for_elab(callable_def, &callable_name, request.callee)?;
+        let formals: Vec<_> = callable
+            .params()
+            .iter()
+            .map(|p| (p.name.clone(), p.ty.subst(replacements)))
+            .collect();
         let mut binder = ActualFormalBinder::new(&formals);
         for arg in request.args {
             let formal = binder.resolve(&callable_name, arg.name.as_deref(), arg.span)?;
@@ -318,7 +303,7 @@ where
             )?;
         }
         if let Some(result) = self.callable_result_for(callable_def) {
-            let result_ty = self.specialize_type_for_elab(&result.ty, callable_def, request.callee);
+            let result_ty = result.ty.subst(replacements);
             self.push_result_connections(
                 &mut conns,
                 &mut used_conns,
@@ -353,9 +338,8 @@ where
     ) -> Result<Vec<EirItem>, CompileError> {
         let call_span = self.call_span(request.callee, request.args);
         let physical = self.sanitize(request.inst_name);
-        let mut cell_env = Env::with_prefix(&physical);
+        let mut cell_env = request.caller_env.inline_scope(&physical);
         cell_env.owner = Some(request.callable_def);
-        cell_env.expansion_stack = request.caller_env.expansion_stack.clone();
         let binding = request.source_name.unwrap_or_else(|| {
             request
                 .caller_env
@@ -367,19 +351,15 @@ where
                 .unwrap_or(request.inst_name)
         });
         cell_env.push_expansion(request.callable_name, physical, call_span, binding.into());
-        self.insert_call_generics(
-            &mut cell_env,
-            request.item,
-            request.callee,
-            request.caller_env,
-        );
+        cell_env.type_replacements = request.generic_env.type_replacements.clone();
+        for (name, value) in &request.generic_env.vars {
+            cell_env.insert(name, value.code.clone(), value.ty.clone());
+        }
         self.bind_cell_args(&request, &mut cell_env)?;
         if let Some(result) = &request.item.result {
-            let result_ty =
-                self.specialize_type_for_elab(&result.ty, request.callable_def, request.callee);
+            let result_ty = result.ty.subst(&cell_env.type_replacements);
             self.bind_cell_result(request.inst_name, &result.name, &result_ty, &mut cell_env);
         }
-        self.predeclare_cell_locals(&request.item.body, &mut cell_env);
         let items = self.emit_body(&request.item.body, &mut cell_env)?;
         Ok(vec![EirItem::CellExpansion(
             crate::eir::EirCellExpansion::new(request.callable_name, request.inst_name, items),
@@ -391,89 +371,20 @@ where
             .fold(callee.span(), |span, arg| span.join(arg.span))
     }
 
-    fn insert_call_generics(
-        &self,
-        env: &mut Env,
-        item: &ElabCallableItem,
-        callee: &ElabExpr,
-        caller_env: &Env,
-    ) {
-        let actuals = match &callee.node {
-            ElabExprNode::GenericApp { args, .. } => args.as_slice(),
-            _ => &[],
-        };
-        for (idx, generic) in item.generics.iter().enumerate() {
-            if let Some(arg) = actuals.get(idx) {
-                let actual = self.canonicalize_callsite_type(
-                    caller_env.owner,
-                    &arg.subst(&caller_env.type_replacements),
-                );
-                env.type_replacements.insert(generic.name.clone(), actual);
-            }
-            let Some(kind) = &generic.kind else {
-                continue;
-            };
-            let kind_ref = kind.clone();
-            if !matches!(self.static_type_name(&kind_ref), Some("nat" | "bool")) {
-                continue;
-            }
-            let value = actuals
-                .get(idx)
-                .map(|arg| {
-                    self.type_arg_value(caller_env.owner, &arg.subst(&caller_env.type_replacements))
-                })
-                .or_else(|| {
-                    generic
-                        .default
-                        .as_ref()
-                        .map(|expr| self.elab_expr(expr, env))
-                })
-                .unwrap_or_else(|| EirExpr::ident(&generic.name));
-            if let Some(default) = &generic.default
-                && idx >= actuals.len()
-            {
-                let name = match self.elab_const_value(default, env) {
-                    Ok(crate::const_eval::ConstValue::Nat(n)) => Some(n.to_string()),
-                    _ => match &value {
-                        EirExpr::Ident(name) => Some(name.clone()),
-                        _ => None,
-                    },
-                };
-                if let Some(name) = name {
-                    env.type_replacements.insert(
-                        generic.name.clone(),
-                        MirTypeRef::path_type(vec![name], default.span()),
-                    );
-                }
-            }
-            env.insert(&generic.name, value, kind_ref);
-        }
-    }
-
-    fn predeclare_cell_locals(&self, body: &ElabBlock, env: &mut Env) {
+    // Resolve concurrent references only after the block's physical names have
+    // been assigned. Nested blocks receive their own bindings on scope entry.
+    pub(super) fn predeclare_cell_locals(&self, body: &ElabBlock, env: &mut Env) {
         for stmt in &body.stmts {
-            match stmt {
-                ElabStmt::Signal {
-                    name, ty: Some(ty), ..
-                }
-                | ElabStmt::Reg {
-                    name, ty: Some(ty), ..
-                } => {
-                    let ty = self.subst_type_vars(ty, &env.type_replacements);
-                    env.insert(name, EirExpr::ident(env.local_name(name)), ty);
-                }
-                ElabStmt::ElabIf {
-                    then_block,
-                    else_block,
-                    ..
-                } => {
-                    self.predeclare_cell_locals(then_block, env);
-                    if let Some(block) = else_block {
-                        self.predeclare_cell_locals(block, env);
-                    }
-                }
-                ElabStmt::ElabFor { body, .. } => self.predeclare_cell_locals(body, env),
-                _ => {}
+            if let ElabStmt::Signal {
+                name, ty: Some(ty), ..
+            }
+            | ElabStmt::Reg {
+                name, ty: Some(ty), ..
+            } = stmt
+                && env.var(name).is_none()
+            {
+                let ty = self.subst_type_vars(ty, &env.type_replacements);
+                env.insert(name, EirExpr::ident(env.local_name(name)), ty);
             }
         }
     }
@@ -483,11 +394,20 @@ where
         request: &CellInlineRequest<'_>,
         cell_env: &mut Env,
     ) -> Result<(), CompileError> {
-        let formals = self.callable_params_for_elab(
-            request.callable_def,
-            request.callable_name,
-            request.callee,
-        )?;
+        // The caller's type names were resolved while binding the call.
+        // Reinterpreting raw actuals here could bind them to a different
+        // definition or to a shadowing parameter in the inlined cell.
+        let formals: Vec<_> = request
+            .item
+            .params
+            .iter()
+            .map(|param| {
+                (
+                    param.name.clone(),
+                    param.ty.subst(&cell_env.type_replacements),
+                )
+            })
+            .collect();
         let mut binder = ActualFormalBinder::new(&formals);
         for arg in request.args {
             let formal = binder.resolve(request.callable_name, arg.name.as_deref(), arg.span)?;
@@ -556,9 +476,11 @@ where
         {
             for field in &view_decl.fields {
                 if let Some(field_ty) = self.view_field_type(cell_env.owner, ty, &field.name) {
+                    let wire = format!("{}_{}", actual, field.name);
+                    cell_env.reserve_physical_name(&wire);
                     cell_env.insert(
                         format!("{formal}.{}", field.name),
-                        EirExpr::ident(format!("{}_{}", actual, field.name)),
+                        EirExpr::ident(wire),
                         field_ty,
                     );
                 }

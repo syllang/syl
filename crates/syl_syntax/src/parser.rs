@@ -159,6 +159,7 @@ impl<'a> SourceParser<'a> {
 #[non_exhaustive]
 pub struct Parser {
     tokens: Vec<Token>,
+    angle_roles: Option<Box<[angles::Angle]>>,
     string_escapes: HashMap<usize, Vec<usize>>,
     pos: usize,
     eof_span: Span,
@@ -210,6 +211,7 @@ impl Parser {
     ) -> Self {
         Self {
             tokens,
+            angle_roles: None,
             string_escapes: HashMap::new(),
             pos: 0,
             eof_span,

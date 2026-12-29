@@ -140,6 +140,40 @@ pub enum TirError {
         method: String,
         candidates: String,
     },
+    #[error("invalid @fsm declaration ({reason})")]
+    InvalidFsm { reason: String },
+    #[error("state machine {register} needs an explicit transition for .{state}")]
+    FsmMissingTransition { register: String, state: String },
+    #[error("state machine {register} requires a named {enumeration} variant for {role}")]
+    FsmIllegalState {
+        register: String,
+        enumeration: String,
+        role: String,
+    },
+    #[error("cannot statically check state machine {register} ({reason})")]
+    FsmUnsupportedTransition { register: String, reason: String },
+    #[error(
+        "state .{state} in {register} is unreachable from reset .{reset} even when guards are ignored"
+    )]
+    FsmUnreachableState {
+        register: String,
+        state: String,
+        reset: String,
+    },
+    #[error("invalid @pipeline declaration ({reason})")]
+    InvalidPipeline { reason: String },
+    #[error(
+        "pipeline expects {expected} stages but payload crosses {payload} and valid crosses {valid}"
+    )]
+    PipelineLatencyMismatch {
+        expected: usize,
+        payload: usize,
+        valid: usize,
+    },
+    #[error("pipeline flow mismatch ({reason})")]
+    PipelineFlowMismatch { reason: String },
+    #[error("cannot statically check pipeline ({reason})")]
+    PipelineUnsupported { reason: String },
     #[error("invalid CDC synchronizer attribute: {reason}")]
     InvalidCdcSyncAttribute { reason: String },
     #[error("invalid reset qualifier: {detail}")]
@@ -176,6 +210,15 @@ impl TirError {
             Self::UnknownAggregateField { .. } => "E_MIDDLE_UNKNOWN_AGGREGATE_FIELD",
             Self::UnknownMethod { .. } => "E_MIDDLE_UNKNOWN_METHOD",
             Self::AmbiguousMethod { .. } => "E_MIDDLE_AMBIGUOUS_METHOD",
+            Self::InvalidFsm { .. } => "E_MIDDLE_INVALID_FSM",
+            Self::FsmMissingTransition { .. } => "E_MIDDLE_FSM_MISSING_TRANSITION",
+            Self::FsmIllegalState { .. } => "E_MIDDLE_FSM_ILLEGAL_STATE",
+            Self::FsmUnsupportedTransition { .. } => "E_MIDDLE_FSM_UNSUPPORTED_TRANSITION",
+            Self::FsmUnreachableState { .. } => "E_MIDDLE_FSM_UNREACHABLE_STATE",
+            Self::InvalidPipeline { .. } => "E_MIDDLE_INVALID_PIPELINE",
+            Self::PipelineLatencyMismatch { .. } => "E_MIDDLE_PIPELINE_LATENCY_MISMATCH",
+            Self::PipelineFlowMismatch { .. } => "E_MIDDLE_PIPELINE_FLOW_MISMATCH",
+            Self::PipelineUnsupported { .. } => "E_MIDDLE_PIPELINE_UNSUPPORTED",
             Self::InvalidCdcSyncAttribute { .. } => "E_MIDDLE_INVALID_CDC_ATTR",
             Self::InvalidResetQualifier { .. } => "E_MIDDLE_INVALID_RESET_QUALIFIER",
         }
@@ -274,6 +317,8 @@ pub enum EirError {
     LocalBindingLoweringUnsupported,
     #[error("signal requires an explicit type in the HWIR lowerer")]
     SignalRequiresType,
+    #[error("cannot update outer variable {name} in a for loop with a symbolic range")]
+    SymbolicLoopMutation { name: String },
     #[error("reg requires a type")]
     RegisterRequiresType,
     #[error("reg requires one matching Clock port or exactly one Clock port in scope")]
@@ -364,6 +409,7 @@ impl EirError {
             Self::IllegalHardwareStatement => "E_MIDDLE_ILLEGAL_HARDWARE_STATEMENT",
             Self::LocalBindingLoweringUnsupported => "E_MIDDLE_LOCAL_BINDING_UNSUPPORTED",
             Self::SignalRequiresType => "E_MIDDLE_SIGNAL_REQUIRES_TYPE",
+            Self::SymbolicLoopMutation { .. } => "E_MIDDLE_SYMBOLIC_LOOP_MUTATION",
             Self::RegisterRequiresType => "E_MIDDLE_REGISTER_REQUIRES_TYPE",
             Self::RegisterRequiresClock => "E_MIDDLE_REGISTER_REQUIRES_CLOCK",
             Self::RegisterRequiresReset => "E_MIDDLE_REGISTER_REQUIRES_RESET",
@@ -557,6 +603,14 @@ impl CompileError {
     }
 
     pub fn lowering_at(kind: impl Into<LoweringError>, span: Span) -> Self {
+        Self::lowering_with_related(kind, span, [])
+    }
+
+    pub(crate) fn lowering_with_related(
+        kind: impl Into<LoweringError>,
+        span: Span,
+        related: impl IntoIterator<Item = (Span, String)>,
+    ) -> Self {
         let kind = kind.into();
         let code = kind.code();
         let message = kind.to_string();
@@ -567,7 +621,7 @@ impl CompileError {
                 span,
                 code,
                 message,
-                [],
+                related,
             )),
         }
     }

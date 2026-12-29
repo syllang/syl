@@ -18,6 +18,10 @@ name = "syl_syntax"
 changelog_path = "CHANGELOG.md"
 
 [[package]]
+name = "syl_csr"
+changelog_path = "CHANGELOG.md"
+
+[[package]]
 name = "syl_hir"
 changelog_path = "CHANGELOG.md"
 

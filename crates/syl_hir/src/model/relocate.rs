@@ -157,7 +157,11 @@ impl Relocate for MirConstExprKind {
                 left.relocate(map);
                 right.relocate(map);
             }
-            Self::Ident(_) | Self::Bool(_) | Self::Nat(_) | Self::Unsupported => {}
+            Self::Ident(_)
+            | Self::BoundIdent(_)
+            | Self::Bool(_)
+            | Self::Nat(_)
+            | Self::Unsupported => {}
         }
     }
 }
@@ -172,6 +176,7 @@ impl Relocate for MirTypeKind {
                 base.relocate(map);
                 args.relocate(map);
             }
+            Self::NatExpr(expr) => expr.relocate(map),
             Self::ViewSelect { base, .. } => base.relocate(map),
             Self::Path(_) | Self::Unsupported => {}
         }

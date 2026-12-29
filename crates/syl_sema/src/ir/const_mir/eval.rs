@@ -77,7 +77,7 @@ impl<'program> ConstEvaluator<'program> {
         oracle: &'program dyn ConstTypeOracle,
         program_layout: Option<&'program ConstMirProgram>,
     ) -> Self {
-        let step_limit = 10_000;
+        let step_limit = super::STEP_LIMIT;
         Self {
             program,
             oracle,

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{CompileError, TirError, hir::view::HirDesignViewExt};
 use syl_hir::{
-    DefId, HirBodyExpr, HirCallArg, HirDefKind, HirExprNode as E, MirTypeRef,
+    DefId, HirBodyExpr, HirCallArg, HirDefKind, HirExprNode as E, MirBinaryOp, MirTypeRef,
     math::{NatBuiltin, is_bit_builtin},
 };
 
@@ -114,6 +114,7 @@ impl TypePhaseChecker {
             && !(op == NatBuiltin::Pow2 && self.type_nat(owner, &args[0]).is_some_and(|n| n >= 64))
     }
     pub(super) fn width_term(&self, owner: DefId, ty: &MirTypeRef) -> Result<Term, CompileError> {
+        Self::check_dimension_expansion(ty)?;
         let term = TirConstTermResolver::new(self, owner).resolve_mir_type_ref(ty);
         if !self.valid_nat_arg(owner, ty)
             || self
@@ -131,28 +132,34 @@ impl TypePhaseChecker {
         Ok(term)
     }
     pub(super) fn packed_term(&self, t: &T) -> Option<Term> {
+        let width = self.width_inner(t, &mut Vec::new())?;
+        (!width.invalid_dimension()).then_some(width)
+    }
+
+    pub(super) fn packed_width(&self, t: &T) -> Option<u64> {
+        self.term_value(&self.packed_term(t)?)
+    }
+
+    // Keep each operand's identity until the enclosing type has been
+    // specialized. A default width cannot stand in for a caller parameter.
+    fn width_inner(&self, t: &T, stack: &mut Vec<DefId>) -> Option<Term> {
         match t {
+            T::Bit => Some(Term::NatLiteral(1)),
             T::UInt { width } | T::SInt { width } | T::Bits { width }
                 if width.local().is_some()
-                    || matches!(width, Term::Expr { .. })
+                    || matches!(
+                        width,
+                        Term::Expr { .. } | Term::Builtin { .. } | Term::Binary { .. }
+                    )
                     || self.term_value(width).is_some() =>
             {
                 Some(width.clone())
             }
-            _ => self.packed_width(t).map(Term::NatLiteral),
-        }
-    }
-
-    pub(super) fn packed_width(&self, t: &T) -> Option<u64> {
-        self.width_inner(t, &mut Vec::new())
-    }
-    fn width_inner(&self, t: &T, stack: &mut Vec<DefId>) -> Option<u64> {
-        match t {
-            T::Bit => Some(1),
-            T::UInt { width } | T::SInt { width } | T::Bits { width } => self.term_value(width),
-            T::Array { len, elem } => self
-                .term_value(len)?
-                .checked_mul(self.width_inner(elem, stack)?),
+            T::Array { len, elem } => Some(Term::binary(
+                MirBinaryOp::Mul,
+                len.clone(),
+                self.width_inner(elem, stack)?,
+            )),
             T::Named {
                 kind: Some(HirDefKind::Enum),
                 def: Some(d),
@@ -160,13 +167,17 @@ impl TypePhaseChecker {
             } => {
                 let item = self.hir.enums().get(d)?;
                 if let Some(w) = &item.width {
-                    return super::enum_layout::enum_width_value(self, *d, w, &item.name).ok();
+                    return super::enum_layout::enum_width_value(self, *d, w, &item.name)
+                        .ok()
+                        .map(Term::NatLiteral);
                 }
                 let max = super::enum_layout::resolve_enum_values(self, *d, item)
                     .ok()?
                     .into_values()
                     .max()?;
-                Some(u64::from((64 - max.leading_zeros()).max(1)))
+                Some(Term::NatLiteral(u64::from(
+                    (64 - max.leading_zeros()).max(1),
+                )))
             }
             T::Named {
                 kind: Some(HirDefKind::Bundle),
@@ -174,15 +185,17 @@ impl TypePhaseChecker {
                 ..
             } if !stack.contains(d) => {
                 stack.push(*d);
-                let sum = self
-                    .hir
-                    .bundles()
-                    .get(d)?
-                    .fields
-                    .iter()
-                    .try_fold(0u64, |n, f| {
-                        n.checked_add(self.width_inner(&self.field_type_for(t, &f.name)?, stack)?)
-                    });
+                let sum = self.hir.bundles().get(d)?.fields.iter().try_fold(
+                    Term::NatLiteral(0),
+                    |n, f| {
+                        let field = self.field_type_for(t, &f.name)?;
+                        Some(Term::binary(
+                            MirBinaryOp::Add,
+                            n,
+                            self.width_inner(&field, stack)?,
+                        ))
+                    },
+                );
                 stack.pop();
                 sum
             }
@@ -275,8 +288,7 @@ impl TypePhaseChecker {
             }
             let actual = self.infer_expr_type(owner, &args[0].value);
             if op == "mem_read_comb" {
-                if !self.root_has_kind(&args[0].value, |k| matches!(k, syl_hir::HirLocalKind::Mem))
-                {
+                if !self.is_memory_reference(&args[0].value) {
                     return Err(err("memory as first argument"));
                 }
                 if let T::Array { len, elem } = actual {

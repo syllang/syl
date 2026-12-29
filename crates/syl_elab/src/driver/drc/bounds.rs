@@ -81,13 +81,11 @@ impl<'a> PlaceBounds<'a> {
             }
             DriverPlace::IndexedPartSelect { base, index, width } => {
                 let base_range = self.range_for(base);
-                let relative = DriverStaticRange::from_indexed_part(index, width).or_else(|| {
-                    let n = self.index_upper(base, index)?.checked_add(1)?;
-                    Some(DriverStaticRange::new(
-                        0,
-                        n.checked_mul(width.value()?)?.checked_sub(1)?,
-                    ))
-                });
+                // The highest possible element must fit. Each subsequent
+                // selector sees only the width of that one element.
+                let relative = self
+                    .index_upper(base, index)
+                    .and_then(|i| DriverStaticRange::element_at(i, width.value()?));
                 self.apply_projection(base_range, relative)
             }
             DriverPlace::Index { base, index } => {
@@ -95,13 +93,9 @@ impl<'a> PlaceBounds<'a> {
                     return BoundsResult::Unknown;
                 }
                 let base_range = self.range_for(base);
-                let relative = index
-                    .as_int()
-                    .map(|index| DriverStaticRange::new(index, index))
-                    .or_else(|| {
-                        self.index_upper(base, index)
-                            .map(|hi| DriverStaticRange::new(0, hi))
-                    });
+                let relative = self
+                    .index_upper(base, index)
+                    .map(|i| DriverStaticRange::new(i, i));
                 self.apply_projection(base_range, relative)
             }
         }
@@ -176,7 +170,7 @@ impl<'a> PlaceBounds<'a> {
                 let DriverPlace::Object(obj) = self.root_place(base)? else {
                     return None;
                 };
-                let w = self.objects.sibling_width(obj.id(), name)?;
+                let w = self.objects.sibling_width(obj.id(), name, self.guard)?;
                 1u64.checked_shl(w.try_into().ok()?)?.checked_sub(1)
             }
             D::Binary {

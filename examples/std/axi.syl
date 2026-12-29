@@ -1,0 +1,144 @@
+use std.bus.Axi4Lite
+use std.bus.SimpleBus
+
+// AXI4 with a single implicit ID. All channels transfer on VALID and READY.
+// AxLEN counts beats minus one, AxSIZE is log2(bytes per beat). Bit zero of
+// WSTRB qualifies the low byte. Tie off optional sidebands at the fabric.
+interface Axi4<ADDR_W: nat, DATA_W: nat> {
+    awaddr: UInt<ADDR_W>
+    awlen: UInt<8>
+    awsize: UInt<3>
+    awburst: UInt<2>
+    awprot: UInt<3>
+    awvalid: Bit
+    awready: Bit
+    wdata: UInt<DATA_W>
+    wstrb: [DATA_W / 8] Bit
+    wlast: Bit
+    wvalid: Bit
+    wready: Bit
+    bresp: UInt<2>
+    bvalid: Bit
+    bready: Bit
+    araddr: UInt<ADDR_W>
+    arlen: UInt<8>
+    arsize: UInt<3>
+    arburst: UInt<2>
+    arprot: UInt<3>
+    arvalid: Bit
+    arready: Bit
+    rdata: UInt<DATA_W>
+    rresp: UInt<2>
+    rlast: Bit
+    rvalid: Bit
+    rready: Bit
+
+    view master {
+        out awaddr out awlen out awsize out awburst out awprot out awvalid in awready
+        out wdata out wstrb out wlast out wvalid in wready
+        in bresp in bvalid out bready
+        out araddr out arlen out arsize out arburst out arprot out arvalid in arready
+        in rdata in rresp in rlast in rvalid out rready
+    }
+    view slave {
+        in awaddr in awlen in awsize in awburst in awprot in awvalid out awready
+        in wdata in wstrb in wlast in wvalid out wready
+        out bresp out bvalid in bready
+        in araddr in arlen in arsize in arburst in arprot in arvalid out arready
+        out rdata out rresp out rlast out rvalid in rready
+    }
+    view tap {
+        in awaddr in awlen in awsize in awburst in awprot in awvalid in awready
+        in wdata in wstrb in wlast in wvalid in wready
+        in bresp in bvalid in bready
+        in araddr in arlen in arsize in arburst in arprot in arvalid in arready
+        in rdata in rresp in rlast in rvalid in rready
+    }
+}
+
+// One independent read and write slot. Capture AW and W in either order,
+// serialize complete requests on SimpleBus, then park B/R independently.
+// Forward byte addresses unchanged, ignore AxPROT, map err to SLVERR.
+// Reset the target together with this bridge to discard pending responses.
+cell AxiLiteTarget<ADDR_W: nat = 8, DATA_W: nat = 32, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    ctrl: in Axi4Lite<ADDR_W, DATA_W>.slave,
+) -> bus: SimpleBus<ADDR_W, DATA_W>.master {
+    if DATA_W != 32 && DATA_W != 64 { compile_error("AXI4-Lite data width must be 32 or 64") }
+
+    signal take_aw: Bit
+    signal take_w: Bit
+    signal take_ar: Bit
+    signal write_done: Bit
+    signal read_done: Bit
+    reg aw: Bit reset(rst, 0)
+    reg w: Bit reset(rst, 0)
+    reg ar: Bit reset(rst, 0)
+    reg awaddr: UInt<ADDR_W> reset(rst, 0)
+    reg wdata: UInt<DATA_W> reset(rst, 0)
+    reg wstrb: [DATA_W / 8] Bit reset(rst, zero<[DATA_W / 8] Bit>())
+    reg araddr: UInt<ADDR_W> reset(rst, 0)
+    reg b: Bit reset(rst, 0)
+    reg r: Bit reset(rst, 0)
+    reg berr: Bit reset(rst, 0)
+    reg rerr: Bit reset(rst, 0)
+    reg rdata: UInt<DATA_W> reset(rst, 0)
+
+    signal aw_free: Bit := not (aw or b) and not rst
+    signal w_free: Bit := not (w or b) and not rst
+    signal ar_free: Bit := not (ar or r) and not rst
+    take_aw := aw_free and ctrl.awvalid
+    take_w := w_free and ctrl.wvalid
+    take_ar := ar_free and ctrl.arvalid
+    ctrl.awready := aw_free
+    ctrl.wready := w_free
+    ctrl.arready := ar_free
+    next awaddr := select priority { take_aw => ctrl.awaddr, default => awaddr, }
+    next wdata := select priority { take_w => ctrl.wdata, default => wdata, }
+    next wstrb := select priority { take_w => ctrl.wstrb, default => wstrb, }
+    next araddr := select priority { take_ar => ctrl.araddr, default => araddr, }
+
+    // A complete write wins a tie. The held B slot prevents a second
+    // write from overtaking a queued read. Lock the choice before issue.
+    signal accepted: Bit
+    signal response: Bit
+    reg active: Bit reset(rst, 0)
+    reg writing: Bit reset(rst, 0)
+    reg sent: Bit reset(rst, 0)
+    signal request: Bit := active and not sent and not rst
+    accepted := request and bus.req_ready
+    response := (sent or accepted) and bus.rsp_valid
+    write_done := response and writing
+    read_done := response and not writing
+    next active := select priority {
+        active => not response,
+        default => (aw and w) or ar,
+    }
+    next writing := select priority { active => writing, default => aw and w, }
+    next sent := (sent or accepted) and not response
+    bus.addr := select priority { writing => awaddr, default => araddr, }
+    bus.write := writing
+    bus.wdata := select priority { writing => wdata, default => 0, }
+    bus.wstrb := select priority { writing => wstrb, default => zero<[DATA_W / 8] Bit>(), }
+    bus.req_valid := request
+    // Offer capacity even to a target that responds on the acceptance edge.
+    bus.rsp_ready := active and not rst
+
+    next aw := take_aw or (aw and not write_done)
+    next w := take_w or (w and not write_done)
+    next ar := take_ar or (ar and not read_done)
+    next b := write_done or (b and not ctrl.bready)
+    next r := read_done or (r and not ctrl.rready)
+    next berr := select priority { write_done => bus.err, default => berr, }
+    next rerr := select priority { read_done => bus.err, default => rerr, }
+    next rdata := select priority {
+        read_done and bus.err => 0,
+        read_done => bus.rdata,
+        default => rdata,
+    }
+    ctrl.bvalid := b and not rst
+    ctrl.bresp := select priority { berr => 2, default => 0, }
+    ctrl.rvalid := r and not rst
+    ctrl.rresp := select priority { rerr => 2, default => 0, }
+    ctrl.rdata := rdata
+}

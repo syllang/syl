@@ -7,6 +7,7 @@ mod hardware;
 mod initializer;
 mod memory;
 mod pattern;
+mod static_expansion;
 
 use super::consts::TirConstEnv;
 use super::enum_layout;
@@ -133,6 +134,7 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         let owner = self.current_owner()?;
+        let before = errors.len();
         self.check_generics(owner, &item.generics, errors)?;
         self.check_params(owner, &item.params, errors)?;
         self.check_cdc_attrs(
@@ -146,6 +148,9 @@ impl TypePhaseChecker {
         }
         let env = TirConstEnv::from_generics(owner, &item.generics, self);
         self.check_hardware_block(&item.body, &env, HardwareBlockMode::Normal, errors)?;
+        if errors.len() == before {
+            self.check_annotations(owner, item, errors);
+        }
         Ok(())
     }
 
@@ -193,6 +198,14 @@ impl TypePhaseChecker {
             {
                 if let Some(default) = &generic.default {
                     self.check_const_initializer(default, errors)?;
+                    // A specialized call checks only the defaults it actually uses.
+                    if self.pending_specializations.is_none() {
+                        let env = TirConstEnv::from_generics(owner, &[], self);
+                        Self::record_recoverable(
+                            errors,
+                            self.check_default_arithmetic(default, &env, ty == super::TirType::Nat),
+                        );
+                    }
                     let actual = self.infer_expr_type(owner, default);
                     if actual != ty {
                         errors.push(CompileError::lowering_at(

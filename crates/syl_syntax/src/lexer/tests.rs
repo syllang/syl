@@ -28,6 +28,20 @@ fn semantic_lexer_skips_trivia() {
 }
 
 #[test]
+fn crlf_is_whitespace_after_all_three_comment_kinds() {
+    let source = "//! module\r\n/// item\r\n// details\r\ncell X() {}";
+    let lexemes = LosslessLexer::new(source).lex_all().unwrap();
+    for (i, text) in ["//! module", "/// item", "// details"].iter().enumerate() {
+        let comment = &lexemes[i * 2];
+        let ending = &lexemes[i * 2 + 1];
+        assert_eq!(comment.text.as_ref(), *text);
+        assert_eq!(ending.kind, LexemeKind::Whitespace);
+        assert_eq!(ending.text.as_ref(), "\r\n");
+        assert_eq!(comment.span.end, ending.span.start);
+    }
+}
+
+#[test]
 fn lossless_lexer_preserves_whitespace_and_line_comments() {
     let source = "const X = 1; // keep me\nconst Y = 2;";
     let lexemes = LosslessLexer::new(source).lex_all().unwrap();

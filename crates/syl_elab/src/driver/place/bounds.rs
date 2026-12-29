@@ -227,8 +227,10 @@ impl DriverStaticRange {
     }
 
     pub(crate) fn from_indexed_part(index: &DriverExpr, width: &DriverBound) -> Option<Self> {
-        let index = index.as_int()?;
-        let width = width.value()?;
+        Self::element_at(index.as_int()?, width.value()?)
+    }
+
+    pub(crate) fn element_at(index: u64, width: u64) -> Option<Self> {
         if width == 0 {
             return None;
         }

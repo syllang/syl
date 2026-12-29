@@ -48,3 +48,21 @@ fn two_missing_outputs_cannot_share_a_destination() {
     assert_eq!(result.code.as_deref(), Some("E_CLI"));
     assert!(!file.exists());
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn failed_output_cleanup_leaves_a_replacement_at_the_same_path_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new");
+    let other = dir.path().join("other");
+    let mut created = NewOutputs::default();
+    for target in [&path, &other] {
+        let file = fs::File::create_new(target).unwrap();
+        created.record(target, &file).unwrap();
+    }
+    fs::rename(&path, dir.path().join("moved")).unwrap();
+    fs::write(&path, "replacement").unwrap();
+    drop(created);
+    assert_eq!(fs::read_to_string(path).unwrap(), "replacement");
+    assert!(!other.exists());
+}

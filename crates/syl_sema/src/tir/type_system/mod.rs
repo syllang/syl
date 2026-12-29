@@ -13,6 +13,7 @@ use syl_syntax::BinaryOp;
 
 pub(in crate::tir) mod compat;
 mod const_term;
+mod dimensions;
 mod id;
 mod kind;
 mod reset;
@@ -430,6 +431,13 @@ impl TypePhaseChecker {
         owner: DefId,
         ty: &MirTypeRef,
     ) -> Result<TirType, CompileError> {
+        let result = self.decoded_type(owner, ty)?;
+        self.check_dimensions(&result, ty.span())?;
+        Ok(result)
+    }
+
+    // Defer layout checks on a field until its owner's arguments are bound.
+    fn decoded_type(&self, owner: DefId, ty: &MirTypeRef) -> Result<TirType, CompileError> {
         let const_terms = TirConstTermResolver::new(self, owner);
         if let Some(path) = ty.path() {
             return match path.last().map(String::as_str) {
@@ -490,14 +498,15 @@ impl TypePhaseChecker {
             return Ok(base_ty.with_args(args));
         }
         if let Some((len, elem)) = ty.array() {
+            Self::check_dimension_expansion(ty)?;
             self.check_array_length(owner, len)?;
             return Ok(TirType::Array {
                 len: const_terms.resolve_mir_const_expr(len),
-                elem: Box::new(self.type_from_mir_type_ref(owner, elem)?),
+                elem: Box::new(self.decoded_type(owner, elem)?),
             });
         }
         if let Some((base, view)) = ty.view_select() {
-            let base_ty = self.type_from_mir_type_ref(owner, base)?;
+            let base_ty = self.decoded_type(owner, base)?;
             return Ok(TirType::View {
                 base: Box::new(base_ty),
                 view: view.to_string(),

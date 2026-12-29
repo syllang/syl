@@ -54,7 +54,7 @@ impl SessionState {
 
     pub(crate) fn load_inputs(&mut self, inputs: &[PathBuf]) -> Result<(), ProjectError> {
         let mut roots = Vec::new();
-        let mut collector = SylFileCollector::new(&mut roots);
+        let mut collector = SylFileCollector::new(&mut roots, &self.resolver.config().packages);
         for input in inputs {
             collector.collect(input)?;
         }

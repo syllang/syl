@@ -4,6 +4,7 @@ use crate::{
     adapter::LspAdapter,
     cancellation::{CancellationRegistry, CancellationSlot},
     diagnostics::{LspDiagnosticPublication, LspDiagnosticState},
+    workspace::WorkspaceState,
 };
 use std::{sync::Arc, time::Duration};
 use syl_query::{AnalysisQueries, QueryError};
@@ -17,11 +18,18 @@ use tower_lsp::{
 struct PublishRequest {
     client: Client,
     host: Arc<Mutex<AnalysisHost>>,
+    workspace: Arc<Mutex<WorkspaceState>>,
     diagnostics: Arc<Mutex<LspDiagnosticState>>,
     scheduler: Arc<BackgroundDrcScheduler>,
     registry: Arc<CancellationRegistry>,
     generation: u64,
     fallback_uri: Option<Url>,
+}
+
+enum Layer {
+    Fast,
+    Unconfigured,
+    Elaboration,
 }
 
 impl SylLanguageServer {
@@ -41,6 +49,7 @@ impl SylLanguageServer {
         let request = PublishRequest {
             client: self.client.clone(),
             host: Arc::clone(&self.host),
+            workspace: Arc::clone(&self.workspace),
             diagnostics: Arc::clone(&self.diagnostics),
             scheduler: Arc::clone(&self.drc_scheduler),
             registry: Arc::clone(&self.cancellation_registry),
@@ -70,6 +79,14 @@ impl PublishRequest {
     }
 
     async fn run_fast(self, token: CancellationToken) {
+        let configuration = {
+            let workspace = self.workspace.lock().await;
+            workspace.configuration_error().and_then(|error| {
+                workspace
+                    .error_uri()
+                    .map(|uri| LspDiagnosticPublication::project_error(uri, error))
+            })
+        };
         let snapshot = match self
             .scheduler
             .snapshot(Arc::clone(&self.host), self.generation, token.clone())
@@ -82,10 +99,13 @@ impl PublishRequest {
                 if !self.current(&token) {
                     return;
                 }
-                if let Some(uri) = self.fallback_uri.clone() {
-                    for publication in state
-                        .record_project_error(LspDiagnosticPublication::project_error(uri, error))
-                    {
+                let issue = configuration.or_else(|| {
+                    self.fallback_uri
+                        .clone()
+                        .map(|uri| LspDiagnosticPublication::project_error(uri, &error))
+                });
+                if let Some(issue) = issue {
+                    for publication in state.record_project_error(issue) {
                         let (uri, diagnostics, version) = publication.into_parts();
                         self.client
                             .publish_diagnostics(uri, diagnostics, version)
@@ -104,7 +124,7 @@ impl PublishRequest {
             SylLanguageServer::diagnostic_publications(&query_snapshot, &query_token)
         })
         .await;
-        let publications = match result {
+        let mut publications = match result {
             Ok(Ok(publications)) => publications,
             Ok(Err(QueryError::Cancelled)) => return,
             other => {
@@ -117,7 +137,15 @@ impl PublishRequest {
                 return;
             }
         };
-        if !self.publish_layer(publications, false, &token).await {
+        // A source edit cannot repair a failed configuration reload. Keep its
+        // diagnostic beside syntax feedback and withhold stale hardware DRC.
+        if let Some(issue) = configuration {
+            publications.push(issue);
+            self.publish_layer(publications, Layer::Unconfigured, &token)
+                .await;
+            return;
+        }
+        if !self.publish_layer(publications, Layer::Fast, &token).await {
             return;
         }
         let Some(drc_token) = self.scheduler.token_for(
@@ -152,7 +180,8 @@ impl PublishRequest {
         .await;
         match result {
             Ok(Ok(publications)) => {
-                self.publish_layer(publications, true, &token).await;
+                self.publish_layer(publications, Layer::Elaboration, &token)
+                    .await;
             }
             Ok(Err(QueryError::Cancelled)) => {}
             other => {
@@ -169,7 +198,7 @@ impl PublishRequest {
     async fn publish_layer(
         &self,
         publications: Vec<LspDiagnosticPublication>,
-        background: bool,
+        layer: Layer,
         token: &CancellationToken,
     ) -> bool {
         // Serialize reconciliation and transport so a slow old send cannot
@@ -178,10 +207,13 @@ impl PublishRequest {
         if !self.current(token) {
             return false;
         }
-        let publications = if background {
-            state.apply_elaboration_layer(self.generation, publications)
-        } else {
-            state.apply_fast_layer(self.generation, publications)
+        let publications = match layer {
+            Layer::Elaboration => state.apply_elaboration_layer(self.generation, publications),
+            Layer::Fast => state.apply_fast_layer(self.generation, publications),
+            Layer::Unconfigured => {
+                state.invalidate_elaboration();
+                state.apply_fast_layer(self.generation, publications)
+            }
         };
         // Finish this reconciled batch under the lock. Cancelling mid-batch
         // would leave the cache ahead of what the client actually received.

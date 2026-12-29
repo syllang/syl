@@ -186,6 +186,28 @@ impl TirConstEnv {
         }
     }
 
+    // Explicit value arguments use the type resolver's scalar tables.
+    // Keep them in sync across assignments and conservative branch joins.
+    pub(super) fn sync_mutable_scalars(&self, checker: &mut TypePhaseChecker) {
+        for (&id, binding) in &self.bindings {
+            if !binding.mutable {
+                continue;
+            }
+            match binding.value {
+                Some(TirConstValue::Nat(n)) => {
+                    checker.local_nats.insert(id, n);
+                }
+                Some(TirConstValue::Bool(b)) => {
+                    checker.local_bools.insert(id, b);
+                }
+                _ => {
+                    checker.local_nats.remove(&id);
+                    checker.local_bools.remove(&id);
+                }
+            }
+        }
+    }
+
     pub(super) fn is_mutable_local(&self, id: LocalId) -> bool {
         self.bindings
             .get(&id)

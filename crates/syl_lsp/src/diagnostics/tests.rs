@@ -331,7 +331,12 @@ fn layered_removals_and_project_errors_clear_old_diagnostics() {
         vec![LspDiagnosticPublication::new(uri.clone(), Some(1), vec![])],
     );
     state.apply_elaboration_layer(1, vec![layer(&uri, Some(1), "driver")]);
-    state.record_project_error(layer(&manifest, None, "manifest error"));
+    let failed = state.record_project_error(layer(&manifest, None, "manifest error"));
+    assert!(
+        failed
+            .iter()
+            .any(|p| p.uri() == &uri && p.version() == Some(1) && p.diagnostics.is_empty())
+    );
     let cleared = state.apply_fast_layer(2, vec![]);
     assert!(
         cleared
