@@ -1,5 +1,5 @@
 use super::Sample;
-use crate::{Failure, Result, error::protocol};
+use crate::{Bits, Failure, Result, error::protocol};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -193,15 +193,52 @@ fn signals(mut msg: Value, req: &Value) -> Result<Reply> {
     Ok(Reply::Signals(signals, next))
 }
 
+fn memory(msg: Value, req: &Value, previous: (u64, u64), top: &str) -> Result<Reply> {
+    #[derive(Deserialize)]
+    struct Memory {
+        step: u64,
+        cycle: u64,
+        path: String,
+        width: usize,
+        depth: usize,
+        address: usize,
+        words: Vec<Bits>,
+    }
+    let m: Memory = serde_json::from_value(msg).map_err(protocol)?;
+    let path = req["path"]
+        .as_str()
+        .ok_or_else(|| protocol("missing memory path"))?;
+    let relative = m
+        .path
+        .strip_prefix(top)
+        .and_then(|p| p.strip_prefix('.'))
+        .ok_or_else(|| protocol("missing top prefix in memory path"))?;
+    let n = m.words.len();
+    if (m.step, m.cycle) != previous
+        || (m.path != path && relative != path)
+        || req["address"] != m.address
+        || !(1..=256).contains(&n)
+        || req["count"].as_u64().unwrap_or(1) != n as u64
+        || m.address.checked_add(n).is_none_or(|end| end > m.depth)
+        || m.width.saturating_mul(n) > 8 * 1024 * 1024
+        || m.words.iter().any(|w| w.width() != m.width)
+    {
+        return Err(protocol("inconsistent memory observation"));
+    }
+    Ok(Reply::Memory(m.words))
+}
+
 pub(super) enum Reply {
     Sample(Sample),
+    Memory(Vec<Bits>),
     Signals(Vec<Signal>, Option<u64>),
 }
 
-pub(super) fn parse(msg: Value, req: &Value, previous: (u64, u64)) -> Result<Reply> {
+pub(super) fn parse(msg: Value, req: &Value, previous: (u64, u64), top: &str) -> Result<Reply> {
     match req["op"].as_str() {
         Some("step" | "peek") => sample(msg, req, previous).map(Reply::Sample),
         Some("signals" | "describe") => signals(msg, req),
+        Some("memory") => memory(msg, req, previous, top),
         _ => Err(protocol("unexpected simulator operation")),
     }
 }

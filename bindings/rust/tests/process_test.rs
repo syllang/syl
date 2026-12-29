@@ -82,3 +82,37 @@ fn nonzero_exit_cannot_be_claimed_as_a_proof() {
     let (_tmp, design) = script(&format!("echo '{message}'\nexit 0"));
     assert!(matches!(design.formal().bmc(), Err(Error::Protocol(_))));
 }
+
+#[test]
+fn inconsistent_memory_metadata_ends_the_session() -> Result<()> {
+    let sample = serde_json::json!({
+        "ok":true, "cycle":0, "step":1, "path":"Top.words", "depth":4,
+        "address":0, "width":8, "words":["00010001"]
+    });
+    for (field, invalid) in [
+        ("path", serde_json::json!("Top.other")),
+        ("path", serde_json::json!("words")),
+        ("step", serde_json::json!(2)),
+        ("cycle", serde_json::json!(1)),
+        ("depth", serde_json::json!(0)),
+        ("address", serde_json::json!(1)),
+        ("width", serde_json::json!(7)),
+        ("words", serde_json::json!(["00010001", "xxxxxxxx"])),
+    ] {
+        let mut reply = sample.clone();
+        reply[field] = invalid;
+        let (_tmp, design) = serve(&format!(
+            r#"read -r line
+echo '{{"ok":true,"cycle":0,"step":1,"values":{{}}}}'
+read -r line
+echo '{reply}'"#
+        ));
+        let mut dut = design.sim()?;
+        assert!(
+            matches!(dut.memory("words", 0), Err(Error::Protocol(_))),
+            "{field}"
+        );
+        assert!(!dut.is_open());
+    }
+    Ok(())
+}

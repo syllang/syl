@@ -519,3 +519,74 @@ fn rust_assertion_leaves_the_completed_simulator_prefix_replayable() -> Result<(
     assert!(replay.failure.is_none());
     Ok(())
 }
+
+#[test]
+fn fifo_memory_reads_preserve_time_and_unknown_words() -> Result<()> {
+    let tmp = tempdir()?;
+    let trace = tmp.path().join("memory.jsonl");
+    let design = Design::new("examples/std/fifo.syl", "SyncFifo")
+        .cwd(root())
+        .param("T_WIDTH", 8)
+        .param("DEPTH", 4);
+    let mut dut = design.simulator().record(&trace).open()?;
+    assert_eq!(dut.memory("storage", 0)?.bits(), "xxxxxxxx");
+    assert_eq!((dut.step_count(), dut.cycle()), (1, 0));
+    dut.reset()?;
+    dut.apply(
+        Step::new()
+            .drive("push", true)
+            .drive("pop", false)
+            .drive("wdata", 17)
+            .clock("clk")
+            .expect("rdata", 17),
+    )?;
+    let before = (dut.step_count(), dut.cycle());
+    assert_eq!(dut.memory("SyncFifo.storage", 0)?.as_u64()?, 17);
+    let contents = dut.read_memory("storage", 0, 4)?;
+    assert_eq!(contents[0].bits(), "00010001");
+    assert_eq!(contents.len(), 4);
+    assert!(contents[1..].iter().all(|v| v.bits() == "xxxxxxxx"));
+    for (path, address, count) in [
+        ("storage", 4, 1),
+        ("storage", 3, 2),
+        ("storage", 0, 0),
+        ("storage", 0, 257),
+        ("missing", 0, 1),
+    ] {
+        assert!(dut.read_memory(path, address, count).is_err());
+    }
+    assert_eq!((dut.step_count(), dut.cycle()), before);
+    assert_eq!(dut.peek("count")?.as_u64()?, 1);
+    dut.close()?;
+    let replay = design.simulator().replay(&trace)?;
+    assert_eq!((replay.steps, replay.cycle), before);
+    assert!(replay.failure.is_none());
+    let source = std::fs::read_to_string(&trace)?;
+    assert!(source.contains(r#""op":"memory""#));
+    std::fs::write(&trace, source.replace("xxxxxxxx", "00000000"))?;
+    assert!(matches!(
+        design.simulator().replay(&trace),
+        Err(Error::Recording(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn replay_detects_a_changed_unobserved_memory_word() -> Result<()> {
+    let tmp = tempdir()?;
+    let overlay = tmp.path().join("fifo.hex");
+    let trace = tmp.path().join("memory_overlay.jsonl");
+    let design = Design::new("examples/std/fifo.syl", "SyncFifo")
+        .cwd(root())
+        .param("T_WIDTH", 8)
+        .param("DEPTH", 4);
+    std::fs::write(&overlay, "12 34\n")?;
+    let simulator = design.simulator().mem_init("storage", &overlay);
+    let mut dut = simulator.clone().record(&trace).open()?;
+    assert_eq!(dut.memory("storage", 0)?.as_u64()?, 0x12);
+    dut.close()?;
+    assert!(simulator.clone().replay(&trace)?.failure.is_none());
+    std::fs::write(&overlay, "12 56\n")?;
+    assert!(matches!(simulator.replay(&trace), Err(Error::Recording(_))));
+    Ok(())
+}

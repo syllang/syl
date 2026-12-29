@@ -81,6 +81,7 @@ active-low resets, two clocks, a saved instance and 257-bit words.
 | `dut.poke("up_valid", true)?` | Drive a physical top input and settle. Internal signals are read-only. |
 | `dut.peek("buffered.head")?` | Read a settled signal. A first read settles once. Subsequent reads leave step and cycle counters unchanged. |
 | `dut.peek_many(["buffered.head", "buffered.tail"])?` | Read several signals in one request. Full and top-relative paths are accepted. |
+| `dut.memory("storage", 0)?` | Read one four-state word. For the first four entries of `SyncFifo` use `dut.read_memory("storage", 0, 4)?`. Like `peek`, memory reads settle once if needed and never pulse a clock. |
 | `dut.step()?` or `dut.steps(32)?` | Pulse the unique clock. Repeats are batched in the simulator. |
 | `dut.step_on(["src_clk", "dst_clk"])?` | Pulse named clocks simultaneously. |
 | `dut.reset_cycles(2)?` | Assert the unique reset using its polarity for two pulses and release it without an extra pulse. For multiple domains use `dut.reset_on("src_rst", ["src_clk"], 2)?`. |

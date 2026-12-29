@@ -240,6 +240,31 @@ impl Session {
         }
     }
 
+    /// Read one settled memory word at a zero-based word address.
+    pub fn memory(&mut self, path: &str, address: usize) -> Result<Bits> {
+        self.read_memory(path, address, 1)?
+            .pop()
+            .ok_or_else(|| protocol("missing memory word"))
+    }
+
+    /// Read 1 to 256 consecutive words in ascending address order.
+    ///
+    /// An initial read settles once without pulsing clocks. The observation
+    /// itself changes neither the memory nor the step and cycle counters.
+    pub fn read_memory(&mut self, path: &str, address: usize, count: usize) -> Result<Vec<Bits>> {
+        if !(1..=256).contains(&count) {
+            return Err(Error::Invalid("memory count must be in 1..=256".into()));
+        }
+        if self.steps == 0 {
+            self.apply(Step::new())?;
+        }
+        let req = json!({"op":"memory","path":path,"address":address,"count":count});
+        match self.exchange(&req, None)? {
+            Reply::Memory(words) => Ok(words),
+            _ => Err(protocol("expected memory words")),
+        }
+    }
+
     fn unique(&self, kind: &str, include: impl Fn(&Port) -> bool) -> Result<String> {
         let mut ports = self.ports.iter().filter(|p| include(p));
         match (ports.next(), ports.next()) {
@@ -403,7 +428,7 @@ impl Session {
             }
             return Err(Error::Simulation(Box::new(failure)));
         }
-        let reply = response::parse(response, request, (self.steps, self.cycle))?;
+        let reply = response::parse(response, request, (self.steps, self.cycle), &self.top)?;
         if let Reply::Sample(sample) = &reply {
             self.steps = sample.step;
             self.cycle = sample.cycle;

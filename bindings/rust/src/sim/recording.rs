@@ -121,7 +121,7 @@ fn verify(session: &mut Session, reader: &mut impl BufRead) -> Result<RecordingR
         if failure.is_some()
             || !matches!(
                 req["op"].as_str(),
-                Some("step" | "peek" | "describe" | "signals")
+                Some("step" | "peek" | "memory" | "describe" | "signals")
             )
         {
             return Err(record_error(format!("unexpected frame {index}")));
