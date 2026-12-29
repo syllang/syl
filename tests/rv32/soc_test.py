@@ -81,9 +81,12 @@ def verilator(work):
     run(work / "soc/sim", "--fault", cwd=work / "fault")
 
 
-def simulate_pins(executable, directory, passed, gpio):
+def simulate_pins(executable, directory, passed, gpio, *, capture=False):
     # Icarus may report a runtime $error and still exit successfully.
-    result = subprocess.run(["vvp", executable, f"+pass={passed}", f"+gpio={gpio}"],
+    args = ["vvp", executable, f"+pass={passed}", f"+gpio={gpio}"]
+    if capture:
+        args.append("+capture")
+    result = subprocess.run(args,
                             cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     print(result.stdout, end="", flush=True)
     if (result.returncode or "PASS Rv32Pins" not in result.stdout
@@ -108,7 +111,9 @@ def pins(work):
         "check -assert; write_verilog -noattr lowered.v", cwd=demo)
     run("iverilog", "-g2012", "-DYOSYS_NETLIST", "-s", "Rv32PinsTest", "-o", "lowered_sim",
         "lowered.v", HERE / "pins_test.sv", cwd=demo)
-    simulate_pins(demo / "lowered_sim", demo, 1, "54")
+    simulate_pins(demo / "lowered_sim", demo, 1, "54", capture=True)
+    if (demo / "lowered-uart.bin").read_bytes() != b"Syl RV32IM 00587354\n":
+        raise RuntimeError("unexpected bytes sampled on the lowered TX pin")
     run("yosys", "-Q", "-q", "-p", setup + "synth_ecp5 -top Rv32Pins -json mapped.json; check -assert; "
         "select -assert-min 2 t:DP16KD; tee -o stats.json stat -json", cwd=demo)
     stats = json.loads((demo / "stats.json").read_text(encoding="utf-8"))
@@ -221,7 +226,14 @@ def main():
     parser.add_argument("--native", action="store_true", help="also boot in Syl's four-state simulator")
     parser.add_argument("--route", action="store_true",
                         help="check package-only timing with nextpnr-ecp5 at 12 MHz")
+    parser.add_argument("--artifacts", type=Path, metavar="NEW_DIR",
+                        help="retain firmware, simulated UART and routing files with --native --route")
     args = parser.parse_args()
+    if args.artifacts is not None:
+        if not (args.route and args.native):
+            parser.error("--artifacts requires --native --route")
+        if args.artifacts.exists() or args.artifacts.is_symlink():
+            parser.error(f"output already exists: {args.artifacts}")
     if args.route and not shutil.which("nextpnr-ecp5"):
         parser.error("--route requires nextpnr-ecp5 on PATH")
     for tool in ("clang", "ld.lld", "llvm-objcopy", "verilator", "iverilog", "vvp", "yosys"):
@@ -252,6 +264,12 @@ def main():
         if args.native:
             native_boot(compiler, demo)
             resource_delivery(compiler, work)
+        if args.artifacts is not None:
+            args.artifacts.mkdir(parents=True, exist_ok=False)
+            for name in ("firmware.hex", "firmware.elf", "soc.sv", "lowered.v", "lowered-uart.bin",
+                         "mapped.json", "stats.json", "route.json", "route.config", "boot_test.json"):
+                shutil.copyfile(demo / name, args.artifacts / name)
+            shutil.copyfile(HERE / "ecp5_test.lpf", args.artifacts / "ecp5_test.lpf")
 
 
 if __name__ == "__main__":

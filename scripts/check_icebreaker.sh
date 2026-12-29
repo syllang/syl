@@ -37,6 +37,7 @@ trap 'rm -rf "$tmp"' EXIT
     --cycles 4 --fail-on-x
 "${compiler[@]}" sim --std-root examples/std "$board" --top LoggerReadback \
     --stimulus tests/sim/logger_readback_test.json --fail-on-x
+echo 'PASS IcebreakerLogger native startup and readback'
 
 verilator --cc --exe --build -j 2 --sv --top-module IcebreakerLogger --Mdir "$tmp/obj" \
     -CFLAGS "-std=c++17" "$tmp/board.sv" "$root/tests/sim/icebreaker_test.cpp" -o sim
@@ -80,5 +81,6 @@ if [[ -n $out ]]; then
     mkdir -p -- "$(dirname "$out")"
     mkdir -- "$out"
     cp board.sv board.toml netlist.json synth.log icebreaker.pcf route.json route.log routed.asc logger.bin "$out/"
+    cp serial.bin "$out/rtl-uart.bin"
     echo "PASS IcebreakerLogger route and bitstream round trip: $out/logger.bin"
 fi
