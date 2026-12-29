@@ -14,6 +14,9 @@ use tower_lsp::lsp_types::{FileChangeType, FileEvent, InitializeParams, Url};
 #[derive(Debug, Default)]
 pub(crate) struct WorkspaceState {
     pub(super) no_std: bool,
+    // Keep syntax services available during a failed reload. The old host
+    // cannot establish hardware facts until the whole configuration reloads.
+    configuration_error: Option<Arc<ProjectError>>,
     roots: Vec<PathBuf>,
     fallback_uri: Option<Url>,
     manifest_path: Option<PathBuf>,
@@ -56,7 +59,20 @@ impl WorkspaceState {
             .or_else(|| self.fallback_uri.clone())
     }
 
-    pub(crate) fn configure_host(&mut self, host: &mut AnalysisHost) -> Result<(), ProjectError> {
+    pub(super) fn configuration_error(&self) -> Option<&Arc<ProjectError>> {
+        self.configuration_error.as_ref()
+    }
+
+    pub(crate) fn configure_host(
+        &mut self,
+        host: &mut AnalysisHost,
+    ) -> Result<(), Arc<ProjectError>> {
+        let result = self.load_configuration(host).map_err(Arc::new);
+        self.configuration_error = result.as_ref().err().cloned();
+        result
+    }
+
+    fn load_configuration(&mut self, host: &mut AnalysisHost) -> Result<(), ProjectError> {
         let Some(primary) = self.roots.first() else {
             return Ok(());
         };
@@ -135,14 +151,14 @@ impl WorkspaceState {
         &mut self,
         host: &mut AnalysisHost,
         action: WatchAction,
-    ) -> Result<(), ProjectError> {
+    ) -> Result<(), Arc<ProjectError>> {
         match action {
             WatchAction::ReloadManifest | WatchAction::ReloadOpaqueSummaries => {
                 self.configure_host(host)
             }
             WatchAction::RefreshSylFiles {
                 structural_change: true,
-            } => host.refresh_inputs(&self.load_inputs),
+            } => host.refresh_inputs(&self.load_inputs).map_err(Arc::new),
             WatchAction::RefreshSylFiles {
                 structural_change: false,
             }
@@ -202,12 +218,9 @@ impl crate::SylLanguageServer {
         }
         if let Err(error) = result {
             if let Some(uri) = fallback_uri {
-                self.publish_project_error(uri, error, generation).await;
+                self.publish_project_error(uri, &error, generation).await;
             }
             return;
-        }
-        if self.drc_scheduler.is_current(generation) {
-            *self.initialization_error.lock().await = None;
         }
         self.schedule_publish(
             fallback_uri,

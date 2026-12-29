@@ -34,4 +34,18 @@ async function inspect(client, params, choose, token) {
   }
 }
 
-module.exports = { inspect }
+// A package lock failure can be published on a parent manifest outside
+// the editor folder. Retain it until Syl clears that URI, even if another
+// file publishes clean diagnostics in the meantime.
+function updateLockErrors(active, uris, diagnostics) {
+  const blocked = active.size > 0
+  for (const uri of uris) {
+    const errors = diagnostics?.get(uri)
+    const locked = errors?.some(({ code }) => (code?.value ?? code) === 'E_DEPENDENCY_LOCK')
+    if (locked) active.add(uri.toString())
+    else active.delete(uri.toString())
+  }
+  return blocked !== (active.size > 0)
+}
+
+module.exports = { inspect, updateLockErrors }

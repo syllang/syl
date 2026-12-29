@@ -1,7 +1,7 @@
 'use strict'
 
 const vscode = require('vscode')
-const { inspect } = require('./request')
+const { inspect, updateLockErrors } = require('./request')
 const { registerEmbeddedSources, openReport, sampleTrace, followMapping } = require('./reportView')
 const { hardwareTree, navigationTargets } = require('./model')
 const { HardwareView, revealSource, sourceLocations } = require('./view')
@@ -23,10 +23,13 @@ function fromEditor(mode) {
   return { mode, document: editor.document, selection: cursor ? editor.selection : undefined }
 }
 
-function registerHardware(context, client) {
+function registerHardware(context, client, onWatchedInput) {
   const view = new HardwareView(context)
   context.subscriptions.push(registerEmbeddedSources(view))
+  const lockErrors = new Set()
+  const lockMessage = 'Resolve the Syl dependency lock error in Problems, then refresh the hardware view.'
   let pending
+  let sendingInputs
 
   function register(id, action) {
     context.subscriptions.push(vscode.commands.registerCommand(id, async (...args) => {
@@ -44,13 +47,24 @@ function registerHardware(context, client) {
   }
 
   function invalidate() {
-    pending?.cancel()
-    if (view.origin?.document) view.clear('Syl sources changed. Refresh to inspect the current design.')
+    if (pending?.kind === 'live') pending.cancel()
+    if (view.origin?.document) {
+      const message = lockErrors.size ? lockMessage : 'Syl project inputs changed. Refresh to inspect the current design.'
+      if (view.roots.length || view.tree.message !== message) view.clear(message)
+    }
   }
 
-  const watcher = vscode.workspace.createFileSystemWatcher('**/{*.syl,syl.toml}')
+  const watcher = vscode.workspace.createFileSystemWatcher('**/{*.syl,syl.toml,syl.lock}')
   context.subscriptions.push(
     watcher, watcher.onDidChange(invalidate), watcher.onDidCreate(invalidate), watcher.onDidDelete(invalidate),
+    // Server registrations include IP and dependency files outside the folder.
+    onWatchedInput(sent => {
+      sendingInputs = sent
+      invalidate()
+    }),
+    vscode.languages.onDidChangeDiagnostics(({ uris }) => {
+      if (updateLockErrors(lockErrors, uris, client.diagnostics)) invalidate()
+    }),
     vscode.workspace.onDidChangeTextDocument(event => {
       if (event.document.languageId === 'syl' && event.contentChanges.length) invalidate()
     }),
@@ -64,24 +78,30 @@ function registerHardware(context, client) {
     { dispose: () => pending?.cancel() }
   )
 
-  async function task(action) {
+  async function task(kind, action) {
     pending?.cancel()
     const active = new vscode.CancellationTokenSource()
-    pending = active
+    const operation = { kind, cancel: () => active.cancel() }
+    pending = operation
     try {
       await action(active)
     } catch (error) {
       if (!active.token.isCancellationRequested) throw error
     } finally {
-      if (pending === active) pending = undefined
+      if (pending === operation) pending = undefined
       active.dispose()
     }
   }
 
   function run({ mode, document, selection, signal, top }) {
+    if (lockErrors.size) throw new Error(lockMessage)
     // The active end of a forward selection lies outside a half-open symbol.
     const position = selection?.start
-    return task(async active => {
+    return task('live', async active => {
+      // The language client batches watched changes. Send those before the
+      // next hardware request to avoid rebuilding the previous revision.
+      if (sendingInputs) await sendingInputs
+      if (active.token.isCancellationRequested) return
       if (document.isClosed) {
         if (document.isUntitled) throw new Error('The source buffer is closed.')
         document = await vscode.workspace.openTextDocument(document.uri)
@@ -142,7 +162,7 @@ function registerHardware(context, client) {
     })
   }
 
-  const open = uri => task(active => openReport(view, uri, active.token))
+  const open = uri => task('report', active => openReport(view, uri, active.token))
   register('syl.openHardwareReport', open)
   register('syl.goToMappedSource', () => followMapping(view))
   register('syl.sampleTrace', node => sampleTrace(view, node))
