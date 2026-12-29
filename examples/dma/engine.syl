@@ -1,0 +1,192 @@
+use std.axi.Axi4
+use std.stream.Stream
+use adjust.DmaBeat
+use adjust.AdjustPixels
+use plan.DmaDescriptor
+use plan.DmaCode
+use plan.DmaFault
+use plan.DmaBurst
+use plan.ValidateTransfer
+use plan.PlanBurst
+
+// Fill one complete AXI read burst. Release only after every R beat passes
+// validation. A stalled consumer holds the cursor and all beat metadata.
+// The controller keeps the plan constant until the write response arrives.
+cell BurstStore<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    push: in Bit, index: in UInt<4>, word: in UInt<32>,
+    launch: in Bit, burst: in DmaBurst,
+) -> words: Stream<DmaBeat>.source {
+    mem storage: [16] UInt<32>
+    mem_write(storage, clk, push, index, word)
+
+    reg active: Bit reset(rst, 0)
+    reg cursor: UInt<4> reset(rst, 0)
+    signal last: Bit := cursor eq burst.last
+    signal pop: Bit := active and words.ready
+    next active := launch or (active and not (pop and last))
+    next cursor := select priority {
+        launch => 0,
+        pop => cursor + 1,
+        default => cursor,
+    }
+    signal mask: UInt<4> := select priority { last => burst.tail, default => 15, }
+    words.valid := active and not rst
+    words.payload := DmaBeat {
+        pixels: unpack<[4] UInt<8>>(as_bits(storage[cursor])),
+        keep: mask,
+        last: last,
+    }
+}
+
+enum DmaPhase {
+    Idle,
+    Address,
+    Receive,
+    Send,
+}
+
+// One descriptor at a time, single-ID AXI4, aligned full-width INCR bursts,
+// unprivileged non-secure data. No dependency from AWREADY to WVALID or
+// from WREADY to AWVALID. The full burst is local before either is offered.
+//
+// Pulse start when idle. Capture the entire descriptor, including gain and
+// bias. A one-cycle done or error accompanies the final count and fault
+// after termination. A start while busy yields a one-cycle rejected pulse.
+// Reset the fabric together with this cell. Reset discards unretired work
+// and cannot undo writes already accepted by memory.
+cell DmaEngine<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    start: in Bit, job: in DmaDescriptor, bus: out Axi4<32, 32>.master,
+    busy: out Bit, done: out Bit, error: out Bit, rejected: out Bit,
+    fault: out DmaFault, completed: out UInt<32>,
+) {
+    reg phase: DmaPhase reset(rst, DmaPhase.Idle)
+    reg current: DmaDescriptor reset(rst, zero<DmaDescriptor>())
+    reg bytes_done: UInt<32> reset(rst, 0)
+    reg code: DmaCode reset(rst, DmaCode.Ok)
+    reg bad_address: UInt<32> reset(rst, 0)
+    signal idle: Bit := phase eq DmaPhase.Idle
+    signal address: Bit := phase eq DmaPhase.Address
+    signal reading: Bit := phase eq DmaPhase.Receive
+    signal writing: Bit := phase eq DmaPhase.Send
+    signal begin_job: Bit := start and idle and not rst
+    let check = place ValidateTransfer(job: job)
+    // Register addresses and their plan together. The bus and response
+    // counters share the same snapshot throughout all channel stalls.
+    reg burst: DmaBurst reset(rst, zero<DmaBurst>())
+    signal burst_bytes: UInt<32> := zext<32>(burst.bytes)
+
+    // Every accepted AR has space for its entire response. On a bad beat,
+    // remember the first offending word, drain through RLAST, then stop.
+    // As with a missing B response, a target that never sends RLAST needs
+    // a coordinated reset to recover.
+    reg index: UInt<4> reset(rst, 0)
+    bus.arvalid := address and not rst
+    bus.araddr := current.source
+    bus.arlen := zext<8>(burst.last)
+    bus.arsize := 2
+    bus.arburst := 1
+    bus.arprot := 2
+    bus.rready := reading and not rst
+    signal got_r: Bit := reading and bus.rvalid and not rst
+    signal wrong_last: Bit := bus.rlast xor (index eq burst.last)
+    signal failed: Bit := code != DmaCode.Ok
+    signal bad_beat: Bit := wrong_last or (bus.rresp != 0)
+    signal first_error: Bit := got_r and bad_beat and not failed
+    signal store: Bit := got_r and not (failed or bad_beat)
+    signal launch: Bit := store and bus.rlast
+    signal read_error: Bit := got_r and bus.rlast and (failed or bad_beat)
+    next index := select priority {
+        not reading => 0,
+        store => index + 1,
+        default => index,
+    }
+    let words = place BurstStore<D>(
+        clk: clk, rst: rst, push: store, index: index, word: bus.rdata,
+        launch: launch, burst: burst,
+    )
+    let adjusted = place AdjustPixels<D>(
+        clk: clk, rst: rst, gain: current.gain, bias: current.bias, up: words,
+    )
+
+    // Track the AW and final W handshakes separately. Either can finish
+    // first. A response confirms a whole burst, never an individual beat.
+    reg aw_sent: Bit reset(rst, 0)
+    reg w_sent: Bit reset(rst, 0)
+    bus.awvalid := writing and not aw_sent and not rst
+    bus.awaddr := current.destination
+    bus.awlen := zext<8>(burst.last)
+    bus.awsize := 2
+    bus.awburst := 1
+    bus.awprot := 2
+    bus.wvalid := adjusted.valid
+    bus.wdata := as_uint(pack(adjusted.payload.pixels))
+    for i in 0..4 { bus.wstrb[i] := adjusted.payload.keep[i] }
+    bus.wlast := adjusted.payload.last
+    adjusted.ready := bus.wready
+    next aw_sent := writing and (aw_sent or bus.awready)
+    next w_sent := writing and (w_sent or (adjusted.valid and bus.wready and adjusted.payload.last))
+    signal awaiting_b: Bit := writing and aw_sent and w_sent and not rst
+    bus.bready := awaiting_b
+    signal got_b: Bit := awaiting_b and bus.bvalid
+    signal success: Bit := got_b and (bus.bresp eq 0)
+    signal write_error: Bit := got_b and (bus.bresp != 0)
+    signal final_burst: Bit := current.length eq burst_bytes
+    signal more: Bit := success and not final_burst
+    signal invalid: Bit := check.code != DmaCode.Ok
+
+    signal issue: Bit := (begin_job and not invalid) or more
+    next phase := select priority {
+        issue => DmaPhase.Address,
+        address and bus.arready => DmaPhase.Receive,
+        launch => DmaPhase.Send,
+        read_error or got_b => DmaPhase.Idle,
+        default => phase,
+    }
+    signal upcoming: DmaDescriptor := select priority {
+        begin_job => job,
+        default => DmaDescriptor {
+            source: current.source + burst_bytes,
+            destination: current.destination + burst_bytes,
+            length: current.length - burst_bytes,
+            gain: current.gain,
+            bias: current.bias,
+        },
+    }
+    let plan = place PlanBurst(
+        src: upcoming.source, dst: upcoming.destination, remaining: upcoming.length,
+    )
+    next current := select priority { issue => upcoming, default => current, }
+    next burst := select priority { issue => plan, default => burst, }
+    next bytes_done := select priority {
+        begin_job => 0,
+        success => bytes_done + burst_bytes,
+        default => bytes_done,
+    }
+    next code := select priority {
+        begin_job => check.code,
+        first_error and wrong_last => DmaCode.Last,
+        first_error => DmaCode.Read,
+        write_error => DmaCode.Write,
+        default => code,
+    }
+    next bad_address := select priority {
+        begin_job => check.address,
+        first_error => current.source + (zext<32>(index) << 2),
+        write_error => current.destination,
+        default => bad_address,
+    }
+    reg reject_event: Bit reset(rst, 0)
+    reg done_event: Bit reset(rst, 0)
+    reg error_event: Bit reset(rst, 0)
+    next reject_event := start and not idle
+    next done_event := success and final_burst
+    next error_event := (begin_job and invalid) or read_error or write_error
+    busy := not idle
+    rejected := reject_event
+    done := done_event
+    error := error_event
+    completed := bytes_done
+    fault := DmaFault { code: code, address: bad_address, }
+}
