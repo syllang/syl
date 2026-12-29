@@ -244,14 +244,7 @@ impl TypePhaseChecker {
                 && matches!(&value.node, HirExprNode::Ident(id) if id == "_")
                 && self.hir.expr_resolution(owner, value)?.is_none()
             {
-                // The capability pass checks the declared directions. A
-                // packed type parameter or nested array must not hide an
-                // endpoint whose field directions the declaration lacks.
-                let mut element = &ty;
-                while let TirType::Array { elem, .. } = element {
-                    element = elem;
-                }
-                if matches!(element, TirType::View { .. }) && formal.ty.view_shape().is_none() {
+                if self.has_hidden_port_view(&ty, formal.ty.view_shape().is_some()) {
                     return Err(crate::binding::invalid_disconnect(
                         name,
                         formal,

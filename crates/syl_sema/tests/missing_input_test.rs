@@ -214,6 +214,27 @@ fn type_substitution_and_nested_arrays_cannot_hide_reverse_view_fields() {
 }
 
 #[test]
+fn a_packed_output_cannot_conceal_a_nested_endpoint() {
+    let top = |ty: &str| {
+        format!(
+            "{VIEWS}
+            bundle Box<T> {{ payload:T }}
+            interface Group<T> {{ data:T flag:Bit view send {{out data}} view status {{out flag}} }}
+            extern cell Dev(bus:out {ty}) cell Top(){{place Dev(bus:_)}}"
+        )
+    };
+    for ty in [
+        "Box<Box<Link<Bit>.source>>",
+        "Group<Link<Bit>.source>.send",
+        "[2] Group<Box<[2] Link<Bit>.line>>.send",
+    ] {
+        invalid_disconnect(&top(ty), "bus", "view");
+    }
+    accepts(&top("Group<Link<Bit>.source>.status"));
+    accepts(&top("[2] Group<Box<Box<UInt<8>>>>.send"));
+}
+
+#[test]
 fn bare_open_does_not_change_name_lookup_or_invalid_argument_diagnostics() {
     accepts("extern cell Dev(d:in Bit) cell Top(_:in Bit){place Dev(d:_)}");
     accepts("extern cell Dev(q:out Bit) cell Top(_:out Bit){place Dev(q:_)}");
