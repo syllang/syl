@@ -48,6 +48,37 @@ fn read_and_drive_offsets_share_the_whole_signal_origin() {
 }
 
 #[test]
+fn dynamic_indices_select_one_element_at_each_dimension() {
+    const OUTSIDE: Option<&str> = Some("E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+    for (expression, expected) in [
+        ("a[row][col][bit]", None),
+        ("a[row][1][3]", None),
+        ("a[wide][col][bit]", OUTSIDE),
+        ("a[row][wide][bit]", OUTSIDE),
+        ("a[row][2][bit]", OUTSIDE),
+        ("a[row][col][4]", OUTSIDE),
+        ("a[row][col][wide]", OUTSIDE),
+        ("word[bit]", None),
+        ("word[wide]", OUTSIDE),
+        ("word[4]", OUTSIDE),
+        ("b[row][col]", None),
+        ("b[row][bit]", OUTSIDE),
+        ("b[row][2]", OUTSIDE),
+    ] {
+        check(
+            &format!(
+                "cell Top(a:in [2][2]UInt<4>, b:in [2][2]Bit, row:in Bit, col:in Bit,
+                          bit:in UInt<2>, wide:in UInt<3>, y:out Bit) {{
+                     let word = a[row][col]
+                     y := {expression}
+                 }}"
+            ),
+            expected,
+        );
+    }
+}
+
+#[test]
 fn a_drive_on_another_lane_or_another_branch_does_not_cover_a_read() {
     for body in [
         "s[0]:=x y:=s[1]",
