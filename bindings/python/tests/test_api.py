@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import operator
 import subprocess
 import unittest
 from pathlib import Path
@@ -31,6 +32,22 @@ class ValueTests(unittest.TestCase):
         for invalid in ("", "0b001", "0102", " "):
             with self.assertRaises(ValueError):
                 Value(invalid)
+
+    def test_bit_string_case_width_and_hashing(self):
+        value = Value("10XZ")
+        self.assertEqual(value.bits, "10xz")
+        self.assertEqual(value, "10xZ")
+        self.assertEqual("10Xz", value)
+        self.assertEqual(value, Value("10xz"))
+        self.assertNotEqual(value, "010XZ")
+        self.assertNotEqual(Value("001"), "1")
+        self.assertEqual(Value("001"), 1)
+        with self.assertRaises(UnknownValue):
+            _ = value == 0
+        # Numeric and string comparison have distinct width rules.
+        for sample in (value, Value("1")):
+            with self.assertRaises(TypeError):
+                hash(sample)
 
     def test_selection_is_immutable(self):
         params = {"N": 5, "ENABLED": True}
@@ -75,6 +92,22 @@ class PropertyTests(unittest.TestCase):
             },
         )
 
+    def test_formal_comparisons_require_explicit_integer_constants(self):
+        q = port("q")
+        for value in (0, 1, 17, 200, 1 << 80):
+            for compare in (operator.eq, operator.ne):
+                with self.subTest(value=value, compare=compare):
+                    for a, b in ((q, value), (value, q)):
+                        with self.assertRaisesRegex(TypeError, r"bits\(17, width=8\)"):
+                            compare(a, b)
+        for operand, expected in (
+            (True, "1"), (False, "0"), ("001", "001"),
+            (bits(17), "10001"), (bits(17, width=8), "00010001"),
+        ):
+            prop = check("compare", q == operand)
+            doc = json.loads(properties_json((prop,), "prove"))
+            self.assertEqual(doc["properties"][0]["expr"]["eq"][1], {"bits": expected})
+
     def test_property_mistakes_fail_early(self):
         design = Design("project.syl", "Top")
         a = port("a")
@@ -105,6 +138,15 @@ class PropertyTests(unittest.TestCase):
             a = a | a
         with self.assertRaises(ValueError):
             design.prove(check("too_large", a))
+
+    def test_solver_selection(self):
+        for solver, options in (("yices", {}), ("z3", {"solver": "z3"})):
+            report = json.dumps(proof_report(solver=solver))
+            process = subprocess.CompletedProcess([], 0, report.encode(), b"")
+            with patch("subprocess.run", return_value=process) as run:
+                Design("project.syl", "Top").prove(**options).expect("proved")
+            command = run.call_args.args[0]
+            self.assertEqual(command[command.index("--solver") + 1], solver)
 
     def test_inconclusive_solver_verdicts_survive_nonzero_exit(self):
         design = Design("project.syl", "Top")

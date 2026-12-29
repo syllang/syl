@@ -12,8 +12,11 @@ export SYLC="$PWD/target/debug/sylc"
 ```
 
 Leave `SYLC` unset to find `sylc` on PATH, or pass `sylc=` to `Design`. The following examples
-use source paths relative to the repository root. Set `cwd=Path(...)` to change the working
-directory for the design, output files and subsequent replays.
+use source paths relative to the repository root. `Design` keeps its working directory in
+`design.cwd`, defaulting to the Python working directory when you construct the design.
+Relative paths for sources, recordings, solver output, witnesses and VCDs all use that
+directory. If you set `cwd=` to a separate hardware checkout, pass absolute paths such as
+`Path("artifacts").resolve() / "run.jsonl"` to keep output in your test project.
 
 ## Check a two-entry buffer under backpressure
 
@@ -52,13 +55,20 @@ state and no implicit reset. The [seeded queue test](tests/test_sim.py) uses a s
 
 ## Sample a design
 
+Syl expands a top-level Stream into physical ports such as `up_payload` and `down_valid`.
+Look up widths with `dut.ports["up_payload"]`. Interactive reads and writes also accept
+exact dotted source paths, so `dut.up.payload` and `dut["up_payload"]` refer to the same
+input. Internal paths such as `buffered.head` are read-only.
+
 - `dut.poke("up_payload", 17)`, `dut.up.payload.poke(17)` and `dut.poke(up_payload=17)`
   drive the same top input. A mapping or keyword arguments drive a group simultaneously.
   Only top inputs and inouts accept drives. Clock edges use `step`.
 - `dut.peek("buffered.head")` and `dut.buffered.head.peek()` return a `Value`. Read its exact
   MSB-first `.bits` string, check `.is_known`, call `int(sample)` for an unsigned value, or use
   `.signed` for two's complement. Conversions and integer comparisons raise `UnknownValue` on
-  X or Z. Use `.bits` or `expect` to test these states literally.
+  X or Z. For a literal comparison, `sample == "10XZ"` requires four bits and accepts either
+  case for X and Z. The `.bits` string is always lowercase. A known sample with bits `"0001"`
+  equals the integer `1` and differs from the one-character string `"1"`.
 - `dut.read("up_ready", "down_valid", "buffered.full")` returns one coherent dictionary
   snapshot. The first read on an untouched session settles the design once. All subsequent
   reads observe the last stable sample without advancing time.
@@ -68,17 +78,33 @@ state and no implicit reset. The [seeded queue test](tests/test_sim.py) uses a s
   declared polarity, clocks twice and releases without an extra pulse. Multiple clocks or
   resets require an explicit choice.
 - `dut.expect("buffered.head", 17)` settles and checks without a pulse. `dut.step(expect=...)`
-  checks after the chosen pulse group. `wait_until("down_valid", 1, timeout=8)` checks now
-  and after each pulse, returning the number of pulses or raising `WaitTimeout`. You can also
-  pass a callable such as `dut.wait_until(lambda d: d.peek("down_payload") == 34)`.
+  checks after the chosen pulse group. `dut.wait_until("down_payload", 34, timeout=8)`
+  checks now and after each pulse, returning the pulse count or raising `WaitTimeout`.
+  This form keeps waiting through unknown samples. A predicate comparing a sample with
+  an integer should first check `.is_known` to avoid `UnknownValue`.
 - `dut.steps` counts simulator steps including clock-free settles. `dut.cycle` counts committed
   rising-edge groups. `dut.logs` holds messages from the last step transaction. Check
   `dut.logs_truncated` when a step or repeat generated more than the engine's log budget.
   `dut.warnings` and `dut.warnings_truncated` similarly report nonfatal diagnostics, such as
   overlapping `select unique` guards. Use `sim(strict_unique=True)` to stop at the first overlap.
 - Drive and expect unsigned integers of arbitrary width, booleans, sampled values or
-  strings containing `01xz`. The simulator extends known shorter values with zeros. X/Z
-  values require the full signal width. A value too wide for its signal is rejected.
+  strings containing `01xz` in either case. The simulator extends known shorter values with
+  zeros. X/Z values require the full signal width. A value too wide for its signal is rejected.
+
+To wait for a register that starts unknown, guard the sample in the predicate. Here the
+first reset edge makes the payload known. The next edge accepts a new payload.
+
+```python
+with skid.sim() as dut:
+    dut.poke(rst=1, up_valid=0, up_payload=0, down_ready=0)
+    assert not dut.down.payload.peek().is_known
+    dut.wait_until(
+        lambda d: (word := d.down.payload.peek()).is_known and word == 0,
+        timeout=1,
+    )
+    dut.poke(rst=0, up_valid=1, up_payload=34)
+    dut.wait_until("down_payload", 34, timeout=1)
+```
 
 Use brackets for paths that collide with Python methods, contain generated components or
 include `$local`. Signal discovery is lazy and only reads metadata.
@@ -134,7 +160,12 @@ with fifo.sim() as dut:
 
 ## Record once, check again
 
-Opt in with a new file. This example deliberately gets the first byte wrong. `Mismatch`
+Recording and replay both resolve relative paths under `design.cwd`. Choose a new file
+and create its parent directory first. For a recording in a separate test project, set
+`record = Path("artifacts/run.jsonl").resolve()`, call
+`record.parent.mkdir(parents=True, exist_ok=True)`, then pass `record` to both calls.
+
+This example deliberately gets the first byte wrong. `Mismatch`
 and `AssertionFailed` are assertion errors and preserve simulation context. After a terminal
 failure use a new session. A preflight rejection is a `SimulationError` with `terminal=False`
 and leaves state unchanged.
@@ -165,10 +196,17 @@ interactions with Syl, so host-side Python assertions and callbacks must be run 
 
 ## Write and prove a property
 
-Install SymbiYosys, Yosys with `yosys-smtbmc`, and either Yices (default) or Z3 on PATH.
-The following jobs use Z3. The compiler checks property widths against the same selected
-top. Formal checks sample just before each active rising edge after reset. `past()` refers to
-the previous active sample and skips the first active edge for that property.
+Install SymbiYosys, Yosys with `yosys-smtbmc`, and a solver on PATH. The default
+`solver="yices"` requires the `yices-smt2` executable. If you installed only Z3, pass
+`solver="z3"` to each job as shown below.
+
+Use physical data port names with `port()`. For example, the interactive
+`dut.down.payload` on CheckedSkid corresponds to `dut.ports["down_payload"]` and
+`port("down_payload")`. Formal expressions have no dotted source aliases.
+
+The compiler checks widths against the selected top. Formal checks sample just before
+each active rising edge after reset. `past()` refers to the previous active sample and
+skips the first active edge for that property.
 
 ```python
 from syltest import Design, assume, bits, check, cover, port
@@ -193,9 +231,13 @@ print(failed.failure, failed.out_dir)
 failed.replay().expect("reproduced")
 ```
 
-Use physical top data ports and exact-width `bits` constants. Combine expressions with
-`==`, `!=`, `&`, `|`, `~` and `.implies(...)`. Parenthesize comparisons. Python boolean operators
-cannot build symbolic expressions. One layer of `past()` is supported. Assumptions and their
+For integer comparisons in formal expressions, write `delayed == bits(17, width=8)`.
+A bare integer such as `delayed == 17` raises `TypeError`. Explicit `bits(17)` uses the
+minimum width of five bits. One-bit comparisons also accept `True` and `False`. Simulation
+still accepts integers directly, for example `dut.down.payload.expect(17)`.
+
+Combine expressions with `==`, `!=`, `&`, `|`, `~` and `.implies(...)`. Parenthesize comparisons.
+Python boolean operators cannot build symbolic expressions. One layer of `past()` is supported. Assumptions and their
 enables are limited to inputs. Keep clocks, resets and internal hierarchy out of host
 expressions. Assertions written in Syl remain part of the job.
 
@@ -204,6 +246,7 @@ or `skid.cover(stream="down", assume_stream="up", **options)`. Select one cover 
 one `goal=` output, or one `stream=`. Depth includes reset edges. Choose a fresh
 `out_dir=` for persistent solver artifacts, or let Syl create one. The command's `timeout=`
 is in seconds. `reset_cycles=` controls the synchronous reset prefix where applicable.
+Relative paths in `out_dir=`, `stage.replay(...)`, `vcd=` and `stimulus_out=` use `stage.cwd`.
 
 Always check an exact `.status` or call `.expect(...)`. Formal jobs preserve the nine verdicts
 `proved`, `bounded`, `covered`, `failed`, `unreached`, `unknown`, `timeout`, `missing_tool` and

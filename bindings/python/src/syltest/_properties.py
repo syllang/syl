@@ -46,8 +46,13 @@ class Expr:
 def _operand(value: object) -> Expr:
     if isinstance(value, Expr):
         return value
-    if isinstance(value, (str, int)):
+    if isinstance(value, (str, bool)):
         return bits(value)
+    if isinstance(value, int):
+        raise TypeError(
+            "formal comparisons require a bit constant such as bits(17, width=8). "
+            "Use True or False for one bit"
+        )
     raise TypeError("compare a symbolic expression with another expression or a bit constant")
 
 

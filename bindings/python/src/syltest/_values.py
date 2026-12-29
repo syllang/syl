@@ -15,8 +15,10 @@ class Value:
     bits: str
 
     def __post_init__(self) -> None:
-        if not isinstance(self.bits, str) or not self.bits or self.bits.strip("01xz"):
-            raise ValueError("expected a nonempty MSB-first string containing only 0, 1, x, z")
+        if not isinstance(self.bits, str) or not self.bits or self.bits.strip("01xzXZ"):
+            raise ValueError("expected a nonempty MSB-first string containing only 0, 1, X, Z")
+        if "X" in self.bits or "Z" in self.bits:
+            object.__setattr__(self, "bits", self.bits.lower())
 
     @property
     def width(self) -> int:
@@ -51,7 +53,7 @@ class Value:
         if isinstance(other, int):
             return int(self) == other
         if isinstance(other, str):
-            return self.bits == other
+            return self.bits == other.lower()
         return NotImplemented
 
 
@@ -64,7 +66,7 @@ def encode(value: Driven) -> str:
             raise ValueError("use an unsigned integer or provide the complete two's complement bits")
         return format(value, "b")
     if isinstance(value, str):
-        return Value(value.lower()).bits
+        return Value(value).bits
     if isinstance(value, Value):
         return value.bits
     raise TypeError("expected an unsigned integer, boolean, four-state string or Value")

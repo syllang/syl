@@ -44,6 +44,9 @@ class RealSimTests(unittest.TestCase):
             self.assertEqual(dut.buffered.head.info.kind, "register")
             self.assertTrue(dut.buffered.head.info.source["uri"].endswith("skid.syl"))
             self.assertEqual(dut.describe("up_payload").path, "CheckedSkid.up.payload")
+            self.assertEqual(dut.ports["up_payload"].width, 8)
+            self.assertNotIn("up.payload", dut.ports)
+            self.assertEqual(dut.up.payload.info, dut.describe("up_payload"))
             self.assertEqual(dut.steps, 0)
             self.assertEqual(dut.buffered.head.peek().bits, "xxxxxxxx")
             self.assertEqual(int(dut.steps), 1)
@@ -145,6 +148,36 @@ class RealSimTests(unittest.TestCase):
                         bool(dut.q.peek())
                     dut.reset()
                     dut.q.expect(0)
+
+    def test_known_guard_and_named_wait_across_unknown_samples(self):
+        for named in (True, False):
+            with self.subTest(named=named), self.skid.sim() as dut:
+                dut.poke(rst=1, up_valid=0, up_payload=0, down_ready=0)
+                self.assertFalse(dut.down.payload.peek().is_known)
+                if named:
+                    waited = dut.wait_until("down_payload", 0, timeout=1)
+                else:
+                    waited = dut.wait_until(
+                        lambda d: (word := d.down.payload.peek()).is_known and word == 0,
+                        timeout=1,
+                    )
+                self.assertEqual(waited, 1)
+                dut.poke(rst=0, up_valid=1, up_payload=34)
+                self.assertEqual(dut.wait_until("down_payload", 34, timeout=1), 1)
+
+    def test_literal_unknown_bits_keep_their_width(self):
+        with Design(FIXTURE, "Wire").sim() as dut:
+            dut.d.poke("10XZ")
+            dut.q.expect("10Xz")
+            self.assertEqual(dut.q.peek(), "10xZ")
+            self.assertEqual(dut.q.wait_until("10XZ", timeout=0), 0)
+            self.assertNotEqual(dut.q.peek(), "0XZ")
+            with self.assertRaises(SimulationError):
+                dut.q.expect("0XZ")
+            dut.d.poke(1)
+            dut.q.expect("1")
+            self.assertEqual(dut.q.peek(), "0001")
+            self.assertNotEqual(dut.q.peek(), "1")
 
     def test_dual_clock_and_no_clock(self):
         with Design(FIXTURE, "Pair").sim() as dut:
@@ -337,6 +370,21 @@ class RealSimTests(unittest.TestCase):
         report = self.skid.replay_session("host.jsonl")
         self.assertIsNone(report.failure)
         self.assertEqual(report.cycle, 1)
+
+    def test_recording_paths_follow_design_cwd_or_explicit_absolute_path(self):
+        checkout = self.cwd / "design"
+        checkout.mkdir()
+        design = Design(SKID, "CheckedSkid", cwd=checkout)
+        with self.assertRaises(FileNotFoundError):
+            with design.sim(record="missing/run.jsonl"):
+                self.fail("missing recording directory was created")
+        for path in ("relative.jsonl", self.cwd / "artifacts" / "external.jsonl"):
+            if isinstance(path, Path):
+                path.parent.mkdir()
+            with design.sim(record=path) as dut:
+                dut.reset()
+            self.assertTrue((checkout / path).is_file())
+            self.assertEqual(design.replay_session(path).cycle, 1)
 
     def test_saved_instance_and_startup_diagnostics(self):
         cmd = [os.environ.get("SYLC", "sylc"), "instance", str(FIXTURE), "--top", "Sample"]

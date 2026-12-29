@@ -69,6 +69,15 @@ if os.environ.get("SYL_REQUIRE_FORMAL") == "1":
             self.assertTrue((result.out_dir / result.report["solver_witness"]).is_file())
             self.skid.cover(goal="down_valid", **self.options).expect("covered")
 
+        def test_stream_properties_use_physical_names(self):
+            held = port("down_valid").past() & ~port("down_ready").past()
+            data = port("down_payload")
+            rule = check("stable", data == data.past(), enable=held)
+            self.skid.prove(rule, assume_stream="up", **self.options).expect("proved")
+            with self.assertRaises(SylcError) as failure:
+                self.skid.prove(check("bad_path", port("down.payload") == data), **self.options)
+            self.assertIn("unknown top port", failure.exception.diagnostics)
+
         def test_counterexample(self):
             design = Design(FAULT, "BackpressureProbe", params={"INJECT": True}, cwd=self.cwd)
             failed = design.bmc(**self.options).expect("failed")
