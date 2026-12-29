@@ -5,6 +5,7 @@
   "oneOf": [
     {"$ref": "#/$defs/step"},
     {"$ref": "#/$defs/peek"},
+    {"$ref": "#/$defs/memory"},
     {"$ref": "#/$defs/describe"},
     {"$ref": "#/$defs/signals"},
     {"$ref": "#/$defs/close"}
@@ -30,6 +31,18 @@
       "properties": {
         "op": {"const": "peek"},
         "read": {"$ref": "#/$defs/names"}
+      }
+    },
+    "memory": {
+      "description": "Read consecutive words after a completed step. The whole range must fit in the memory and contain at most 8388608 bits.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "path", "address"],
+      "properties": {
+        "op": {"const": "memory"},
+        "path": {"type": "string", "minLength": 1},
+        "address": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "count": {"type": "integer", "minimum": 1, "maximum": 256, "default": 1}
       }
     },
     "describe": {

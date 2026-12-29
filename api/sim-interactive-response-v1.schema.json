@@ -5,6 +5,7 @@
   "oneOf": [
     {"$ref": "#/$defs/ready"},
     {"$ref": "#/$defs/sample"},
+    {"$ref": "#/$defs/memory"},
     {"$ref": "#/$defs/description"},
     {"$ref": "#/$defs/closed"},
     {"$ref": "#/$defs/failure"}
@@ -83,6 +84,24 @@
         "step": {"$ref": "#/$defs/counter"},
         "cycle": {"$ref": "#/$defs/counter"},
         "values": {"type": "object", "additionalProperties": {"$ref": "#/$defs/bits"}}
+      }
+    },
+    "memory": {
+      "type": "object",
+      "required": ["ok", "step", "cycle", "path", "canonical_path", "width", "depth", "address", "words"],
+      "properties": {
+        "ok": {"const": true},
+        "step": {"$ref": "#/$defs/counter"},
+        "cycle": {"$ref": "#/$defs/counter"},
+        "path": {"type": "string", "minLength": 1, "description": "Rooted at the selected top."},
+        "canonical_path": {"type": "string", "minLength": 1, "description": "Rooted at the fully qualified Syl module."},
+        "width": {"type": "integer", "minimum": 1, "maximum": 8388608},
+        "depth": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+        "address": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "words": {
+          "description": "Exactly count full-width four-state words, starting at address.",
+          "type": "array", "minItems": 1, "maxItems": 256, "items": {"$ref": "#/$defs/bits"}
+        }
       }
     },
     "description": {

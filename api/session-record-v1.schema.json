@@ -49,6 +49,12 @@
         },
         {
           "properties": {
+            "request": {"$ref": "sim-interactive-request-v1.schema.json#/$defs/memory"},
+            "reply": {"$ref": "sim-interactive-response-v1.schema.json#/$defs/memory"}
+          }
+        },
+        {
+          "properties": {
             "request": {"$ref": "sim-interactive-request-v1.schema.json#/$defs/describe"},
             "reply": {"$ref": "sim-interactive-response-v1.schema.json#/$defs/description"}
           }

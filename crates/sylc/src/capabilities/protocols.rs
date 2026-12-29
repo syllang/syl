@@ -13,7 +13,8 @@ pub(super) fn describe(path: &[&str], info: &mut Value) {
                 "transport": "stdio", "first_event": "ready", "max_in_flight": 1,
                 "request_schema_path": "api/sim-interactive-request-v1.schema.json",
                 "response_schema_path": SIM_RESPONSE,
-                "operations": ["signals", "describe", "step", "peek", "close"],
+                "operations": ["signals", "describe", "step", "peek", "memory", "close"],
+                "memory": {"read_only": true, "address_unit": "word", "requires_step": true},
                 "optional_step_fields": ["logs", "logs_truncated", "warnings", "warnings_truncated"],
                 "client_recording": {
                     "kind": "syltest.session", "schema_version": 1,

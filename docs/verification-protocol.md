@@ -68,6 +68,7 @@ fields. Use a fresh process to start a new trajectory.
 | `describe` | `paths` array | Resolved `signals` in request order |
 | `step` | Optional `drive`, `clocks`, `repeat`, `read` and `expect` | `step`, `cycle` and `values` keyed by the requested names |
 | `peek` | `read` array after a completed step | Same fields as a step, with unchanged counters |
+| `memory` | `path`, `address` and optional `count` after a completed step | Addressed `words`, memory shape and unchanged counters |
 | `close` | Only `op` | `{"ok":true}` and process exit |
 
 Each signal entry includes the full `path`, `width`, `kind` (`port`, `register` or
@@ -117,6 +118,43 @@ for physical top inputs and inouts other than clocks. Drive clocks through
   `code` (`W_SIM_UNIQUE`), `path`, `cycle`, `message` and a nullable `location`.
   The simulator retains up to 64 warnings and 64 KiB of encoded warning data
   per request. A later `peek` carries neither warnings nor logs.
+
+### Read a memory after a write
+
+Start a separate session on the four-word synchronous FIFO.
+
+```sh
+sylc sim examples/std/fifo.syl --std-root examples/std --top SyncFifo --param T_WIDTH=8 --param DEPTH=4 --interactive
+```
+
+Wait for `ready` and exchange these records one at a time.
+
+```jsonl
+{"op":"step","drive":{"rst":"1","push":"0","pop":"0","wdata":"0"},"clocks":["clk"]}
+{"op":"step","drive":{"rst":"0","push":"1","wdata":"10001"},"clocks":["clk"]}
+{"op":"memory","path":"storage","address":0,"count":4}
+{"op":"peek","read":["count","rdata"]}
+{"op":"close"}
+```
+
+The third reply shows the written byte followed by three uninitialized words.
+The next `peek` still reports step 2 and cycle 2.
+
+```json
+{"ok":true,"step":2,"cycle":2,"path":"SyncFifo.storage","canonical_path":"std.fifo.SyncFifo.storage","width":8,"depth":4,"address":0,"words":["00010001","xxxxxxxx","xxxxxxxx","xxxxxxxx"]}
+```
+
+Use the exact path of the memory declaration. The reply gives `path` rooted
+at `ready.top` and `canonical_path` rooted at the fully qualified top. The
+requested name must equal one of those or the unique relative name obtained
+by removing `ready.top` and the following dot from `path`. `signals` lists
+individual signals without memory words. `memory` takes an unsigned 32-bit
+word address starting at zero. `count` defaults to 1 and accepts 1 to 256.
+The whole range must fit in the memory and contain at most 8,388,608 bits.
+A read before the first completed step or outside the memory returns
+`invalid`. Reads return full-width words in increasing address order without
+settling, writing or advancing time. Record accepted memory reads just like
+`peek` so verification checks the contents.
 
 ### Handle failures and shutdown
 

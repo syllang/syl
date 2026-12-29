@@ -82,6 +82,7 @@ fn session_inventory_and_wire_examples_agree() {
     let example = guide_block("jsonl", "buffered.head");
     let ops: BTreeSet<String> = example
         .lines()
+        .chain(guide_block("jsonl", "\"memory\"").lines())
         .map(|line| {
             serde_json::from_str::<Value>(line).unwrap()["op"]
                 .as_str()
@@ -134,6 +135,46 @@ fn session_inventory_and_wire_examples_agree() {
     assert_fields(&sample, &responses["$defs"]["sample"]["required"]);
     assert_eq!(lines[7], sample);
     assert_eq!(lines[8], json!({"ok":true}));
+}
+
+#[test]
+fn fifo_example_reads_the_whole_memory_without_an_extra_settle() {
+    let p = TestProject::new();
+    let data = inventory(&p);
+    let spec = &named(&data["commands"], "sim")["interactive_protocol"];
+    assert_eq!(spec["memory"]["read_only"], true);
+    assert_eq!(spec["memory"]["requires_step"], true);
+    assert_eq!(spec["memory"]["address_unit"], "word");
+    let req = schema(&spec["request_schema_path"]);
+    let res = schema(&spec["response_schema_path"]);
+    let memory = &req["$defs"]["memory"];
+    assert_eq!(memory["required"], json!(["op", "path", "address"]));
+    assert_eq!(memory["properties"]["count"]["default"], 1);
+    assert_eq!(memory["properties"]["count"]["maximum"], 256);
+    let args = [
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/std/fifo.syl"),
+        "--std-root",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/std"),
+        "--top",
+        "SyncFifo",
+        "--param",
+        "T_WIDTH=8",
+        "--param",
+        "DEPTH=4",
+    ];
+    let lines = interactive(&p, &args, guide_block("jsonl", "\"memory\""));
+    let sample: Value = serde_json::from_str(guide_block("json", "\"words\"")).unwrap();
+    assert_fields(&sample, &res["$defs"]["memory"]["required"]);
+    assert_eq!(lines.len(), 6);
+    assert_eq!(lines[3], sample);
+    assert_eq!(
+        lines[4]["values"],
+        json!({"count":"001","rdata":"00010001"})
+    );
+    for counter in ["step", "cycle"] {
+        assert_eq!(lines[2][counter], sample[counter]);
+        assert_eq!(lines[4][counter], sample[counter]);
+    }
 }
 
 #[test]
