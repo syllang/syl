@@ -17,6 +17,11 @@ on:
       - editors/vscode/**
       - examples/agent/diagnose.py
       - examples/std/**
+      - examples/onboarding/**
+      - examples/formal/checked_skid.syl
+      - examples/verification/**
+      - examples/rv32/**
+      - tests/test_toolchain_onboarding.py
       - scripts/package_toolchain.py
       - scripts/toolchain/**
       - tests/toolchain_*_test.*
