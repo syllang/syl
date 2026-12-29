@@ -106,34 +106,7 @@ struct Binder<'d> {
 }
 
 pub(super) fn validate_design(design: &SimDesign) -> Result<()> {
-    if design.instances.is_empty() {
-        return Err(PlanError::new("top", "missing simulation top"));
-    }
-    if let Some(external) = design.externs.first() {
-        let path = &design.instances[external.instance.0].source.path;
-        return Err(PlanError::new(
-            "top",
-            format!("unregistered extern cell {path}"),
-        ));
-    }
-    let slots = design
-        .memories
-        .iter()
-        .map(|m| u64::from(m.depth) * u64::from(m.width.div_ceil(64).max(2)))
-        .chain(
-            design
-                .signals
-                .iter()
-                .map(|s| u64::from(s.width.div_ceil(64).max(2))),
-        )
-        .fold(0u64, u64::saturating_add);
-    if slots > 8 * 1024 * 1024 {
-        return Err(PlanError::new(
-            "top",
-            "design exceeds test simulator storage budget",
-        ));
-    }
-    Ok(())
+    crate::live::validate_test_design(design).map_err(|message| PlanError::new("top", message))
 }
 
 pub(super) fn bind<'d>(doc: &schema::Document, design: &'d SimDesign) -> Result<TestBench<'d>> {

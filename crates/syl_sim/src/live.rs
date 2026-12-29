@@ -1,4 +1,4 @@
-//! Read-only signal lookup in a concrete reference simulation.
+//! Shared setup for test plans and interactive reference simulations.
 
 use crate::{SignalId, SimDesign};
 use std::collections::BTreeMap;
@@ -48,4 +48,32 @@ impl<'d> SignalPaths<'d> {
             None => Err(format!("unknown signal path {path:?}")),
         }
     }
+}
+
+/// Check the test simulator storage budget and require a top without unbound
+/// external models. Call before allocating a plan or interactive trajectory.
+/// Other backends and simulations with explicit models have separate policies.
+pub fn validate_test_design(design: &SimDesign) -> Result<(), String> {
+    if design.instances.is_empty() {
+        return Err("missing simulation top".into());
+    }
+    if let Some(external) = design.externs.first() {
+        let path = &design.instances[external.instance.0].source.path;
+        return Err(format!("unregistered extern cell {path}"));
+    }
+    let slots = design
+        .memories
+        .iter()
+        .map(|m| u64::from(m.depth) * u64::from(m.width.div_ceil(64).max(2)))
+        .chain(
+            design
+                .signals
+                .iter()
+                .map(|s| u64::from(s.width.div_ceil(64).max(2))),
+        )
+        .fold(0u64, u64::saturating_add);
+    if slots > 8 * 1024 * 1024 {
+        return Err("design exceeds test simulator storage budget".into());
+    }
+    Ok(())
 }
