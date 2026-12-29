@@ -301,6 +301,33 @@ class RealSimTests(unittest.TestCase):
         self.assertTrue(raised.exception.terminal)
         self.assertEqual(raised.exception.code, "runtime")
 
+    def test_first_memory_probe_never_settles_even_with_fail_on_x(self):
+        fifo = Design(
+            ROOT / "examples/std/fifo.syl", "SyncFifo", params={"T_WIDTH": 8, "DEPTH": 4},
+            cwd=ROOT,
+        )
+        path = self.cwd / "initial.jsonl"
+        with fifo.sim(record=path, fail_on_x=True) as dut:
+            for address in (-1, 2**32, True):
+                with self.assertRaises(ValueError):
+                    dut.memory("storage", address)
+            for name, address, count in (
+                ("missing", 0, 1), ("storage", 3, 2), ("storage", 2**32 - 1, 1)
+            ):
+                with self.assertRaises(SimulationError) as rejected:
+                    dut.read_memory(name, address, count)
+                self.assertFalse(rejected.exception.terminal)
+                self.assertEqual((dut.steps, dut.cycle), (0, 0))
+            self.assertEqual(dut.read_memory("storage", 0, 4), ["xxxxxxxx"] * 4)
+            self.assertEqual((dut.steps, dut.cycle), (0, 0))
+        header, first, end = map(json.loads, path.read_bytes().splitlines())
+        self.assertTrue(header["ready"]["fail_on_x"])
+        self.assertEqual(first["request"]["op"], "memory")
+        self.assertEqual(first["reply"]["step"], 0)
+        self.assertEqual(end, {"end": 1})
+        replayed = fifo.replay_session(path, fail_on_x=True)
+        self.assertEqual((replayed.requests, replayed.steps, replayed.cycle), (1, 0, 0))
+
     def test_read_fifo_memory_preserves_unknown_words_and_time(self):
         fifo = Design(
             ROOT / "examples/std/fifo.syl", "SyncFifo", params={"T_WIDTH": 8, "DEPTH": 4},
@@ -309,7 +336,7 @@ class RealSimTests(unittest.TestCase):
         recording = self.cwd / "fifo.jsonl"
         with fifo.sim(record=recording) as dut:
             self.assertEqual(dut.memory("storage", 0), "xxxxxxxx")
-            self.assertEqual(dut.cycle, 0)
+            self.assertEqual((dut.steps, dut.cycle), (0, 0))
             dut.reset()
             dut.step(drive={"push": 1, "wdata": 17, "pop": 0})
             at = (dut.steps, dut.cycle)
@@ -345,13 +372,18 @@ class RealSimTests(unittest.TestCase):
         (self.cwd / "other image.hex").write_text("@2 43\n")
         rom = Design(source.name, "Rom", cwd=self.cwd)
         with rom.sim(record="rom.jsonl") as dut:
-            dut.q.expect(0x5A)
+            self.assertEqual(dut.memory("words", 2), 0x5A)
+            self.assertEqual((dut.steps, dut.cycle), (0, 0))
+            self.assertEqual(dut.q.peek(), 0x5A)
+            self.assertEqual((dut.steps, dut.cycle), (1, 0))
         with rom.sim(mem_init={"Rom.words": "other image.hex"}) as overlaid:
+            self.assertEqual(overlaid.memory("words", 2), 0x43)
+            self.assertEqual((overlaid.steps, overlaid.cycle), (0, 0))
             overlaid.q.expect(0x43)
         alternate = Design(source.name, "Rom", cwd=self.cwd, resources={"boot.hex": "other image.hex"})
         with alternate.sim() as configured:
             configured.q.expect(0x43)
-        self.assertEqual(rom.replay_session("rom.jsonl").requests, 1)
+        self.assertEqual(rom.replay_session("rom.jsonl").requests, 2)
         with self.assertRaisesRegex(ReplayError, "selected design"):
             alternate.replay_session("rom.jsonl")
         with self.assertRaisesRegex(ReplayError, "selected design"):

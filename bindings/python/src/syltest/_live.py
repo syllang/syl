@@ -462,14 +462,12 @@ class Simulation:
         return self.read(path)[path]
 
     def read_memory(self, path: str, address: int, count: int) -> list[Value]:
-        """Read consecutive words of the current memory without pulsing any clock."""
+        """Read consecutive memory words, including the initial image before any settle."""
         _name(path)
-        if type(address) is not int or address < 0:
-            raise ValueError("address must be a nonnegative word index")
+        if type(address) is not int or not 0 <= address < 2**32:
+            raise ValueError("address must be an unsigned 32-bit word index")
         if type(count) is not int or not 1 <= count <= 256:
             raise ValueError("count must be an integer in 1..256")
-        if not self.steps:
-            self.transaction()
         reply = self._call({"op": "memory", "path": path, "address": address, "count": count})
         try:
             return [Value(word) for word in reply["words"]]

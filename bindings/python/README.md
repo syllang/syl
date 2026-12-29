@@ -70,8 +70,8 @@ input. Internal paths such as `buffered.head` are read-only.
   case for X and Z. The `.bits` string is always lowercase. A known sample with bits `"0001"`
   equals the integer `1` and differs from the one-character string `"1"`.
 - `dut.read("up_ready", "down_valid", "buffered.full")` returns one coherent dictionary
-  snapshot. The first read on an untouched session settles the design once. All subsequent
-  reads observe the last stable sample without advancing time.
+  snapshot. The first signal read on an untouched session settles the design once.
+  Subsequent reads observe the last stable sample without advancing time.
 - `dut.step(5)` sends one transaction that pulses the only clock five times.
   `dut.step(clock=["a", "b"])` pulses two domains as a simultaneous group.
   `dut.reset(2, clock="a", signal="rst_n")` asserts the selected reset according to its
@@ -142,15 +142,18 @@ saved choice with `Design(path, instance="skid97.json")`. These options are mutu
 
 ## Inspect a FIFO's storage
 
-Memory access is read-only. Use an exact full or top-relative path and a zero-based word
-address. Read up to 256 consecutive words at a time. The first read on an untouched session
-settles once. Repeated reads never pulse a clock or modify the contents.
+Memory reads use an exact full or top-relative path and a zero-based, unsigned 32-bit word
+address. Read up to 256 consecutive words at a time. You can inspect initialized data or
+unknown words before reset, even with `fail_on_x=True`. A memory read never settles the
+design, pulses a clock or changes memory. The first signal `peek` still settles once.
 
 ```python
 from syltest import Design
 
 fifo = Design("examples/std/fifo.syl", "SyncFifo", params={"T_WIDTH": 8, "DEPTH": 4})
 with fifo.sim() as dut:
+    assert dut.memory("storage", 0) == "XXXXXXXX"
+    assert (dut.steps, dut.cycle) == (0, 0)
     dut.reset()
     dut.step(drive={"push": 1, "pop": 0, "wdata": 17})
     assert dut.memory("storage", 0) == 17
