@@ -3,6 +3,13 @@
 Use the same `Design` you use for simulation. Each proof, bounded check or
 cover search starts its own `sylc` job, independent of any running simulator.
 
+Simulation memory overlays in `memInits` are rejected for every solver job
+and formal witness replay. Use a supported inline Syl memory initializer
+when the contents matter to the property. To check only the source model,
+explicitly select `design.copy(memInits = Map.empty)`. Its memory contents
+can differ from the simulation. Live session replay continues to use the
+recorded simulation settings and caller-supplied overlays.
+
 From the repository root, install JDK 17, sbt, Cargo, SymbiYosys (`sby`),
 Yosys including `yosys-smtbmc`, and Z3. Put the tools on PATH and run
 

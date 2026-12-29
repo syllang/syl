@@ -74,6 +74,9 @@ private[syltest] final case class FormalResponse(raw: JsonNode, code: Int, stder
     val top = text(raw, "top")
     val params = selected.path("parameters")
     verify(params.isObject && top.nonEmpty && text(selected, "top") == top, "target")
+    verify(params.values().asScala.forall { v =>
+      v.isBoolean || (v.isIntegralNumber && v.bigIntegerValue().signum() >= 0 && v.bigIntegerValue().bitLength() <= 64)
+    }, "parameter types")
     design.instance match
       case None =>
         verify(design.top == top, "top")
@@ -84,9 +87,12 @@ private[syltest] final case class FormalResponse(raw: JsonNode, code: Int, stder
       case Some(path) =>
         val saved = read(design.cwd.resolve(path))
         val actual = saved.path("parameters")
-        verify(top == text(saved, "top") && actual.isObject && params.size() == actual.size(), "instance")
+        verify(number(saved, "schema_version") == 1 && text(saved, "mode") == "concrete" &&
+          top == text(saved, "top") && actual.isObject && params.size() == actual.size(), "instance")
         actual.properties().asScala.foreach { entry =>
           val value = entry.getValue
+          verify(value.isBoolean || (value.isString && value.stringValue().matches("[0-9]+")),
+            s"invalid saved parameter ${entry.getKey}")
           val token = if value.isString then value.stringValue() else value.toString
           verify(params.path(entry.getKey).toString == token, s"instance parameter ${entry.getKey}")
         }
@@ -145,10 +151,11 @@ private[syltest] final case class FormalResponse(raw: JsonNode, code: Int, stder
     verify(assertions.isArray && (!assertions.isEmpty || mode == "cover") &&
       assertions.values().asScala.forall(a => a.isString && a.stringValue().nonEmpty), "assertions")
     val names = assertions.values().asScala.map(_.stringValue()).toSet
+    val hostNames = document.toSeq.flatMap(_.path("properties").values().asScala)
+      .filter(p => text(p, "kind") == "assert").map(p => "property." + text(p, "name")).toSet
+    verify(names.size == assertions.size() &&
+      names.filter(_.matches("property[.][A-Za-z_][A-Za-z0-9_]*")) == hostNames, "host assertion set")
     val digest = document.map { doc =>
-      doc.path("properties").values().asScala.filter(p => text(p, "kind") == "assert").foreach { p =>
-        verify(names.contains("property." + text(p, "name")), "missing host assertion")
-      }
       val file = dir.resolve("properties.json")
       verify(read(file) == doc, "saved properties")
       HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))
@@ -165,7 +172,10 @@ private[syltest] final case class FormalResponse(raw: JsonNode, code: Int, stder
     val nativeStatus = Option.when(status == Failed)(text(native, "status"))
     val confirmed = nativeStatus.map {
       case "reproduced" => true
-      case "unavailable" => false
+      case "unavailable" =>
+        verify(!native.has("failure") && !native.has("counterexample") && !native.has("stimulus"),
+          "unavailable replay carries a counterexample")
+        false
       case _ => invalid("native status")
     }.getOrElse(false)
     val witness = Option.when(confirmed) {

@@ -6,6 +6,11 @@ import tools.jackson.databind.node.NullNode
 
 /** Closed symbolic expressions for the compiler's versioned property language. */
 object Formal:
+  private[syltest] def requireSourceModel(design: Design): Unit =
+    require(design.memInits.isEmpty,
+      "formal checks and witness replay cannot use simulation memInits. " +
+      "Use an inline Syl initializer or explicitly select design.copy(memInits = Map.empty)")
+
   final class Expr private[Formal] (
       private[Formal] val node: JsonNode,
       private[Formal] val depth: Int = 1,
@@ -84,6 +89,7 @@ final case class FormalJob(
     assumeStreams: Seq[String] = Seq.empty,
     outDir: Option[Path] = None
 ):
+  Formal.requireSourceModel(design)
   require(depth > 0 && timeout > 0 && resetCycles.forall(n => n >= 0 && n < depth),
     "expected positive timeout and at least one post-reset edge")
   require(Set("z3", "yices").contains(solver), "solver must be z3 or yices")
@@ -131,6 +137,7 @@ extension (design: Design)
   def cover(props: Property*): FormalResult = design.formal().cover(props*)
 
   def replay(witness: Path, vcd: Option[Path] = None, stimulusOut: Option[Path] = None): FormalResult =
+    Formal.requireSourceModel(design)
     val args = design.command("replay") ++ Vector("--json", "--witness", witness.toString) ++
       vcd.toSeq.flatMap(p => Seq("--vcd", p.toString)) ++
       stimulusOut.toSeq.flatMap(p => Seq("--stimulus-out", p.toString))

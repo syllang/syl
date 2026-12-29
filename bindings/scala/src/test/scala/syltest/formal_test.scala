@@ -37,6 +37,18 @@ class FormalProtocolTests extends munit.FunSuite:
     intercept[IllegalArgumentException](job.coverOutput("q", Formal.cover("one", a)))
   }
 
+  test("simulation overlays cannot silently change any formal target") {
+    val design = Design(top = "Top", memInits = Map("storage" -> "rom_test.hex"),
+      executable = "missing_sylc_test")
+    val goal = Formal.cover("hit", port("valid"))
+    intercept[IllegalArgumentException](design.prove())
+    intercept[IllegalArgumentException](design.bmc())
+    intercept[IllegalArgumentException](design.cover(goal))
+    intercept[IllegalArgumentException](design.replay(Path.of("witness_test.json")))
+    intercept[IllegalArgumentException](FormalJob(design).coverOutput("valid"))
+    intercept[IllegalArgumentException](FormalJob(design).coverStream("down"))
+  }
+
   test("changed jobs and inconsistent exit codes cannot pass as proofs") {
     withFormalDir { dir =>
       val design = Design(top = "Top", cwd = dir, params = Map("N" -> BigInt("9007199254740993")))
@@ -61,7 +73,8 @@ class FormalProtocolTests extends munit.FunSuite:
       intercept[FormalException](parse(props = Formal.document(Seq(check("p", port("a"))))))
       for (key, changed) <- Seq("depth" -> "6", "solver" -> "\"yices\"", "status" -> "\"bounded\"",
           "schema_version" -> "true", "top" -> "\"Else\"", "timeout_seconds" -> "1",
-          "goal" -> "{}", "assertions" -> "[]", "parameters" -> """{"N":9007199254740992}""",
+          "goal" -> "{}", "assertions" -> "[]", "assertions" -> """["property.unrequested"]""",
+          "assertions" -> """["Top.assert[0]","Top.assert[0]"]""", "parameters" -> """{"N":9007199254740992}""",
           "parameters" -> """{"N":true}""", "out_dir" -> "\"other\"") do
         val previous = raw.path(key)
         raw.set(key, Json.parse(changed))
@@ -173,7 +186,19 @@ class RealFormalTests extends munit.FunSuite:
         val cmd = design.command("instance") ++ Vector("--out", "instance_test.json")
         assertEquals(new ProcessBuilder(cmd.asJava).directory(dir.toFile).inheritIO().start().waitFor(), 0)
         val saved = design.copy(top = "", params = Map.empty, instance = Some("instance_test.json"))
-        saved.formal(depth = 8, solver = "z3").prove(capture).expect(Proved)
+        val job = saved.formal(depth = 8, solver = "z3")
+        val proof = job.prove(capture).expect(Proved)
+        val instance = dir.resolve("instance_test.json")
+        val original = Json.parse(Files.readString(instance)).asInstanceOf[ObjectNode]
+        def altered(): FormalResult =
+          FormalResponse(proof.report, 0, "").job(job, "prove", NullNode.getInstance(),
+            Formal.document(Seq(capture)))
+        val changed = original.deepCopy()
+        changed.path("parameters").asInstanceOf[ObjectNode].put("T_WIDTH", "9")
+        Files.writeString(instance, Json.render(changed))
+        intercept[FormalException](altered())
+        Files.writeString(instance, Json.render(original.put("top", "Other")))
+        intercept[FormalException](altered())
       }
     }
 
@@ -202,5 +227,30 @@ class RealFormalTests extends munit.FunSuite:
         val result = design.formal(depth = 8, solver = "z3").bmc().expect(Failed)
         assertEquals(result.failure.get.path, "BackpressureProbe.assert[0]")
         assertEquals(result.replay().expect(Reproduced).failure, result.failure)
+      }
+    }
+
+    test("an overlaid ROM reads 255 in simulation while its source model checks zero in the bounded prefix") {
+      withFormalDir { dir =>
+        Files.writeString(dir.resolve("rom_test.syl"), """
+          cell Top(clk: in Clock, rst: in Reset) -> q: UInt<8> {
+            mem storage: [2] UInt<8> = [0, 0]
+            q := mem_read_comb(storage, 0)
+          }
+        """)
+        Files.writeString(dir.resolve("words_test.hex"), "ff\n00\n")
+        val overlay = Design("rom_test.syl", "Top", cwd = dir,
+          memInits = Map("storage" -> "words_test.hex"))
+        overlay.sim() { dut => assertEquals(dut.peek("q").toInt, 255) }
+        val zero = check("zero", port("q") === bits(0, 8))
+        val ones = check("allones", port("q") === bits(255, 8))
+        intercept[IllegalArgumentException](overlay.formal(solver = "z3").bmc(zero))
+        val source = overlay.copy(memInits = Map.empty)
+        source.sim() { dut => assertEquals(dut.peek("q").toInt, 0) }
+        val job = source.formal(depth = 5, solver = "z3")
+        job.bmc(zero).expect(Bounded)
+        val bad = job.bmc(ones).expect(Failed)
+        bad.replay().expect(Reproduced)
+        intercept[IllegalArgumentException](overlay.replay(bad.counterexample.get))
       }
     }
