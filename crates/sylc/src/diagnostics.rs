@@ -13,6 +13,7 @@ pub(crate) const SCHEMA_VERSION: u32 = 1;
 pub(crate) struct Report {
     pub(crate) source_map: SourceMap,
     pub(crate) diagnostics: Vec<Diagnostic>,
+    pub(crate) test_status: Option<crate::runner::Status>,
     usage: Option<Usage>,
 }
 impl Report {

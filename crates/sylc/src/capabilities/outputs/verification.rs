@@ -4,12 +4,26 @@ use super::text;
 use serde_json::{Value, json};
 
 pub(super) fn test() -> Value {
+    let case_fields = [
+        "name",
+        "status",
+        "cycles",
+        "elapsed_us",
+        "failure_cycle",
+        "message",
+        "logs",
+    ];
     json!([
         text(),
-        {"stream": "stdout", "format": "json", "when_present": ["--json"], "when_absent": ["--plan"],
+        {"stream": "stdout", "format": "json", "when_present": ["--json"], "when_absent": ["--plan", "--machine"],
          "schema_version": null, "fields": ["tests", "passed", "failed", "reset_cycles"],
-         "case_fields": ["name", "status", "cycles", "elapsed_us", "failure_cycle", "message", "logs"],
-         "statuses": ["PASS", "FAIL"], "failure_diagnostics": ["E_TEST"]},
+         "case_fields": case_fields, "statuses": ["PASS", "FAIL"], "failure_diagnostics": ["E_TEST"]},
+        {"stream": "stdout", "format": "json", "when_present": ["--json", "--machine"], "when_absent": ["--plan"],
+         "schema_version": crate::runner::SCHEMA_VERSION, "schema_path": "api/native-test-v1.schema.json",
+         "fields": ["schema_version", "status", "tests", "passed", "failed", "reset_cycles"],
+         "case_fields": case_fields, "case_statuses": ["PASS", "FAIL"],
+         "statuses": ["PASS", "FAIL", "NO_TESTS"], "success_statuses": ["PASS"],
+         "failure_diagnostics_by_status": {"FAIL": "E_TEST", "NO_TESTS": "E_TEST"}},
         {"stream": "stdout", "format": "json", "when_present": ["--json", "--plan"],
          "schema_version": 1,
          "fields": ["schema_version", "top", "params", "seed", "status", "ticks", "cycles", "checks",

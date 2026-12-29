@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl native test report v1",
+  "description": "Stdout from sylc --machine test --json without --plan. A completed report has the same status as test_status on stderr. PASS exits 0. FAIL and NO_TESTS exit 1 with E_TEST. Analysis or setup errors may prevent this report from being written.",
+  "type": "object",
+  "required": ["schema_version", "status", "tests", "passed", "failed", "reset_cycles"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "status": {"enum": ["PASS", "FAIL", "NO_TESTS"]},
+    "tests": {"type": "array", "items": {"$ref": "#/$defs/case"}},
+    "passed": {"$ref": "#/$defs/count"},
+    "failed": {"$ref": "#/$defs/count"},
+    "reset_cycles": {"$ref": "#/$defs/count"}
+  },
+  "oneOf": [
+    {"properties": {
+      "status": {"const": "PASS"},
+      "passed": {"minimum": 1}, "failed": {"const": 0},
+      "tests": {"minItems": 1, "items": {"properties": {"status": {"const": "PASS"}}}}
+    }},
+    {"properties": {
+      "status": {"const": "FAIL"},
+      "failed": {"minimum": 1},
+      "tests": {"contains": {"properties": {"status": {"const": "FAIL"}}}}
+    }},
+    {"properties": {
+      "status": {"const": "NO_TESTS"},
+      "passed": {"const": 0}, "failed": {"const": 0},
+      "tests": {"maxItems": 0}
+    }}
+  ],
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "case": {
+      "type": "object",
+      "required": ["name", "status", "cycles", "elapsed_us", "failure_cycle", "message", "logs"],
+      "properties": {
+        "name": {"type": "string"},
+        "status": {"enum": ["PASS", "FAIL"]},
+        "cycles": {"$ref": "#/$defs/count"},
+        "elapsed_us": {"$ref": "#/$defs/count"},
+        "failure_cycle": {"type": ["integer", "null"], "minimum": 0},
+        "message": {"type": ["string", "null"]},
+        "logs": {"type": "array", "items": {"type": "string"}}
+      },
+      "oneOf": [
+        {"properties": {
+          "status": {"const": "PASS"}, "message": {"type": "null"}, "failure_cycle": {"type": "null"}
+        }},
+        {"properties": {
+          "status": {"const": "FAIL"}, "message": {"type": "string"}
+        }}
+      ]
+    }
+  }
+}

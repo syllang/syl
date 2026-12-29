@@ -136,6 +136,18 @@ fn failed_help_output_is_reported_and_unwritable_stderr_cannot_succeed() {
     assert_eq!(result(&out, "failure", 1)["diagnostics"][0]["code"], "E_IO");
     let out = version().stderr(full()).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
+
+    let project = TestProject::new();
+    project.write("top.syl", CLEAN);
+    let out = Command::new(env!("CARGO_BIN_EXE_sylc"))
+        .current_dir(&project.0)
+        .args(["--machine", "test", "--json", "top.syl"])
+        .stdout(full())
+        .output()
+        .unwrap();
+    let doc = result(&out, "failure", 1);
+    assert_eq!(doc["diagnostics"][0]["code"], "E_IO");
+    assert!(doc.get("test_status").is_none());
 }
 
 #[test]

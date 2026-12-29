@@ -72,7 +72,7 @@ pub(crate) fn run(
         RunMode::Emit(output) => {
             resolve()?.with_analysis(report, |analysis, _| emit::run(analysis, output))
         }
-        RunMode::Test(options) => resolve()?.with_analysis(report, |analysis, _| {
+        RunMode::Test(options) => resolve()?.with_analysis(report, |analysis, report| {
             if let Some(path) = options.bench.plan.as_deref() {
                 return plan::run(analysis, &options, path);
             }
@@ -81,6 +81,8 @@ pub(crate) fn run(
             let dependency_sources = analysis.dependency_sources();
             runner::run(
                 &options,
+                common.machine,
+                report,
                 hwir.modules()
                     .iter()
                     .filter(|module| !module.is_extern())
@@ -104,7 +106,7 @@ pub(crate) fn run(
         RunMode::Case(path, options) => resolve()?.with_analysis(report, |analysis, _| {
             crate::case::run(analysis, &path, &options)
         }),
-        RunMode::Sim(args) => resolve()?.with_analysis(report, |analysis, diagnostics| {
+        RunMode::Sim(args) => resolve()?.with_analysis(report, |analysis, report| {
             let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
             let target =
                 crate::instance::Concrete::select(analysis, args.top.as_deref(), &args.params)?;
@@ -123,7 +125,7 @@ pub(crate) fn run(
                     .protected()
                     .chain(args.stimulus.as_deref())
                     .chain(overlays),
-                diagnostics,
+                &mut report.diagnostics,
             )
         }),
     }

@@ -9,7 +9,11 @@
     "status": {"enum": ["success", "failure", "usage_error"]},
     "exit_code": {"type": "integer", "enum": [0, 1, 2]},
     "diagnostics": {"type": "array", "items": {"$ref": "#/$defs/diagnostic"}},
-    "usage": {"$ref": "#/$defs/usage"}
+    "usage": {"$ref": "#/$defs/usage"},
+    "test_status": {
+      "description": "Present only after a native test run reported its result on stdout, in either text or JSON. Absent for test plans, analysis errors and failed writes.",
+      "enum": ["PASS", "FAIL", "NO_TESTS"]
+    }
   },
   "oneOf": [
     {
@@ -18,15 +22,21 @@
       "properties": {
         "status": {"const": "success"},
         "exit_code": {"const": 0},
+        "test_status": {"const": "PASS"},
         "diagnostics": {"not": {"contains": {"$ref": "#/$defs/error"}}}
       }
     },
     {
       "description": "A command failed after parsing, including argument validation, compilation and execution errors. Stdout may contain a command report.",
       "not": {"required": ["usage"]},
+      "if": {"required": ["test_status"]},
+      "then": {"properties": {
+        "diagnostics": {"contains": {"properties": {"code": {"const": "E_TEST"}, "severity": {"const": "error"}}}}
+      }},
       "properties": {
         "status": {"const": "failure"},
         "exit_code": {"const": 1},
+        "test_status": {"enum": ["FAIL", "NO_TESTS"]},
         "diagnostics": {"contains": {"$ref": "#/$defs/error"}}
       }
     },
@@ -36,6 +46,7 @@
       "properties": {
         "status": {"const": "usage_error"},
         "exit_code": {"const": 2},
+        "test_status": false,
         "diagnostics": {
           "minItems": 1, "maxItems": 1,
           "items": {"properties": {

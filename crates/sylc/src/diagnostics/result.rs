@@ -10,6 +10,8 @@ pub(crate) struct Outcome<'a> {
     pub(crate) exit_code: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     usage: Option<&'a Usage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    test_status: Option<crate::runner::Status>,
 }
 
 #[derive(Serialize)]
@@ -48,6 +50,7 @@ impl Report {
             status,
             exit_code,
             usage: self.usage.as_ref(),
+            test_status: self.test_status,
         }
     }
 }

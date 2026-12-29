@@ -112,6 +112,105 @@ fn instance_stdout_and_file_follow_the_same_contract() {
 }
 
 #[test]
+fn native_test_verdicts_distinguish_no_matches_from_failures_and_passes() {
+    let p = TestProject::new();
+    let data = inventory(&p);
+    let machine = &data["machine"];
+    let contract = output(&data, "test", "stdout", &["--machine"]);
+    let legacy = output(&data, "test", "stdout", &[]);
+    assert!(legacy["schema_version"].is_null());
+    let cases = "cell TestOk(clk: in Clock) {}\ncell TestBad(clk: in Clock, x: in Bit) {}\n";
+    for (source, filter, status, passed, failed, exit) in [
+        (CLEAN, "", "NO_TESTS", 0, 0, 1),
+        (cases, "absent", "NO_TESTS", 0, 0, 1),
+        (cases, "Ok", "PASS", 1, 0, 0),
+        (cases, "Bad", "FAIL", 0, 1, 1),
+        (cases, "", "FAIL", 1, 1, 1),
+    ] {
+        p.write("top.syl", source);
+        let mut args = vec!["test", "top.syl"];
+        if !filter.is_empty() {
+            args.extend(["--filter", filter]);
+        }
+        let text = p.run("", &[&["--machine"], args.as_slice()].concat());
+        assert_eq!(text.status.code(), Some(exit));
+        assert_eq!(report(&text)["test_status"], status);
+        if status == "NO_TESTS" {
+            assert_eq!(text.stdout, b"0 passed, 0 failed\n");
+        }
+        args.push("--json");
+        let old = p.run("", &[args.as_slice(), &[JSON]].concat());
+        assert_eq!(old.status.code(), Some(exit));
+        let original: Value = serde_json::from_slice(&old.stdout).unwrap();
+        verify(legacy, &original);
+        assert!(original.get("status").is_none());
+        assert!(original.get("schema_version").is_none());
+        args.push("--machine");
+        let out = p.run("", &args);
+        assert_eq!(out.status.code(), Some(exit));
+        let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+        verify(contract, &summary);
+        assert_eq!(summary["status"], status);
+        assert_eq!(summary["passed"], passed);
+        assert_eq!(summary["failed"], failed);
+        let tests = summary["tests"].as_array().unwrap();
+        assert_eq!(tests.len(), passed + failed);
+        for case in tests {
+            assert_fields(case, &contract["case_fields"]);
+        }
+        let result = report(&out);
+        assert_eq!(
+            result["status"],
+            if exit == 0 { "success" } else { "failure" }
+        );
+        assert_eq!(result["exit_code"], exit);
+        assert_eq!(result["test_status"], status);
+        assert_eq!(machine["test_status_exit_codes"][status], exit);
+        assert_eq!(result["diagnostics"], report(&old)["diagnostics"]);
+        if exit == 0 {
+            assert_eq!(result["diagnostics"], json!([]));
+        } else {
+            assert_eq!(result["diagnostics"][0]["code"], "E_TEST");
+            assert_eq!(contract["failure_diagnostics_by_status"][status], "E_TEST");
+        }
+    }
+}
+
+#[test]
+fn aborted_runs_and_test_plans_never_claim_a_native_verdict() {
+    let p = TestProject::new();
+    let data = inventory(&p);
+    p.write("top.syl", TOP);
+    p.write("bad.syl", DUPLICATE);
+    for args in [
+        &["bad.syl"][..],
+        &["top.syl", "--cycles", "18446744073709551615"],
+        &["top.syl", "--plan", "missing.json"],
+    ] {
+        let out = p.run("", &[&["--machine", "test", "--json"], args].concat());
+        failure(&out);
+        assert!(report(&out).get("test_status").is_none());
+    }
+    let contract = output(&data, "test", "stdout", &["--machine", "--plan"]);
+    for (expected, status, exit) in [(1, "PASS", 0), (0, "FAIL", 1)] {
+        let plan = json!({"schema_version":1, "top":"Top", "clocks":{"clk":{"period":1}},
+                          "steps":[{"drive":{"d":1}, "expect":{"y":expected}}]});
+        p.write("plan.json", &plan.to_string());
+        let args = ["test", "top.syl", "--plan", "plan.json", "--json"];
+        let before = p.run("", &args);
+        let out = p.run("", &[&["--machine"][..], &args].concat());
+        assert_eq!(out.status.code(), Some(exit));
+        assert_eq!(out.stdout, before.stdout);
+        let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+        verify(contract, &summary);
+        assert_eq!(summary["status"], status);
+        let result = report(&out);
+        assert!(result.get("test_status").is_none());
+        assert_eq!(result["exit_code"], exit);
+    }
+}
+
+#[test]
 fn a_failing_plan_emits_a_versioned_verdict_a_replay_and_a_debuggable_trace() {
     let p = TestProject::new();
     let data = inventory(&p);
