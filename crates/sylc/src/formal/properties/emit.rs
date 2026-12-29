@@ -1,5 +1,5 @@
 use super::{Expr, Kind, Properties};
-use crate::formal::harness::Origin;
+use crate::formal::harness::{Origin, identifier};
 use std::{collections::BTreeMap, fmt::Write};
 
 impl Properties {
@@ -48,7 +48,7 @@ impl Expr {
         let binary =
             |args: &[Self; 2], op: &str| format!("({} {op} {})", args[0].sv(), args[1].sv());
         match self {
-            Self::Port(name) => name.to_owned(),
+            Self::Port(name) => identifier(name),
             Self::Bits(bits) => format!("{}'b{bits}", bits.len()),
             Self::Not(v) => format!("(!{})", v.sv()),
             Self::Past(v) => format!("$past({})", v.sv()),

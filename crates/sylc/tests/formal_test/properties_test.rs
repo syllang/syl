@@ -392,3 +392,117 @@ fn earlier_dut_failure_keeps_its_source_and_binds_the_host_assumptions() {
     p.write("fault/counterexample.json", &altered.to_string());
     result(&replay(), "invalid", false);
 }
+
+#[test]
+fn sv_keywords_keep_their_syl_identity_across_proof_cover_and_replay() {
+    if !tools_available() {
+        return;
+    }
+    let p = Project::new(
+        r#"
+        cell module<parameter: nat = 3>(
+            begin: in Clock, end: in Reset, input: in UInt<parameter>, wire: in Bit,
+            output: out UInt<parameter>, logic: out Bit
+        ) {
+            reg held: UInt<parameter> reset(end, 0)
+            next held := input
+            output := held
+            logic := wire
+        }
+    "#,
+    );
+    let run = |args: &[&str]| {
+        p.command(args)
+            .args(["--top", "module", "--param", "parameter=4"])
+            .output()
+            .unwrap()
+    };
+    properties(
+        &p,
+        json!([
+            {"name":"delay","kind":"assert","enable":{"port":"wire"},
+             "expr":{"eq":[{"port":"output"},{"past":{"port":"input"}}]}}
+        ]),
+    );
+    let proof = result(
+        &run(&[
+            "prove",
+            "--properties",
+            "props_test.json",
+            "--out-dir",
+            "proof",
+        ]),
+        "proved",
+        true,
+    );
+    assert_eq!(proof["top"], "module");
+    assert_eq!(proof["parameters"]["parameter"], 4);
+    assert_eq!(proof["environment"]["clock"], "begin");
+    assert_eq!(proof["environment"]["synchronous_reset"]["port"], "end");
+    result(&run(&["cover", "--goal", "logic"]), "covered", true);
+    properties(
+        &p,
+        json!([{"name":"checked","kind":"assert","expr":{"port":"wire"}}]),
+    );
+    let failed = result(
+        &run(&[
+            "prove",
+            "--bmc",
+            "--properties",
+            "props_test.json",
+            "--out-dir",
+            "bad",
+        ]),
+        "failed",
+        false,
+    );
+    let replay = &failed["native_replay"];
+    assert_eq!(replay["status"], "reproduced", "{failed}");
+    assert_eq!(replay["sampled_ports"]["wire"], "0");
+    assert_eq!(replay["failure"]["path"], "property.checked");
+    let rerun = result(
+        &run(&["replay", "--witness", "bad/counterexample.json"]),
+        "reproduced",
+        true,
+    );
+    assert_eq!(rerun["failure"], replay["failure"]);
+    let stimulus: Value = serde_json::from_str(&p.read("bad/stimulus.json")).unwrap();
+    assert_eq!(stimulus[0]["clocks"], json!(["begin"]));
+    assert_eq!(stimulus[0]["drive"]["end"], "1");
+}
+
+#[test]
+fn escape_the_complete_stream_pin_even_when_the_prefix_is_a_keyword() {
+    if !tools_available() {
+        return;
+    }
+    let p = Project::new(
+        r#"
+        cell Top(begin: in Clock, wire_valid: in Bit, wire_payload: in UInt<3>,
+                 wire_ready: out Bit, logic_ready: in Bit,
+                 logic_valid: out Bit, logic_payload: out UInt<3>) {
+            wire_ready := logic_ready
+            logic_valid := wire_valid
+            logic_payload := wire_payload
+        }
+    "#,
+    );
+    let r = result(
+        &p.run(&[
+            "cover",
+            "--top",
+            "Top",
+            "--assume-stream",
+            "wire",
+            "--cover-stream",
+            "logic",
+        ]),
+        "covered",
+        true,
+    );
+    assert_eq!(r["goal"]["stream"], "logic");
+    assert_eq!(
+        r["environment"]["hold_valid_and_payload_after_stall"],
+        json!(["wire"])
+    );
+}
