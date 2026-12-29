@@ -40,12 +40,63 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         expr.clone()
     }
 
+    // Textual dimensions are shared between native specialization and
+    // RTL. As in typed parameter expressions, supply a positive sign bit
+    // before arithmetic. A later cast cannot recover truncated high bits.
+    fn nat_operand(source: &str) -> String {
+        if source.parse::<u64>().is_ok() {
+            format!("65'd{source}")
+        } else {
+            format!("65'({source})")
+        }
+    }
+
+    pub(super) fn math_source(op: syl_hir::math::NatBuiltin, a: &[String]) -> String {
+        match (op, a) {
+            (syl_hir::math::NatBuiltin::Clog2, [n]) => format!("$clog2({n})"),
+            (syl_hir::math::NatBuiltin::Pow2, [n]) => format!("(65'd1 << ({n}))"),
+            (syl_hir::math::NatBuiltin::Min | syl_hir::math::NatBuiltin::Max, [a, b]) => {
+                let cmp = if op == syl_hir::math::NatBuiltin::Min {
+                    "<"
+                } else {
+                    ">"
+                };
+                let a = Self::nat_operand(a);
+                let b = Self::nat_operand(b);
+                format!("({a} {cmp} {b} ? {a} : {b})")
+            }
+            _ => "0".into(),
+        }
+    }
+
     pub(in crate::eir::build) fn length_bound(
         &self,
         owner: Option<DefId>,
         len: &MirConstExpr,
     ) -> EirBound {
-        self.dimension_bound(owner, len, false)
+        let bound = self.dimension_bound(owner, len, false);
+        if (len.binary().is_some() || len.builtin().is_some())
+            && !matches!(bound.expr(), EirExpr::Int(_))
+        {
+            return EirBound::new(format!("32'({})", bound.source()), bound.expr().clone());
+        }
+        bound
+    }
+
+    // A final hardware dimension fits u32, even when its intermediates
+    // require 65 bits. Preserve ordinary index sizing for part-selects.
+    pub(super) fn width_value(&self, owner: Option<DefId>, ty: &MirTypeRef) -> String {
+        let source = self.type_value(owner, ty);
+        if (ty.args().is_some()
+            || ty
+                .nat_expr()
+                .is_some_and(|e| e.binary().is_some() || e.builtin().is_some()))
+            && source.parse::<u64>().is_err()
+        {
+            format!("32'({source})")
+        } else {
+            source
+        }
     }
 
     // The driver checker treats an array's non-affine length as one
@@ -80,9 +131,9 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             // Its source is also used directly by SV and native simulation.
             let source = format!(
                 "({} {} {})",
-                left.source(),
+                Self::nat_operand(left.source()),
                 <&'static str>::from(op),
-                right.source()
+                Self::nat_operand(right.source())
             );
             return if value_arg {
                 EirBound::new(

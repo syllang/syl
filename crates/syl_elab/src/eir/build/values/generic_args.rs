@@ -211,6 +211,24 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         self.type_value(owner, ty)
     }
 
+    fn capture_parameter(
+        callee: &ElabExpr,
+        caller: &mut Env,
+        items: &mut Vec<EirItem>,
+        generic: &ElabSignatureGenericParam,
+        value: EirExpr,
+    ) -> String {
+        let name = caller.wire_label(&format!("syl_param_{}", generic.name), callee.span());
+        items.push(EirItem::StaticParam {
+            name: name.clone(),
+            value,
+            origin: caller.origin(callee.span()).with_field(&generic.name),
+        });
+        caller.reserve_physical_name(&name);
+        caller.declare_static_name(&name);
+        name
+    }
+
     // Evaluate each actual and default once. The result wire, port
     // connections and an inline body all use the same captured names.
     pub(in crate::eir::build) fn bind_call_generics(
@@ -233,7 +251,25 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             _ => &[],
         };
         for (idx, generic) in callable.generics().iter().enumerate() {
-            let actual = self.explicit_cell_arg(args.get(idx), generic, caller);
+            let mut actual = self.explicit_cell_arg(args.get(idx), generic, caller);
+            // An explicit expression must also regain its natural value
+            // width before use in hardware, just like a computed default.
+            if let Some(arg) = &actual
+                && generic.kind.as_ref().and_then(MirTypeRef::path_name) == Some("nat")
+                && (arg.args().is_some() || arg.nat_expr().is_some_and(|e| e.ident().is_none()))
+            {
+                let value = self.type_arg_value(caller.owner, arg);
+                if !matches!(
+                    value,
+                    EirExpr::Int(_) | EirExpr::Bool(_) | EirExpr::Ident(_)
+                ) {
+                    let name = Self::capture_parameter(callee, caller, items, generic, value);
+                    actual = Some(MirTypeRef::nat_expression(MirConstExpr::ident_expr(
+                        name,
+                        arg.span(),
+                    )));
+                }
+            }
             if let Some(arg) = &actual {
                 if !self.is_domain_param(generic) {
                     bound.params.push(self.actual_param(generic, arg, caller));
@@ -269,15 +305,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                 ) && (generic.nat_default.is_some()
                     || kind.path_name() == Some("bool"))
                 {
-                    let name =
-                        caller.wire_label(&format!("syl_param_{}", generic.name), callee.span());
-                    items.push(EirItem::StaticParam {
-                        name: name.clone(),
-                        value,
-                        origin: caller.origin(callee.span()).with_field(&generic.name),
-                    });
-                    caller.reserve_physical_name(&name);
-                    caller.declare_static_name(&name);
+                    let name = Self::capture_parameter(callee, caller, items, generic, value);
                     EirExpr::ident(name)
                 } else {
                     value

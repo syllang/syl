@@ -455,7 +455,14 @@ fn wide_natural_operands_reach_synthesis_before_clog2() {
     let work = SimulationDir::new("wide_natural_operands");
     let design = design(
         &work,
-        "cell Top<N:nat=17,W:nat=clog2((N<<34)+1)>(x:in UInt<W>, y:out UInt<W>, z:out UInt<64>){
+        "cell Top<N:nat=17,W:nat=clog2((N<<34)+1)>(
+            x:in UInt<W>, y:out UInt<W>, z:out UInt<64>,
+            a:in [clog2((N<<34)+1)]Bit,
+            b:in [clog2(N*1073741824+1)]Bit,
+            c:in [clog2(N+4294967296)]Bit,
+            d:in [clog2(pow2(N+19))]Bit,
+            e:in [min(17,clog2((N<<34)+1))]Bit,
+        ){
             const K:nat=clog2(N*1073741824+1)
             signal v:UInt<K>:=not zero<UInt<K>>()
             y:=x
@@ -463,6 +470,10 @@ fn wide_natural_operands_reach_synthesis_before_clog2() {
         }",
     );
     let mut sim = Simulator::new(&design);
+    let arrays = [("a", 39), ("b", 35), ("c", 33), ("d", 36), ("e", 17)];
+    for (name, width) in arrays {
+        assert_eq!(design.signal(sim.port(name).unwrap()).width as usize, width);
+    }
     let x = Value::from_u64(39, u64::MAX);
     sim.drive_named("x", x.clone()).unwrap();
     sim.eval_comb().unwrap();
@@ -476,9 +487,21 @@ fn wide_natural_operands_reach_synthesis_before_clog2() {
         r#"module tb;
             wire [38:0] y; wire [63:0] z;
             Top test(.x('1),.y(y),.z(z));
-            initial begin #1; $display("sample %0d %0d", $bits(test.x), $bits(test.v)); $finish; end
+            Top #(.N(1)) overridden();
+            initial begin #1;
+                $display("sample %0d %0d", $bits(test.x), $bits(test.v));
+                $display("sample %0d %0d %0d %0d %0d", $bits(test.a), $bits(test.b),
+                         $bits(test.c), $bits(test.d), $bits(test.e));
+                $display("sample %0d %0d %0d %0d %0d", $bits(overridden.a), $bits(overridden.b),
+                         $bits(overridden.c), $bits(overridden.d), $bits(overridden.e));
+                $finish;
+            end
         endmodule"#,
-        &["39 35".into()],
+        &[
+            "39 35".into(),
+            "39 35 33 36 17".into(),
+            "35 31 33 20 17".into(),
+        ],
     );
     if tool_available("verilator") {
         run(
@@ -502,11 +525,52 @@ fn wide_natural_operands_reach_synthesis_before_clog2() {
         let data: serde_json::Value =
             serde_json::from_slice(&fs::read(work.0.join("top.json")).unwrap()).unwrap();
         let nets = &data["modules"]["Top"]["netnames"];
-        for (name, width) in [("x", 39), ("y", 39), ("v", 35)] {
+        for (name, width) in [("x", 39), ("y", 39), ("v", 35)].into_iter().chain(arrays) {
             assert_eq!(
                 nets[name]["bits"].as_array().unwrap().len(),
                 width,
                 "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn computed_actuals_keep_their_value_width_in_hardware() {
+    for mode in ["place", "inplace"] {
+        let work = SimulationDir::new(&format!("computed_actual_{mode}"));
+        let source = "cell Add<K:nat=1>(x:in UInt<32>)->q:UInt<32>{q:=x+K}
+            cell Top<N:nat=13>(x:in UInt<32>, a:out UInt<32>, b:out UInt<32>){
+                let first=place Add<max(1,N)>(x:x)
+                let second=place Add<pow2(clog2(N))>(x:x)
+                a:=first b:=second
+            }"
+        .replace("place", mode);
+        let design = design(&work, &source);
+        let mut sim = Simulator::new(&design);
+        sim.drive_named("x", Value::from_u64(32, 100)).unwrap();
+        sim.eval_comb().unwrap();
+        assert_eq!(sim.read_named("a").unwrap().as_u64(), Some(113));
+        assert_eq!(sim.read_named("b").unwrap().as_u64(), Some(116));
+        compare_icarus(
+            &work,
+            r#"module tb;
+            wire [31:0] a,b,c,d;
+            Top t(.x(100),.a(a),.b(b));
+            Top #(.N(17)) u(.x(100),.a(c),.b(d));
+            initial begin #1; $display("sample %0d %0d %0d %0d",a,b,c,d); $finish; end
+        endmodule"#,
+            &["113 116 117 132".into()],
+        );
+        if tool_available("verilator") {
+            run(
+                Command::new("verilator").current_dir(&work.0).args([
+                    "--lint-only",
+                    "--top-module",
+                    "Top",
+                    "top.sv",
+                ]),
+                "natural value widths at call sites",
             );
         }
     }

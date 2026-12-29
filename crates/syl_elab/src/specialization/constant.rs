@@ -184,7 +184,22 @@ impl Parser<'_> {
         if self.eat("-") {
             return binary(Op::Sub, 0, self.atom()?);
         }
-        if self.eat("(") {
+        if self.eat("32'(") {
+            let n = self.infix(0)?;
+            self.expect(")")?;
+            return u32::try_from(n)
+                .map(u64::from)
+                .map_err(|_| format!("dimension {n} outside u32 range"));
+        }
+        // Static values already use checked u64 arithmetic. The extra
+        // sign bit used by textual dimensions cannot change their value.
+        if self.eat("65'd") {
+            let end = self.rest.bytes().take_while(u8::is_ascii_digit).count();
+            let digits = &self.rest[..end];
+            self.rest = &self.rest[end..];
+            return digits.parse().map_err(|_| format!("invalid nat {digits}"));
+        }
+        if self.eat("(") || self.eat("65'(") {
             let mut value = self.infix(0)?;
             if self.eat("?") {
                 let a = self.infix(0)?;
