@@ -221,7 +221,7 @@ impl TypePhaseChecker {
                 return TirConstTerm::BoolLiteral(b);
             }
         }
-        term.clone()
+        term.map_operands(|term| self.evaluated_const_term(term))
     }
 
     pub(in crate::tir) fn check_branch_types<'a>(
@@ -421,7 +421,7 @@ impl TirType {
 }
 
 impl TirConstTerm {
-    fn substitute(&self, bindings: &BTreeMap<LocalId, TirGenericArg>) -> Self {
+    pub(in crate::tir) fn substitute(&self, bindings: &BTreeMap<LocalId, TirGenericArg>) -> Self {
         if let Self::Named {
             resolution: Some(TirConstResolution::Local(id)),
             ..
@@ -430,7 +430,7 @@ impl TirConstTerm {
         {
             return term.clone();
         }
-        self.clone()
+        self.map_operands(|term| term.substitute(bindings))
     }
 }
 

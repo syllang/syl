@@ -166,6 +166,15 @@ impl TypePhaseChecker {
                         && let Some(b) = env.const_bool_value(value, self)
                     {
                         self.local_bools.insert(id, b);
+                    } else if let Some(id) = local_id
+                        && ty.as_ref().and_then(|t| t.path_name()) == Some("nat")
+                        && let Some(term) = crate::tir::type_system::TirConstTermResolver::new(
+                            self,
+                            self.current_owner()?,
+                        )
+                        .nat_argument(value)
+                    {
+                        self.local_widths.insert(id, term);
                     }
                     if let Some(kind) = ty.as_ref().and_then(|ty| self.mir_type_kind(ty))
                         && let Some(local_id) = local_id

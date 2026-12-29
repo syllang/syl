@@ -1,14 +1,14 @@
 use crate::{
     CompileError, ConstEvalError,
     const_mir::ConstExpr,
-    eir::{EirBinaryOp, EirExpr, EirParamBind, EirUnaryOp},
+    eir::{EirBinaryOp, EirExpr, EirUnaryOp},
     map_ir::MapGenericArg,
     program::{
         ElabCallArg, ElabCallable, ElabDefKind, ElabExpr, ElabExprNode, ElabResolution,
         ElabSignatureResultBinding,
     },
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use syl_hir::DefId;
 use syl_sema::ir::const_mir::{ConstExprKind, ConstStmt, Terminator};
 
@@ -394,7 +394,10 @@ where
         }
     }
 
-    fn symbolic_binary_op(&self, op: crate::mir::MirBinaryOp) -> Option<EirBinaryOp> {
+    pub(in crate::eir::build) fn symbolic_binary_op(
+        &self,
+        op: crate::mir::MirBinaryOp,
+    ) -> Option<EirBinaryOp> {
         match op {
             crate::mir::MirBinaryOp::OrOr => Some(EirBinaryOp::OrOr),
             crate::mir::MirBinaryOp::AndAnd => Some(EirBinaryOp::AndAnd),
@@ -448,68 +451,6 @@ where
         }
     }
 
-    pub(in crate::eir::build) fn generic_actuals_for_elab(
-        &self,
-        def: DefId,
-        callee: &ElabExpr,
-        env: &Env,
-    ) -> Vec<EirParamBind> {
-        let ElabExprNode::GenericApp { args, .. } = &callee.node else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        if let Some(callable) = self.program.callable_by_def(def) {
-            for (idx, generic) in callable.generics().iter().enumerate() {
-                if self.is_domain_param(generic) {
-                    continue;
-                }
-                if let Some(arg) = args.get(idx) {
-                    let owner = env.owner.or(Some(def));
-                    if generic.kind.is_none() {
-                        let arg = self
-                            .canonicalize_callsite_type(owner, &arg.subst(&env.type_replacements));
-                        out.push(EirParamBind::new(
-                            format!("{}_WIDTH", generic.name),
-                            self.width(owner, &arg),
-                        ));
-                    } else {
-                        let arg = self
-                            .canonicalize_callsite_type(owner, &arg.subst(&env.type_replacements));
-                        out.push(EirParamBind::new(
-                            &generic.name,
-                            self.type_value_in_env(owner, &arg, env),
-                        ));
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    fn type_value_in_env(
-        &self,
-        owner: Option<DefId>,
-        ty: &crate::mir::MirTypeRef,
-        env: &Env,
-    ) -> String {
-        if let Some(name) = ty.path_name()
-            && let Some(var) = env.var(name)
-            && !var.software_local
-            && let Some(value) = self.const_value_for_var(name, var, env)
-        {
-            return match value {
-                crate::const_eval::ConstValue::Nat(value) => value.to_string(),
-                crate::const_eval::ConstValue::Bool(value) => value.to_string(),
-                crate::const_eval::ConstValue::Unknown(_) => name.to_string(),
-                _ => name.to_string(),
-            };
-        }
-        if let Some(EirExpr::Str(text)) = ty.path_name().and_then(|n| env.var(n)).map(|v| &v.code) {
-            return format!("{text:?}");
-        }
-        self.type_value(owner, ty)
-    }
-
     pub(in crate::eir::build) fn callable_result_for(
         &self,
         def: DefId,
@@ -522,6 +463,7 @@ where
         def: DefId,
         callable: &str,
         callee: &ElabExpr,
+        env: &Env,
     ) -> Result<Vec<(String, crate::mir::MirTypeRef)>, CompileError> {
         let Some(callable_ref) = self.program.callable_by_def(def) else {
             return Err(CompileError::lowering_at(
@@ -531,16 +473,11 @@ where
                 callee.span(),
             ));
         };
+        let replacements = self.call_type_replacements(def, callee, env);
         Ok(callable_ref
             .params()
             .iter()
-            .map(|param| {
-                let ty = param.ty.clone();
-                (
-                    param.name.clone(),
-                    self.specialize_type_for_elab(&ty, def, callee),
-                )
-            })
+            .map(|param| (param.name.clone(), param.ty.subst(&replacements)))
             .collect())
     }
 
@@ -550,61 +487,9 @@ where
         env: &Env,
     ) -> Option<crate::mir::MirTypeRef> {
         let def = self.callee_def_from_elab(callee, env)?;
-        self.callable_result_type_for_elab_def(def, callee)
-            .map(|ty| ty.subst(&env.type_replacements))
-    }
-
-    pub(in crate::eir::build) fn callable_result_type_for_elab_def(
-        &self,
-        def: DefId,
-        callee: &ElabExpr,
-    ) -> Option<crate::mir::MirTypeRef> {
         let result = self.callable_result_for(def)?;
         let declared = self.canonicalize_declared_type(def, &result.ty);
-        Some(self.specialize_type_for_elab(&declared, def, callee))
-    }
-
-    pub(in crate::eir::build) fn specialize_type_for_elab(
-        &self,
-        ty: &crate::mir::MirTypeRef,
-        def: DefId,
-        callee: &ElabExpr,
-    ) -> crate::mir::MirTypeRef {
-        let args = match &callee.node {
-            ElabExprNode::GenericApp { args, .. } => args.as_slice(),
-            _ => &[],
-        };
-        let Some(callable) = self.program.callable_by_def(def) else {
-            return ty.clone();
-        };
-        let mut replacements = HashMap::new();
-        let mut bound = Env::with_owner(def);
-        for (idx, generic) in callable.generics().iter().enumerate() {
-            let actual = if let Some(arg) = args.get(idx) {
-                arg.clone()
-            } else if let Some(default) = &generic.default {
-                let text = match self.elab_const_value(default, &bound) {
-                    Ok(crate::const_eval::ConstValue::Nat(n)) => n.to_string(),
-                    Ok(crate::const_eval::ConstValue::Bool(b)) => b.to_string(),
-                    _ => match self.elab_expr(default, &bound) {
-                        EirExpr::Ident(name) => name,
-                        _ => continue,
-                    },
-                };
-                crate::mir::MirTypeRef::path_type(vec![text], default.span())
-            } else {
-                continue;
-            };
-            if let Some(kind) = &generic.kind {
-                bound.insert(
-                    &generic.name,
-                    self.type_arg_value(None, &actual),
-                    kind.clone(),
-                );
-            }
-            replacements.insert(generic.name.clone(), actual);
-        }
-        self.subst_type_vars(ty, &replacements)
+        Some(declared.subst(&self.call_type_replacements(def, callee, env)))
     }
 
     pub(in crate::eir::build) fn callable_from_elab<'b>(

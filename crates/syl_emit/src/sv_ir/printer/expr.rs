@@ -83,7 +83,7 @@ impl SvPrinter<'_> {
                 // Comparisons, shift distances and function arguments have
                 // self-determined operands in SV. Supply a 65-bit context at
                 // the arithmetic itself even when nested under one of them.
-                let wide = self.parameter_default && is_nat_arithmetic(expr);
+                let wide = self.parameter_default && is_wide_nat(expr);
                 // Match a widened nat on either side of a comparison. In
                 // particular, $clog2 localparams are only 32 bits wide.
                 let compare = self.parameter_default
@@ -97,11 +97,11 @@ impl SvPrinter<'_> {
                             | SvBinaryOp::GtEq
                     );
                 self.out.push_str(if wide { "65'(" } else { "(" });
-                self.operand(left, compare && is_nat_arithmetic(right));
+                self.operand(left, compare && is_wide_nat(right));
                 self.out.push(' ');
                 self.out.push_str(<&'static str>::from(*op));
                 self.out.push(' ');
-                self.operand(right, compare && is_nat_arithmetic(left));
+                self.operand(right, compare && is_wide_nat(left));
                 self.out.push(')');
             }
             SvExpr::Mux {
@@ -112,9 +112,13 @@ impl SvPrinter<'_> {
                 self.out.push('(');
                 self.expr(cond);
                 self.out.push_str(" ? ");
-                self.expr(then_value);
+                // A min/max computes a nat even when both branches are
+                // narrower parameter overrides. Keep ordinary muxes sized
+                // by their hardware context.
+                let wide = self.parameter_default && is_wide_nat(expr);
+                self.operand(then_value, wide);
                 self.out.push_str(" : ");
-                self.expr(else_value);
+                self.operand(else_value, wide);
                 self.out.push(')');
             }
             SvExpr::Select {
@@ -235,7 +239,7 @@ impl SvPrinter<'_> {
     }
 
     fn operand(&mut self, expr: &SvExpr, widen: bool) {
-        if widen && !is_nat_arithmetic(expr) {
+        if widen && !is_wide_nat(expr) {
             self.out.push_str("65'(");
             self.expr(expr);
             self.out.push(')');
@@ -259,19 +263,18 @@ impl SvPrinter<'_> {
     }
 }
 
-fn is_nat_arithmetic(expr: &SvExpr) -> bool {
-    matches!(
-        expr,
-        SvExpr::Binary {
-            op: SvBinaryOp::Add
-                | SvBinaryOp::Sub
-                | SvBinaryOp::Mul
-                | SvBinaryOp::Div
-                | SvBinaryOp::Rem
-                | SvBinaryOp::Shl
-                | SvBinaryOp::Shr
-                | SvBinaryOp::AShr,
-            ..
+fn is_wide_nat(expr: &SvExpr) -> bool {
+    use SvBinaryOp::{AShr, Add, Div, Gt, Lt, Mul, Rem, Shl, Shr, Sub};
+    match expr {
+        SvExpr::Binary { op, .. } => matches!(op, Add | Sub | Mul | Div | Rem | Shl | Shr | AShr),
+        SvExpr::Call { name, args } => name == "$clog2" && args.len() == 1,
+        SvExpr::Mux {
+            cond,
+            then_value,
+            else_value,
+        } => {
+            matches!(cond.as_ref(), SvExpr::Binary { op: Lt | Gt, left, right } if left == then_value && right == else_value)
         }
-    )
+        _ => false,
+    }
 }

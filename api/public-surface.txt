@@ -561,6 +561,7 @@ syl_hir|method|syl_hir::model::callable::HirCallable::result|fn(self: &Self) -> 
 syl_hir|method|syl_hir::model::enum_variant::HirEnumVariant::new|fn(enum_def: DefId, name: impl Into<String>, value: u64, span: Span) -> Self
 syl_hir|method|syl_hir::model::enum_variant::HirEnumVariantKey::new|fn(enum_def: DefId, name: impl Into<String>) -> Self
 syl_hir|method|syl_hir::model::item::HirSignatureParam::is_receiver|fn(self: &Self) -> bool
+syl_hir|method|syl_hir::model::type_ref::MirBinaryOp::eval_nat|fn(self: Self, a: u64, b: u64) -> Option<u64>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::binary_expr|fn(op: MirBinaryOp, left: MirConstExpr, right: MirConstExpr, span: Span) -> Self
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::binary|fn(self: &Self) -> Option<(MirBinaryOp, &MirConstExpr, &MirConstExpr)>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bool_value_expr|fn(value: bool, span: Span) -> Self
@@ -579,6 +580,8 @@ syl_hir|method|syl_hir::model::type_ref::MirTypeRef::array_type|fn(len: MirConst
 syl_hir|method|syl_hir::model::type_ref::MirTypeRef::array|fn(self: &Self) -> Option<(&MirConstExpr, &MirTypeRef)>
 syl_hir|method|syl_hir::model::type_ref::MirTypeRef::generic_base|fn(self: &Self) -> Option<&MirTypeRef>
 syl_hir|method|syl_hir::model::type_ref::MirTypeRef::generic_type|fn(base: MirTypeRef, args: Vec<MirTypeRef>, span: Span) -> Self
+syl_hir|method|syl_hir::model::type_ref::MirTypeRef::nat_argument|fn(expr: &crate::HirBodyExpr) -> Option<Self>
+syl_hir|method|syl_hir::model::type_ref::MirTypeRef::nat_expr|fn(self: &Self) -> Option<&MirConstExpr>
 syl_hir|method|syl_hir::model::type_ref::MirTypeRef::path_name|fn(self: &Self) -> Option<&str>
 syl_hir|method|syl_hir::model::type_ref::MirTypeRef::path_type|fn(path: Vec<String>, span: Span) -> Self
 syl_hir|method|syl_hir::model::type_ref::MirTypeRef::path|fn(self: &Self) -> Option<&[String]>
@@ -2617,7 +2620,9 @@ syl_sema|variant|syl_sema::tir::type_system::TirType::Unknown|unit
 syl_sema|variant|syl_sema::tir::type_system::TirType::View|{ base: Box<TirType>, view: String }
 syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstResolution::Def|(syl_hir::DefId)
 syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstResolution::Local|(syl_hir::LocalId)
+syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::Binary|{ op: syl_hir::MirBinaryOp, left: Box<Self>, right: Box<Self> }
 syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::BoolLiteral|(bool)
+syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::Builtin|{ name: String, args: Vec<Self> }
 syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::Expr|{ label: String }
 syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::Named|{ name: String, resolution: Option<TirConstResolution> }
 syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::NatLiteral|(u64)

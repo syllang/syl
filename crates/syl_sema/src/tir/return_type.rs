@@ -49,6 +49,43 @@ impl<'a> ReturnTypeResolver<'a> {
             .ok()
     }
 
+    // An unbound, bare underscore is an explicit request for the declared
+    // value default. Keep any existing symbol named "_" as an ordinary argument.
+    fn use_default(
+        &self,
+        generic: &HirSignatureGenericParam,
+        arg: &MirTypeRef,
+    ) -> Result<bool, CompileError> {
+        use super::{TirConstTerm, type_system::TirConstTermResolver};
+        if !matches!(arg.path(), Some([name]) if name == "_")
+            || !matches!(
+                TirConstTermResolver::new(self.checker, self.call_owner).resolve_mir_type_ref(arg),
+                TirConstTerm::Named {
+                    resolution: None,
+                    ..
+                }
+            )
+        {
+            return Ok(false);
+        }
+        if self.checker.hir.callables().contains_key(&self.callee_def)
+            && generic.default.is_some()
+            && matches!(
+                generic.kind.as_ref().and_then(MirTypeRef::path_name),
+                Some("nat" | "bool")
+            )
+        {
+            return Ok(true);
+        }
+        Err(CompileError::lowering_at(
+            TirError::TypeMismatch {
+                expected: format!("an explicit argument for {}", generic.name),
+                actual: "unbound _ (requires a cell parameter with a nat or bool default)".into(),
+            },
+            arg.span(),
+        ))
+    }
+
     pub(super) fn generic_bindings(
         &self,
     ) -> Result<BTreeMap<LocalId, TirGenericArg>, CompileError> {
@@ -77,7 +114,9 @@ impl<'a> ReturnTypeResolver<'a> {
         let mut bindings = BTreeMap::<LocalId, TirGenericArg>::new();
         for (index, generic) in generics.iter().enumerate() {
             let Some(id) = generic.id else { continue };
-            let value = if let Some(arg) = args.get(index) {
+            let value = if let Some(arg) = args.get(index)
+                && !self.use_default(generic, arg)?
+            {
                 self.checker
                     .checked_generic_arg(self.call_owner, generic, arg)?
             } else if let Some(value) = inferred.get(index) {
@@ -96,6 +135,25 @@ impl<'a> ReturnTypeResolver<'a> {
                     && let Some(bound) = bindings.get(&previous)
                 {
                     bound.clone()
+                } else if generic.kind.as_ref().and_then(MirTypeRef::path_name) == Some("nat")
+                    && let Some(term) =
+                        super::type_system::TirConstTermResolver::new(self.checker, self.callee_def)
+                            .nat_argument(default)
+                {
+                    let term = term.substitute(&bindings);
+                    if term.invalid_dimension() {
+                        return Err(CompileError::lowering_at(
+                            TirError::TypeMismatch {
+                                expected: format!(
+                                    "representable natural default for {}",
+                                    generic.name
+                                ),
+                                actual: term.label(),
+                            },
+                            default.span(),
+                        ));
+                    }
+                    TirGenericArg::Const(term)
                 } else {
                     continue;
                 }

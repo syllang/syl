@@ -391,3 +391,61 @@ fn oscillating_inout_drive_reports_the_extern_instance() {
         "{error}"
     );
 }
+
+#[test]
+fn min_max_and_clog2_defaults_keep_natural_widths_under_sv_overrides() {
+    let work = SimulationDir::new("min_max");
+    let d = design(
+        &work,
+        "cell Top<A:nat=7,B:nat=3,Hi:nat=max(A,B),Lo:nat=min(A,B),
+            Nested:nat=max(min(A,B),clog2(A+B)), Span:nat=max(A,B)-min(A,B),
+            Fits:bool=(A == max(A,B)), Exact:bool=(clog2(A) == B),
+        >(hi:out UInt<8>,lo:out UInt<8>,nested:out UInt<8>,span:out UInt<8>,
+          fits:out Bit,exact:out Bit) {
+            hi:=UInt<8>(Hi)
+            lo:=UInt<8>(Lo)
+            nested:=UInt<8>(Nested)
+            span:=UInt<8>(Span)
+            if Fits { fits:=1 } else { fits:=0 }
+            if Exact { exact:=1 } else { exact:=0 }
+        }",
+    );
+    let mut sim = Simulator::new(&d);
+    sim.eval_comb().unwrap();
+    let native: Vec<_> = [
+        ("hi", 7),
+        ("lo", 3),
+        ("nested", 4),
+        ("span", 4),
+        ("fits", 1),
+        ("exact", 1),
+    ]
+    .into_iter()
+    .map(|(name, expected)| {
+        let value = sim.read_named(name).unwrap();
+        assert_eq!(value.as_u64(), Some(expected), "{name}");
+        value.to_binary()
+    })
+    .collect();
+    let bench = r#"module tb; wire [7:0] hi, lo, nested, span; wire fits, exact;
+        Top #(.A(7), .B(3)) dut(.*);
+        initial begin #1; $display("sample %b", hi); $display("sample %b", lo);
+        $display("sample %b", nested); $display("sample %b", span);
+        $display("sample %b", fits); $display("sample %b", exact); $finish; end endmodule"#;
+    compare_icarus(&work, bench, &native);
+    if tool_available("verilator") {
+        // Unsized -G arguments remain 32 bits, unlike widened nat results.
+        run(
+            Command::new("verilator").current_dir(&work.0).args([
+                "--lint-only",
+                "--sv",
+                "--top-module",
+                "Top",
+                "-GA=7",
+                "-GB=3",
+                "top.sv",
+            ]),
+            "Verilator parameter overrides",
+        );
+    }
+}
