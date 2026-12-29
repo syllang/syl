@@ -1,9 +1,15 @@
 //! Bind every name, role and literal before touching any simulator state.
 use super::Session;
-use crate::{sim::json::PortMap, strict_json::Object};
+use crate::{
+    sim::{
+        json::PortMap,
+        pulse::{Pulse, SignalValue},
+    },
+    strict_json::Object,
+};
 use serde::Deserialize;
 use std::collections::BTreeSet;
-use syl_sim::{ClockEvent, HwDirection, MemId, SignalId, Value};
+use syl_sim::{HwDirection, MemId, SignalId, Value};
 
 const MAX_NAMES: usize = 4096;
 const MAX_BITS: u64 = 8 * 1024 * 1024;
@@ -58,10 +64,9 @@ pub(super) type Observations = Vec<(String, SignalId)>;
 
 pub(super) struct Step {
     pub drive: Vec<(SignalId, Value)>,
-    pub rising: Vec<ClockEvent>,
-    pub falling: Vec<ClockEvent>,
+    pub pulse: Pulse,
     pub read: Observations,
-    pub expect: Vec<(String, SignalId, Value)>,
+    pub expect: Vec<SignalValue>,
     pub repeat: u32,
 }
 
@@ -227,8 +232,7 @@ impl Session<'_> {
             drives.push((port.signal, budget.literal(&name, &bits, width)?));
         }
         let mut seen = BTreeSet::new();
-        let mut rising = Vec::new();
-        let mut falling = Vec::new();
+        let mut domains = Vec::with_capacity(clocks.len());
         for name in clocks {
             let id = *self
                 .clocks
@@ -237,8 +241,7 @@ impl Session<'_> {
             if !seen.insert(id) {
                 return Err(format!("repeated clock {name}"));
             }
-            rising.push(ClockEvent::Rising(id));
-            falling.push(ClockEvent::Falling(id));
+            domains.push(id);
         }
         let read = self.observe(read, Some(&mut budget))?;
         let mut expected = Vec::new();
@@ -249,12 +252,15 @@ impl Session<'_> {
                 return Err(format!("repeated expectation for {name}"));
             }
             let value = budget.literal(&name, &bits, design.signal(id).width)?;
-            expected.push((name, id, value));
+            expected.push(SignalValue {
+                name,
+                signal: id,
+                value,
+            });
         }
         Ok(Action::Step(Step {
             drive: drives,
-            rising,
-            falling,
+            pulse: Pulse::new(&domains),
             read,
             expect: expected,
             repeat,

@@ -4,7 +4,11 @@ mod catalog;
 mod messages;
 mod request;
 
-use super::{MAX_INTERACTIVE_BYTES, Result, error, located, runtime};
+use super::{
+    MAX_INTERACTIVE_BYTES, Result, error, located,
+    pulse::{SampleError, check_sample},
+    runtime,
+};
 use crate::cli::SimArgs;
 use messages::{Logs, Warnings};
 use request::{Action, Observations, Step};
@@ -146,18 +150,8 @@ impl<'d> Session<'d> {
                 .drive(*id, value.clone())
                 .map_err(|e| Failure::runtime(e, "drive"))?;
         }
-        self.sim
-            .eval_comb()
-            .map_err(|e| Failure::runtime(e, "drive"))?;
-        if !step.rising.is_empty() {
-            self.sim
-                .step_clocks(&step.rising)
-                .map_err(|e| Failure::runtime(e, "rising"))?;
-            self.sim
-                .step_clocks(&step.falling)
-                .map_err(|e| Failure::runtime(e, "falling"))?;
-        }
-        Ok(())
+        step.pulse
+            .run(&mut self.sim, Failure::runtime, |_, _| Ok(()))
     }
 
     fn advance(
@@ -170,44 +164,15 @@ impl<'d> Session<'d> {
             let sample = self.pulse(&step);
             warnings.capture(&self.catalog, self.sim.unique_violations.drain(..));
             sample?;
-            if iteration == step.repeat {
-                self.check_expectations(&step)?;
-            }
-            if self.fail_on_x
-                && let Some(port) =
-                    self.sim.design().top_ports().iter().find(|p| {
-                        p.direction != HwDirection::In && !self.sim.read(p.signal).is_known()
-                    })
-            {
-                let net = self.sim.design().signal(port.signal);
-                let actual = self.sim.read(port.signal);
-                return Err(Failure {
-                    diagnostic: located(
-                        net.source.span(),
-                        format!("unknown output {}={actual}", port.name),
-                    ),
-                    detail: json!({"code":"runtime", "phase":"expect", "path":port.name, "actual":actual.to_binary()}),
-                });
-            }
+            let expect = if iteration == step.repeat {
+                step.expect.as_slice()
+            } else {
+                &[]
+            };
+            check_sample(&self.sim, expect, self.fail_on_x)
+                .map_err(|error| Failure::sample(&self.sim, error))?;
         }
         Ok(self.observe_values(&step.read))
-    }
-
-    fn check_expectations(&self, step: &Step) -> std::result::Result<(), Failure> {
-        for (path, id, expected) in &step.expect {
-            let actual = self.sim.read(*id);
-            if actual != expected {
-                let message = format!("{path}: expected {expected}, observed {actual}");
-                return Err(Failure {
-                    diagnostic: located(self.sim.design().signal(*id).source.span(), message),
-                    detail: json!({
-                        "code":"mismatch", "phase":"expect", "path":path,
-                        "expected":expected.to_binary(), "actual":actual.to_binary(),
-                    }),
-                });
-            }
-        }
-        Ok(())
     }
 }
 
@@ -217,6 +182,36 @@ struct Failure {
 }
 
 impl Failure {
+    fn sample(sim: &Simulator, error: SampleError<'_>) -> Self {
+        match error {
+            SampleError::Mismatch {
+                signal,
+                name,
+                expected,
+            } => {
+                let actual = sim.read(signal);
+                let message = format!("{name}: expected {expected}, observed {actual}");
+                Self {
+                    diagnostic: located(sim.design().signal(signal).source.span(), message),
+                    detail: json!({
+                        "code":"mismatch", "phase":"expect", "path":name,
+                        "expected":expected.to_binary(), "actual":actual.to_binary(),
+                    }),
+                }
+            }
+            SampleError::UnknownOutput(port) => {
+                let actual = sim.read(port.signal);
+                Self {
+                    diagnostic: located(
+                        sim.design().signal(port.signal).source.span(),
+                        format!("unknown output {}={actual}", port.name),
+                    ),
+                    detail: json!({"code":"runtime", "phase":"expect", "path":port.name, "actual":actual.to_binary()}),
+                }
+            }
+        }
+    }
+
     fn runtime(e: RuntimeError, phase: &'static str) -> Self {
         let detail = match &e {
             RuntimeError::Assertion(f) => {

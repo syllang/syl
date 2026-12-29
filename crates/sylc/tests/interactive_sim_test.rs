@@ -1,3 +1,6 @@
+#[path = "interactive_sim_test/pulse_test.rs"]
+mod pulse_test;
+
 #[path = "interactive_sim_test/memory_test.rs"]
 mod memory_test;
 

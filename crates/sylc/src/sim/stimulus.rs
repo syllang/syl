@@ -1,9 +1,9 @@
 //! Resolve and check the entire trace before starting models or opening a VCD.
-use super::{Result, error, json::PortMap, located};
+use super::{Result, error, json::PortMap, located, pulse::SignalValue};
 use crate::strict_json::Object;
 use serde::Deserialize;
 use std::{collections::BTreeSet, fs, path::Path};
-use syl_sim::{DomainId, HwDirection, Logic, SignalId, Simulator, Value};
+use syl_sim::{DomainId, HwDirection, Logic, Simulator, Value};
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -39,21 +39,15 @@ struct Fields {
     expect: PortMap<Literal>,
 }
 
-pub(super) struct PortValue {
-    pub signal: SignalId,
-    pub name: String,
-    pub value: Value,
-}
-
 pub(super) struct Step {
-    pub drive: Vec<PortValue>,
+    pub drive: Vec<SignalValue>,
     pub clocks: Vec<DomainId>,
-    pub expect: Vec<PortValue>,
+    pub expect: Vec<SignalValue>,
 }
 
 impl Step {
     fn resolve(sim: &Simulator<'_>, step: usize, fields: Fields) -> Result<Self> {
-        let values = |ports: PortMap<Literal>, field: &str| -> Result<Vec<PortValue>> {
+        let values = |ports: PortMap<Literal>, field: &str| -> Result<Vec<SignalValue>> {
             ports
                 .0
                 .into_iter()
@@ -81,7 +75,7 @@ impl Step {
                         }
                     }
                     let value = literal.value(net.width).map_err(problem)?;
-                    Ok(PortValue {
+                    Ok(SignalValue {
                         signal,
                         name,
                         value,
