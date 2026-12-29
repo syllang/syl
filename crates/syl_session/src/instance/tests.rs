@@ -174,6 +174,33 @@ fn stale_source_and_derived_values_are_rejected() {
 }
 
 #[test]
+fn comparison_ignores_only_project_source_bytes() {
+    let saved = concrete(&snapshot(SOURCE));
+    let edited = snapshot(&format!("// fixed\n{SOURCE}"));
+    let current = saved.compare_sources(&edited, None).unwrap();
+    assert_eq!(current, concrete(&edited));
+    assert_ne!(current.digest(), saved.digest());
+    assert!(saved.verified(&edited, None).is_err());
+
+    let width = snapshot(&SOURCE.replace("W:nat=N+1", "W:nat=N+2"));
+    assert!(saved.compare_sources(&width, None).is_err());
+    for kind in [
+        InputKind::StandardLibrary,
+        InputKind::Dependency,
+        InputKind::Manifest,
+        InputKind::OpaqueSummary,
+        InputKind::DependencyLock,
+    ] {
+        let mut changed = saved.clone();
+        changed.0.inputs[0].kind = kind;
+        assert!(changed.compare_sources(&edited, None).is_err());
+    }
+    let mut changed = saved.clone();
+    changed.0.inputs[0].path = "other.syl".into();
+    assert!(changed.compare_sources(&edited, None).is_err());
+}
+
+#[test]
 fn trusted_summary_pins_must_match_the_snapshot_overlay() {
     use std::fs;
     let dir = tempfile::tempdir().unwrap();
@@ -223,6 +250,7 @@ fn trusted_summary_pins_must_match_the_snapshot_overlay() {
         instance.verify(&second, Some(&manifest)),
         Err(InstanceError::Mismatch(_))
     ));
+    assert!(instance.compare_sources(&second, Some(&manifest)).is_err());
 }
 
 #[test]

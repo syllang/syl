@@ -10,7 +10,7 @@ pub use resources::{InstanceResource, ResourceSource};
 
 use crate::{AnalysisSnapshot, CancellationToken, ProjectManifest, manifest::sha256};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 use syl_elab::specialization::{self, Bindings, ParamValue};
 use syl_span::{Diagnostic, DiagnosticSeverity};
 
@@ -41,6 +41,11 @@ pub enum InstanceError {
 }
 
 type Result<T> = std::result::Result<T, InstanceError>;
+
+enum SourceComparison {
+    Exact,
+    AllowEdits,
+}
 
 impl From<String> for InstanceError {
     fn from(message: String) -> Self {
@@ -194,12 +199,32 @@ impl Instance {
         snapshot: &AnalysisSnapshot,
         manifest: Option<&ProjectManifest>,
     ) -> Result<Self> {
-        let moved = if manifest.is_none() {
-            inputs::relocate(self, snapshot)
-        } else {
-            None
-        };
-        let expected = moved.as_ref().unwrap_or(self);
+        self.compare(snapshot, manifest, SourceComparison::Exact)
+    }
+
+    /// Resolve a comparison run against edited project sources. This allows
+    /// only [InputKind::Source] content digests to differ from [Self::verified].
+    /// A comparison cannot establish that a saved failure was reproduced.
+    pub fn compare_sources(
+        &self,
+        snapshot: &AnalysisSnapshot,
+        manifest: Option<&ProjectManifest>,
+    ) -> Result<Self> {
+        self.compare(snapshot, manifest, SourceComparison::AllowEdits)
+    }
+
+    fn compare(
+        &self,
+        snapshot: &AnalysisSnapshot,
+        manifest: Option<&ProjectManifest>,
+        source: SourceComparison,
+    ) -> Result<Self> {
+        let mut expected = Cow::Borrowed(self);
+        if manifest.is_none()
+            && let Some(moved) = inputs::relocate(self, snapshot)
+        {
+            expected = Cow::Owned(moved);
+        }
         let current = Self::resolve(
             snapshot,
             manifest,
@@ -207,7 +232,14 @@ impl Instance {
             &self.overrides(),
             self.mode(),
         )?;
-        if expected == &current {
+        if matches!(source, SourceComparison::AllowEdits) {
+            for (pin, new) in expected.to_mut().0.inputs.iter_mut().zip(current.inputs()) {
+                if pin.kind == InputKind::Source && new.kind == InputKind::Source {
+                    pin.sha256.clone_from(&new.sha256);
+                }
+            }
+        }
+        if *expected == current {
             return Ok(current);
         }
         Err(InstanceError::Mismatch(expected.difference(&current)))

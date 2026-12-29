@@ -2937,6 +2937,7 @@ syl_session|method|syl_session::import_resolver::ImportResolver::new|fn(config: 
 syl_session|method|syl_session::import_resolver::ImportResolver::resolve_use|fn(self: &Self, parts: &[String], overlay_exists: F) -> Option<PathBuf>
 syl_session|method|syl_session::import_resolver::ImportResolver::vfs|fn(self: &Self) -> &V
 syl_session|method|syl_session::import_resolver::ImportResolver::with_vfs|fn(config: ProjectConfig, vfs: V) -> Self
+syl_session|method|syl_session::instance::Instance::compare_sources|fn(self: &Self, snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>) -> std::result::Result<Self, InstanceError>
 syl_session|method|syl_session::instance::Instance::defaulted|fn(self: &Self) -> &[String]
 syl_session|method|syl_session::instance::Instance::digest|fn(self: &Self) -> String
 syl_session|method|syl_session::instance::Instance::inputs|fn(self: &Self) -> &[InstanceInput]
