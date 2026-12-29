@@ -1,5 +1,6 @@
 mod batch;
 mod json;
+mod live;
 mod models;
 mod stimulus;
 use crate::{
@@ -16,6 +17,8 @@ use std::{
 };
 use syl_sim::*;
 use syl_span::{Diagnostic, Span};
+pub(crate) const MAX_INTERACTIVE_BYTES: usize = 1024 * 1024;
+
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
 fn error(message: impl ToString) -> Box<Diagnostic> {
@@ -111,6 +114,9 @@ pub(super) fn run<'a>(
     protected: impl Iterator<Item = &'a Path>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<()> {
+    if args.interactive {
+        return live::run(snapshot, design, args);
+    }
     let bindings = models::Bindings::resolve(design, &args.models)?;
     let mut protected: Vec<_> = protected.collect();
     protected.extend(bindings.paths());
