@@ -73,6 +73,9 @@ pub(crate) struct Env {
     pub(crate) owner: Option<DefId>,
     pub(crate) prefix: Option<String>,
     pub(crate) expr_place_prefix: Option<String>,
+    /// A static loop has been unrolled into this RTL scope. Source bindings
+    /// need its generated prefix too, since no generate block remains.
+    pub(super) unrolled: bool,
 }
 
 impl Env {
@@ -352,14 +355,42 @@ impl Env {
     }
 
     pub(super) fn wire_label(&self, prefix: &str, span: Span) -> String {
-        self.allocate_label(prefix, span, &self.nested_names)
+        self.allocate_label(prefix, Some(span), &self.nested_names)
     }
 
     pub(crate) fn unique_label(&self, prefix: &str, span: Span) -> String {
-        self.allocate_label(prefix, span, &self.reserved)
+        self.allocate_label(prefix, Some(span), &self.reserved)
     }
 
-    fn allocate_label(&self, prefix: &str, span: Span, reserved: &HashSet<String>) -> String {
+    /// Allocate once per emitted loop or conditional. Unrolling can emit
+    /// several sibling constructs with the same source span.
+    pub(super) fn generate_label(&self, prefix: &str) -> String {
+        self.allocate_label(prefix, None, &self.reserved)
+    }
+
+    /// An unrolled loop emits its children as siblings, not inside a
+    /// generate block. Keep the whole prefix clear of source declarations.
+    pub(super) fn unrolled_label(&self, prefix: &str) -> String {
+        loop {
+            let label = self.generate_label(prefix);
+            let stem = format!("{label}_");
+            if !self
+                .nested_names
+                .iter()
+                .chain(self.enclosing.iter().flat_map(|scope| scope.iter()))
+                .any(|name| name.starts_with(&stem))
+            {
+                return label;
+            }
+        }
+    }
+
+    fn allocate_label(
+        &self,
+        prefix: &str,
+        span: Option<Span>,
+        reserved: &HashSet<String>,
+    ) -> String {
         let mut label = prefix.to_string();
         for expansion in &self.expansion_stack {
             label.push('_');
@@ -376,7 +407,7 @@ impl Env {
 
     pub(super) fn instance_label(&self, name: String, span: Span) -> String {
         if self.is_reserved(&self.reserved, &name) {
-            self.numbered_label(name, span, false, &self.reserved)
+            self.numbered_label(name, Some(span), false, &self.reserved)
         } else {
             name
         }
@@ -385,13 +416,15 @@ impl Env {
     fn numbered_label(
         &self,
         label: String,
-        span: Span,
+        span: Option<Span>,
         conditional: bool,
         reserved: &HashSet<String>,
     ) -> String {
         let mut labels = self.labels.borrow_mut();
         let series = labels.entry(label.clone()).or_default();
-        if let Some(suffix) = series.assigned.get(&span) {
+        if let Some(span) = span
+            && let Some(suffix) = series.assigned.get(&span)
+        {
             return format!("{label}_{suffix}");
         }
         loop {
@@ -402,7 +435,9 @@ impl Env {
             if !self.is_reserved(reserved, &candidate)
                 && (!conditional || !self.is_reserved(reserved, &format!("{candidate}_else")))
             {
-                series.assigned.insert(span, suffix);
+                if let Some(span) = span {
+                    series.assigned.insert(span, suffix);
+                }
                 return candidate;
             }
         }

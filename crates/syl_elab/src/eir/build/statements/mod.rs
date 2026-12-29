@@ -2,6 +2,7 @@ mod assertions;
 mod builtin_stmt;
 pub(crate) mod for_emit;
 mod format;
+mod if_emit;
 mod memory;
 mod next;
 pub(crate) mod place_emit;
@@ -21,7 +22,7 @@ use crate::{
     mir::MirTypeRef,
     program::{ElabBlock, ElabExpr, ElabExprNode, ElabStmt},
 };
-use next::{Branch, Update, Updates};
+use next::{Update, Updates};
 use software_locals::BindVarRequest;
 use syl_span::Span;
 
@@ -395,79 +396,6 @@ where
         }
     }
 
-    fn emit_if(
-        &self,
-        request: IfEmit<'_>,
-        env: &mut Env,
-        updates: &mut Updates,
-    ) -> Result<Vec<EirItem>, CompileError> {
-        let resolved_cond = if let Some(value) = Self::local_const_bool(request.cond, env) {
-            Some(value)
-        } else {
-            self.elab_const_bool(request.cond, env)?
-        };
-        match resolved_cond {
-            Some(true) => {
-                let mut then_env = env.clone();
-                let items = self.emit_block(request.then_block, &mut then_env, updates)?;
-                env.reserve_flattened(&then_env);
-                self.sync_visible_software_locals(&then_env, env);
-                return Ok(items);
-            }
-            Some(false) => {
-                if let Some(block) = request.else_block {
-                    let mut else_env = env.clone();
-                    let items = self.emit_block(block, &mut else_env, updates)?;
-                    env.reserve_flattened(&else_env);
-                    self.sync_visible_software_locals(&else_env, env);
-                    return Ok(items);
-                }
-                return Ok(Vec::new());
-            }
-            None => {}
-        }
-        let mut then_env = env.clone();
-        let mut yes = Branch::default();
-        let mut no = Branch::default();
-        then_env.deferred_guards = true;
-        yes.items = self.emit_block(request.then_block, &mut then_env, &mut yes.updates)?;
-        let else_env = if let Some(block) = request.else_block {
-            let mut else_env = env.clone();
-            else_env.deferred_guards = true;
-            no.items = self.emit_block(block, &mut else_env, &mut no.updates)?;
-            Some(else_env)
-        } else {
-            None
-        };
-        let symbolic_cond = self.symbolic_const_condition_expr(request.cond, env)?;
-        if let Some(else_env) = else_env.as_ref() {
-            self.merge_visible_software_locals_between_branches(
-                &symbolic_cond,
-                &then_env,
-                else_env,
-                env,
-            );
-        } else {
-            self.merge_visible_software_locals_after_conditional_branch(
-                &symbolic_cond,
-                &then_env,
-                env,
-            );
-        }
-        let mut items = self.export_nexts([&mut yes, &mut no], env, request.span)?;
-        updates.merge_if(&symbolic_cond, request.span, (yes.updates, no.updates))?;
-        if !yes.items.is_empty() || !no.items.is_empty() {
-            items.push(EirItem::SymbolicStaticIf {
-                cond: symbolic_cond,
-                label: env.unique_label("gen_if", request.span),
-                then_items: yes.items,
-                else_items: no.items,
-                origin: env.origin(request.span),
-            });
-        }
-        Ok(items)
-    }
-
     fn emit_let(
         &self,
         name: &str,
@@ -520,10 +448,14 @@ where
             MirTypeRef::path_type(vec!["Bit".to_string()], span),
         );
         let mut loop_env = env.clone();
-        loop_env.prefix = Some(local_name);
+        loop_env.prefix = Some(local_name.clone());
         self.emit_for(
             ForEmit {
-                binding: Some(binding_name),
+                binding: Some(if env.unrolled {
+                    &local_name
+                } else {
+                    binding_name
+                }),
                 name: loop_name,
                 range_expr: range,
                 body,

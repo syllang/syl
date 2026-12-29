@@ -362,7 +362,7 @@ where
                 .caller_env
                 .prefix
                 .as_deref()
-                .filter(|prefix| !prefix.is_empty())
+                .filter(|prefix| !request.caller_env.unrolled && !prefix.is_empty())
                 .and_then(|prefix| request.inst_name.strip_prefix(prefix))
                 .and_then(|suffix| suffix.strip_prefix('_'))
                 .unwrap_or(request.inst_name)

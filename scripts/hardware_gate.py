@@ -124,7 +124,10 @@ def check(group, work):
         ):
             cargo_test(suite, package="syl_sim")
     elif group == "rtl":
-        for suite in ("import_sv_test", "csr_test", "model_examples_test", "guard_bounds_test"):
+        for suite in (
+            "import_sv_test", "csr_test", "model_examples_test", "guard_bounds_test",
+            "unrolled_scope_test", "unrolled_guard_test", "driver_projection_test",
+        ):
             cargo_test(suite)
         for module in ("build_test", "build_image_test", "synth_test"):
             cargo_test("cli_test", module + "::")
