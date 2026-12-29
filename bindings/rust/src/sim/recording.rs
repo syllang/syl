@@ -75,6 +75,7 @@ fn frame(reader: &mut impl BufRead) -> Result<Value> {
 impl Simulator<'_> {
     /// Run a recorded test again with the selected design and simulator options.
     ///
+    /// The trace path is relative to the Rust process working directory.
     /// Every observed response, including a terminal error, must match. The
     /// selected design must produce the same complete greeting. The caller
     /// supplies the design, options and executable independently of the file.

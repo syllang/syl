@@ -67,7 +67,8 @@ impl<'a> Simulator<'a> {
     }
 
     /// Record accepted requests, responses and the first terminal failure to a
-    /// new file in the calling process. Use [`Simulator::replay`] to verify it.
+    /// new file in the calling process. Its parent directory must exist.
+    /// Use [`Simulator::replay`] to verify it.
     pub fn record(mut self, path: impl AsRef<Path>) -> Self {
         self.record = Some(path.as_ref().to_owned());
         self

@@ -114,6 +114,8 @@ impl<'a> Formal<'a> {
     }
 
     /// Set a new directory for generated RTL, the solver job, logs and result.
+    /// Paths are relative to [`Design::cwd`]. By default, `sylc` creates a fresh
+    /// directory under `target/syl-formal` there.
     pub fn out_dir(mut self, path: impl AsRef<Path>) -> Self {
         self.out_dir = Some(path.as_ref().to_owned());
         self

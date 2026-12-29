@@ -34,6 +34,26 @@ also select a specific compiler with `.sylc(path)`. All design paths in the
 examples below assume the Syl repository root. Use `.cwd(repo_root)` on
 the design when running from another directory.
 
+### Where tests read and write files
+
+`Design::cwd` changes the working directory of `sylc`. The Rust test process
+keeps its own working directory.
+
+| Relative paths | Base directory |
+| --- | --- |
+| Source, manifest, instance, memory image | `sylc` working directory |
+| `formal().out_dir(...)`, `design.replay(...)`, `design.witness(...)`, `vcd(...)`, `stimulus_out(...)` | `sylc` working directory |
+| `simulator().record(...)` and `simulator().replay(...)` | Rust test process working directory |
+
+With `.cwd(repo_root)`, default formal jobs write into
+`repo_root/target/syl-formal/`. To keep results in your own project, pass
+absolute paths to `out_dir` and waveform exports. For example, if `run`
+is an absolute temporary directory, use `job.out_dir(run.join("proof"))`
+and `design.witness(&example.witness).vcd(run.join("failed.vcd"))`.
+Give each solver run a new output directory. The compiler creates its
+parents. For recordings, create the parent directory first, then choose
+a new filename. Existing recordings are never replaced.
+
 ## Drive and observe
 
 This function can be used directly in a Rust integration test file such as
@@ -48,9 +68,9 @@ fn second_write_keeps_the_head() -> Result<()> {
     dut.reset()?;
 
     dut.apply(Step::new()
-        .drive("up_valid", true)
-        .drive("down_ready", false)
-        .drive("up_payload", 17)
+        .drive("up.valid", true)
+        .drive("down.ready", false)
+        .drive("up.payload", 17)
         .clock("clk"))?;
 
     dut.wait_until(8, |d| d.peek("up_ready")?.as_bool())?;
@@ -121,8 +141,7 @@ stop the trajectory. A broken exchange is never retried automatically.
 Use `dut.close()?` to check clean shutdown. A terminal simulation failure
 finishes its recording before returning the error. If a Rust assertion
 panics, the session tries to close during unwinding so that the completed
-interactions can still be replayed. A recording path is
-relative to the calling Rust process. The full greeting binds the design,
+interactions can still be replayed. The full greeting binds the design,
 parameters, memory and strictness options. The stream contains accepted
 requests and replies, the first terminal failure if any, and a final count.
 Verification requires the final count, matching replies, a clean end of

@@ -75,7 +75,9 @@ impl Design {
         self
     }
 
-    /// Set the working directory of child processes.
+    /// Set the working directory of child processes, including relative
+    /// formal outputs and witness paths. Session recordings are resolved
+    /// in the calling Rust process independently of this setting.
     pub fn cwd(mut self, dir: impl AsRef<Path>) -> Self {
         self.cwd = Some(dir.as_ref().to_owned());
         self
