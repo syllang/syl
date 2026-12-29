@@ -68,6 +68,16 @@ impl Span {
     }
 }
 
+// Only lines containing non-ASCII text need checkpoints. Advancing to the
+// next scalar boundary adds at most three bytes to the stride.
+const UTF16_STRIDE: usize = 128;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Utf16Checkpoint {
+    byte: usize,
+    column: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SourceFile {
@@ -75,19 +85,21 @@ pub struct SourceFile {
     uri: String,
     embedded_uri: Option<Box<str>>,
     text: String,
-    line_starts: Vec<usize>,
+    line_starts: Box<[usize]>,
+    checkpoints: Box<[Utf16Checkpoint]>,
 }
 
 impl SourceFile {
     pub fn new(id: SourceId, uri: impl Into<String>, text: impl Into<String>) -> Self {
         let text = text.into();
-        let line_starts = Self::line_starts_for(&text);
+        let (line_starts, checkpoints) = Self::line_index(&text);
         Self {
             id,
             uri: uri.into(),
             embedded_uri: None,
             text,
             line_starts,
+            checkpoints,
         }
     }
 
@@ -128,18 +140,9 @@ impl SourceFile {
 
     /// Convert an LSP (line, UTF-16 character) position back to a byte offset.
     ///
-    /// This is the inverse of `utf16_position`. It walks the line's characters,
-    /// counting UTF-16 code units, and returns the byte offset where the
-    /// `position.character`-th Unicode code point starts.
-    ///
-    /// **Rounding behavior:** If `position.character` falls in the middle of a
-    /// surrogate pair (a single Rust `char` that encodes as 2 UTF-16 code units),
-    /// this function returns the start of that character — it always rounds
-    /// *down*. This means round-tripping through `utf16_position` then
-    /// `byte_offset_for_utf16_position` is idempotent for positions at character
-    /// boundaries, but may shift if the input targets the interior of a surrogate.
-    ///
-    /// **Out-of-bounds line:** Returns `text.len()` (clamped to end of file).
+    /// A position inside a surrogate pair resolves to the byte just after
+    /// that scalar. Columns past the line clamp to the LF or end of file.
+    /// A line past the last line also resolves to the end of the file.
     ///
     /// ```ignore
     /// # let file = SourceFile::new(SourceId::new(0), "test.syl", "a\nbc");
@@ -153,12 +156,15 @@ impl SourceFile {
             None => return self.text.len(),
         };
         let line_end = self.line_end(position.line);
-        let mut character = 0usize;
-        for (relative, ch) in self.text[line_start..line_end].char_indices() {
+        let Some(point) = self.checkpoint(line_start, line_end, position.character) else {
+            return line_start + position.character.min(line_end - line_start);
+        };
+        let mut character = point.column;
+        for (relative, ch) in self.text[point.byte..line_end].char_indices() {
             if character >= position.character {
-                return line_start + relative;
+                return point.byte + relative;
             }
-            character = character.saturating_add(ch.len_utf16());
+            character += ch.len_utf16();
         }
         line_end
     }
@@ -193,11 +199,11 @@ impl SourceFile {
             .line_starts
             .partition_point(|line_start| *line_start <= offset)
             .saturating_sub(1);
-        let line_start = self.line_starts.get(line).copied().unwrap_or_default();
-        let character = self.text[line_start..offset]
-            .chars()
-            .map(char::len_utf16)
-            .sum();
+        let line_start = self.line_starts[line];
+        let character = match self.checkpoint(line_start, offset, usize::MAX) {
+            Some(point) => point.column + self.text[point.byte..offset].encode_utf16().count(),
+            None => offset - line_start,
+        };
         SourcePosition::new(line, character)
     }
 
@@ -231,14 +237,45 @@ impl SourceFile {
             .unwrap_or_else(|| self.text.len())
     }
 
-    fn line_starts_for(text: &str) -> Vec<usize> {
-        let mut line_starts = vec![0];
-        for (idx, ch) in text.char_indices() {
-            if ch == '\n' {
-                line_starts.push(idx + ch.len_utf8());
+    // Columns restart on each line. Include all earlier lines in the
+    // partition, then discard a match from an earlier line (ASCII case).
+    fn checkpoint(
+        &self,
+        line_start: usize,
+        byte_limit: usize,
+        column_limit: usize,
+    ) -> Option<&Utf16Checkpoint> {
+        let end = self.checkpoints.partition_point(|point| {
+            point.byte < line_start || (point.byte <= byte_limit && point.column <= column_limit)
+        });
+        self.checkpoints[..end]
+            .last()
+            .filter(|point| point.byte >= line_start)
+    }
+
+    fn line_index(text: &str) -> (Box<[usize]>, Box<[Utf16Checkpoint]>) {
+        let mut starts = Vec::new();
+        let mut checkpoints = Vec::new();
+        let mut start = 0;
+        for line in text.split('\n') {
+            starts.push(start);
+            if !line.is_ascii() {
+                let mut next = 0;
+                let mut column = 0;
+                for (byte, ch) in line.char_indices() {
+                    if byte >= next {
+                        checkpoints.push(Utf16Checkpoint {
+                            byte: start + byte,
+                            column,
+                        });
+                        next = byte + UTF16_STRIDE;
+                    }
+                    column += ch.len_utf16();
+                }
             }
+            start += line.len() + 1;
         }
-        line_starts
+        (starts.into_boxed_slice(), checkpoints.into_boxed_slice())
     }
 }
 
