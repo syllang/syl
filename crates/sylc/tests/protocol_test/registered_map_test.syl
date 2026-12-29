@@ -1,0 +1,27 @@
+use std.pipeline.RegisteredMap
+use std.pipeline.RegisteredStageMap
+use std.stage.Stage
+use std.stream.Stream
+
+// Widen each input before adding a side input that can change every edge.
+cell RegisteredMapProbe<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, offset: in UInt<8>, stall: in Bit, flush: in Bit,
+    up: in Stage<UInt<8>>.sink, down: out Stage<UInt<9>>.source,
+    src: in Stream<UInt<8>>.sink, dst: out Stream<UInt<9>>.source,
+) {
+    let controlled = place RegisteredStageMap<UInt<8>, UInt<9>, D>(
+        clk: clk, rst: rst, up: up, stall: stall, flush: flush,
+        mapped_payload: zext<9>(up.payload) + zext<9>(offset),
+    )
+    down.valid := controlled.valid
+    down.payload := controlled.payload
+    controlled.ready := down.ready
+    controlled.cancel := down.cancel
+
+    let plain = place RegisteredMap<UInt<8>, UInt<9>, D>(
+        clk: clk, rst: rst, up: src, mapped_payload: zext<9>(src.payload) + zext<9>(offset),
+    )
+    dst.valid := plain.valid
+    dst.payload := plain.payload
+    plain.ready := dst.ready
+}

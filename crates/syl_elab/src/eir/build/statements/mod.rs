@@ -245,6 +245,7 @@ where
         let physical_name = env.local_name(request.name);
         if let Some(view_items) = self.emit_view_signals(
             ViewSignalSpec {
+                local: Some(request.name),
                 binding: request.name,
                 physical_prefix: &physical_name,
                 ty: &ty,
@@ -488,6 +489,7 @@ where
                 .unwrap_or(&physical_name);
             items.extend(self.emit_result_signals(
                 ViewSignalSpec {
+                    local: Some(request.name),
                     binding,
                     physical_prefix: &physical_name,
                     ty: &result_ty,

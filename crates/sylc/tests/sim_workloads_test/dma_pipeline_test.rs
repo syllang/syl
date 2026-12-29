@@ -3,7 +3,7 @@ use super::super::{
     simulation_dir::{SimulationDir, run, tool_available},
 };
 use super::Bench;
-use std::{fs, path::Path, process::Command};
+use std::{collections::VecDeque, fs, path::Path, process::Command};
 
 fn prove(source: &str, wrapper: &str, top: &str, sequence: &str) {
     if !tool_available("yosys") {
@@ -112,5 +112,80 @@ fn pixels_keep_their_signed_offsets_and_masks_across_stalls() {
     }
     assert_eq!(sent, received);
     assert!(sent > 120 && stalled > 80, "sent={sent} stalled={stalled}");
+    check_pixel_restarts(&mut dut);
     dut.replay();
+}
+
+// Queue complete transactions by earliest output edge, independently of the
+// implementation's stage enables. Change gain even while an offer is blocked.
+fn check_pixel_restarts(dut: &mut Bench<'_>) {
+    let mut queue = VecDeque::new();
+    let mut pending = None;
+    let mut rng = 0x32c4_165b;
+    let (mut sent, mut received, mut discarded, mut stalled) = (0usize, 0, 0, 0);
+    for cycle in 0..8192 {
+        let random = advance(&mut rng);
+        let phase = cycle % 257;
+        let reset = phase == 0;
+        let drain = cycle >= 8188;
+        // Start at full rate, block a full pipe, mix bubbles and stalls,
+        // then fill both slots before each reset.
+        let ready = drain || phase < 65 || (81..250).contains(&phase) && random & 3 != 0;
+        if !drain && pending.is_none() && (!(65..250).contains(&phase) || random & 12 != 0) {
+            pending = Some(advance(&mut rng));
+        }
+        let word = pending.unwrap_or_default();
+        let tag = (sent & 31) as u64;
+        let gain = (random >> 16) as u8;
+        let bias = sent as i8;
+        dut.set(&[
+            ("rst", u64::from(reset)),
+            ("up_valid", u64::from(pending.is_some())),
+            ("up_payload", (u64::from(word) << 5) | tag),
+            ("gain", u64::from(gain)),
+            ("bias", u64::from(bias as u8)),
+            ("down_ready", u64::from(ready)),
+        ]);
+        let output = queue.front().filter(|(due, _)| !reset && *due <= cycle);
+        let take = output.is_some() && ready;
+        let accept = !reset && (queue.len() < 2 || take);
+        dut.expect(&[
+            ("up_ready", u64::from(accept)),
+            ("down_valid", u64::from(output.is_some())),
+        ]);
+        if let Some(&(_, data)) = output {
+            dut.expect(&[("down_payload", data)]);
+            stalled += usize::from(!ready);
+        }
+        if (3..65).contains(&phase) {
+            assert!(
+                take && accept && pending.is_some(),
+                "bubble on cycle {cycle}"
+            );
+        }
+        if reset {
+            discarded += queue.len();
+            queue.clear();
+            pending = None;
+        } else {
+            if take {
+                queue.pop_front();
+                received += 1;
+            }
+            if accept && pending.take().is_some() {
+                let pixels = word.to_le_bytes().map(|p| adjust(p, gain, bias));
+                let data = (u64::from(u32::from_le_bytes(pixels)) << 5) | tag;
+                queue.push_back((cycle + 2, data));
+                sent += 1;
+            }
+        }
+        dut.step(&[]);
+    }
+    assert!(queue.is_empty() && pending.is_none());
+    assert_eq!(discarded, 31 * 2);
+    assert_eq!(sent, received + discarded);
+    assert!(
+        sent > 4500 && stalled > 1100,
+        "sent={sent} stalled={stalled}"
+    );
 }

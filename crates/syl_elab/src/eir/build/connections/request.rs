@@ -27,6 +27,8 @@ pub(crate) struct ViewPortSpec<'a> {
 
 #[non_exhaustive]
 pub(crate) struct ViewSignalSpec<'a> {
+    /// A generated result can have a source path but no local Syl binding.
+    pub(crate) local: Option<&'a str>,
     pub(crate) binding: &'a str,
     pub(crate) physical_prefix: &'a str,
     pub(crate) ty: &'a MirTypeRef,
@@ -48,7 +50,7 @@ pub(crate) struct InstanceEmitRequest<'a> {
     pub(crate) inst_name: &'a str,
     pub(crate) callee: &'a ElabExpr,
     pub(crate) args: &'a [ElabCallArg],
-    pub(crate) env: &'a super::super::Env,
+    pub(crate) env: &'a mut super::super::Env,
     pub(crate) inplace: bool,
     pub(crate) span: Span,
 }
@@ -63,7 +65,7 @@ pub(crate) struct CellInlineRequest<'a> {
     pub(crate) item: &'a ElabCallableItem,
     pub(crate) callee: &'a ElabExpr,
     pub(crate) args: &'a [ElabCallArg],
-    pub(crate) caller_env: &'a super::super::Env,
+    pub(crate) caller_env: &'a mut super::super::Env,
 }
 
 #[non_exhaustive]
@@ -92,6 +94,7 @@ pub(crate) struct ConnectionPushRequest<'a> {
 
 #[non_exhaustive]
 pub(crate) struct ResultConnectionRequest<'a> {
+    pub(crate) env: &'a super::super::Env,
     pub(crate) formal_owner: Option<DefId>,
     pub(crate) formal: &'a str,
     pub(crate) actual: &'a str,

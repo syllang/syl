@@ -26,6 +26,8 @@ mod fifo_test;
 mod pipeline_formal_test;
 #[path = "protocol_test/pipeline_test.rs"]
 mod pipeline_test;
+#[path = "protocol_test/registered_map_test.rs"]
+mod registered_map_test;
 #[path = "protocol_test/stream_test.rs"]
 mod stream_test;
 

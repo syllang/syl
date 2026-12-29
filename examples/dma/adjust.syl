@@ -1,3 +1,4 @@
+use std.pipeline.RegisteredMap
 use std.stream.Stream
 
 @layout(packed)
@@ -34,37 +35,26 @@ cell AdjustPixels<D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>, gain: in UInt<8>, bias: in SInt<8>,
     up: in Stream<DmaBeat>.sink,
 ) -> down: Stream<DmaBeat>.source {
-    reg products: DmaProducts reset(rst, zero<DmaProducts>())
-    reg result: DmaBeat reset(rst, zero<DmaBeat>())
-    reg products_valid: Bit reset(rst, 0)
-    reg result_valid: Bit reset(rst, 0)
-    signal move: Bit := not result_valid or down.ready
-    signal accept: Bit := not products_valid or move
-    up.ready := accept and not rst
-    down.valid := result_valid and not rst
-    down.payload := result
-
     signal lanes: [4] UInt<16>
     for i in 0..4 {
         lanes[i] := zext<16>(up.payload.pixels[i]) * zext<16>(gain)
     }
-    next products_valid := select priority { accept => up.valid, default => products_valid, }
-    next products := select priority {
-        accept and up.valid => DmaProducts {
+    let products = place RegisteredMap<DmaBeat, DmaProducts, D>(
+        clk: clk, rst: rst, up: up, mapped_payload: DmaProducts {
             lanes: lanes, bias: bias, keep: up.payload.keep, last: up.payload.last,
         },
-        default => products,
-    }
+    )
 
     signal pixels: [4] UInt<8>
     let adjusted = for i in 0..4 {
-        place AdjustPixel(product: products.lanes[i], bias: products.bias, pixel: pixels[i])
+        place AdjustPixel(product: products.payload.lanes[i], bias: products.payload.bias, pixel: pixels[i])
     }
-    next result_valid := select priority { move => products_valid, default => result_valid, }
-    next result := select priority {
-        move and products_valid => DmaBeat {
-            pixels: pixels, keep: products.keep, last: products.last,
+    let result = place RegisteredMap<DmaProducts, DmaBeat, D>(
+        clk: clk, rst: rst, up: products, mapped_payload: DmaBeat {
+            pixels: pixels, keep: products.payload.keep, last: products.payload.last,
         },
-        default => result,
-    }
+    )
+    down.valid := result.valid
+    down.payload := result.payload
+    result.ready := down.ready
 }

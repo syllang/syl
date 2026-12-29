@@ -66,6 +66,9 @@ pub(crate) struct Env {
     enclosing: Vec<Rc<HashSet<String>>>,
     nested_names: Rc<HashSet<String>>,
     scoped_names: HashMap<String, Option<String>>,
+    // Physical view roots and fields can flatten to the same spelling as a
+    // scalar declaration. Keep only the leaves that needed a different wire.
+    view_wires: HashMap<String, String>,
     control_aliases: HashMap<String, String>,
     vars_by_static_type: HashMap<String, Vec<String>>,
     /// An enclosing generate condition or loop bound is still symbolic.
@@ -244,6 +247,30 @@ impl Env {
         self.var(name).filter(|var| var.software_local)
     }
 
+    pub(super) fn allocate_view_wire(&mut self, root: &str, field: &str, span: Span) -> String {
+        let preferred = format!("{root}_{field}");
+        let mut wire = self.generated_binding(preferred.clone(), span);
+        // A numbered fallback can itself be an earlier flattened field.
+        while self.is_reserved(&self.reserved, &wire) {
+            wire = self.wire_label(&wire, span);
+        }
+        if wire != preferred {
+            self.view_wires
+                .insert(format!("{root}.{field}"), wire.clone());
+        }
+        self.reserve_physical_name(&wire);
+        wire
+    }
+
+    pub(super) fn view_wire(&self, root: &str, field: &str) -> String {
+        if !self.view_wires.is_empty()
+            && let Some(wire) = self.view_wires.get(&format!("{root}.{field}"))
+        {
+            return wire.clone();
+        }
+        format!("{root}_{field}")
+    }
+
     // Return wires and captured scalar arguments share the caller's RTL
     // namespace. A child declaration with the same spelling needs a fresh name.
     pub(super) fn reserve_physical_name(&mut self, physical: &str) {
@@ -321,17 +348,33 @@ impl Env {
                 _ => continue,
             };
             let key = self.qualified_name(name);
-            Rc::make_mut(&mut self.reserved).insert(key.clone());
-            let renamed = self
-                .scoped_names
-                .contains_key(&key)
-                .then(|| self.wire_label(&format!("syl_shadow_{key}"), span));
+            // A local can also collide with a flattened port or a scalar
+            // captured from an enclosing inline expansion.
+            let shadowed =
+                self.scoped_names.contains_key(&key) || self.is_reserved(&self.reserved, &key);
+            let renamed = shadowed.then(|| self.wire_label(&format!("syl_shadow_{key}"), span));
+            let reserved = Rc::make_mut(&mut self.reserved);
+            reserved.insert(key.clone());
+            reserved.extend(renamed.iter().cloned());
             declarations.push((key, renamed));
         }
         self.scoped_names.extend(declarations);
         for name in self.vars.keys() {
             let key = self.qualified_name(name);
             self.scoped_names.entry(key).or_default();
+        }
+    }
+
+    /// An inline local such as `a.b_payload` can precede a caller's `a_b.payload`.
+    /// Keep the emitted names, excluding formals bound to existing expressions.
+    pub(super) fn reserve_inline_wires(&mut self, child: Self) {
+        // Release the child's shared reservation set before extending our own.
+        drop(child.enclosing);
+        for (key, renamed) in child.scoped_names {
+            let physical = renamed.unwrap_or(key);
+            if child.reserved.contains(&physical) {
+                self.reserve_physical_name(&physical);
+            }
         }
     }
 

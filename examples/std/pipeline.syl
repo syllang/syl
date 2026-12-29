@@ -1,5 +1,8 @@
 // Combinational and registered links between Stage endpoints.
 use std.stage.Stage
+use std.stage.stage_from_stream
+use std.stage.stage_to_stream
+use std.stream.Stream
 
 cell direct_link<T>(
     up: in Stage<T>.sink,
@@ -132,6 +135,44 @@ cell ElasticDelay<T, LATENCY: nat = 1, D: Domain>(
         }
         next full := not flush and ((full and not take) or (not stall and up.valid))
     }
+}
+
+// Supply the combinational transformation of up.payload in mapped_payload.
+// Sample it and any side inputs only on an input handshake. A word accepted
+// at edge n is available for transfer at n + 1, with no bypass when empty.
+// As in ElasticDelay, stall blocks admission but permits output retirement.
+// Cancellation discards only the current output and can coincide with a
+// replacement. Reset and flush suppress both handshakes and clear the slot.
+cell RegisteredStageMap<A, B, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, up: in Stage<A>.sink,
+    mapped_payload: in B, stall: in Bit, flush: in Bit,
+) -> down: Stage<B>.source {
+    let transformed = place map_stage<A, B>(up: up, mapped_payload: mapped_payload)
+    let delayed = place ElasticDelay<B, 1, D>(
+        clk: clk, rst: rst, up: transformed, stall: stall, flush: flush,
+    )
+    down.valid := delayed.valid
+    down.payload := delayed.payload
+    delayed.ready := down.ready
+    delayed.cancel := down.cancel
+}
+
+// Stream version with backpressure and synchronous reset. Compute
+// mapped_payload from the current input word in the same clock domain.
+// The slot holds the accepted result until transfer or reset and accepts
+// a replacement on the same edge as a transfer.
+cell RegisteredMap<A, B, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, up: in Stream<A>.sink, mapped_payload: in B,
+) -> down: Stream<B>.source {
+    let from = place stage_from_stream<A>(stream: up)
+    let delayed = place RegisteredStageMap<A, B, D>(
+        clk: clk, rst: rst, up: from, mapped_payload: mapped_payload,
+        stall: zero<Bit>(), flush: zero<Bit>(),
+    )
+    let result = place stage_to_stream<B>(stage: delayed)
+    down.valid := result.valid
+    down.payload := result.payload
+    result.ready := down.ready
 }
 
 // A lockstep stage advances on each non-stalled edge. Flush has priority
