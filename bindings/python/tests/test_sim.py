@@ -271,15 +271,19 @@ class RealSimTests(unittest.TestCase):
     def test_read_fifo_memory_preserves_unknown_words_and_time(self):
         fifo = Design(
             ROOT / "examples/std/fifo.syl", "SyncFifo", params={"T_WIDTH": 8, "DEPTH": 4},
-            cwd=self.cwd,
+            cwd=ROOT,
         )
-        with fifo.sim(record="fifo.jsonl") as dut:
+        recording = self.cwd / "fifo.jsonl"
+        with fifo.sim(record=recording) as dut:
             self.assertEqual(dut.memory("storage", 0), "xxxxxxxx")
             self.assertEqual(dut.cycle, 0)
             dut.reset()
             dut.step(drive={"push": 1, "wdata": 17, "pop": 0})
             at = (dut.steps, dut.cycle)
             self.assertEqual(dut.memory("SyncFifo.storage", 0), 17)
+            self.assertEqual(dut.memory("std.fifo.SyncFifo.storage", 0), 17)
+            with self.assertRaises(SimulationError):
+                dut.memory("wrong.SyncFifo.storage", 0)
             words = dut.read_memory("storage", 0, 4)
             self.assertEqual(words, [17, "xxxxxxxx", "xxxxxxxx", "xxxxxxxx"])
             with self.assertRaises(UnknownValue):
@@ -294,7 +298,7 @@ class RealSimTests(unittest.TestCase):
             self.assertEqual(at, (dut.steps, dut.cycle))
             dut.step(drive={"wdata": 34})
             self.assertEqual(dut.read_memory("storage", 0, 2), [17, 34])
-        self.assertEqual(fifo.replay_session("fifo.jsonl").cycle, 3)
+        self.assertEqual(fifo.replay_session(recording).cycle, 3)
 
     def test_recording_matches_source_settings_and_memory_before_driving(self):
         source = self.cwd / "rom_test.syl"

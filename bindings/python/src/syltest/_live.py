@@ -263,8 +263,12 @@ class Simulation:
         return reply
 
     def _check_memory(self, request: Json, reply: Json) -> None:
+        path = _name(reply["path"])
+        canonical = _name(reply["canonical_path"])
+        root = self.top + "."
         if (
-            reply["path"] not in (request["path"], self.top + "." + request["path"])
+            not path.startswith(root)
+            or request["path"] not in (path, canonical, path.removeprefix(root))
             or type(reply["address"]) is not int
             or reply["address"] != request["address"]
             or type(reply["depth"]) is not int
