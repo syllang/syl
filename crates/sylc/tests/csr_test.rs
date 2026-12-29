@@ -261,5 +261,45 @@ fn emit(work: &SimulationDir, top: &str) {
     );
 }
 
+fn exercise_firmware(work: &SimulationDir, rust: &str, _c: &str) {
+    fs::write(work.0.join("firmware_test.rs"), rust).unwrap();
+    let rust_binary = work
+        .0
+        .join(format!("firmware_rs{}", std::env::consts::EXE_SUFFIX));
+    run(
+        Command::new("rustc")
+            .current_dir(&work.0)
+            .args(["--edition=2024", "-Dwarnings", "firmware_test.rs", "-o"])
+            .arg(&rust_binary),
+        "compile Rust firmware",
+    );
+    run(&mut Command::new(rust_binary), "exercise Rust constants");
+
+    #[cfg(unix)]
+    {
+        fs::write(work.0.join("firmware_test.c"), _c).unwrap();
+        run(
+            Command::new("cc").current_dir(&work.0).args([
+                "-std=c11",
+                "-pedantic",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "firmware_test.c",
+                "-o",
+                "firmware_c",
+            ]),
+            "compile C firmware",
+        );
+        run(
+            &mut Command::new(work.0.join("firmware_c")),
+            "exercise C constants",
+        );
+    }
+}
+
+#[path = "csr_test/signed_test.rs"]
+mod signed_test;
+
 #[path = "csr_test/timer_test.rs"]
 mod timer_test;

@@ -27,48 +27,11 @@ fn software_constants_match_the_reference_and_compile_in_firmware() {
         assert!(reference.contains(entry), "missing {entry} in {reference}");
     }
 
-    fs::write(
-        work.0.join("firmware_test.rs"),
+    exercise_firmware(
+        &work,
         include_str!("firmware_test.rs"),
-    )
-    .unwrap();
-    let rust_binary = work
-        .0
-        .join(format!("firmware_rs{}", std::env::consts::EXE_SUFFIX));
-    run(
-        Command::new("rustc")
-            .current_dir(&work.0)
-            .args(["--edition=2024", "-Dwarnings", "firmware_test.rs", "-o"])
-            .arg(&rust_binary),
-        "compile Rust firmware",
+        include_str!("firmware_test.c"),
     );
-    run(&mut Command::new(rust_binary), "exercise Rust constants");
-
-    #[cfg(unix)]
-    {
-        fs::write(
-            work.0.join("firmware_test.c"),
-            include_str!("firmware_test.c"),
-        )
-        .unwrap();
-        run(
-            Command::new("cc").current_dir(&work.0).args([
-                "-std=c11",
-                "-pedantic",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "firmware_test.c",
-                "-o",
-                "firmware_c",
-            ]),
-            "compile C firmware",
-        );
-        run(
-            &mut Command::new(work.0.join("firmware_c")),
-            "exercise C constants",
-        );
-    }
 }
 
 #[test]

@@ -10,9 +10,11 @@ use syl_span::Diagnostic;
 
 const EXAMPLE: &str = r#"Start the cell name with A–Z. Use 1–32 address bits and 8, 16, 32 or 64
 data bits. Offsets count bytes and must align to a full data word.
-Stored rw and w1c fields require reset. Use a nonnegative TOML integer
-or quoted hex such as "0xffffffffffffffff" for a full 64-bit value.
-Live ro inputs and one-cycle pulse outputs omit reset.
+Stored rw and w1c fields require reset. Live ro inputs and one-cycle
+pulse outputs omit reset. Integers are unsigned by default. Set
+signed = true for two's complement integers and Syl, C and Rust
+encode/decode helpers. A quoted hex reset such as "0xffffffffffffffff"
+specifies the raw bits for either interpretation.
 
 Example map
 
@@ -24,7 +26,10 @@ data_width = 32
 [[registers]]
 name = "control"
 offset = 0
-fields = [{ name = "enable", lsb = 0, width = 1, access = "rw", reset = 0 }]"#;
+fields = [
+    { name = "enable", lsb = 0, width = 1, access = "rw", reset = 0 },
+    { name = "bias", lsb = 8, width = 8, access = "rw", signed = true, reset = -1 },
+]"#;
 
 #[derive(Debug, PartialEq, Eq, Args)]
 #[command(

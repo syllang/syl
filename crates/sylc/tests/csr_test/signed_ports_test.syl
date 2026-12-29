@@ -1,0 +1,20 @@
+use Trim.syl_trim_config_flag_encode
+use Trim.syl_trim_config_flag_decode
+use Trim.syl_trim_config_delta_encode
+use Trim.syl_trim_config_delta_decode
+use Trim.syl_trim_wide_value_encode
+use Trim.syl_trim_wide_value_decode
+
+cell SignedPorts(
+    raw: in UInt<9>, wide: in UInt<64>,
+    narrow: out UInt<9>, extended: out UInt<16>,
+    flag: out Bit, mask: out UInt<8>, copy: out UInt<64>,
+) {
+    signal delta: SInt<9> := syl_trim_config_delta_decode(raw)
+    narrow := syl_trim_config_delta_encode(delta)
+    extended := as_uint(sext<16>(delta))
+    signal marker: SInt<1> := syl_trim_config_flag_decode(raw[0])
+    flag := syl_trim_config_flag_encode(marker)
+    mask := as_uint(sext<8>(marker))
+    copy := syl_trim_wide_value_encode(syl_trim_wide_value_decode(wide))
+}

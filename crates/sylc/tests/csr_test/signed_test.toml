@@ -1,0 +1,21 @@
+schema_version = 1
+name = "Trim"
+address_width = 8
+data_width = 64
+
+[[registers]]
+name = "config"
+offset = 0
+fields = [
+    { name = "flag", lsb = 0, width = 1, access = "ro", signed = true },
+    { name = "delta", lsb = 7, width = 9, access = "rw", signed = true, reset = -256 },
+    { name = "events", lsb = 22, width = 3, access = "w1c", signed = true, reset = -1 },
+    { name = "trigger", lsb = 33, width = 31, access = "pulse", signed = true },
+]
+
+[[registers]]
+name = "wide"
+offset = 8
+fields = [
+    { name = "value", lsb = 0, width = 64, access = "rw", signed = true, reset = -9223372036854775808 },
+]

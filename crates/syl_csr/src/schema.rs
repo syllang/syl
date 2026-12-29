@@ -1,4 +1,4 @@
-use super::{Access, Field, Register, RegisterMap, low_mask};
+use super::{Access, Field, Register, RegisterMap, low_mask, signed_bounds};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, hash_map::Entry};
 use syl_span::{Diagnostic, DiagnosticRelatedInfo, SourceFile, SourceId, Span};
@@ -33,6 +33,8 @@ struct InputField {
     lsb: Spanned<i64>,
     width: Spanned<i64>,
     access: Spanned<String>,
+    #[serde(default)]
+    signed: bool,
     reset: Option<Spanned<Reset>>,
 }
 
@@ -45,8 +47,14 @@ enum Reset {
 }
 
 impl Reset {
-    fn value(&self) -> Option<u64> {
+    fn value(&self, width: u32, signed: bool) -> Option<u64> {
         match self {
+            Self::Integer(n) if signed => {
+                let (min, max) = signed_bounds(width);
+                (min..=max)
+                    .contains(n)
+                    .then_some(*n as u64 & low_mask(width))
+            }
             Self::Integer(n) => u64::try_from(*n).ok(),
             Self::Hex(s) => {
                 let digits = s.strip_prefix("0x")?;
@@ -56,6 +64,7 @@ impl Reset {
                 u64::from_str_radix(digits, 16).ok()
             }
         }
+        .filter(|&value| value <= low_mask(width))
     }
 }
 
@@ -269,15 +278,18 @@ impl Check {
                     continue;
                 }
                 (_, Some(value)) => {
-                    let Some(reset) = value.get_ref().value().filter(|&n| n <= low_mask(width))
-                    else {
-                        self.reject(
-                            value,
-                            "E_CSR_RESET",
+                    let Some(reset) = value.get_ref().value(width, raw.signed) else {
+                        let message = if raw.signed {
+                            let (min, max) = signed_bounds(width);
+                            format!(
+                                "reset must be in {min}..={max} or a quoted 0x bit pattern fitting {width} bits"
+                            )
+                        } else {
                             format!(
                                 "reset must fit {width} unsigned bits (integer or quoted 0x hex)"
-                            ),
-                        );
+                            )
+                        };
+                        self.reject(value, "E_CSR_RESET", message);
                         continue;
                     };
                     Some(reset)
@@ -290,6 +302,7 @@ impl Check {
                 lsb: lsb as u32,
                 width,
                 access,
+                signed: raw.signed,
                 reset,
             });
         }
