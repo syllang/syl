@@ -1,6 +1,9 @@
 //! Use a representative of each interval between static comparisons.
 //! Only a directly forwarded index or a more complex expression requires
 //! looking at individual iterations.
+#[cfg(test)]
+mod partition;
+
 use crate::{
     driver::place::DriverExpr,
     eir::{EirBinaryOp as Op, EirExpr, EirItem, EirModule, EirUnaryOp},
