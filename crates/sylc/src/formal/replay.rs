@@ -12,6 +12,7 @@ use super::{
 use crate::{
     cli_error,
     output::{write_outputs, write_stdout},
+    project::Analysis,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -92,7 +93,7 @@ pub(super) fn capture(design: &SimDesign, plan: &Plan, dir: &Path, sv: &str) -> 
     let witness = Trace::read(&dir.join(plan.mode.witness()))
         .map_err(|err| invalid(format!("invalid SMTBMC witness: {err}")))?;
     let mut steps = witness.decode(design, &plan.environment)?;
-    let run = native::first_failure(design, &plan.environment, &steps, false)?;
+    let run = native::first_failure(design, &plan.environment, &steps, None)?;
     if run.failure.cycle > u64::from(plan.depth) {
         return Err(mismatch(
             run.failure.span,
@@ -129,12 +130,8 @@ pub(super) fn capture(design: &SimDesign, plan: &Plan, dir: &Path, sv: &str) -> 
     })
 }
 
-pub(super) fn run<'a>(
-    args: &ReplayOptions,
-    design: &SimDesign,
-    protected: impl Iterator<Item = &'a Path>,
-) -> Result<()> {
-    let result = reproduce(args, design, protected);
+pub(super) fn run(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis) -> Result<()> {
+    let result = reproduce(args, design, analysis);
     if args.target.json {
         let mut value = match &result {
             Ok(observation) => {
@@ -169,11 +166,7 @@ pub(super) fn run<'a>(
     result.map(|_| ())
 }
 
-fn reproduce<'a>(
-    args: &ReplayOptions,
-    design: &SimDesign,
-    protected: impl Iterator<Item = &'a Path>,
-) -> Result<Observation> {
+fn reproduce(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis) -> Result<Observation> {
     let file = fs::File::open(&args.witness)
         .map_err(|e| invalid(format!("{}: {e}", args.witness.display())))?;
     let case: Counterexample = super::schema::read(file)
@@ -202,7 +195,8 @@ fn reproduce<'a>(
         ));
     }
     let mut steps = case.witness.decode(design, env)?;
-    let run = native::first_failure(design, env, &steps, args.vcd.is_some())?;
+    let record = args.vcd.as_ref().map(|_| &analysis.snapshot);
+    let run = native::first_failure(design, env, &steps, record)?;
     if run.observed != case.expected {
         return Err(mismatch(
             run.failure.span,
@@ -235,9 +229,10 @@ fn reproduce<'a>(
         outputs.push((path.clone(), vcd.as_str()));
     }
     if !outputs.is_empty() {
-        let mut inputs: Vec<&Path> = protected.collect();
-        inputs.push(&args.witness);
-        write_outputs(outputs, inputs.into_iter())?;
+        write_outputs(
+            outputs,
+            analysis.protected().chain([args.witness.as_path()]),
+        )?;
     }
     Ok(Observation::new(run, witness_steps, &case.witness))
 }

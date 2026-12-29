@@ -380,3 +380,54 @@ fn signed_memory_initializers_reach_the_extern_as_complete_packed_words() {
     assert_eq!(calls[1]["inputs"]["d"], minus_one);
     assert_eq!(calls[4]["inputs"]["d"], minimum);
 }
+
+#[test]
+fn canonical_extern_top_needs_a_model_and_remains_ineligible_for_emit_and_inspect() {
+    let p = TestProject::new();
+    p.write("top.syl", "extern cell Top(d:in Bit, y:out Bit)");
+    p.write("echo.py", PEER);
+    p.write("steps.json", r#"[{"drive":{"d":1},"expect":{"y":1}}]"#);
+    fails(&p, &[], "unregistered extern cell Top");
+    assert!(!p.0.join("Top.jsonl").exists());
+
+    success(&p.run(
+        "",
+        &[
+            "sim",
+            "top.syl",
+            "--top",
+            "top.Top",
+            "--extern-model",
+            "top.Top=echo.py",
+            "--stimulus",
+            "steps.json",
+            "--vcd",
+            "top.vcd",
+        ],
+    ));
+    assert_eq!(log(&p, "top.Top")[0]["path"], "top.Top");
+    let bytes = fs::read(p.0.join("top.vcd")).unwrap();
+    let wave = syl_sim::vcd::VcdReader::new(bytes.as_slice()).unwrap();
+    assert!(wave.signals().contains_key("top.Top.y"));
+
+    for action in ["emit", "inspect"] {
+        let output = p.run(
+            "",
+            &[
+                action,
+                "top.syl",
+                "--top",
+                "top.Top",
+                "--diagnostics-format=json",
+            ],
+        );
+        failure(&output);
+        assert!(output.stdout.is_empty());
+        let errors = report(&output);
+        let message = errors["diagnostics"][0]["message"].as_str().unwrap();
+        assert!(
+            message.contains("extern") && message.contains("top.Top"),
+            "{errors}"
+        );
+    }
+}

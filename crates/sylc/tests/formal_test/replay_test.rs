@@ -90,6 +90,56 @@ fn standalone_witness_shrinks_to_first_native_failure_and_passes_on_correct_dut(
 }
 
 #[test]
+fn replay_vcd_verifies_its_sources_and_matches_canonical_inspection_without_tools() {
+    let p = Project::stream();
+    p.write(CASE_PATH, CASE);
+    result(
+        &replay(&p, "fault", &["--vcd", "failure.vcd"]),
+        "reproduced",
+        true,
+    );
+    // The saved case uses a short top. Both canonical and short selections
+    // must resolve to the same specialization without trusting the VCD alone.
+    let run = |command: &str, source: &str, args: &[&str]| {
+        p.command(&[command, "--manifest", "syl.toml", "--std-root", source])
+            .args(args)
+            .env("PATH", p.0.path())
+            .output()
+            .unwrap()
+    };
+    let mut digest = None;
+    for top in ["CheckedSkid", "design_test.CheckedSkid"] {
+        let signal = format!("{top}.down.payload");
+        let selection = ["--top", top, "--signal", &signal];
+        let args = [selection.as_slice(), &["--vcd", "failure.vcd", "--at", "7"]].concat();
+        let trace = run("trace", "fault", &args);
+        assert!(trace.status.success(), "{trace:?}");
+        let trace: Value = serde_json::from_slice(&trace.stdout).unwrap();
+        let provenance = &trace["vcd"]["provenance"];
+        assert_eq!(provenance["status"], "verified");
+        assert_eq!(provenance["schema_version"], 1);
+        let sha = provenance["sha256"].as_str().unwrap().to_owned();
+        assert_eq!(sha.len(), 64);
+        assert_eq!(&sha, digest.get_or_insert(sha.clone()));
+        let inspect = run("inspect", "fault", &selection);
+        assert!(inspect.status.success(), "{inspect:?}");
+        let inspect: Value = serde_json::from_slice(&inspect.stdout).unwrap();
+        let linked = &trace["signals"][0];
+        assert_eq!(linked["path"], signal);
+        assert_eq!(linked["value"], "00000000");
+        assert_eq!(linked["path"], inspect["selected"]);
+        for key in ["uri", "range", "byte_start", "byte_end"] {
+            assert!(!linked["source"][key].is_null());
+            assert_eq!(linked["source"][key], inspect["signals"][0]["source"][key]);
+        }
+        let stale = run("trace", "golden", &args);
+        assert_eq!(stale.status.code(), Some(1));
+        assert_eq!(report(&stale)["diagnostics"][0]["code"], "E_TRACE_STALE");
+        assert!(stale.stdout.is_empty());
+    }
+}
+
+#[test]
 fn wrong_assertion_cycle_message_or_source_is_never_a_success() {
     let p = Project::stream();
     for (field, changed) in [
@@ -103,11 +153,21 @@ fn wrong_assertion_cycle_message_or_source_is_never_a_success() {
         let mut case: Value = serde_json::from_str(CASE).unwrap();
         case["expected"][field] = changed;
         p.write(CASE_PATH, &case.to_string());
-        let out = replay(&p, "fault", &["--stimulus-out", "must_not_exist.json"]);
+        let out = replay(
+            &p,
+            "fault",
+            &[
+                "--stimulus-out",
+                "must_not_exist.json",
+                "--vcd",
+                "must_not_exist.vcd",
+            ],
+        );
         result(&out, "mismatch", false);
         let diagnostics = report(&out);
         assert_eq!(diagnostics["diagnostics"][0]["location"]["start_line"], 14);
         assert!(!p.0.path().join("must_not_exist.json").exists());
+        assert!(!p.0.path().join("must_not_exist.vcd").exists());
     }
 }
 
@@ -177,12 +237,23 @@ fn output_preflight_protects_witness_source_manifest_and_both_outputs() {
     let p = Project::stream();
     p.write(CASE_PATH, CASE);
     p.write("saved.json", "keep");
+    // An image used by a different top remains a protected project input.
+    p.write(
+        "src/rom_test.syl",
+        r#"cell Rom(clk: in Clock, addr: in UInt<1>) -> data: UInt<8> {
+        @mem_init_file("image.hex") mem words: [2] UInt<8>
+        data := words[addr]
+    }"#,
+    );
+    p.write("image.hex", "01\n02\n");
     let root = p.0.path();
+    fs::hard_link(root.join("image.hex"), root.join("rom.vcd")).unwrap();
     fs::hard_link(root.join(CASE_PATH), root.join("alias.vcd")).unwrap();
     let imported = p.read("fault/skid.syl");
     fs::hard_link(root.join("fault/skid.syl"), root.join("imported.vcd")).unwrap();
     fs::hard_link(root.join("saved.json"), root.join("same-output.vcd")).unwrap();
     for vcd in [
+        "rom.vcd",
         "alias.vcd",
         "imported.vcd",
         "same-output.vcd",
@@ -196,6 +267,7 @@ fn output_preflight_protects_witness_source_manifest_and_both_outputs() {
         assert_eq!(report(&out)["diagnostics"][0]["code"], "E_CLI");
         assert_eq!(p.read(CASE_PATH), CASE);
         assert_eq!(p.read("saved.json"), "keep");
+        assert_eq!(p.read("image.hex"), "01\n02\n");
         assert_eq!(p.read("fault/skid.syl"), imported);
         assert_eq!(
             p.read("src/design_test.syl"),
@@ -244,6 +316,8 @@ fn real_solver_tracks_active_low_reset_width_parameters_and_canonical_top() {
         "checked/counterexample.json",
         "--stimulus-out",
         "replayed.json",
+        "--vcd",
+        "specialized.vcd",
     ]);
     result(&out, "reproduced", true);
     assert_eq!(p.read("replayed.json"), p.read("checked/stimulus.json"));
@@ -252,6 +326,28 @@ fn real_solver_tracks_active_low_reset_width_parameters_and_canonical_top() {
     assert_eq!(steps[1]["drive"]["rst_n"], "0");
     assert_eq!(steps[2]["drive"]["rst_n"], "1");
     assert_eq!(steps[2]["drive"]["value"].as_str().unwrap().len(), 73);
+    let trace = |width: &str| {
+        p.run(&[
+            "trace",
+            "--vcd",
+            "specialized.vcd",
+            "--top",
+            "Low",
+            "--param",
+            width,
+            "--signal",
+            "Low.value",
+        ])
+    };
+    let verified = trace("W=73");
+    assert!(verified.status.success(), "{verified:?}");
+    let linked: Value = serde_json::from_slice(&verified.stdout).unwrap();
+    assert_eq!(linked["vcd"]["provenance"]["status"], "verified");
+    assert_eq!(linked["signals"][0]["width"], 73);
+    let stale = trace("W=72");
+    assert_eq!(stale.status.code(), Some(1));
+    assert_eq!(report(&stale)["diagnostics"][0]["code"], "E_TRACE_STALE");
+    assert!(stale.stdout.is_empty());
 }
 
 #[test]

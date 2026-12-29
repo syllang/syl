@@ -63,6 +63,7 @@ pub struct SimInstance {
 /// Instances of one canonical module with identical evaluated parameter bindings.
 #[derive(Clone, Debug)]
 pub struct InstanceFamily {
+    /// Canonical Syl path, or a single emitted name if the HWIR has no path.
     pub module: Vec<String>,
     pub parameters: BTreeMap<String, ParamValue>,
     pub members: Vec<InstanceId>,

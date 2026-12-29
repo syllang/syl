@@ -284,7 +284,44 @@ fn canonical_selection_disambiguates_duplicate_modules_in_a_manifest() {
                 .contains("left.Top, right.Top")
         );
     }
-    for side in ["left", "right"] {
+    fs::write(root.join("steps.json"), r#"[{"drive":{"i":1}}]"#).unwrap();
+    let wave = |action: &str, top: &str, extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_sylc"))
+            .current_dir(root)
+            .args([
+                action,
+                "src",
+                "--top",
+                top,
+                "--vcd",
+                "wave.vcd",
+                "--diagnostics-format=json",
+            ])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let simulate = |top: &str| {
+        wave(
+            "sim",
+            top,
+            &["--backend", "cpu-ref", "--stimulus", "steps.json"],
+        )
+    };
+    let ambiguous = simulate("Top");
+    assert!(!ambiguous.status.success());
+    assert!(ambiguous.stdout.is_empty());
+    assert!(!root.join("wave.vcd").exists());
+    let errors: Value = serde_json::from_slice(&ambiguous.stderr).unwrap();
+    let error = &errors["diagnostics"][0];
+    assert_eq!(error["code"], "E_SIM");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("left.Top, right.Top")
+    );
+    for (side, expected) in [("left", "1"), ("right", "0")] {
         let name = format!("{side}.Top");
         let data = report(&request(root, &["--top", &name, "--signal", "y"]));
         let id = format!("{name}.y");
@@ -295,6 +332,20 @@ fn canonical_selection_disambiguates_duplicate_modules_in_a_manifest() {
                 .unwrap()
                 .ends_with(&format!("/{side}.syl"))
         );
+        let output = simulate(&name);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let linked = wave("trace", &name, &["--signal", &id, "--changes", "--json"]);
+        let trace = report(&linked);
+        assert_eq!(trace["vcd"]["provenance"]["status"], "verified");
+        let value = &trace["signals"][0];
+        assert_eq!(value["path"], id);
+        assert_eq!(value["vcd_path"], id);
+        assert_eq!(value["source"]["uri"], signal(&data, &id)["source"]["uri"]);
+        assert_eq!(value["value"], expected);
     }
 }
 

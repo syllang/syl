@@ -46,6 +46,10 @@ fn canonical_paths_and_unique_short_names_select_exact_modules() {
         design.select_top("Other"),
         Err(HwSelectionError::ExternTop { .. })
     ));
+    let modeled = design.select_top_including_extern("a.Other").unwrap();
+    assert!(modeled.top().is_extern());
+    assert_eq!(modeled.modules().len(), 1);
+    assert_eq!(design.select_top_including_extern("Send").unwrap_err(), err);
     assert_eq!(
         design
             .root_modules()

@@ -8,7 +8,8 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use syl_elab::specialization::{self, Generate, SourceName};
 use syl_hw::{
-    HwDirection, HwInstance, HwOrigin, HwPortDomain, ParametricHwDesign, ParametricHwModule,
+    HwDirection, HwInstance, HwOrigin, HwPortDomain, HwSelection, ParametricHwDesign,
+    ParametricHwModule,
 };
 
 pub(crate) fn concretize(
@@ -17,19 +18,19 @@ pub(crate) fn concretize(
     params: &Bindings,
     physical: Option<&mut PhysicalBindings>,
 ) -> Result<SimDesign> {
-    let module = hw
-        .modules()
-        .iter()
-        .find(|m| m.name() == top || m.canonical_path().join(".") == top)
-        .ok_or_else(|| SimError::Invalid(format!("unknown top module {top}")))?;
+    let selection = hw
+        .select_top_including_extern(top)
+        .map_err(|error| SimError::Invalid(error.to_string()))?;
+    let module = selection.top();
     let origin = module
         .origin()
         .ok_or_else(|| SimError::Invalid(format!("missing origin for {top}")))?;
     let mut lower = Lower {
-        hw,
+        selection,
         design: SimDesign::default(),
         physical,
         active: BTreeSet::new(),
+        templates: BTreeMap::new(),
         clocks: BTreeMap::new(),
         resets: BTreeMap::new(),
         paths: BTreeSet::new(),
@@ -71,10 +72,11 @@ pub(crate) fn concretize(
 }
 
 struct Lower<'a> {
-    hw: &'a ParametricHwDesign,
+    selection: HwSelection<'a>,
     design: SimDesign,
     physical: Option<&'a mut PhysicalBindings>,
-    active: BTreeSet<(String, Bindings)>,
+    active: BTreeSet<TemplateId>,
+    templates: BTreeMap<(&'a str, Bindings), TemplateId>,
     paths: BTreeSet<String>,
     clocks: BTreeMap<SignalId, DomainId>,
     resets: BTreeMap<SignalId, ResetId>,
@@ -193,30 +195,39 @@ impl SimExpr {
 }
 
 impl<'a> Lower<'a> {
+    fn template(&mut self, module: &'a ParametricHwModule, params: &Bindings) -> TemplateId {
+        // Selection guarantees unique emitted names, including older hand-built
+        // HWIR in which more than one module can have an empty canonical path.
+        let families = &mut self.design.families;
+        *self
+            .templates
+            .entry((module.name(), params.clone()))
+            .or_insert_with(|| {
+                let template = TemplateId(families.len());
+                families.push(InstanceFamily {
+                    module: if module.canonical_path().is_empty() {
+                        vec![module.name().to_owned()]
+                    } else {
+                        module.canonical_path().to_vec()
+                    },
+                    parameters: params.clone(),
+                    members: Vec::new(),
+                });
+                template
+            })
+    }
+
     fn instance(&mut self, module: &'a ParametricHwModule, place: Placement<'_>) -> Result<()> {
         let params = specialization::bindings(module, &place.params).map_err(SimError::Invalid)?;
-        let key = (module.name().to_owned(), params.clone());
-        if !self.active.insert(key.clone()) {
+        let template = self.template(module, &params);
+        if !self.active.insert(template) {
             return invalid(format!("recursive instance {}", place.path));
         }
         if !self.paths.insert(place.path.clone()) {
             return invalid(format!("duplicate instance {}", place.path));
         }
         let id = InstanceId(self.design.instances.len());
-        let family = self
-            .design
-            .families
-            .iter()
-            .position(|f| f.module == module.canonical_path() && f.parameters == params)
-            .unwrap_or_else(|| {
-                self.design.families.push(InstanceFamily {
-                    module: module.canonical_path().to_vec(),
-                    parameters: params.clone(),
-                    members: Vec::new(),
-                });
-                self.design.families.len() - 1
-            });
-        self.design.families[family].members.push(id);
+        self.design.families[template.0].members.push(id);
         let source = SourceLocation {
             instance: id,
             path: place.path.clone(),
@@ -226,7 +237,7 @@ impl<'a> Lower<'a> {
         self.design.instances.push(SimInstance {
             source,
             parent: place.parent,
-            template: TemplateId(family),
+            template,
             ports: Vec::new(),
         });
         let mut scope = Scope {
@@ -294,7 +305,7 @@ impl<'a> Lower<'a> {
         } else {
             self.block(module.items(), &mut scope)?;
         }
-        self.active.remove(&key);
+        self.active.remove(&template);
         Ok(())
     }
 
@@ -369,16 +380,9 @@ impl<'a> Lower<'a> {
 
     fn child(&mut self, instance: &HwInstance, origin: &HwOrigin, scope: &Scope) -> Result<()> {
         let module = self
-            .hw
-            .modules()
-            .iter()
-            .find(|m| m.canonical_path() == instance.target_canonical_path())
-            .ok_or_else(|| {
-                SimError::Invalid(format!(
-                    "unknown instance target {:?}",
-                    instance.target_canonical_path()
-                ))
-            })?;
+            .selection
+            .target(instance)
+            .map_err(|error| SimError::Invalid(error.to_string()))?;
         let source = match origin.source_field() {
             Some(binding) => scope.binding(binding, origin),
             None => scope.source(instance.source_name(), origin),
