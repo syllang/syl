@@ -29,15 +29,21 @@ impl<'a> DriverGuardSet<'a> {
     }
 
     pub(super) fn is_mutually_exclusive(&self) -> bool {
-        if self.first.is_root() || self.second.is_root() || self.first == self.second {
-            return false;
-        }
-        for (left, right) in self.first.frames().iter().zip(self.second.frames()) {
-            if left == right {
-                continue;
+        self.opposite_position().is_some()
+    }
+
+    pub(super) fn opposite_position(&self) -> Option<usize> {
+        for (pos, (left, right)) in self
+            .first
+            .frames()
+            .iter()
+            .zip(self.second.frames())
+            .enumerate()
+        {
+            if left != right {
+                return left.is_opposite_if_branch(right).then_some(pos);
             }
-            return left.is_opposite_if_branch(right);
         }
-        false
+        None
     }
 }

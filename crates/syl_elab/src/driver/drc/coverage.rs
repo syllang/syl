@@ -1,3 +1,5 @@
+mod packed;
+
 use super::{
     guard_coverage::GuardCoverage,
     loop_bounds::{DriverLoopGuard, PackedElement},
@@ -10,6 +12,31 @@ use crate::{
 };
 use std::collections::BTreeMap;
 use syl_hw::ObjectId;
+use syl_span::Span;
+
+type Proof = Result<(), CoverageGap>;
+type GuardProofs<'a> = Vec<(&'a EirGuard, Proof)>;
+
+#[derive(Clone, Default)]
+#[non_exhaustive]
+pub(super) struct CoverageGap(Option<(String, Span)>);
+
+impl CoverageGap {
+    pub(super) fn error(
+        self,
+        span: Span,
+        fallback: impl FnOnce() -> String,
+        kind: impl FnOnce(String) -> DriverError,
+    ) -> CompileError {
+        match self.0 {
+            Some((name, field)) => {
+                let label = format!("field {name} declared here");
+                CompileError::driver_error_with_related(kind(name), span, vec![(field, label)])
+            }
+            None => CompileError::driver_error(kind(fallback()), span),
+        }
+    }
+}
 
 #[non_exhaustive]
 pub(super) struct DriverCompletenessChecker<'a> {
@@ -43,12 +70,11 @@ impl<'a> DriverCompletenessChecker<'a> {
                 }
                 let coverage =
                     PortCoverageChecker::new(module.name(), port, self.objects, self.drives);
-                if !coverage.is_complete() {
-                    errors.push(CompileError::driver_error(
-                        DriverError::UndrivenOut {
-                            name: port.name().to_string(),
-                        },
+                if let Err(gap) = coverage.prove() {
+                    errors.push(gap.error(
                         port.origin().span(),
+                        || port.name().to_owned(),
+                        |name| DriverError::UndrivenOut { name },
                     ));
                 }
             }
@@ -83,16 +109,15 @@ impl<'a> DriverReadCompletenessChecker<'a> {
     pub(super) fn collect_errors(&self, proofs: &mut SignalProofs<'a>) -> Vec<CompileError> {
         let mut errors = Vec::new();
         for read in self.reads {
-            let Some(root) = ReadRoot::new(read.source_place()).local_signal(self.creates) else {
+            let Some(root) = PlaceRoot::new(read.source_place()).local_signal(self.creates) else {
                 continue;
             };
             let coverage = SignalCoverage::new(root, self.objects, self.drives);
-            if !coverage.is_read_complete(read, proofs) {
-                errors.push(CompileError::driver_error(
-                    DriverError::UndrivenRead {
-                        name: read.source_place().display(),
-                    },
+            if let Err(gap) = coverage.prove_read(read, proofs) {
+                errors.push(gap.error(
                     read.origin().span(),
+                    || read.source_place().display(),
+                    |name| DriverError::UndrivenRead { name },
                 ));
             }
         }
@@ -103,7 +128,7 @@ impl<'a> DriverReadCompletenessChecker<'a> {
 #[derive(Default)]
 #[non_exhaustive]
 pub(super) struct SignalProofs<'a> {
-    results: BTreeMap<ObjectId, Vec<(&'a EirGuard, bool)>>,
+    results: BTreeMap<(ObjectId, Option<&'a DriverPlace>), GuardProofs<'a>>,
 }
 
 impl<'a> SignalProofs<'a> {
@@ -111,14 +136,26 @@ impl<'a> SignalProofs<'a> {
         &mut self,
         object: ObjectId,
         guard: &'a EirGuard,
-        prove: impl FnOnce() -> bool,
-    ) -> bool {
-        let entries = self.results.entry(object).or_default();
+        prove: impl FnOnce() -> Proof,
+    ) -> Proof {
+        self.lookup_place(object, guard, None, prove)
+    }
+
+    fn lookup_place(
+        &mut self,
+        object: ObjectId,
+        guard: &'a EirGuard,
+        place: Option<&'a DriverPlace>,
+        prove: impl FnOnce() -> Proof,
+    ) -> Proof {
+        // A proof for a single projected read cannot validate other fields
+        // of this object, even when the read guards are identical.
+        let entries = self.results.entry((object, place)).or_default();
         if let Some((_, complete)) = entries.iter().find(|(context, _)| *context == guard) {
-            return *complete;
+            return complete.clone();
         }
         let complete = prove();
-        entries.push((guard, complete));
+        entries.push((guard, complete.clone()));
         complete
     }
 }
@@ -146,12 +183,25 @@ impl<'a> PortCoverageChecker<'a> {
         }
     }
 
-    fn is_complete(&self) -> bool {
-        let root = CoverageRoot::new(self.objects.object_id(
-            self.module,
-            self.port.name(),
-            &EirGuard::root(),
-        ));
+    fn prove(&self) -> Proof {
+        let scope = EirGuard::root();
+        let id = self
+            .objects
+            .object_id(self.module, self.port.name(), &scope);
+        if self.is_complete(CoverageRoot::new(id)) {
+            return Ok(());
+        }
+        let id = id.ok_or_else(CoverageGap::default)?;
+        packed::PackedCoverage::new(id, self.objects, &scope).prove(
+            self.drives
+                .iter()
+                .filter(|drive| drive.module() == self.module),
+            &scope,
+            None,
+        )
+    }
+
+    fn is_complete(&self, root: CoverageRoot) -> bool {
         let bound = DriverBound::from_eir_bound(self.port.width_bound());
         let Some(width) = bound.value() else {
             let drives = self
@@ -218,35 +268,44 @@ impl<'a> SignalCoverage<'a> {
             .filter(|drive| drive.module() == self.root.module())
     }
 
-    pub(super) fn is_complete(&self, proofs: &mut SignalProofs<'a>) -> bool {
+    pub(super) fn prove(&self, proofs: &mut SignalProofs<'a>) -> Proof {
         let scope = self.root.guard();
         proofs.lookup(self.root.object_id(), scope, || {
-            self.is_complete_under(scope, None)
+            self.prove_under(scope, None)
         })
     }
 
-    fn is_read_complete(&self, read: &'a ReadFact, proofs: &mut SignalProofs<'a>) -> bool {
+    fn prove_read(&self, read: &'a ReadFact, proofs: &mut SignalProofs<'a>) -> Proof {
         let guard = read.guard();
         if !guard.frames().starts_with(self.root.guard().frames()) {
-            return false;
+            return Err(CoverageGap::default());
         }
-        // Coverage at the declaration suffices under any nested read guard,
-        // including a read in a different loop from the drivers.
-        if self.is_complete(proofs) {
-            return true;
+        // Cache whole-root proofs (including the first uncovered field)
+        // across readers. An individual read can still need fewer lanes.
+        if self.prove(proofs).is_ok() {
+            return Ok(());
         }
-        // A narrower guard may still cover this read. A concrete projection
-        // depends on the bits read, so only cache whole-root proofs.
-        let object = self.root.object_id();
-        if self
-            .objects
-            .width(object)
-            .is_some_and(|width| width.value().is_none())
-        {
-            proofs.lookup(object, guard, || self.is_complete_under(guard, None))
-        } else {
-            self.is_complete_under(guard, Some(read.source_place()))
+        let whole = proofs.lookup(self.root.object_id(), guard, || {
+            self.prove_under(guard, None)
+        });
+        if whole.is_ok() || matches!(read.source_place(), DriverPlace::Object(_)) {
+            return whole;
         }
+        let place = Some(read.source_place());
+        proofs.lookup_place(self.root.object_id(), guard, place, || {
+            self.prove_under(guard, place)
+        })
+    }
+
+    fn prove_under(&self, context: &EirGuard, read: Option<&DriverPlace>) -> Proof {
+        if self.is_complete_under(context, read) {
+            return Ok(());
+        }
+        packed::PackedCoverage::new(self.root.object_id(), self.objects, self.root.guard()).prove(
+            self.drivers(),
+            context,
+            read,
+        )
     }
 
     fn is_complete_under(&self, context: &EirGuard, read: Option<&DriverPlace>) -> bool {
@@ -306,11 +365,11 @@ impl CoverageRoot {
 }
 
 #[non_exhaustive]
-struct ReadRoot<'a> {
+struct PlaceRoot<'a> {
     place: &'a DriverPlace,
 }
 
-impl<'a> ReadRoot<'a> {
+impl<'a> PlaceRoot<'a> {
     fn new(place: &'a DriverPlace) -> Self {
         Self { place }
     }

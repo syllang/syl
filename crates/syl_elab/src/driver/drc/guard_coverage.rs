@@ -9,11 +9,6 @@ use std::collections::BTreeMap;
 ///    both the `IfThen(L)` and `IfElse(L)` branches have their own covering
 ///    sets of *residual* frames (the frames after removing the split frame).
 ///
-/// **Depth limit:** The exhaustive if-split check (`has_exhaustive_if_split`)
-/// only works for **single-level** if-else splits. Nested if-elses with the
-/// same label would be conflated because `BranchTails` groups by label alone,
-/// not by the full frame prefix leading to that label.
-///
 /// **Residual framing:** `covers_under` strips a common context prefix from
 /// each guard before checking coverage. If a drive guard `[A, B, C]` is
 /// checked under context `[A, B]`, the residual is `[C]`. This allows checking
@@ -34,7 +29,7 @@ impl<'a> GuardCoverage<'a> {
 
     pub(super) fn covers_unconditionally(&self) -> bool {
         let frames = self.guards.iter().map(|guard| guard.frames()).collect();
-        GuardFrameCoverage::new(frames).covers()
+        paths_cover(frames, frame_choice)
     }
 
     pub(super) fn covers_under(&self, context: &EirGuard) -> bool {
@@ -46,7 +41,7 @@ impl<'a> GuardCoverage<'a> {
                 frames.push(residual);
             }
         }
-        GuardFrameCoverage::new(frames).covers()
+        paths_cover(frames, frame_choice)
     }
 }
 
@@ -72,67 +67,31 @@ impl<'a> GuardFrameRelation<'a> {
     }
 }
 
-#[non_exhaustive]
-struct GuardFrameCoverage<'a> {
-    frames: Vec<&'a [EirGuardFrame]>,
+fn frame_choice(frame: &EirGuardFrame) -> Option<(&EirGuardLabel, bool)> {
+    match frame {
+        EirGuardFrame::IfThen { label } => Some((label, true)),
+        EirGuardFrame::IfElse { label } => Some((label, false)),
+        EirGuardFrame::Loop { .. } => None,
+    }
 }
 
-impl<'a> GuardFrameCoverage<'a> {
-    fn new(frames: Vec<&'a [EirGuardFrame]>) -> Self {
-        Self { frames }
-    }
-
-    fn covers(&self) -> bool {
-        self.frames
-            .iter()
-            .any(|frames| self.is_unconditional_path(frames))
-            || self.has_exhaustive_if_split()
-    }
-
-    fn has_exhaustive_if_split(&self) -> bool {
-        let mut splits = BTreeMap::<&EirGuardLabel, BranchTails<'a>>::new();
-        for frames in &self.frames {
-            let Some((head, tail)) = frames.split_first() else {
-                continue;
-            };
-            match head {
-                EirGuardFrame::IfThen { label } => {
-                    splits.entry(label).or_default().add_then(tail);
-                }
-                EirGuardFrame::IfElse { label } => {
-                    splits.entry(label).or_default().add_else(tail);
-                }
-                EirGuardFrame::Loop { .. } => {}
-            }
+/// Group each split only below its common prefix. Consumers can supply a
+/// resolved predicate instead of the source label when the projection proves
+/// two separately written conditions refer to the same decision.
+pub(super) fn paths_cover<'a, F, K: Ord + 'a>(
+    paths: Vec<&'a [F]>,
+    choice: impl Fn(&'a F) -> Option<(&'a K, bool)> + Copy,
+) -> bool {
+    let mut splits = BTreeMap::<&K, [Vec<&[F]>; 2]>::new();
+    for path in paths {
+        let Some((head, tail)) = path.split_first() else {
+            return true;
+        };
+        if let Some((key, positive)) = choice(head) {
+            splits.entry(key).or_default()[usize::from(positive)].push(tail);
         }
-        splits.values().any(BranchTails::covers)
     }
-
-    fn is_unconditional_path(&self, frames: &[EirGuardFrame]) -> bool {
-        frames.is_empty()
-    }
-}
-
-#[derive(Default)]
-#[non_exhaustive]
-struct BranchTails<'a> {
-    then_tails: Vec<&'a [EirGuardFrame]>,
-    else_tails: Vec<&'a [EirGuardFrame]>,
-}
-
-impl<'a> BranchTails<'a> {
-    fn add_then(&mut self, frames: &'a [EirGuardFrame]) {
-        self.then_tails.push(frames);
-    }
-
-    fn add_else(&mut self, frames: &'a [EirGuardFrame]) {
-        self.else_tails.push(frames);
-    }
-
-    fn covers(&self) -> bool {
-        !self.then_tails.is_empty()
-            && !self.else_tails.is_empty()
-            && GuardFrameCoverage::new(self.then_tails.clone()).covers()
-            && GuardFrameCoverage::new(self.else_tails.clone()).covers()
-    }
+    splits.into_values().any(|[no, yes]| {
+        !no.is_empty() && !yes.is_empty() && paths_cover(no, choice) && paths_cover(yes, choice)
+    })
 }
