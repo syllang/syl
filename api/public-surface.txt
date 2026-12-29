@@ -2934,6 +2934,10 @@ syl_session|method|syl_session::document::SourceDocument::path|fn(self: &Self) -
 syl_session|method|syl_session::document::SourceDocument::text|fn(self: &Self) -> &str
 syl_session|method|syl_session::document::SourceDocument::uri|fn(self: &Self) -> &DocumentUri
 syl_session|method|syl_session::document::SourceDocument::version|fn(self: &Self) -> DocumentVersion
+syl_session|method|syl_session::edit::DiagnosticEdit::diagnostic_range|fn(self: &Self) -> SourceRange
+syl_session|method|syl_session::edit::DiagnosticEdit::preview|fn(self: &Self) -> &str
+syl_session|method|syl_session::edit::DiagnosticEdit::target|fn(self: &Self) -> (&[String], &str)
+syl_session|method|syl_session::edit::DiagnosticEdit::uri|fn(self: &Self) -> &str
 syl_session|method|syl_session::error::ProjectError::dependency_code|fn(self: &Self) -> Option<&str>
 syl_session|method|syl_session::hardware::HardwareIndex::build|fn(snapshot: &AnalysisSnapshot, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
 syl_session|method|syl_session::hardware::HardwareIndex::for_uri|fn(snapshot: &AnalysisSnapshot, uri: &DocumentUri, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
@@ -3052,6 +3056,7 @@ syl_session|method|syl_session::snapshot::model::AnalysisFile::uri|fn(self: &Sel
 syl_session|method|syl_session::snapshot::model::AnalysisFile::version|fn(self: &Self) -> DocumentVersion
 syl_session|method|syl_session::snapshot::model::AnalysisSnapshot::ast_files|fn(self: &Self) -> Vec<AstFile>
 syl_session|method|syl_session::snapshot::model::AnalysisSnapshot::content_digest|fn(self: &Self, token: &CancellationToken) -> Result<String, ProjectError>
+syl_session|method|syl_session::snapshot::model::AnalysisSnapshot::diagnostic_edit|fn(self: &Self, token: &CancellationToken) -> Result<Option<DiagnosticEdit>, ProjectError>
 syl_session|method|syl_session::snapshot::model::AnalysisSnapshot::diagnostics|fn(self: &Self) -> &[Diagnostic]
 syl_session|method|syl_session::snapshot::model::AnalysisSnapshot::elaboration_diagnostics_with_token|fn(self: &Self, token: &CancellationToken) -> Result<&[Diagnostic], ProjectError>
 syl_session|method|syl_session::snapshot::model::AnalysisSnapshot::file_by_uri|fn(self: &Self, uri: &DocumentUri) -> Option<&AnalysisFile>
@@ -3124,6 +3129,7 @@ syl_session|struct|syl_session::database::AnalysisDatabase|public
 syl_session|struct|syl_session::database::revision::DatabaseRevision|public
 syl_session|struct|syl_session::document::DocumentVersion|public
 syl_session|struct|syl_session::document::SourceDocument|public
+syl_session|struct|syl_session::edit::DiagnosticEdit|public
 syl_session|struct|syl_session::hardware::HardwareIndex|public
 syl_session|struct|syl_session::hardware::InspectOptions|public
 syl_session|struct|syl_session::hardware::focus::FocusedInspection|public
@@ -3192,6 +3198,7 @@ syl_session|use|DependencyLock|named|source=lock::DependencyLock
 syl_session|use|DependencyLock|named|source=manifest::DependencyLock
 syl_session|use|DependencyPage|named|source=pages::DependencyPage
 syl_session|use|Dependency|named|source=model::Dependency
+syl_session|use|DiagnosticEdit|named|source=edit::DiagnosticEdit
 syl_session|use|Direction|named|source=model::Direction
 syl_session|use|DocumentOrigin|named|source=document::DocumentOrigin
 syl_session|use|DocumentPage|named|source=pages::DocumentPage
