@@ -189,7 +189,7 @@ impl<'a> DriverDrcChecker<'a> {
                 && claim.target_place().overlaps(drive.target_place())
                 && !separated_by_loop(claim, drive)
                 && !PackedProjection::disjoint(claim, drive, self.facts.objects())
-                && DriveConflict::new(claim, drive).can_conflict()
+                && DriveConflict::new(claim, drive, self.facts.objects()).can_conflict()
         })?;
         let mut related = conflict_related(
             previous.origin(),

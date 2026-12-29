@@ -1,4 +1,5 @@
-use crate::driver::DriveFact;
+use super::projection::same_enable;
+use crate::driver::{DriveFact, place::DriverObjectTable};
 use crate::eir::{EirBinaryOp, EirExpr, EirSelectArm, EirUnaryOp};
 use std::collections::BTreeMap;
 
@@ -6,16 +7,25 @@ use std::collections::BTreeMap;
 pub(super) struct DriveConflict<'a> {
     previous: &'a DriveFact,
     current: &'a DriveFact,
+    objects: &'a DriverObjectTable,
 }
 
 impl<'a> DriveConflict<'a> {
-    pub(super) fn new(previous: &'a DriveFact, current: &'a DriveFact) -> Self {
-        Self { previous, current }
+    pub(super) fn new(
+        previous: &'a DriveFact,
+        current: &'a DriveFact,
+        objects: &'a DriverObjectTable,
+    ) -> Self {
+        Self {
+            previous,
+            current,
+            objects,
+        }
     }
 
     pub(super) fn can_conflict(&self) -> bool {
-        DriveActivity::from_drive(self.previous)
-            .can_overlap(&DriveActivity::from_drive(self.current))
+        self.classify(self.previous)
+            .can_overlap(&self.classify(self.current))
     }
 }
 
@@ -26,10 +36,6 @@ enum DriveActivity {
 }
 
 impl DriveActivity {
-    fn from_drive(drive: &DriveFact) -> Self {
-        DriveActivityClassifier::new(drive.value()).classify()
-    }
-
     fn can_overlap(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Inactive, _) | (_, Self::Inactive) => false,
@@ -41,17 +47,9 @@ impl DriveActivity {
     }
 }
 
-struct DriveActivityClassifier<'a> {
-    value: Option<&'a EirExpr>,
-}
-
-impl<'a> DriveActivityClassifier<'a> {
-    fn new(value: Option<&'a EirExpr>) -> Self {
-        Self { value }
-    }
-
-    fn classify(&self) -> DriveActivity {
-        let Some(value) = self.value else {
+impl DriveConflict<'_> {
+    fn classify(&self, drive: &DriveFact) -> DriveActivity {
+        let Some(value) = drive.value() else {
             return DriveActivity::Active(Some(BoolFormula::True));
         };
         self.classify_expr(value)
@@ -84,10 +82,10 @@ impl<'a> DriveActivityClassifier<'a> {
     ) -> DriveActivity {
         let mut enables = Vec::new();
         if self.is_active_value(then_value) {
-            enables.push(BoolFormula::from_expr(cond));
+            enables.push(BoolFormula::from_expr(cond, self));
         }
         if self.is_active_value(else_value) {
-            enables.push(BoolFormula::from_expr(cond).negated());
+            enables.push(BoolFormula::from_expr(cond, self).negated());
         }
         self.activity_from_enables(enables)
     }
@@ -99,7 +97,7 @@ impl<'a> DriveActivityClassifier<'a> {
         let enables = arms
             .iter()
             .filter(|arm| self.is_active_value(arm.value()))
-            .map(|arm| BoolFormula::from_expr(arm.guard()))
+            .map(|arm| BoolFormula::from_expr(arm.guard(), self))
             .collect();
         self.activity_from_enables(enables)
     }
@@ -117,36 +115,70 @@ impl<'a> DriveActivityClassifier<'a> {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Atom {
+    key: String,
+    shared: bool,
+}
+
 #[derive(Clone)]
 enum BoolFormula {
     True,
     False,
-    Atom(String),
+    Atom(Atom),
     Not(Box<BoolFormula>),
     And(Vec<BoolFormula>),
     Or(Vec<BoolFormula>),
 }
 
 impl BoolFormula {
-    fn from_expr(expr: &EirExpr) -> Self {
+    fn from_expr(expr: &EirExpr, pair: &DriveConflict<'_>) -> Self {
         match expr {
             EirExpr::Bool(true) => Self::True,
             EirExpr::Bool(false) => Self::False,
             EirExpr::Unary {
                 op: EirUnaryOp::Not,
                 expr,
-            } => Self::from_expr(expr).negated(),
+            } => Self::from_expr(expr, pair).negated(),
+            // Select and mux guards are single-bit hardware expressions.
+            // Shared factors can still exclude two drives even when their
+            // other factors refer to different iterations.
             EirExpr::Binary {
-                op: EirBinaryOp::AndAnd,
+                op: EirBinaryOp::AndAnd | EirBinaryOp::BitAnd,
                 left,
                 right,
-            } => Self::And(vec![Self::from_expr(left), Self::from_expr(right)]),
+            } => Self::And(vec![
+                Self::from_expr(left, pair),
+                Self::from_expr(right, pair),
+            ]),
             EirExpr::Binary {
-                op: EirBinaryOp::OrOr,
+                op: EirBinaryOp::OrOr | EirBinaryOp::BitOr,
                 left,
                 right,
-            } => Self::Or(vec![Self::from_expr(left), Self::from_expr(right)]),
-            _ => Self::Atom(expr.fact_key()),
+            } => Self::Or(vec![
+                Self::from_expr(left, pair),
+                Self::from_expr(right, pair),
+            ]),
+            _ => Self::Atom(Atom {
+                key: expr.fact_key(),
+                shared: same_enable(pair.previous, pair.current, pair.objects, expr),
+            }),
+        }
+    }
+
+    // A guard paired with its exact negation needs no DNF expansion. Check
+    // every leaf for shared identity, including wide conjunctions that
+    // would otherwise exceed the bounded term count.
+    fn complements(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::True, Self::False) | (Self::False, Self::True) => true,
+            (Self::Atom(a), Self::Not(b)) | (Self::Not(b), Self::Atom(a)) => {
+                a.shared && matches!(b.as_ref(), Self::Atom(x) if x == a)
+            }
+            (Self::And(a), Self::Or(b)) | (Self::Or(a), Self::And(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.complements(y))
+            }
+            _ => false,
         }
     }
 
@@ -173,6 +205,9 @@ impl<'a> BoolProof<'a> {
     }
 
     fn is_mutually_exclusive(&self) -> bool {
+        if self.left.complements(self.right) {
+            return true;
+        }
         let Some(left_terms) = Dnf::from_formula(self.left).terms else {
             return false;
         };
@@ -245,7 +280,7 @@ impl Dnf {
 
 #[derive(Clone)]
 struct BoolTerm {
-    literals: BTreeMap<String, bool>,
+    literals: BTreeMap<Atom, bool>,
 }
 
 impl BoolTerm {
@@ -255,7 +290,7 @@ impl BoolTerm {
         }
     }
 
-    fn from_literal(name: String, value: bool) -> Self {
+    fn from_literal(name: Atom, value: bool) -> Self {
         let mut term = Self::new();
         term.literals.insert(name, value);
         term
@@ -273,8 +308,10 @@ impl BoolTerm {
     }
 
     fn contradicts(&self, other: &Self) -> bool {
-        self.literals
-            .iter()
-            .any(|(name, value)| other.literals.get(name).is_some_and(|other| other != value))
+        // Terms within a drive share its iteration. Across drives, only a
+        // shared atom can prove that the two enables exclude one another.
+        self.literals.iter().any(|(name, value)| {
+            name.shared && other.literals.get(name).is_some_and(|other| other != value)
+        })
     }
 }

@@ -98,28 +98,31 @@ impl<'a> Claim<'a> {
         let mut choices = Vec::new();
         for (index, (frame, axis)) in inner.iter().zip(axes).enumerate() {
             match frame {
-                EirGuardFrame::Loop { .. } => bindings.push(axis?),
+                EirGuardFrame::Loop { index, .. } => bindings.push((index, axis?)),
                 EirGuardFrame::IfThen { label } | EirGuardFrame::IfElse { label } => {
                     let position = scope.frames().len() + index;
                     let (test, positive) = coverage_choice(&projection, guard, position, objects)?;
                     match test {
-                        Predicate::Lane { dimension, point } => {
-                            // A literal test selects a point (or its
-                            // complement) within this projected dimension.
+                        Predicate::Lane { dimension, range } => {
                             let Part::Run { low, end, except } = &mut parts[dimension] else {
                                 return None;
                             };
-                            if positive {
-                                *low = (*low).max(point);
-                                let after = point.checked_add(1)?;
-                                *end = Some(end.map_or(after, |stop| stop.min(after)));
-                            } else {
-                                except.push(point);
+                            *low = (*low).max(range.low);
+                            if let Some(stop) = range.end {
+                                *end = Some(end.map_or(stop, |old| old.min(stop)));
                             }
+                            except.extend(range.except);
                             continue;
                         }
                         Predicate::Source(_) if !bindings.is_empty() => {
-                            branches.push((label, bindings.clone()));
+                            let relevant = bindings
+                                .iter()
+                                .filter(|(index, _)| {
+                                    objects.may_depend_on(projection.root, label, index)
+                                })
+                                .map(|(_, axis)| *axis)
+                                .collect();
+                            branches.push((label, relevant));
                         }
                         _ => {}
                     }

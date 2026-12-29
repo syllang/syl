@@ -8,7 +8,7 @@ mod overlap;
 
 pub(crate) use bounds::layout::{DriverField, DriverLayout, LayoutKind};
 pub(crate) use bounds::{DriverBitRange, DriverBound, DriverStaticRange};
-pub(crate) use conditions::{LoopEndpoint, StaticTest};
+pub(crate) use conditions::{LoopEndpoint, StaticTest, expression_inputs};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
@@ -55,9 +55,17 @@ impl DriverObject {
 }
 
 #[non_exhaustive]
+struct ObjectMetadata {
+    module: String,
+    width: DriverBound,
+    // Iterations that enclose the declaration create distinct objects.
+    declaration_depth: usize,
+}
+
+#[non_exhaustive]
 pub(crate) struct DriverObjectTable {
     objects: BTreeMap<(String, String), Vec<(EirGuard, ObjectId)>>,
-    bounds: Vec<(String, DriverBound)>,
+    metadata: Vec<ObjectMetadata>,
     memories: BTreeSet<ObjectId>,
     parameters: BTreeSet<(String, String)>,
     layouts: BTreeMap<ObjectId, (String, DriverLayout)>,
@@ -69,7 +77,7 @@ impl DriverObjectTable {
     pub(crate) fn new() -> Self {
         Self {
             objects: BTreeMap::new(),
-            bounds: Vec::new(),
+            metadata: Vec::new(),
             memories: BTreeSet::new(),
             parameters: BTreeSet::new(),
             layouts: BTreeMap::new(),
@@ -92,7 +100,7 @@ impl DriverObjectTable {
         if let Some((_, id)) = declarations.iter().find(|(guard, _)| guard == scope) {
             return *id;
         }
-        let id = ObjectId::new(self.bounds.len());
+        let id = ObjectId::new(self.metadata.len());
         // Preserve the separate length and stride for e.g. [N+1] UInt<W>.
         // A comparison in elements avoids expanding (N+1)*W into a sum.
         if let EirExpr::Binary {
@@ -108,8 +116,11 @@ impl DriverObjectTable {
                     .insert(id, (DriverBound::from_eir_expr(left), stride));
             }
         }
-        self.bounds
-            .push((module.to_owned(), DriverBound::from_eir_bound(width)));
+        self.metadata.push(ObjectMetadata {
+            module: module.to_owned(),
+            width: DriverBound::from_eir_bound(width),
+            declaration_depth: scope.frames().len(),
+        });
         declarations.push((scope.clone(), id));
         id
     }
@@ -134,7 +145,13 @@ impl DriverObjectTable {
     }
 
     pub(crate) fn width(&self, id: ObjectId) -> Option<&DriverBound> {
-        self.bounds.get(id.get()).map(|(_, width)| width)
+        self.metadata.get(id.get()).map(|object| &object.width)
+    }
+
+    pub(crate) fn declaration_depth(&self, id: ObjectId) -> Option<usize> {
+        self.metadata
+            .get(id.get())
+            .map(|object| object.declaration_depth)
     }
 
     pub(crate) fn array_length(
@@ -151,8 +168,9 @@ impl DriverObjectTable {
     }
 
     pub(crate) fn is_parameter(&self, root: ObjectId, name: &str, scope: &EirGuard) -> bool {
-        self.bounds.get(root.get()).is_some_and(|(module, _)| {
-            self.parameters.contains(&(module.clone(), name.to_owned()))
+        self.metadata.get(root.get()).is_some_and(|object| {
+            self.parameters
+                .contains(&(object.module.clone(), name.to_owned()))
                 && self.sibling_id(root, name, scope).is_none()
         })
     }
@@ -168,8 +186,8 @@ impl DriverObjectTable {
         scope: &EirGuard,
     ) -> Option<ObjectId> {
         // The index can be declared below the array being indexed.
-        let (module, _) = self.bounds.get(root.get())?;
-        self.object_id(module, name, scope)
+        let object = self.metadata.get(root.get())?;
+        self.object_id(&object.module, name, scope)
     }
 
     pub(crate) fn sibling_width(
