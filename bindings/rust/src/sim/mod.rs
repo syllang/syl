@@ -315,14 +315,19 @@ impl Session {
     }
 
     /// Assert the unique reset for the requested number of pulses, then release and settle.
+    /// With zero pulses, assert and release without selecting any clock. Only
+    /// asynchronous resets take effect without an active edge.
     pub fn reset_cycles(&mut self, count: u32) -> Result<()> {
         let rst = self.unique("reset", |p| p.reset.is_some())?;
-        let clock = self.unique("clock", |p| p.clock)?;
-        self.reset_on(&rst, [clock], count)
+        let clock = (count > 0)
+            .then(|| self.unique("clock", |p| p.clock))
+            .transpose()?;
+        self.reset_on(&rst, clock, count)
     }
 
     /// Assert a selected reset with the declared polarity, pulse only the
     /// selected clocks together, then release it without an extra pulse.
+    /// Supply an empty clock list for a reset with zero pulses.
     pub fn reset_on(
         &mut self,
         reset: &str,
@@ -336,13 +341,18 @@ impl Session {
             .and_then(|p| p.reset)
             .ok_or_else(|| Error::Invalid(format!("unknown reset {reset}")))?
             == Polarity::High;
-        let clocks = clock_group(clocks)?;
-        self.apply(
-            Step::new()
-                .drive(reset, active)
-                .clocks(clocks)
-                .repeat(count),
-        )?;
+        let assertion = Step::new().drive(reset, active);
+        let assertion = if count == 0 {
+            if clocks.into_iter().next().is_some() {
+                return Err(Error::Invalid(
+                    "a zero-pulse reset requires an empty clock list".into(),
+                ));
+            }
+            assertion
+        } else {
+            assertion.clocks(clock_group(clocks)?).repeat(count)
+        };
+        self.apply(assertion)?;
         self.poke(reset, !active)
     }
 

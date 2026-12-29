@@ -85,6 +85,7 @@ active-low resets, two clocks, a saved instance and 257-bit words.
 | `dut.step()?` or `dut.steps(32)?` | Pulse the unique clock. Repeats are batched in the simulator. |
 | `dut.step_on(["src_clk", "dst_clk"])?` | Pulse named clocks simultaneously. Use `dut.steps_on(["dst_clk"], 8)?` to repeat a selected group. |
 | `dut.reset_cycles(2)?` | Assert the unique reset using its polarity for two pulses and release it without an extra pulse. For multiple domains use `dut.reset_on("src_rst", ["src_clk"], 2)?`. |
+| `dut.reset_cycles(0)?` | Assert and release the unique reset with two clock-free settles, even on a multi-clock design. For a named reset use `dut.reset_on("rst_n", Vec::<&str>::new(), 0)?`. Synchronous registers need a clock pulse to sample reset. |
 | `dut.expect("down_valid", true)?` | Perform a clock-free settle and compare the exact four-state value. A mismatch ends this session. |
 | `dut.wait_until(8, predicate)?` | Test the current state and wait for at most eight more pulses of the unique clock. Use `dut.wait_until_on(["dst_clk"], 8, predicate)?` to wait on a specific domain. A wait timeout leaves the simulator usable. |
 

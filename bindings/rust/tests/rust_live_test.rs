@@ -635,3 +635,68 @@ fn initial_memory_reads_skip_output_checks_and_rejections_do_not_advance() -> Re
     assert!(first.contains(r#""step":0"#));
     Ok(())
 }
+
+#[test]
+fn clock_free_active_low_reset_is_released_and_replayable() -> Result<()> {
+    let tmp = tempdir()?;
+    let trace = tmp.path().join("reset.jsonl");
+    let design = Design::new("examples/std/cdc.syl", "Sync2FFAsyncLow").cwd(root());
+    let mut dut = design.simulator().record(&trace).open()?;
+    assert!(dut.steps(0).is_err());
+    assert!(dut.reset_on("dst_rst_n", ["dst_clk"], 0).is_err());
+    assert!(dut.reset_on("dst_rst_n", Vec::<&str>::new(), 1).is_err());
+    assert_eq!(dut.step_count(), 0);
+    dut.reset_cycles(0)?;
+    assert_eq!((dut.step_count(), dut.cycle()), (2, 0));
+    assert!(dut.peek("dst_rst_n")?.as_bool()?);
+    assert!(!dut.peek("sync_out")?.as_bool()?);
+    dut.poke("async_in", 1)?;
+    dut.steps(2)?;
+    assert!(dut.peek("sync_out")?.as_bool()?);
+    dut.reset_on("dst_rst_n", Vec::<&str>::new(), 0)?;
+    assert_eq!(dut.cycle(), 2);
+    assert!(!dut.peek("sync_out")?.as_bool()?);
+    dut.close()?;
+    let replay = design.simulator().replay(&trace)?;
+    assert_eq!((replay.steps, replay.cycle), (7, 2));
+    Ok(())
+}
+
+#[test]
+fn zero_pulses_need_no_unique_clock_and_leave_synchronous_state_unchanged() -> Result<()> {
+    let tmp = tempdir()?;
+    let file = tmp.path().join("dual_test.syl");
+    std::fs::write(
+        &file,
+        r#"
+cell Other<B: Domain>(clk: in Clock<B>) -> y: Bit {
+    reg second: Bit
+    next second := 1
+    y := second
+}
+cell Dual<A: Domain, B: Domain>(
+    a: in Clock<A>, b: in Clock<B>, rst_n: in Reset<A, Async, ActiveLow>,
+    x: out Bit, y: out Bit,
+) {
+    reg first: Bit reset(rst_n, 0)
+    next first := 1
+    x := first
+    let other = place Other<B>(clk: b)
+    y := other
+}
+"#,
+    )?;
+    let mut dual = Design::new(file, "Dual").sim()?;
+    assert!(dual.reset().is_err());
+    dual.reset_cycles(0)?;
+    assert_eq!((dual.step_count(), dual.cycle()), (2, 0));
+    assert!(!dual.peek("x")?.as_bool()?);
+    assert_eq!(dual.peek("y")?.bits(), "x");
+    let mut sync = skid().sim()?;
+    sync.reset_cycles(0)?;
+    assert!(!sync.peek("rst")?.as_bool()?);
+    assert_eq!(sync.peek("buffered.head")?.bits(), "xxxxxxxx");
+    sync.reset()?;
+    assert_eq!(sync.peek("buffered.head")?.as_u64()?, 0);
+    Ok(())
+}
