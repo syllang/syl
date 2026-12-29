@@ -111,7 +111,9 @@ when available, step and committed cycle. Assertion and expectation failures
 stop the trajectory. A broken exchange is never retried automatically.
 
 Use `dut.close()?` to check clean shutdown. A terminal simulation failure
-finishes its recording before returning the error. A recording path is
+finishes its recording before returning the error. If a Rust assertion
+panics, the session tries to close during unwinding so that the completed
+interactions can still be replayed. A recording path is
 relative to the calling Rust process. The full greeting binds the design,
 parameters, memory and strictness options. The stream contains accepted
 requests and replies, the first terminal failure if any, and a final count.

@@ -82,6 +82,10 @@ impl Pipe {
         Ok((pipe, hello))
     }
 
+    pub fn limit_timeout(&mut self, limit: Duration) {
+        self.timeout = self.timeout.min(limit);
+    }
+
     fn stop(&mut self) {
         if !self.exited {
             let _ = self.child.kill();

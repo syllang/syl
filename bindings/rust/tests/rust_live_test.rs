@@ -461,3 +461,61 @@ fn dut_messages_are_separate_from_responses_and_bounded() -> Result<()> {
     assert!(!dut.logs_truncated());
     dut.close()
 }
+
+#[test]
+fn unique_warnings_are_scoped_to_a_step_and_survive_replay() -> Result<()> {
+    let tmp = tempdir()?;
+    let trace = tmp.path().join("warnings.jsonl");
+    let file = tmp.path().join("unique_test.syl");
+    std::fs::write(
+        &file,
+        "cell Top(clk: in Clock, i: in Bit) -> y: Bit {\n y := select unique { i=>1, i=>0, default=>0, }\n}\n",
+    )?;
+    let design = Design::new(&file, "Top");
+    let mut dut = design.simulator().record(&trace).open()?;
+    dut.poke("i", 1)?;
+    assert!(dut.peek("y")?.as_bool()?);
+    assert_eq!(dut.warnings().len(), 1);
+    let warning = &dut.warnings()[0];
+    assert_eq!(warning.code, "W_SIM_UNIQUE");
+    assert_eq!(warning.path, "Top.y");
+    assert_eq!(warning.cycle, 0);
+    assert_eq!(
+        warning.location.as_ref().unwrap()["uri"],
+        "syl-module:///unique_test.syl"
+    );
+    assert!(!dut.warnings_truncated());
+    dut.steps(70)?;
+    assert_eq!(dut.warnings().len(), 64);
+    assert!(dut.warnings_truncated());
+    dut.poke("i", 0)?;
+    assert!(dut.warnings().is_empty());
+    assert!(!dut.warnings_truncated());
+    dut.close()?;
+    let original = std::fs::read_to_string(&trace)?;
+    assert!(original.contains("W_SIM_UNIQUE"));
+    assert!(design.simulator().replay(&trace)?.failure.is_none());
+    let mut strict = design.simulator().strict_unique().open()?;
+    let error = strict.poke("i", 1).unwrap_err();
+    assert_eq!(error.failure().unwrap().code, "runtime");
+    assert!(!strict.is_open());
+    Ok(())
+}
+
+#[test]
+fn rust_assertion_leaves_the_completed_simulator_prefix_replayable() -> Result<()> {
+    let tmp = tempdir()?;
+    let trace = tmp.path().join("rust_panic.jsonl");
+    let design = skid();
+    let result = std::panic::catch_unwind(|| -> Result<()> {
+        let mut dut = design.simulator().record(&trace).open()?;
+        dut.reset()?;
+        assert_eq!(dut.peek("buffered.head")?.as_u64()?, 17);
+        Ok(())
+    });
+    assert!(result.is_err());
+    let replay = design.simulator().replay(&trace)?;
+    assert_eq!((replay.steps, replay.cycle), (2, 1));
+    assert!(replay.failure.is_none());
+    Ok(())
+}

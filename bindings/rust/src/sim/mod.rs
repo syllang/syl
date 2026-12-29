@@ -415,8 +415,16 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        if !std::thread::panicking() {
-            let _ = self.finish();
+        if std::thread::panicking() {
+            // Preserve the completed prefix on a host assertion without
+            // waiting for the normal request timeout if the tool hangs.
+            if self.recorder.is_none() {
+                return;
+            }
+            if let Some(pipe) = self.pipe.as_mut() {
+                pipe.limit_timeout(Duration::from_millis(500));
+            }
         }
+        let _ = self.finish();
     }
 }
