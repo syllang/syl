@@ -198,10 +198,32 @@ replaced.
 |---|---|---|
 | [Python](../bindings/python/README.md#record-once-check-again) | `with design.sim(record=path) as dut:` | `design.replay_session(path)` |
 | [Rust](../bindings/rust/README.md#failures-and-portable-recordings) | `let mut dut = design.simulator().record(&path).open()?;` then `dut.close()?;` | `design.simulator().replay(&path)?` |
+| [Scala](../bindings/scala/src/main/scala/syltest/SessionExample.scala) | `design.sim(record = Some(path)) { dut => dut.reset() }` | `design.replaySession(path)` |
 
-Both clients return a replay report whose `failure` field identifies a
+Each client returns a replay report whose `failure` field identifies a
 reproduced terminal error. A verified recording can therefore contain a
 failing assertion or mismatch.
+
+In Scala, `path` is a `java.nio.file.Path`. The `sim` block closes the
+session automatically. To try the full example from the repository root,
+put `sylc` on PATH or set `SYLC` to its absolute path. Use new file names
+for each run.
+
+```sh
+(
+  cd bindings/scala &&
+  sbt -batch \
+    'runMain syltest.SessionExample record skid_test.jsonl' \
+    'runMain syltest.SessionExample verify skid_test.jsonl' \
+    'runMain syltest.SessionExample record-failure skid_failure_test.jsonl' \
+    'runMain syltest.SessionExample verify skid_failure_test.jsonl'
+)
+```
+
+The two recordings are in `bindings/scala`. Both runs write 17 and 34
+while the receiver stalls. The second deliberately expects `buffered.full`
+to be zero. Verification reports `pass` for the first and `mismatch` for
+the second, each after nine requests at cycle 3.
 
 Write one UTF-8 object per line with an LF after every object, including the
 last. The [record schema](../api/session-record-v1.schema.json) describes a
