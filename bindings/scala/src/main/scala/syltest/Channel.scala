@@ -66,18 +66,26 @@ private[syltest] final class Channel private (
 
   def diagnostics: String = stderrTail
 
-  private def timed[A](body: => A): A =
-    val future = worker.submit(new Callable[A] {
-      def call(): A = body
-    })
-    try future.get(timeoutMs, TimeUnit.MILLISECONDS)
+  private def deadline(): Long = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+
+  private def timed[A](until: Long)(body: => A): A =
+    def remaining: Long = until - System.nanoTime()
+    try
+      if remaining <= 0 then throw TimeoutException()
+      val future = worker.submit(new Callable[A] {
+        def call(): A = body
+      })
+      val result = future.get(remaining, TimeUnit.NANOSECONDS)
+      if remaining <= 0 then throw TimeoutException()
+      result
     catch
       case _: TimeoutException =>
         close()
         throw SessionTimeout(timeoutMs)
       case e: ExecutionException =>
         // An early EOF can race the operating system's exit notification.
-        val exited = process.waitFor(math.min(timeoutMs, 100L), TimeUnit.MILLISECONDS)
+        val grace = math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100))
+        val exited = process.waitFor(grace, TimeUnit.NANOSECONDS)
         val status = Option.when(exited)(process.exitValue())
         close()
         val suffix = status.fold("")(code => s" (sylc exited with $code)")
@@ -87,28 +95,33 @@ private[syltest] final class Channel private (
         Thread.currentThread.interrupt()
         throw e
 
-  def greeting(): JsonNode = timed(input.next())
+  def greeting(): JsonNode = timed(deadline())(input.next())
 
-  def exchange(request: JsonNode): JsonNode =
+  def exchange(request: JsonNode): Exchange =
     val data = Json.render(request).getBytes(UTF_8)
     require(data.length <= 1024 * 1024, "request exceeds 1 MiB")
-    timed {
+    val until = deadline()
+    val reply = timed(until) {
       output.write(data)
       output.write(10)
       output.flush()
       input.next()
     }
+    Exchange(reply, until)
 
-  def finish(terminal: Boolean): Unit =
-    val status = try
-      timed {
-        if !input.atEnd then throw ProtocolError("unexpected output after final reply")
-        process.waitFor()
-      }
-    finally close()
-    val expected = if terminal then 1 else 0
-    if status != expected then
-      throw ProcessError(s"expected sylc exit status $expected, got $status", diagnostics, exitCode = Some(status))
+  // Validation decides whether this was the last reply. EOF and exit must
+  // still fit within the deadline that started before the request was sent.
+  final class Exchange(val reply: JsonNode, until: Long):
+    def finish(terminal: Boolean): Unit =
+      val status = try
+        timed(until) {
+          if !input.atEnd then throw ProtocolError("unexpected output after final reply")
+          process.waitFor()
+        }
+      finally close()
+      val expected = if terminal then 1 else 0
+      if status != expected then
+        throw ProcessError(s"expected sylc exit status $expected, got $status", diagnostics, exitCode = Some(status))
 
   override def close(): Unit =
     if !closed then

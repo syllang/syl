@@ -187,9 +187,11 @@ Run the original test to repeat host callbacks and Scala assertions.
   The last accepted step's messages are available as `logs` and `warnings`
   with `logsTruncated` and `warningsTruncated`. Set `strictUnique = true` to
   stop on overlapping unique guards or `failOnX = true` to check unknowns.
-- The default I/O deadline is 30 seconds per exchange. Change `timeoutMs`
-  on `Design` for longer requests. A `SessionTimeout` stops the child without
-  retrying any pulse. A `ProcessError` retains the tail of stderr in
+- The default I/O deadline is 30 seconds per exchange. For a close or a
+  terminal failure, the reply, stdout EOF and process exit share that deadline.
+  Change `timeoutMs` on `Design` for longer requests. A `SessionTimeout`
+  stops the child without retrying any pulse and leaves the recording
+  incomplete. A `ProcessError` retains the tail of stderr in
   `diagnostics` and the exit code when available.
 - Use one test thread per session. If your test framework manages its own
   lifecycle, call `design.open()` and always call `close()` in cleanup.

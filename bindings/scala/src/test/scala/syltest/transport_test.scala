@@ -115,3 +115,34 @@ class TransportTests extends munit.FunSuite:
         intercept[ReplayError](valid.replaySession(partial))
     }
   }
+
+  test("the last reply, EOF and exit share one deadline when recording and replaying") {
+    val mismatch = """{"code":"mismatch","phase":"expect","path":"q","expected":"1","actual":"0","message":"bad value"}"""
+    val assertion = """{"code":"assertion","phase":"rising","path":"guard","attempted_cycle":1,"message":"bad guard"}"""
+    for failure <- Seq(None, Some(mismatch), Some(assertion)) do temporary { dir =>
+      val reply = failure match
+        case None => """{"ok":true}"""
+        case Some(error) => s"""{"ok":false,"terminal":true,"step":1,"cycle":0,"error":$error}"""
+      val status = if failure.isEmpty then 0 else 1
+      def delayed(seconds: String): Design =
+        // Exercise both a late EOF and an immediate EOF followed by a late exit.
+        val eof = if failure.contains(assertion) then "exec 1>&-" else ""
+        host(dir, s"sleep $seconds\necho '$reply'\n$eof\nsleep $seconds\nexit $status")
+          .copy(timeoutMs = 1500)
+      def capture(design: Design, file: Path): Unit =
+        design.sim(Some(file)) { dut => if failure.nonEmpty then dut.transaction() }
+
+      val complete = dir.resolve("complete_test.jsonl")
+      val fast = delayed("0.10")
+      if failure.nonEmpty then intercept[SimulationFailure](capture(fast, complete))
+      else capture(fast, complete)
+      assertEquals(fast.replaySession(complete).failure.nonEmpty, failure.nonEmpty)
+
+      val partial = dir.resolve("partial_test.jsonl")
+      val slow = delayed("0.94")
+      intercept[SessionTimeout](capture(slow, partial))
+      assert(!Files.readString(partial).linesIterator.exists(line => Json.parse(line).has("end")))
+      val error = intercept[ReplayError](slow.replaySession(complete))
+      assert(error.getCause.isInstanceOf[SessionTimeout])
+    }
+  }

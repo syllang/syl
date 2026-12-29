@@ -33,30 +33,32 @@ final class SimSession private[syltest] (
     try channel.close()
     finally recorder.foreach(_.close())
 
-  private def finish(terminal: Boolean): Unit =
-    channel.finish(terminal)
+  private def finish(response: channel.Exchange, terminal: Boolean): Unit =
+    response.finish(terminal)
     recorder.foreach(_.finish())
     dispose()
 
   override def close(): Unit = synchronized {
     if !closed then
       try
-        val reply = channel.exchange(Json.obj().put("op", "close"))
+        val response = channel.exchange(Json.obj().put("op", "close"))
+        val reply = response.reply
         Protocol.check(Protocol.flag(reply, "ok") &&
           !Set("step","cycle","error","values","signals").exists(reply.has), "invalid close reply")
-        finish(terminal = false)
+        finish(response, terminal = false)
       finally if !closed then dispose()
   }
 
   private def exchange(req: JsonNode, expected: Option[JsonNode] = None): Answer = synchronized {
     if closed then throw ProtocolError("simulation session is closed")
-    val reply = try channel.exchange(req)
+    val response = try channel.exchange(req)
     catch
       case e: IllegalArgumentException => throw e // Local size rejection, nothing was sent.
       case e: Throwable =>
         dispose()
         throw e
     try
+      val reply = response.reply
       val answer = Protocol.decode(req, reply, top, steps, cycle)
       if expected.exists(_ != reply) then throw ReplayError(s"reply differs at step $steps")
       answer match
@@ -71,7 +73,7 @@ final class SimSession private[syltest] (
           stepCount = error.step
           cycleCount = error.cycle
           messages = Messages(error.logs, error.logsTruncated, error.warnings, error.warningsTruncated)
-          finish(terminal = true)
+          finish(response, terminal = true)
         case _ => ()
       answer
     catch
