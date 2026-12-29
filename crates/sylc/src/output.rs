@@ -198,7 +198,13 @@ impl Destination {
         let file = fs::File::options()
             .write(true)
             .create_new(self.existing.is_none())
-            .open(&self.target)?;
+            .open(&self.target)
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("cannot open {} for writing: {error}", self.target.display()),
+                )
+            })?;
         if let Some(expected) = &self.existing
             && &file_identity(&self.target, Some(&file))? != expected
         {
@@ -218,8 +224,37 @@ impl Destination {
     }
 }
 
+/// Remove new files if a later create or write fails. Tracking identities
+/// lets us close files immediately and skip paths that have since changed.
+#[derive(Default)]
+struct NewOutputs<'a> {
+    files: Vec<(&'a Path, FileIdentity)>,
+}
+
+impl<'a> NewOutputs<'a> {
+    fn record(&mut self, path: &'a Path, file: &fs::File) -> io::Result<()> {
+        self.files.push((path, file_identity(path, Some(file))?));
+        Ok(())
+    }
+
+    fn commit(mut self) {
+        self.files.clear();
+    }
+}
+
+impl Drop for NewOutputs<'_> {
+    fn drop(&mut self) {
+        for (path, expected) in self.files.drain(..) {
+            if !path.is_symlink() && file_identity(path, None).is_ok_and(|id| id == expected) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+}
+
 /// Check all inputs and output aliases before writing any part of a bundle.
-/// Open only one file at a time, without requiring read access to old outputs.
+/// Open one file at a time, without requiring read access to old outputs.
+/// Updates to existing files happen in place and cannot undo a partial write.
 pub(crate) fn write_outputs<'a>(
     outputs: Vec<(PathBuf, &str)>,
     protected: impl Iterator<Item = &'a Path>,
@@ -262,15 +297,34 @@ pub(crate) fn write_outputs<'a>(
         }
     }
 
-    for ((path, text), destination) in outputs.into_iter().zip(plan) {
-        let mut file = destination.open().map_err(OutputError::diagnostic)?;
-        file.write_all(text.as_bytes()).map_err(|error| {
+    // Use exclusive creation at the real destination to honor directory ACLs
+    // and quotas. Finish new files before changing any previous output.
+    let planned = outputs.iter().zip(&plan);
+    let missing = planned.clone().filter(|(_, file)| file.existing.is_none());
+    let existing = planned.filter(|(_, file)| file.existing.is_some());
+    let mut created = NewOutputs::default();
+    for ((path, text), destination) in missing.chain(existing) {
+        let mut file = destination
+            .open_untruncated()
+            .map_err(OutputError::diagnostic)?;
+        if destination.existing.is_none() {
+            created
+                .record(&destination.target, &file)
+                .map_err(project_error_io)?;
+        }
+        let failed = |error| {
             cli_error(
                 "E_IO",
                 format!("failed to write {}: {error}", path.display()),
             )
-        })?;
+        };
+        file.write_all(text.as_bytes()).map_err(failed)?;
+        // Preserve old bytes if the filesystem rejects the first write.
+        if destination.existing.is_some() {
+            file.set_len(text.len() as u64).map_err(failed)?;
+        }
     }
+    created.commit();
     Ok(())
 }
 
