@@ -72,6 +72,9 @@ where
     ) -> Result<Vec<EirItem>, CompileError> {
         let index = env.generate_label(request.name);
         let mut loop_env = env.clone();
+        // A local inside the loop may have the physical spelling chosen
+        // for the genvar. Keep its references distinct in every branch.
+        loop_env.reserve_physical_name(&index);
         loop_env.declare_static_name(&index);
         loop_env.insert(
             request.name,

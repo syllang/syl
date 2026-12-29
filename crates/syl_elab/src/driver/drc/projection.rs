@@ -2,6 +2,7 @@
 //! lookup must match both ends of its slice. An array index must use exactly
 //! the declared stride. Width equality by itself does not identify a lane.
 mod conditions;
+mod neighbor;
 
 use super::{guard::DriverGuardSet, loop_bounds::DriverLoopGuard};
 use crate::{
@@ -17,6 +18,12 @@ use std::fmt::Write as _;
 use syl_hw::ObjectId;
 use syl_span::Span;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+    Read,
+    Write,
+}
+
 #[non_exhaustive]
 pub(super) struct PackedProjection<'a> {
     pub(super) root: ObjectId,
@@ -30,6 +37,7 @@ pub(super) enum ProjectionStep<'a> {
     Lane {
         count: &'a DriverBound,
         index: &'a DriverExpr,
+        extent_name: Option<&'a str>,
         indexed_view: bool,
     },
     Bits {
@@ -83,22 +91,24 @@ impl<'a> PackedProjection<'a> {
                         DriverPlace::IndexedPartSelect { width, .. } => Some(width),
                         _ => None,
                     };
-                    let (count, indexed_view) = match &layout.kind {
+                    let (count, extent_name, indexed_view) = match &layout.kind {
                         LayoutKind::Array {
                             count,
+                            extent_name,
                             element,
                             indexed_view,
                         } if element.matches_stride(stride) => {
                             layout = element;
-                            (count, *indexed_view)
+                            (count, extent_name.as_deref(), *indexed_view)
                         }
                         LayoutKind::Bits(count) if stride.is_none() && selectors.is_empty() => {
-                            (count, false)
+                            (count, None, false)
                         }
                         _ => return None,
                     };
                     steps.push(ProjectionStep::Lane {
                         count,
+                        extent_name,
                         index,
                         indexed_view,
                     });
@@ -109,12 +119,29 @@ impl<'a> PackedProjection<'a> {
         Some(Self { root, name, steps })
     }
 
-    pub(super) fn within_bounds(&self, guard: &EirGuard, objects: &DriverObjectTable) -> bool {
+    pub(super) fn within_bounds(
+        &self,
+        guard: &EirGuard,
+        objects: &DriverObjectTable,
+        access: Access,
+    ) -> bool {
         self.steps.iter().all(|step| match step {
             ProjectionStep::Field(_) => true,
-            ProjectionStep::Lane { count, index, .. } => {
+            ProjectionStep::Lane {
+                count,
+                index,
+                extent_name,
+                ..
+            } => {
                 if let Some(i) = index.constant_index() {
                     return fits_index(count, i);
+                }
+                if access == Access::Read
+                    && matches!(index, DriverExpr::Binary { .. })
+                    && let Some(extent) = extent_name
+                    && neighbor::within_bounds(self.root, index, extent, guard, objects)
+                {
+                    return true;
                 }
                 let Some((name, offset)) = index.index_with_offset() else {
                     return false;

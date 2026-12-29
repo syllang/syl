@@ -8,7 +8,7 @@ mod overlap;
 
 pub(crate) use bounds::layout::{DriverField, DriverLayout, LayoutKind};
 pub(crate) use bounds::{DriverBitRange, DriverBound, DriverStaticRange};
-pub(crate) use conditions::StaticTest;
+pub(crate) use conditions::{LoopEndpoint, StaticTest};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
@@ -161,7 +161,12 @@ impl DriverObjectTable {
         self.memories.insert(id);
     }
 
-    fn sibling_id(&self, root: ObjectId, name: &str, scope: &EirGuard) -> Option<ObjectId> {
+    pub(in crate::driver) fn sibling_id(
+        &self,
+        root: ObjectId,
+        name: &str,
+        scope: &EirGuard,
+    ) -> Option<ObjectId> {
         // The index can be declared below the array being indexed.
         let (module, _) = self.bounds.get(root.get())?;
         self.object_id(module, name, scope)

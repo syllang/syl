@@ -6,7 +6,7 @@ mod selection;
 use super::{DriverBoundsChecker, PlaceBounds};
 use crate::{
     CompileError, DriverError,
-    driver::{DriveEffect, DriverFacts},
+    driver::DriverFacts,
     eir::{EirDesign, EirGuardLabel, EirModule, EirOrigin, EirParamBind},
     specialization::{Bindings, ParamValue, number},
 };
@@ -54,20 +54,18 @@ impl<'a> Projection<'a> {
         let reads = facts.reads().iter().map(|read| {
             (
                 read.module(),
-                read.bounds_place(),
-                read.guard(),
+                PlaceBounds::read(read, facts.objects()),
                 read.origin(),
             )
         });
         let writes = facts.drives().iter().map(|drive| {
-            let target = match drive.effect() {
-                DriveEffect::Continuous => drive.target_place(),
-                DriveEffect::Next { storage_target } => storage_target,
-            };
-            (drive.module(), target, drive.guard(), drive.origin())
+            (
+                drive.module(),
+                PlaceBounds::write(drive, facts.objects()),
+                drive.origin(),
+            )
         });
-        for (module, place, guard, origin) in reads.chain(writes) {
-            let bounds = PlaceBounds::new(place, guard, facts.objects());
+        for (module, bounds, origin) in reads.chain(writes) {
             if bounds.is_unprojected_place(bounds.place) {
                 continue;
             }
