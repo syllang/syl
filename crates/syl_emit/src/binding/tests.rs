@@ -89,12 +89,21 @@ fn rejects_unknown_missing_or_incompatible_bindings_before_printing() {
             .to_string()
             .contains("selected top")
     );
-    let text = top(vec![HwParam::new("W", r#""""#)]);
-    assert!(
-        backend
-            .emit_top_with_options(&text, "Top", &options, None)
-            .is_err()
-    );
+    for string in [
+        HwParam::new("W", r#""""#),
+        HwParam::new("W", "FILE")
+            .with_string()
+            .with_default_expr(Some(HwExpr::Ident("FILE".into()))),
+    ] {
+        let text = top(vec![string]);
+        assert!(
+            backend
+                .emit_top_with_options(&text, "Top", &options, None)
+                .unwrap_err()
+                .to_string()
+                .contains("wrong type for parameter Top.W")
+        );
+    }
 }
 
 #[test]

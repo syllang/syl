@@ -28,8 +28,7 @@ pub(super) fn bind(
         };
         remaining.remove(name);
         let value = parameters.get(name).ok_or_else(|| invalid("missing"))?;
-        if matches!(param.default, SvParamDefault::String(_))
-            || matches!(value, ParamValue::Bool(_)) != declaration.is_bool()
+        if declaration.is_string() || matches!(value, ParamValue::Bool(_)) != declaration.is_bool()
         {
             return Err(invalid("wrong type for"));
         }
