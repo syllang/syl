@@ -5,15 +5,16 @@ mod inputs;
 mod json;
 pub mod parameters;
 mod resources;
+mod selection;
 
 pub use inputs::{InputKind, InstanceInput, source_digest};
 pub use resources::{InstanceResource, ResourceSource};
 
-use crate::{AnalysisSnapshot, CancellationToken, ProjectManifest, manifest::sha256};
+use crate::{AnalysisSnapshot, ProjectManifest, manifest::sha256};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap};
-use syl_elab::specialization::{self, Bindings, ParamValue};
-use syl_span::{Diagnostic, DiagnosticSeverity};
+use syl_elab::specialization::{Bindings, ParamValue};
+use syl_span::Diagnostic;
 
 /// Version of the instance description shared by tooling and saved test cases.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -54,18 +55,16 @@ impl From<String> for InstanceError {
     }
 }
 
-fn unavailable(snapshot: &AnalysisSnapshot) -> InstanceError {
-    let error = |d: &&Diagnostic| d.severity == DiagnosticSeverity::Error;
-    let diagnostic = snapshot
-        .diagnostics()
-        .iter()
-        .find(error)
-        .cloned()
-        .or_else(|| snapshot.semantic_diagnostics().iter().find(error).cloned());
-    match diagnostic {
-        Some(diagnostic) => InstanceError::Diagnostic(Box::new(diagnostic)),
-        None => InstanceError::Invalid("missing hardware graph".into()),
-    }
+/// Check a concrete top against an immutable snapshot. Returns effective
+/// bindings and physical port widths in bits. Source and resource pins are
+/// outside this query. Use [Instance::resolve] to record a portable design.
+pub fn specialize(
+    snapshot: &AnalysisSnapshot,
+    top: &str,
+    overrides: &Bindings,
+) -> Result<(Bindings, BTreeMap<String, u64>)> {
+    let (output, selection) = selection::select(snapshot, top)?;
+    selection::bind(output, selection.top(), overrides)
 }
 
 /// Parse explicit nat and bool choices, preserving the distinction between 1 and true.
@@ -126,30 +125,11 @@ impl Instance {
         overrides: &Bindings,
         mode: InstanceMode,
     ) -> Result<Self> {
-        let output = snapshot
-            .hardware_output_with_token(None, &CancellationToken::new())
-            .map_err(|err| err.to_string())?
-            .ok_or_else(|| unavailable(snapshot))?;
-        let hwir = output.hwir().ok_or_else(|| unavailable(snapshot))?;
-        let selection = hwir.select_top(top).map_err(|e| e.to_string())?;
+        let (output, selection) = selection::select(snapshot, top)?;
         let module = selection.top();
-        let mut port_widths = BTreeMap::new();
-        let parameters = match mode {
-            InstanceMode::Concrete => {
-                let bindings = specialization::bindings(module, overrides)?;
-                output
-                    .check_instance(module.name(), &bindings)
-                    .map_err(InstanceError::Diagnostic)?;
-                for port in module.ports() {
-                    let width =
-                        specialization::dimension(port.width(), &bindings).map_err(|err| {
-                            format!("invalid width for {}.{}: {err}", module.name(), port.name())
-                        })?;
-                    port_widths.insert(port.name().to_owned(), u64::from(width));
-                }
-                bindings
-            }
-            InstanceMode::Template if overrides.is_empty() => Bindings::new(),
+        let (parameters, port_widths) = match mode {
+            InstanceMode::Concrete => selection::bind(output, module, overrides)?,
+            InstanceMode::Template if overrides.is_empty() => (Bindings::new(), BTreeMap::new()),
             InstanceMode::Template => {
                 return Err(InstanceError::Invalid(
                     "a template cannot bind concrete parameters".into(),

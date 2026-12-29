@@ -491,12 +491,18 @@ impl AnalysisSnapshot {
     }
 
     pub fn hwir(&self) -> Option<&ParametricHwDesign> {
+        self.hardware_output()?.hwir()
+    }
+
+    /// Borrow the retained elaboration so top selection and concrete checks
+    /// share the exact same hardware graph and driver facts.
+    pub(crate) fn hardware_output(&self) -> Option<&syl_elab::ElaborationOutput> {
         if !self.diagnostics.is_empty() {
             return None;
         }
         let output =
             self.with_db(|db, revision| workspace_elaboration_query(db, revision).clone())?;
-        retain::keep_elaboration(&self.answers, output).hwir()
+        Some(retain::keep_elaboration(&self.answers, output))
     }
 
     pub fn hir_analysis(&self) -> &HirAnalysis {

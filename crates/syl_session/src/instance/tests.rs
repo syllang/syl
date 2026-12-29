@@ -57,6 +57,9 @@ fn concrete_records_typed_overrides_defaults_and_physical_port_widths() {
     let snapshot = snapshot(SOURCE);
     let instance = concrete(&snapshot);
     assert_eq!(instance.top(), "design.Link");
+    let (values, widths) = specialize(&snapshot, instance.top(), &instance.overrides()).unwrap();
+    assert_eq!(&values, instance.parameters());
+    assert_eq!(&widths, instance.port_widths());
     assert_eq!(instance.module(), "Link");
     assert_eq!(instance.parameters()["W"], ParamValue::Nat(8));
     assert_eq!(instance.parameters()["FLIP"], ParamValue::Bool(false));
@@ -259,6 +262,11 @@ fn trusted_summary_pins_must_match_the_snapshot_overlay() {
         select(&first, Some(&manifest)),
         Err(InstanceError::Mismatch(_))
     ));
+    // Validation of an existing source map only needs the frozen hardware.
+    let bindings = parse_parameters(&["N=7".into()]).unwrap();
+    let (effective, widths) = specialize(&first, instance.top(), &bindings).unwrap();
+    assert_eq!(effective["W"], ParamValue::Nat(8));
+    assert_eq!(widths["x"], 8);
     let second = AnalysisHost::from_manifest(&manifest)
         .unwrap()
         .load(&[file])
@@ -270,6 +278,23 @@ fn trusted_summary_pins_must_match_the_snapshot_overlay() {
         Err(InstanceError::Mismatch(_))
     ));
     assert!(instance.compare_sources(&second, Some(&manifest)).is_err());
+}
+
+#[test]
+fn snapshot_specialization_rechecks_concrete_projections() {
+    let project = snapshot("cell Buf<K:nat=3>(q:inout [pow2(K)] Bit,d:in Bit) { q[7]:=d }");
+    let bad = Bindings::from([("K".into(), ParamValue::Nat(2))]);
+    let err = specialize(&project, "Buf", &bad).unwrap_err();
+    let InstanceError::Diagnostic(diagnostic) = err else {
+        panic!("{err}")
+    };
+    assert_eq!(
+        diagnostic.code.as_deref(),
+        Some("E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS")
+    );
+    let (bindings, widths) = specialize(&project, "Buf", &Bindings::new()).unwrap();
+    assert_eq!(bindings["K"], ParamValue::Nat(3));
+    assert_eq!(widths["q"], 8);
 }
 
 #[test]

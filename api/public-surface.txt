@@ -2843,6 +2843,7 @@ syl_session|function|syl_session::instance::inputs::source_digest|fn(snapshot: &
 syl_session|function|syl_session::instance::parameters::deserialize|fn(de: D) -> Result<syl_elab::specialization::Bindings, Error>
 syl_session|function|syl_session::instance::parameters::serialize|fn(values: &syl_elab::specialization::Bindings, serializer: S) -> Result<Ok, Error>
 syl_session|function|syl_session::instance::parse_parameters|fn(args: &[String]) -> std::result::Result<syl_elab::specialization::Bindings, String>
+syl_session|function|syl_session::instance::specialize|fn(snapshot: &crate::AnalysisSnapshot, top: &str, overrides: &syl_elab::specialization::Bindings) -> std::result::Result<(syl_elab::specialization::Bindings, std::collections::BTreeMap<String, u64>), InstanceError>
 syl_session|method|syl_session::cancel::CancellationToken::cancel|fn(self: &Self)
 syl_session|method|syl_session::cancel::CancellationToken::is_cancelled|fn(self: &Self) -> bool
 syl_session|method|syl_session::cancel::CancellationToken::new|fn() -> Self
