@@ -1,13 +1,24 @@
 """Collect and validate iCEBreaker reset observations independently of simulation."""
 
-from datetime import datetime, timezone
 import math
 import re
 import shutil
 import sys
+from datetime import UTC, datetime
 
-from board_results import (ICE, RECORDS, SERIAL, canonical, check_digest, check_records,
-                           digest, directory, read_json, regular, require)
+from board_results import (
+    ICE,
+    RECORDS,
+    SERIAL,
+    canonical,
+    check_digest,
+    check_records,
+    digest,
+    directory,
+    read_json,
+    regular,
+    require,
+)
 from check_serial import serial_blocks, serial_port
 
 EVENTS = ("power-on", "button-release")
@@ -52,7 +63,7 @@ def capture(args, dest):
         observed_at = args.observed_at
     else:
         require(args.observed_at is None, "live capture uses the receiver arming time")
-        observed_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        observed_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         uart.write_bytes(collect(args.port, args.timeout))
     record = {
         "schema_version": 1, "target": ICE, "board_id": args.board_id, "trigger": args.trigger,

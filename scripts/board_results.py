@@ -3,10 +3,10 @@
 import hashlib
 import json
 import math
-from pathlib import Path
 import re
 import sys
 import tomllib
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "examples/boards/icebreaker"))

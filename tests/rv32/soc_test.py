@@ -6,12 +6,11 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -30,7 +29,7 @@ def run(*args, cwd=ROOT):
 
 
 def reject(message, *args, cwd=ROOT):
-    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    result = subprocess.run(args, cwd=cwd, check=False, capture_output=True, text=True)
     if not result.returncode or message not in result.stderr:
         raise RuntimeError(f"expected rejection containing {message!r}: {result.stderr}")
 
@@ -86,8 +85,8 @@ def simulate_pins(executable, directory, passed, gpio, *, capture=False):
     args = ["vvp", executable, f"+pass={passed}", f"+gpio={gpio}"]
     if capture:
         args.append("+capture")
-    result = subprocess.run(args,
-                            cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    result = subprocess.run(args, cwd=directory, check=False, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     print(result.stdout, end="", flush=True)
     if (result.returncode or "PASS Rv32Pins" not in result.stdout
             or "ERROR:" in result.stdout or "FATAL:" in result.stdout):

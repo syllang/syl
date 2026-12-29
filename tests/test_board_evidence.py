@@ -3,20 +3,30 @@
 import contextlib
 import io
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import board_evidence as evidence
 import board_observation as observation
-from board_results import (ARTIFACTS, ECP, ICE, RECORDS, TOOLS, canonical, digest, read_json,
-                           route_result, simulation_result)
+from board_results import (
+    ARTIFACTS,
+    ECP,
+    ICE,
+    RECORDS,
+    TOOLS,
+    canonical,
+    digest,
+    read_json,
+    route_result,
+    simulation_result,
+)
 
 UART = b"".join(b"SY" + bytes([n % 256, 255 - n % 256]) for n in range(RECORDS))
 TIME = "2026-01-03T00:00:00Z"
@@ -67,7 +77,7 @@ class BoardEvidenceTests(unittest.TestCase):
         # Verify and import must not need git, a compiler, or any EDA tools.
         result = subprocess.run([sys.executable, "-B", ROOT / "scripts/board_evidence.py", *cmd],
                                 env=dict(os.environ, PATH=""), cwd=self.work,
-                                text=True, capture_output=True)
+                                check=False, text=True, capture_output=True)
         if error is None:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
@@ -193,8 +203,8 @@ class BoardEvidenceTests(unittest.TestCase):
 
     def test_reset_grading_in_memory_only(self):
         # Test the operator rules without manufacturing any board report.
-        a = dict(origin="operator", observed_at=TIME, board_id="unit-test", image_sha256=self.sha,
-                 trigger="power-on", serial_error=None)
+        a = {"origin": "operator", "observed_at": TIME, "board_id": "unit-test",
+             "image_sha256": self.sha, "trigger": "power-on", "serial_error": None}
         b = dict(a, trigger="button-release", observed_at="2026-01-03T00:00:01Z")
         for records, expected in (([a], "incomplete"), ([a, b], "operator_reported_pass"),
                                   ([a, dict(b, serial_error="truncated")], "operator_reported_failure")):

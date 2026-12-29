@@ -12,19 +12,34 @@ It cannot establish who made an observation or which image a board ran.
 """
 
 import argparse
-from contextlib import contextmanager
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
+from pathlib import Path
 
-from board_results import (CLOCK_HZ, COMMANDS, ECP, ICE, PROFILES, ROOT, SERIAL, TOOLS,
-                           canonical, check_digest, digest, directory, input_files,
-                           read_json, require, run_result)
 from board_observation import EVENTS, capture, observations, read_capture
+from board_results import (
+    CLOCK_HZ,
+    COMMANDS,
+    ECP,
+    ICE,
+    PROFILES,
+    ROOT,
+    SERIAL,
+    TOOLS,
+    canonical,
+    check_digest,
+    digest,
+    directory,
+    input_files,
+    read_json,
+    require,
+    run_result,
+)
 from hardware_gate import PROBES, compiler
 
 COMPARE = {
@@ -50,7 +65,7 @@ def output(path):
 def probe(tool, sylc):
     binary = shutil.which(sylc if tool == "sylc" else tool)
     require(binary, f"missing {tool}")
-    result = subprocess.run([binary, *PROBES.get(tool, ["--version"])], cwd=ROOT,
+    result = subprocess.run([binary, *PROBES.get(tool, ["--version"])], cwd=ROOT, check=False,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
     if tool == "icepack":
         require(result.returncode == 1 and "Usage:" in result.stdout and "icepack" in result.stdout,
@@ -153,7 +168,7 @@ def build(args, path):
         print(f"Running {target} {i + 1}/{args.repeat}", file=sys.stderr, flush=True)
         dest = path / f"run-{i + 1}"
         with log.open("wb") as stream:
-            result = subprocess.run([*COMMANDS[target], dest], cwd=ROOT, env=env,
+            result = subprocess.run([*COMMANDS[target], dest], cwd=ROOT, env=env, check=False,
                                     stdout=stream, stderr=subprocess.STDOUT)
         if result.returncode:
             print(log.read_text(errors="replace")[-4000:], file=sys.stderr)
