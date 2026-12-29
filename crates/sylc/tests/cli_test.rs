@@ -207,3 +207,6 @@ mod deps_test;
 
 #[path = "cli_test/deps_git_test.rs"]
 mod deps_git_test;
+
+#[path = "cli_test/capabilities_test.rs"]
+mod capabilities_test;

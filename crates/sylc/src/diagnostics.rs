@@ -4,6 +4,8 @@ use std::{fmt::Write, path::Path};
 use syl_session::{DocumentUri, ProjectError};
 use syl_span::{Diagnostic, DiagnosticSeverity, SourceFile, SourceMap, Span};
 
+pub(crate) const SCHEMA_VERSION: u32 = 1;
+
 #[derive(Default)]
 pub(crate) struct Report {
     pub(crate) source_map: SourceMap,
@@ -34,7 +36,7 @@ impl<'a> DiagnosticRenderer<'a> {
             DiagnosticsFormat::Human => self.human(diagnostics),
             DiagnosticsFormat::Json => {
                 let report = JsonReport {
-                    schema_version: 1,
+                    schema_version: SCHEMA_VERSION,
                     diagnostics: diagnostics
                         .iter()
                         .map(|d| JsonDiagnostic {

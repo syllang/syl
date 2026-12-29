@@ -1,4 +1,5 @@
 mod build;
+mod capabilities;
 mod cli;
 mod csr;
 mod deps;

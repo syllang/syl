@@ -14,15 +14,19 @@ pub(crate) enum DiagnosticsFormat {
 
 #[derive(Debug, Args)]
 pub(crate) struct CommonArgs {
+    /// Use this project manifest instead of searching for syl.toml.
     #[arg(long = "manifest", value_name = "PATH", global = true)]
     pub manifest: Option<PathBuf>,
+    /// Search this standard library root before manifest roots.
     #[arg(long = "std-root", value_name = "PATH", global = true)]
     pub std_roots: Vec<PathBuf>,
     /// Disable implicit standard library discovery (explicit roots still work).
     #[arg(long, global = true)]
     pub no_std: bool,
+    /// Search this package root before manifest roots.
     #[arg(long = "package-root", value_name = "PATH", global = true)]
     pub package_roots: Vec<PathBuf>,
+    /// Format compiler diagnostics on stderr.
     #[arg(long = "diagnostics-format", value_enum, default_value_t = DiagnosticsFormat::Human, global = true)]
     pub diagnostics_format: DiagnosticsFormat,
 }
@@ -49,6 +53,8 @@ pub(crate) enum SylcCommand {
     Csr(crate::csr::CsrArgs),
     /// Verify dependencies offline or explicitly refresh syl.lock.
     Deps(crate::deps::Options),
+    /// List commands, flags and machine-readable outputs without loading a project.
+    Capabilities(crate::capabilities::Options),
     /// Type-check and run elaboration DRC without emitting SystemVerilog.
     Check(CheckArgs),
     /// Bind a SystemVerilog module to an extern cell using Verilator.
@@ -75,6 +81,7 @@ pub(crate) enum SylcCommand {
     New { path: PathBuf },
     /// Format Syl sources recursively.
     Fmt {
+        /// Report files that need formatting without rewriting them.
         #[arg(long)]
         check: bool,
         #[command(flatten)]
@@ -138,9 +145,10 @@ pub(crate) enum SylcCommand {
 }
 #[derive(Debug, PartialEq, Eq, Args)]
 pub(crate) struct TestOptions {
-    /// Clock cycles after reset.
+    /// Clock cycles after reset (at least one).
     #[arg(long, default_value_t = 16, value_parser=clap::value_parser!(u64).range(1..))]
     pub cycles: u64,
+    /// Initial clock cycles with reset asserted.
     #[arg(long, default_value_t = 1)]
     pub reset_cycles: u64,
     /// Only run cells whose names contain this substring.
@@ -163,23 +171,28 @@ fn cpu_mode_parser() -> impl TypedValueParser<Value = syl_sim::CpuSimdMode> {
 
 #[derive(Debug, PartialEq, Eq, Args)]
 pub(crate) struct SimArgs {
+    /// Syl source file or directory.
     pub input: PathBuf,
+    /// Name of the top cell to simulate.
     #[arg(long)]
     pub top: String,
     /// Number of automatic clock cycles, including the reset cycle.
     #[arg(long, conflicts_with = "stimulus", default_value_t = 1)]
     pub cycles: u64,
+    /// Set a natural number or boolean parameter on the top cell.
     #[arg(long = "param", value_name = "K=V")]
     pub params: Vec<String>,
     /// Overlay readmemh data before simulation (repeatable).
     #[arg(long = "mem-init", value_name = "MEMORY=FILE")]
     pub mem_init: Vec<String>,
-    /// JSON array of steps with drive, clocks and expect fields.
+    /// JSON array of steps with drive, clocks and expect fields. Excludes batch options.
     /// Use each port once per map. Unsigned values must fit the port.
     #[arg(long)]
     pub stimulus: Option<PathBuf>,
+    /// Write the reference trace waveform. Excludes batch options.
     #[arg(long)]
     pub vcd: Option<PathBuf>,
+    /// Fail on overlapping true guards in a unique selection.
     #[arg(long)]
     pub strict_unique: bool,
     /// Reject X or Z on top outputs after a step and on assertion conditions or resets at sampling edges.
@@ -190,13 +203,13 @@ pub(crate) struct SimArgs {
     /// Simulation backend (default auto).
     #[arg(long,value_parser=["auto","cpu-ref","cpu-simd","cpu-jit","gpu-cuda"])]
     pub backend: Option<String>,
-    /// Number of independent deterministic trajectories (default 1).
+    /// Number of independent deterministic trajectories (at least 1, default 1).
     #[arg(long)]
     pub batch: Option<usize>,
     /// Base seed for deterministic stimuli (default 0).
     #[arg(long)]
     pub seed: Option<u64>,
-    /// Number of CPU SIMD host workers.
+    /// Number of CPU SIMD host workers (at least 1).
     #[arg(long)]
     pub threads: Option<usize>,
     /// CPU SIMD mapping for deterministic stimuli.
@@ -211,7 +224,7 @@ pub(crate) struct SimArgs {
     /// Directory for compiled CUDA runners.
     #[arg(long)]
     pub gpu_cache_dir: Option<PathBuf>,
-    /// Compile CUDA runners in a temporary directory.
+    /// Compile CUDA runners in a temporary directory. Conflicts with --gpu-cache-dir.
     #[arg(long)]
     pub no_gpu_cache: bool,
 }
@@ -239,7 +252,7 @@ pub(crate) struct OutputArgs {
     /// Write one SystemVerilog file per module and a dependency-ordered filelist.
     #[arg(long, value_name = "DIR")]
     pub out_dir: Option<PathBuf>,
-    /// Set the filelist path (defaults to `<out-dir>/filelist.f`).
+    /// Override `<out-dir>/filelist.f` (requires --out-dir).
     #[arg(long, value_name = "PATH")]
     pub filelist: Option<PathBuf>,
     /// Write a versioned JSON map of generated identifiers and Syl source locations.
@@ -255,6 +268,7 @@ pub(crate) enum RunMode {
     Deps(crate::deps::Options),
     ImportSv(crate::import_sv::Options),
     Csr(crate::csr::CsrArgs),
+    Capabilities(crate::capabilities::Options),
     Init(PathBuf),
     Fmt(bool),
     Test(TestOptions),
