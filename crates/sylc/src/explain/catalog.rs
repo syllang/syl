@@ -319,6 +319,31 @@ cell Top() -> y: Bit {
         ),
     },
     Explanation {
+        code: "E_MIDDLE_BOUNDS_UNRESOLVED",
+        summary: "A concrete instance has a projection whose bounds could not be proved.",
+        suggestion: "Check the reported parameters and loop range. Use an index within the selected width or a guard whose active iterations can be determined.",
+        example: source(
+            r#"cell Drive<K: nat = 3, C: nat = 2>(q: inout [pow2(K)] Bit, d: in Bit) {
+    for i in 0..C {
+        if i % 50021 == 1024 { q[7] := d }
+    }
+}
+cell Top(q: inout [4] Bit, d: in Bit) {
+    place Drive<2, 50000>(q: q, d: d)
+}
+"#,
+            r#"cell Drive<K: nat = 3, C: nat = 2>(q: inout [pow2(K)] Bit, d: in Bit) {
+    for i in 0..C {
+        if i % 50021 == 1024 { q[3] := d }
+    }
+}
+cell Top(q: inout [4] Bit, d: in Bit) {
+    place Drive<2, 50000>(q: q, d: d)
+}
+"#,
+        ),
+    },
+    Explanation {
         code: "E_MIDDLE_CONTINUOUS_DRIVE_TO_REG",
         summary: "A register is the target of a continuous drive.",
         suggestion: "For state updated at a clock edge, drive its next value. If an instance or memory operation must drive a wire, connect a signal first and check whether another cycle of latency is intended.",

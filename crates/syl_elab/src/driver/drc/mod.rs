@@ -11,4 +11,5 @@ mod loop_bounds;
 mod memory;
 mod tristate;
 
+pub(crate) use bounds::check_instance;
 pub(crate) use checker::{DriverDrcChecker, DriverDrcReport};

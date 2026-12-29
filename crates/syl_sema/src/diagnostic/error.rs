@@ -489,6 +489,12 @@ pub enum DriverError {
     UndrivenOut { name: String },
     #[error("{place} is outside the bounds of {root}")]
     DriverPlaceOutOfBounds { place: String, root: String },
+    #[error("cannot prove {place} is within {root} ({reason})")]
+    BoundsUnresolved {
+        place: String,
+        root: String,
+        reason: String,
+    },
     #[error(
         "inout port {port} requires a static connection. Use a constant index or separate the input, output and drive enable"
     )]
@@ -542,6 +548,7 @@ impl DriverError {
             Self::DuplicateHardwareDriver { .. } => "E_MIDDLE_DUPLICATE_HARDWARE_DRIVER",
             Self::UndrivenOut { .. } => "E_MIDDLE_UNDRIVEN_OUT",
             Self::DriverPlaceOutOfBounds { .. } => "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS",
+            Self::BoundsUnresolved { .. } => "E_MIDDLE_BOUNDS_UNRESOLVED",
             Self::DynamicInoutConnection { .. } => "E_MIDDLE_DYNAMIC_INOUT_CONNECTION",
             Self::HiddenInoutEnable { .. } => "E_MIDDLE_HIDDEN_INOUT_ENABLE",
             Self::InoutDecodeLimit { .. } => "E_MIDDLE_INOUT_DECODE_LIMIT",
@@ -642,35 +649,16 @@ impl CompileError {
         span: Span,
         related: impl IntoIterator<Item = (Span, String)>,
     ) -> Self {
-        let kind = kind.into();
-        let code = kind.code();
-        let message = kind.to_string();
-        Self::Lowering {
-            kind: Box::new(kind),
-            diagnostic: Box::new(Self::diagnostic_for(
-                SemanticDiagnosticStage::Lowering,
-                span,
-                code,
-                message,
-                related,
-            )),
-        }
+        Self::at_stage(
+            SemanticDiagnosticStage::Lowering,
+            kind.into(),
+            span,
+            related,
+        )
     }
 
     pub fn driver_error(kind: impl Into<LoweringError>, span: Span) -> Self {
-        let kind = kind.into();
-        let code = kind.code();
-        let message = kind.to_string();
-        Self::Lowering {
-            kind: Box::new(kind),
-            diagnostic: Box::new(Self::diagnostic_for(
-                SemanticDiagnosticStage::Driver,
-                span,
-                code,
-                message,
-                [],
-            )),
-        }
+        Self::driver_error_with_related(kind, span, [])
     }
 
     pub fn driver_error_with_related(
@@ -678,37 +666,26 @@ impl CompileError {
         span: Span,
         related: impl IntoIterator<Item = (Span, String)>,
     ) -> Self {
-        let kind = kind.into();
-        let code = kind.code();
-        let message = kind.to_string();
-        let diagnostic = Self::diagnostic_for(
-            SemanticDiagnosticStage::Driver,
-            span,
-            code,
-            message,
-            related,
-        );
-        Self::Lowering {
-            kind: Box::new(kind),
-            diagnostic: Box::new(diagnostic),
-        }
+        Self::at_stage(SemanticDiagnosticStage::Driver, kind.into(), span, related)
     }
 
-    fn diagnostic_for(
+    fn at_stage(
         stage: SemanticDiagnosticStage,
+        kind: LoweringError,
         span: Span,
-        code: &'static str,
-        message: impl Into<String>,
         related: impl IntoIterator<Item = (Span, String)>,
-    ) -> Diagnostic {
+    ) -> Self {
         let stage: &'static str = stage.into();
-        let mut diagnostic = Diagnostic::new(span, message)
-            .with_code(code)
+        let mut diagnostic = Diagnostic::new(span, kind.to_string())
+            .with_code(kind.code())
             .with_source(format!("syl_sema::{stage}"));
         for (span, message) in related {
             diagnostic = diagnostic.with_related(DiagnosticRelatedInfo::new(span, message));
         }
-        diagnostic
+        Self::Lowering {
+            kind: Box::new(kind),
+            diagnostic: Box::new(diagnostic),
+        }
     }
 }
 

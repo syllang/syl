@@ -1,6 +1,8 @@
 //! Use a representative of each interval between static comparisons.
-//! Only a directly forwarded index or a more complex expression requires
-//! looking at individual iterations.
+//! Use direct offsets first, then split monotone comparisons by their
+//! exact transitions. Other dependencies may require individual visits.
+mod partition;
+
 use crate::{
     driver::place::DriverExpr,
     eir::{EirBinaryOp as Op, EirExpr, EirItem, EirModule, EirUnaryOp},
@@ -25,7 +27,7 @@ pub(in crate::driver::drc::bounds::instances) struct Budget<'a> {
     limited: bool,
     offsets: Offsets,
     modules: &'a BTreeMap<&'a str, &'a EirModule>,
-    forwarded: BTreeMap<(String, String), BTreeSet<u64>>,
+    forwarded: BTreeMap<(String, String, u64, u64), BTreeSet<u64>>,
 }
 
 impl<'a> Budget<'a> {
@@ -71,7 +73,7 @@ impl<'a> Budget<'a> {
         if extra == 0 {
             return vec![Some(range.start)];
         }
-        let mut plan = Plan::new(index, bindings, self.offsets);
+        let mut plan = Plan::new(index, bindings, self.offsets, range.clone());
         plan.cuts.insert(range.start);
         let simple = plan.scan(items);
         self.offsets = plan.offsets;
@@ -88,12 +90,13 @@ impl<'a> Budget<'a> {
                 let Some(child) = self.modules.get(module) else {
                     continue;
                 };
+                // Monotone cuts are specific to this loop's domain.
                 let cuts = self
                     .forwarded
-                    .entry((module.to_owned(), param.to_owned()))
+                    .entry((module.to_owned(), param.to_owned(), range.start, range.end))
                     .or_insert_with(|| {
                         let empty = Bindings::new();
-                        let mut child_plan = Plan::new(param, &empty, self.offsets);
+                        let mut child_plan = Plan::new(param, &empty, self.offsets, range.clone());
                         child_plan.scan(child.items());
                         self.offsets = child_plan.offsets;
                         child_plan.cuts
@@ -103,7 +106,11 @@ impl<'a> Budget<'a> {
         }
         plan.cuts.retain(|n| range.contains(n));
         if self.reserve((plan.cuts.len() - 1) as u64, plan.cost) {
-            plan.cuts.into_iter().map(Some).collect()
+            plan.cuts
+                .into_iter()
+                .map(Some)
+                .chain((!simple).then_some(None))
+                .collect()
         } else {
             // A nonempty body still exists even if the index is unknown.
             vec![None]
@@ -115,17 +122,19 @@ struct Plan<'a> {
     offsets: Offsets,
     index: &'a str,
     bindings: &'a Bindings,
+    range: Range<u64>,
     cost: usize,
     cuts: BTreeSet<u64>,
     forwarded: BTreeSet<(&'a str, &'a str)>,
 }
 
 impl<'a> Plan<'a> {
-    fn new(index: &'a str, bindings: &'a Bindings, offsets: Offsets) -> Self {
+    fn new(index: &'a str, bindings: &'a Bindings, offsets: Offsets, range: Range<u64>) -> Self {
         Self {
             offsets,
             index,
             bindings,
+            range,
             cost: 1 + bindings.len(),
             cuts: BTreeSet::new(),
             forwarded: BTreeSet::new(),
@@ -213,6 +222,9 @@ impl<'a> Plan<'a> {
                     if let Some(offset) = self.index_offset(index)
                         && let Ok(limit) = number(&limit.fact_key(), self.bindings)
                     {
+                        if (self.range.end - 1).checked_add(offset).is_none() {
+                            return false;
+                        }
                         if !matches!(index.as_ref(), EirExpr::Ident(_)) {
                             self.offsets = Offsets::Used;
                         }
@@ -224,7 +236,24 @@ impl<'a> Plan<'a> {
                         return true;
                     }
                 }
-                !self.mentions_index(&expr.fact_key())
+                if !self.mentions_index(&expr.fact_key()) {
+                    return true;
+                }
+                if self.offsets == Offsets::Disabled {
+                    return false;
+                }
+                let Some(cuts) = partition::comparison_cuts(
+                    left,
+                    right,
+                    self.index,
+                    self.bindings,
+                    self.range.clone(),
+                ) else {
+                    return false;
+                };
+                self.offsets = Offsets::Used;
+                self.cuts.extend(cuts);
+                true
             }
             _ => !self.mentions_index(&expr.fact_key()),
         }

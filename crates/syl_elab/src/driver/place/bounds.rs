@@ -1,5 +1,5 @@
 use super::DriverExpr;
-use crate::eir::{EirBinaryOp, EirBound, EirExpr, EirUnaryOp};
+use crate::eir::{EirBinaryOp, EirBound, EirExpr, EirUnaryOp, ProjectionWidth};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 pub(crate) struct DriverBound {
     source: String,
     value: Option<u64>,
-    default_width: Option<u64>,
+    projection: ProjectionWidth,
     formula: Option<DriverBoundFormula>,
 }
 
@@ -34,7 +34,7 @@ impl DriverBound {
             None => Self::from_parts(bound.source().to_owned(), None),
         };
         if width.value.is_none() {
-            width.default_width = bound.default_value;
+            width.projection = bound.projection;
         }
         width
     }
@@ -54,7 +54,7 @@ impl DriverBound {
         Self {
             source,
             value,
-            default_width: None,
+            projection: ProjectionWidth::Universal,
             formula,
         }
     }
@@ -68,9 +68,8 @@ impl DriverBound {
         self.value
     }
 
-    /// A concrete check of a projection with the declared parameter defaults.
-    pub(crate) fn default_width(&self) -> Option<u64> {
-        self.default_width
+    pub(crate) fn projection(&self) -> ProjectionWidth {
+        self.projection
     }
 
     pub(crate) fn is_strictly_greater_than(&self, other: &Self) -> bool {

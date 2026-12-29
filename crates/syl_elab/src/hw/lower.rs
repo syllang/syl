@@ -283,6 +283,7 @@ impl<'a> HwLowerer<'a> {
                 label,
                 items,
                 origin,
+                ..
             } => Ok(vec![ParametricHwItem::StaticFor {
                 index: index.clone(),
                 start: self.lower_expr(start, origin.span())?,

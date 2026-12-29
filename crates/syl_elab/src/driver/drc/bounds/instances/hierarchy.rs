@@ -1,11 +1,12 @@
 //! Propagate bindings parent first. Sharing one context per (module,
 //! bindings) keeps repeated instances independent of the number of paths.
-use super::{Bindings, Projection, concrete_parameters, default_branches, selection};
+use super::{Bindings, ParamValue, Projection, concrete_parameters, selection};
 use crate::{
     CompileError,
     driver::drc::cdc::{dependency_order, flatten},
     eir::{EirDesign, EirInstance, EirItem},
 };
+use selection::Visit;
 use std::collections::{BTreeMap, BTreeSet};
 use syl_span::Span;
 
@@ -15,33 +16,63 @@ pub(super) struct Site {
     pub(super) first: Span,
 }
 
-#[derive(Default)]
-struct Calls {
-    explicit: bool,
-    sites: BTreeSet<Site>,
+fn arguments(bindings: &Bindings) -> String {
+    let values: Vec<_> = bindings
+        .iter()
+        .map(|(key, value)| match value {
+            ParamValue::Nat(n) => format!("{key}={n}"),
+            ParamValue::Bool(b) => format!("{key}={b}"),
+        })
+        .collect();
+    if values.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", values.join(", "))
+    }
 }
 
+#[derive(Default)]
+struct Calls(BTreeMap<Option<Site>, Visit>);
+
 impl Calls {
-    fn add(&mut self, parent: &Self, child: &EirInstance) {
-        self.explicit |= !child.params().is_empty();
+    fn root(name: &str, bindings: &Bindings) -> Self {
+        let visit = Visit {
+            detail: format!("{name}{}", arguments(bindings)),
+            pending: None,
+        };
+        Self(BTreeMap::from([(None, visit)]))
+    }
+
+    fn add(&mut self, parent: &Self, child: &EirInstance, local: &Visit, params: &Bindings) {
         let instance = child.origin().span();
-        if parent.sites.is_empty() {
-            self.sites.insert(Site {
+        for (caller, path) in &parent.0 {
+            let site = Site {
                 instance,
-                first: instance,
-            });
-        } else {
-            self.sites.extend(parent.sites.iter().map(|site| Site {
-                instance,
-                first: site.first,
-            }));
+                first: caller.map_or(instance, |site| site.first),
+            };
+            let visit = Visit {
+                detail: format!(
+                    "{}{}.{}{}",
+                    path.detail,
+                    local.detail,
+                    child.name(),
+                    arguments(params)
+                ),
+                pending: path.pending.or(local.pending),
+            };
+            Visit::record(&mut self.0, Some(site), &visit);
         }
     }
 }
 
+struct Finding {
+    error: CompileError,
+    unresolved: bool,
+}
 pub(super) fn check(
     design: &EirDesign,
     projections: &BTreeMap<&str, Vec<Projection<'_>>>,
+    entry: Option<(&str, &Bindings)>,
 ) -> Vec<CompileError> {
     let ordered = dependency_order(design);
     let modules: BTreeMap<_, _> = ordered.iter().map(|m| (m.name(), *m)).collect();
@@ -61,23 +92,26 @@ pub(super) fn check(
     }
 
     let check_contexts = |budget: &mut selection::Budget<'_>| {
-        let mut pending = BTreeMap::<_, BTreeMap<Bindings, Calls>>::new();
-        let mut errors = Vec::new();
+        let mut pending = BTreeMap::<_, BTreeMap<(Bindings, bool), Calls>>::new();
+        let mut findings = BTreeMap::new();
         for &module in ordered.iter().rev() {
             let name = module.name();
             let mut contexts = pending.remove(name).unwrap_or_default();
-            // Only entry modules start with their own defaults. A parent can
-            // replace a child's default or leave an explicit override unknown.
-            if !referenced.contains(name) && parents.contains(name) {
+            if let Some((root, parameters)) = entry {
+                if root == name {
+                    contexts.insert((parameters.clone(), true), Calls::root(name, parameters));
+                }
+            } else if !referenced.contains(name)
+                && (parents.contains(name) || projections.contains_key(name))
+            {
                 let defaults = concrete_parameters(module, &[], &Bindings::new());
-                contexts.entry(defaults).or_default();
+                let concrete = defaults.len() == module.params().len();
+                let calls = Calls::root(name, &defaults);
+                contexts.insert((defaults, concrete), calls);
             }
-            let mut reported = BTreeSet::new();
-            for (bindings, calls) in contexts {
-                let choices = if !parents.contains(name) && !calls.explicit {
-                    selection::Selected::from_defaults(default_branches(module))
-                } else {
-                    selection::active(module, &bindings, budget, |instance, local| {
+            for ((bindings, concrete), calls) in contexts {
+                let choices =
+                    selection::active(module, &bindings, budget, |instance, local, visit| {
                         let child = instance.module();
                         if !projections.contains_key(child) && !parents.contains(child) {
                             return;
@@ -89,36 +123,68 @@ pub(super) fn check(
                         pending
                             .entry(child)
                             .or_default()
-                            .entry(params)
+                            .entry((params.clone(), concrete))
                             .or_default()
-                            .add(&calls, instance);
-                    })
+                            .add(&calls, instance, visit, &params);
+                    });
+                let Some(checks) = projections.get(name) else {
+                    continue;
                 };
-                if let Some(checks) = projections.get(name) {
-                    for (index, check) in checks.iter().enumerate() {
-                        let Some(width) = check.invalid_width(&bindings, &choices) else {
+                for (index, check) in checks.iter().enumerate() {
+                    let Some(guard) = choices.visit(check.bounds.guard) else {
+                        continue;
+                    };
+                    let width = super::number(check.width, &bindings).ok();
+                    if width.is_some_and(|n| check.bounds.fits_width(n)) {
+                        continue;
+                    }
+                    for (&site, call) in &calls.0 {
+                        if site.is_none() && entry.is_none() && !concrete {
                             continue;
-                        };
-                        // One diagnostic per source access and placement, even
-                        // when thousands of different bindings fail at this site.
-                        for &site in &calls.sites {
-                            if reported.insert((site, index)) {
-                                errors.push(check.error(site, name, width));
-                            }
                         }
+                        let reason = call.pending.or(guard.pending).or(width
+                            .is_none()
+                            .then_some("projection width could not be evaluated"));
+                        let unresolved = reason.is_some();
+                        if unresolved && !concrete {
+                            continue;
+                        }
+                        let key = (name, site, index);
+                        if findings
+                            .get(&key)
+                            .is_some_and(|f: &Finding| !f.unresolved || unresolved)
+                        {
+                            continue;
+                        }
+                        let detail = format!("{}{}", call.detail, guard.detail);
+                        let error = check.error(
+                            site,
+                            name,
+                            width,
+                            Visit {
+                                detail,
+                                pending: reason,
+                            },
+                        );
+                        findings.insert(key, Finding { error, unresolved });
                     }
                 }
             }
         }
-        errors
+        findings
     };
-
     let mut budget = selection::Budget::new(&modules);
-    let errors = check_contexts(&mut budget);
-    if errors.is_empty()
+    let mut findings = check_contexts(&mut budget);
+    if findings.values().any(|f| f.unresolved)
         && let Some(mut direct) = budget.direct_fallback()
     {
-        return check_contexts(&mut direct);
+        for (key, finding) in check_contexts(&mut direct) {
+            if !finding.unresolved {
+                findings.insert(key, finding);
+            }
+        }
     }
-    errors
+    let mut results: Vec<_> = findings.into_values().collect();
+    results.sort_by_key(|f| f.unresolved);
+    results.into_iter().map(|f| f.error).collect()
 }

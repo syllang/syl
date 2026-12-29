@@ -1,4 +1,5 @@
 mod instances;
+pub(crate) use instances::check_instance;
 
 use std::{cell::OnceCell, collections::BTreeMap};
 
@@ -96,14 +97,21 @@ impl<'a> PlaceBounds<'a> {
                 if self.is_unprojected_place(self.place) || self.symbolic_projection_is_proven() {
                     return true;
                 }
-                if let Some(width) = self.root_width().and_then(DriverBound::default_width) {
-                    // Only the root width can grow at placement. A bad
-                    // selection within an element is invalid at any width.
-                    // Concrete placements check their active branches again.
-                    return self.fits_width(width)
-                        || (self.fits_width(u64::MAX) && inactive_by_default());
+                use crate::eir::ProjectionWidth;
+                // Only the root can grow at placement. An invalid projection
+                // inside an element is invalid at every possible root width.
+                match self.root_width().map(DriverBound::projection) {
+                    Some(ProjectionWidth::Default(width)) => {
+                        self.fits_width(width)
+                            || (self.fits_width(u64::MAX) && inactive_by_default())
+                    }
+                    Some(ProjectionWidth::Required) => {
+                        self.fits_width(u64::MAX) || self.is_symbolic_slice_projection(self.place)
+                    }
+                    Some(ProjectionWidth::Universal) | None => {
+                        self.is_symbolic_slice_projection(self.place)
+                    }
                 }
-                self.is_symbolic_slice_projection(self.place)
             }
             BoundsResult::Invalid => false,
         }

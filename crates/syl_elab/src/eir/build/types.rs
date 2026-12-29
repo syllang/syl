@@ -193,7 +193,9 @@ where
                     env.insert(&p.name, EirExpr::Int(n), t.clone());
                 }
             }
-            bound.default_value = Self::eval_local_nat_expr(bound.expr(), &env);
+            use crate::eir::ProjectionWidth;
+            bound.projection = Self::eval_local_nat_expr(bound.expr(), &env)
+                .map_or(ProjectionWidth::Required, ProjectionWidth::Default);
         }
         bound
     }

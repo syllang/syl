@@ -88,6 +88,7 @@ where
         let body_items = self.emit_for_body(&request, &mut loop_env, &index, true)?;
         self.check_symbolic_loop_mutations(&loop_env, env, request.range_expr.span())?;
         Ok(vec![EirItem::SymbolicStaticFor {
+            source_index: request.name.into(),
             index,
             start: self.elab_expr(start, env),
             end: self.elab_expr(end, env),
