@@ -37,15 +37,13 @@ impl<'a> DriverSignalActivityChecker<'a> {
             }
             // A generated signal needs a driver on every path where its
             // declaration exists, including paths where it has no readers.
-            if SignalCoverage::new(create, self.objects, self.drives).is_complete(proofs) {
-                continue;
+            if let Err(gap) = SignalCoverage::new(create, self.objects, self.drives).prove(proofs) {
+                errors.push(gap.error(
+                    create.origin().span(),
+                    || create.name().to_owned(),
+                    |name| DriverError::UndrivenSignal { name },
+                ));
             }
-            errors.push(CompileError::driver_error(
-                DriverError::UndrivenSignal {
-                    name: create.name().to_string(),
-                },
-                create.origin().span(),
-            ));
         }
         errors
     }

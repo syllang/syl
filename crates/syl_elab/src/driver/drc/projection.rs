@@ -3,6 +3,7 @@
 //! the declared stride. Width equality by itself does not identify a lane.
 use super::loop_bounds::DriverLoopGuard;
 use crate::{
+    driver::DriveFact,
     driver::place::{
         DriverBound, DriverExpr, DriverField, DriverObjectTable, DriverPlace, DriverStaticRange,
         LayoutKind,
@@ -129,24 +130,69 @@ impl<'a> PackedProjection<'a> {
         })
     }
 
+    /// A generated suffix at any dimension cannot overlap a fixed lane
+    /// strictly below its start. Two generated indices might still alias
+    /// on different iterations, including when their offsets differ.
+    pub(super) fn disjoint(
+        left: &'a DriveFact,
+        right: &'a DriveFact,
+        objects: &'a DriverObjectTable,
+    ) -> bool {
+        let (Some(a), Some(b)) = (
+            Self::resolve(left.target_place(), objects),
+            Self::resolve(right.target_place(), objects),
+        ) else {
+            return false;
+        };
+        if a.root != b.root {
+            return false;
+        }
+        for (first, second) in a.steps.iter().zip(&b.steps) {
+            match (first, second) {
+                (ProjectionStep::Field(x), ProjectionStep::Field(y)) => {
+                    if x.name != y.name {
+                        return true;
+                    }
+                }
+                (ProjectionStep::Lane { index: x, .. }, ProjectionStep::Lane { index: y, .. }) => {
+                    let (fixed, variable, guard) = match (x.constant_index(), y.constant_index()) {
+                        (Some(i), None) => (i, y, right.guard()),
+                        (None, Some(i)) => (i, x, left.guard()),
+                        _ => continue,
+                    };
+                    if let Some((name, _)) = variable.index_with_offset()
+                        && let Some((_, bounds)) = DriverLoopGuard::new(guard).named_loop(name)
+                        && bounds.offset(variable).is_some_and(|offset| fixed < offset)
+                    {
+                        return true;
+                    }
+                }
+                _ => break,
+            }
+        }
+        false
+    }
+
     /// Report the narrower field when one writer assigns a whole element.
     pub(super) fn conflict_field(
         current: &'a DriverPlace,
         previous: &'a DriverPlace,
         objects: &'a DriverObjectTable,
     ) -> Option<(String, Span)> {
-        [previous, current]
-            .into_iter()
-            .filter_map(|place| Self::resolve(place, objects))
-            .filter_map(|projection| Some((projection.steps.len(), projection.field_location()?)))
-            .max_by_key(|(depth, _)| *depth)
-            .map(|(_, field)| field)
+        let current = Self::resolve(current, objects);
+        let previous = Self::resolve(previous, objects);
+        let (projection, other) = match (&current, &previous) {
+            (Some(a), Some(b)) if b.steps.len() > a.steps.len() => (b, Some(a)),
+            (Some(a), b) => (a, b.as_ref()),
+            (None, b) => (b.as_ref()?, None),
+        };
+        projection.field_location(other)
     }
 
-    fn field_location(&self) -> Option<(String, Span)> {
+    fn field_location(&self, other: Option<&Self>) -> Option<(String, Span)> {
         let mut name = self.name.to_owned();
         let mut span = None;
-        for step in &self.steps {
+        for (position, step) in self.steps.iter().enumerate() {
             match step {
                 ProjectionStep::Field(member) => {
                     name.push('.');
@@ -158,7 +204,13 @@ impl<'a> PackedProjection<'a> {
                     indexed_view,
                     ..
                 } => {
-                    append_lane(&mut name, index.constant_index(), *indexed_view);
+                    let fixed = index.constant_index().or_else(|| {
+                        let ProjectionStep::Lane { index, .. } = other?.steps.get(position)? else {
+                            return None;
+                        };
+                        index.constant_index()
+                    });
+                    append_lane(&mut name, fixed, *indexed_view);
                 }
                 ProjectionStep::Bits { range, .. } => {
                     write!(name, "[{}:{}]", range.high(), range.low()).ok()?

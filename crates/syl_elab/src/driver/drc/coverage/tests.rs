@@ -1,4 +1,4 @@
-use super::{CoverageRoot, SignalProofs, SymbolicCoverage};
+use super::{CoverageGap, CoverageRoot, SignalProofs, SymbolicCoverage};
 use crate::{
     driver::place::{DriverBound, DriverExpr, DriverPlace},
     eir::{EirBinaryOp, EirBound, EirExpr, EirGuard, EirGuardFrame},
@@ -45,9 +45,25 @@ fn repeated_symbolic_reads_reuse_only_the_same_object_and_guard() {
     let other = EirGuard::from_frames(&[EirGuardFrame::if_else("branch", Span::default())]);
     let same = guard.clone();
     let mut proofs = SignalProofs::default();
-    assert!(proofs.lookup(first, &guard, || true));
-    assert!(!proofs.lookup(first, &other, || false));
-    assert!(!proofs.lookup(second, &guard, || false));
-    assert!(proofs.lookup(first, &same, || panic!("repeated valid read")));
-    assert!(!proofs.lookup(first, &other, || panic!("repeated invalid read")));
+    assert!(proofs.lookup(first, &guard, || Ok(())).is_ok());
+    assert!(
+        proofs
+            .lookup(first, &other, || Err(CoverageGap::default()))
+            .is_err()
+    );
+    assert!(
+        proofs
+            .lookup(second, &guard, || Err(CoverageGap::default()))
+            .is_err()
+    );
+    assert!(
+        proofs
+            .lookup(first, &same, || panic!("repeated valid read"))
+            .is_ok()
+    );
+    assert!(
+        proofs
+            .lookup(first, &other, || panic!("repeated invalid read"))
+            .is_err()
+    );
 }
