@@ -51,6 +51,18 @@ impl Saved {
     pub(crate) fn description(&self) -> &Instance {
         &self.description
     }
+
+    pub(crate) fn verify(
+        &mut self,
+        snapshot: &syl_session::AnalysisSnapshot,
+        manifest: Option<&syl_session::ProjectManifest>,
+    ) -> Result<()> {
+        self.description = self
+            .description
+            .verified(snapshot, manifest)
+            .map_err(diagnostic)?;
+        Ok(())
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Default, Args)]
@@ -125,6 +137,9 @@ pub(crate) fn resolve(
     params: &[String],
     mode: InstanceMode,
 ) -> Result<Instance> {
+    if analysis.instance().is_some() {
+        return Err(cli_error("E_CLI", "cannot override a saved instance"));
+    }
     let bindings = parse_parameters(params).map_err(|e| cli_error("E_CLI", e))?;
     Instance::resolve(
         &analysis.snapshot,

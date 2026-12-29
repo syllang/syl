@@ -53,6 +53,22 @@ fn concrete_and_template_checks_do_not_change_unselected_behavior() {
 }
 
 #[test]
+fn standalone_handoff_changes_only_the_directory_prefix() {
+    let p = TestProject::new();
+    p.write("examples/link.syl", CLEAN);
+    let selected = p.run("", &["instance", "examples/link.syl", "--top", "Top"]);
+    success(&selected);
+    let record = String::from_utf8(selected.stdout).unwrap();
+    assert!(record.contains("examples.link.Top"));
+    p.write("new location/link.syl", CLEAN);
+    p.write("new location/link.json", &record);
+    let args = ["check", "--instance", "link.json", "link.syl", JSON];
+    success(&p.run("new location", &args));
+    p.write("new location/link.syl", &format!("// edited\n{CLEAN}"));
+    failure(&p.run("new location", &args));
+}
+
+#[test]
 fn manifest_relative_pins_survive_relocation_and_distinguish_same_named_files() {
     let p = TestProject::new();
     for dir in ["source", "relocated project"] {

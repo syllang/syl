@@ -108,7 +108,7 @@ impl ResolvedProject {
         if !report.has_errors() {
             report.diagnostics.extend(snapshot.semantic_diagnostics());
         }
-        let analysis = Analysis {
+        let mut analysis = Analysis {
             project: self,
             snapshot,
         };
@@ -142,11 +142,9 @@ impl Analysis {
             .map(|saved| saved.description())
     }
 
-    fn verify_instance(&self) -> Result<(), Box<Diagnostic>> {
-        if let Some(saved) = self.instance() {
-            saved
-                .verify(&self.snapshot, self.project.manifest.as_ref())
-                .map_err(instance::diagnostic)?;
+    fn verify_instance(&mut self) -> Result<(), Box<Diagnostic>> {
+        if let Some(saved) = &mut self.project.instance {
+            saved.verify(&self.snapshot, self.project.manifest.as_ref())?;
         }
         Ok(())
     }
