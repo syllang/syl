@@ -87,11 +87,7 @@ impl Artifact<'_> {
         let mut inputs = sources
             .files()
             .iter()
-            .map(|file| SourceFile {
-                uri: file.artifact_uri().into(),
-                sha256: sha256(file.text().as_bytes()),
-                embedded_text: file.embedded_text().map(String::from),
-            })
+            .map(SourceFile::from)
             .collect::<Vec<_>>();
         inputs.sort_by(|a, b| a.uri.cmp(&b.uri));
         Ok(RtlMap {
@@ -104,6 +100,16 @@ impl Artifact<'_> {
             sources: inputs,
             modules,
         })
+    }
+}
+
+impl From<&Text> for SourceFile {
+    fn from(file: &Text) -> Self {
+        Self {
+            uri: file.artifact_uri().into(),
+            sha256: sha256(file.text().as_bytes()),
+            embedded_text: file.embedded_text().map(String::from),
+        }
     }
 }
 

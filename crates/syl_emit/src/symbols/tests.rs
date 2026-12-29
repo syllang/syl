@@ -162,6 +162,10 @@ fn check_map(map: &SvModuleMap, text: &str) {
     assert_eq!(instances[0].origin(), Some(&origin(5)));
     assert!(!instances[0].is_external_target());
     assert_eq!(instances[1].scope(), ["choice_else", "lane"]);
+    assert_eq!(
+        instances[1].scope()[0],
+        crate::generate_else_label("choice")
+    );
     assert_eq!(instances[1].origin(), Some(&origin(7)));
     assert_eq!(instances[1].target_canonical_path(), ["demo", "Vendor"]);
     assert!(instances[1].is_external_target());

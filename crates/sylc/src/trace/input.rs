@@ -1,4 +1,4 @@
-use super::{Result, TraceArgs, error, report::Recording};
+use super::{Budget, Links, Result, TraceArgs, error, provenance::Provenance, report::Recording};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
@@ -17,6 +17,8 @@ pub(super) struct Binding {
 pub(super) struct Input {
     file: PathBuf,
     scope: Option<String>,
+    provenance: Provenance,
+    unmapped: usize,
     stream: VcdStream<BufReader<File>>,
     pending: Option<VcdTick>,
     pub bindings: BTreeMap<String, Binding>,
@@ -27,11 +29,23 @@ pub(super) struct Input {
 }
 
 impl Input {
-    pub fn open(file: &Path, scope: Option<&str>, options: &TraceArgs) -> Result<Self> {
+    pub fn open(
+        file: &Path,
+        scope: Option<&str>,
+        options: &TraceArgs,
+        links: Option<&Links<'_>>,
+        budget: &mut Budget,
+    ) -> Result<Self> {
         let fail = |err| error(format!("{}: {err}", file.display()));
         let reader =
             VcdReader::new(BufReader::new(File::open(file).map_err(fail)?)).map_err(fail)?;
         let timescale_fs = reader.timescale_fs();
+        let provenance = Provenance::check(
+            file,
+            reader.source_digest(),
+            links.map(|links| links.digest.as_str()),
+        )?;
+        let mut unmapped = 0;
         let mut bindings = BTreeMap::new();
         let prefix = scope.map(|s| format!("{s}.")).unwrap_or_default();
         let requested: BTreeSet<_> = options.signals.iter().map(String::as_str).collect();
@@ -41,7 +55,24 @@ impl Input {
             let Some(path) = raw.strip_prefix(&prefix) else {
                 continue;
             };
+            let path = if let Some(links) = links {
+                let Some(name) =
+                    links.resolve(path, signal.width, provenance.status == "verified")?
+                else {
+                    unmapped += 1;
+                    continue;
+                };
+                name
+            } else {
+                path
+            };
             if Some(path) == options.clock.as_deref() {
+                if clock.is_some_and(|id| id != signal.id) {
+                    return Err(error(format!(
+                        "{}: ambiguous VCD clock {path}",
+                        file.display()
+                    )));
+                }
                 if signal.width != 1 {
                     return Err(error(format!(
                         "{}: clock {raw} is not one bit",
@@ -55,13 +86,20 @@ impl Input {
                 continue;
             }
             ids.insert(signal.id);
-            bindings.insert(
+            if let Some(previous) = bindings.insert(
                 path.to_string(),
                 Binding {
                     raw: raw.clone(),
                     signal: signal.clone(),
                 },
-            );
+            ) && previous.signal.id != signal.id
+            {
+                return Err(error(format!(
+                    "{}: {} and {raw} map to the same Syl path {path}",
+                    file.display(),
+                    previous.raw
+                )));
+            }
         }
         if let Some(name) = &options.clock
             && clock.is_none()
@@ -85,6 +123,9 @@ impl Input {
                 file.display()
             )));
         }
+        for binding in bindings.values() {
+            budget.signal(binding.signal.width)?;
+        }
         let mut stream = reader.select(|_, signal| ids.contains(&signal.id));
         let first = stream
             .next_tick()
@@ -95,6 +136,8 @@ impl Input {
             file: file.to_owned(),
             scope: scope.map(str::to_owned),
             bindings,
+            provenance,
+            unmapped,
             clock,
             timescale_fs,
             stream,
@@ -124,6 +167,8 @@ impl Input {
         Recording {
             file: self.file.display().to_string(),
             scope: self.scope.clone(),
+            provenance: self.provenance.clone(),
+            unmapped: self.unmapped,
             timescale_fs: self.timescale_fs.map(|scale| scale.to_string()),
             start: self.start.to_string(),
             end: self.end.to_string(),

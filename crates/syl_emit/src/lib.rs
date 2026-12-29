@@ -6,7 +6,7 @@ pub use files::{
 mod lower;
 mod sv_ir;
 mod symbols;
-pub use symbols::{EmittedSvSource, SvModuleMap, SvSymbol};
+pub use symbols::{EmittedSvSource, SvModuleMap, SvSymbol, generate_else_label};
 mod temporaries;
 
 use syl_hw::{HwNormalizer, ParametricHwDesign};

@@ -100,8 +100,13 @@ pub(crate) enum SylcCommand {
     },
     /// Read a saved hardware report without loading a project.
     Report(ReportOptions),
-    /// Inspect settled four-state VCD signals by hierarchy and time.
-    Trace(crate::trace::TraceArgs),
+    /// Inspect four-state VCD signals or compare recordings with optional source links.
+    Trace {
+        #[command(flatten)]
+        options: crate::trace::TraceArgs,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
     /// Check and emit SystemVerilog to stdout or --out.
     Emit(EmitArgs),
 }

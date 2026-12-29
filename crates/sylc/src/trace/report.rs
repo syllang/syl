@@ -1,4 +1,4 @@
-use super::input::Binding;
+use super::{input::Binding, links::Source, provenance::Provenance};
 use serde::Serialize;
 use std::fmt::Write;
 use syl_sim::Value;
@@ -7,9 +7,11 @@ use syl_sim::Value;
 pub(super) struct Report {
     kind: &'static str,
     schema_version: u32,
+    pub top: Option<String>,
+    pub sources: Vec<crate::source_map::SourceFile>,
     vcd: Recording,
     at: String,
-    signals: Vec<Signal>,
+    pub signals: Vec<Signal>,
     pub comparison: Option<Comparison>,
     pub mismatch: Option<Mismatch>,
 }
@@ -17,6 +19,8 @@ pub(super) struct Report {
 #[derive(Serialize)]
 pub(super) struct Recording {
     pub file: String,
+    pub provenance: Provenance,
+    pub unmapped: usize,
     pub scope: Option<String>,
     pub timescale_fs: Option<String>,
     pub start: String,
@@ -25,7 +29,9 @@ pub(super) struct Recording {
 
 #[derive(Serialize)]
 pub(super) struct Signal {
-    path: String,
+    pub path: String,
+    pub source: Option<Source>,
+    pub rtl: Option<super::rtl::Rtl>,
     width: u32,
     vcd_path: String,
     code: String,
@@ -57,7 +63,16 @@ pub(super) struct Comparison {
     pub alignment: &'static str,
     pub clock: Option<String>,
     pub samples: String,
+    pub coverage: Coverage,
     pub equal: bool,
+}
+
+#[derive(Serialize)]
+pub(super) struct Coverage {
+    pub complete: bool,
+    pub left_edges: Option<String>,
+    pub right_edges: Option<String>,
+    pub warning: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -97,6 +112,8 @@ impl Signal {
     pub fn new(path: &str, binding: &Binding, value: Option<&Value>) -> Self {
         Self {
             path: path.to_owned(),
+            source: None,
+            rtl: None,
             width: binding.signal.width,
             vcd_path: binding.raw.clone(),
             code: binding.signal.code.clone(),
@@ -113,6 +130,8 @@ impl Report {
         Self {
             kind: "syl.trace",
             schema_version: 1,
+            top: None,
+            sources: Vec::new(),
             vcd,
             at: at.to_string(),
             signals,
@@ -131,6 +150,14 @@ impl Report {
             "{}  ticks {}..={}  sample #{}\n",
             self.vcd.file, self.vcd.start, self.vcd.end, self.at
         );
+        if let Some(top) = &self.top {
+            writeln!(
+                output,
+                "Syl top {top}  source digest {}  {} unmapped",
+                self.vcd.provenance.status, self.vcd.unmapped
+            )
+            .unwrap();
+        }
         if let Some(other) = &self.comparison {
             writeln!(
                 output,
@@ -139,6 +166,28 @@ impl Report {
                 other.samples,
                 other.alignment,
                 if other.equal { "equal" } else { "different" }
+            )
+            .unwrap();
+            if let Some(warning) = &other.coverage.warning {
+                writeln!(output, "  Incomplete coverage ({warning})").unwrap();
+            }
+            if self.top.is_some() {
+                writeln!(
+                    output,
+                    "  source digest {}  {} unmapped",
+                    other.vcd.provenance.status, other.vcd.unmapped
+                )
+                .unwrap();
+            }
+        }
+        if self
+            .signals
+            .iter()
+            .any(|signal| signal.rtl.as_ref().is_some_and(|rtl| rtl.file.is_some()))
+        {
+            writeln!(
+                output,
+                "RTL ranges use the regenerated output. Check file digests before navigation."
             )
             .unwrap();
         }
@@ -167,6 +216,29 @@ impl Report {
                 write!(output, "  compared {} = {}", other.vcd_path, other.value).unwrap();
             }
             output.push('\n');
+            if let Some(source) = &signal.source {
+                let start = source.location.range.start;
+                writeln!(
+                    output,
+                    "  Syl {}:{}:{}",
+                    source.location.uri,
+                    start.line + 1,
+                    start.character + 1
+                )
+                .unwrap();
+            }
+            if let Some(rtl) = &signal.rtl {
+                let start = rtl.range.start;
+                writeln!(
+                    output,
+                    "  RTL {}  {}:{}:{}",
+                    rtl.path,
+                    rtl.file.as_deref().unwrap_or("<stdout>"),
+                    start.line + 1,
+                    start.character + 1
+                )
+                .unwrap();
+            }
             for change in signal.changes.iter().flatten() {
                 writeln!(output, "  #{} {}", change.time, change.value).unwrap();
             }

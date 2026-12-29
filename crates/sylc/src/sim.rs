@@ -127,13 +127,14 @@ impl Waves {
 }
 
 pub(super) fn run<'a>(
+    snapshot: &syl_session::AnalysisSnapshot,
     design: &SimDesign,
     args: &SimArgs,
     protected: impl Iterator<Item = &'a Path>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<()> {
     let protected: Vec<_> = protected.collect();
-    if batch::run(design, args, &protected, diagnostics)? {
+    if batch::run(snapshot, design, args, &protected, diagnostics)? {
         return Ok(());
     }
     // The simulator's log callback cannot return an error. Keep the first
@@ -160,7 +161,9 @@ pub(super) fn run<'a>(
             .as_ref()
             .map(|path| {
                 let f = wave_destination(path, &protected)?.open().map_err(error)?;
-                VcdWriter::new(BufWriter::new(f), design).map_err(error)
+                let output = crate::trace::with_provenance(BufWriter::new(f), snapshot, design)
+                    .map_err(error)?;
+                VcdWriter::new(output, design).map_err(error)
             })
             .transpose()?,
     };

@@ -277,7 +277,11 @@ fn incomparable_or_incomplete_dumps_never_pass_as_equal() {
     let clock = vec!["--clock", "Chip.clk"];
     for (other, args, reason) in [
         (wave.replace("#0", "#1"), vec![], "start at different"),
-        (wave.replace("#2", "#3"), vec![], "end at different"),
+        (
+            wave.replace("#2", "#3"),
+            vec!["--signal", "Chip.data"],
+            "end at different",
+        ),
         (
             wave.replace("$timescale 1ns $end", ""),
             vec![],
@@ -359,4 +363,160 @@ fn tick_override_and_explicit_scopes_keep_different_testbenches_comparable() {
     assert_eq!(data["comparison"]["alignment"], "tick");
     assert_eq!(data["signals"][0]["path"], "data");
     assert_eq!(data["signals"][0]["compared"]["vcd_path"], "Harness.data");
+}
+
+fn exceeded(output: &Output, hint: &str) {
+    failure(output);
+    let diagnostic = &report(output)["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "E_TRACE_LIMIT", "{diagnostic}");
+    let message = diagnostic["message"].as_str().unwrap();
+    assert!(
+        message.contains("--max-value-bytes") && message.contains(hint),
+        "{message}"
+    );
+}
+
+#[test]
+fn compact_wide_vectors_are_limited_before_expanding_selected_values() {
+    let p = TestProject::new();
+    let mut data = "$var wire 1 ! clk $end\n".to_string();
+    for i in 0..4096 {
+        data.push_str(&format!("$var wire 1048576 n{i} data{i} $end\n"));
+    }
+    data.push_str("$enddefinitions $end\n#0 0!\n");
+    for i in 0..4096 {
+        data.push_str(&format!("bx n{i}\n"));
+    }
+    p.write("wave.vcd", &data);
+    exceeded(&inspect(&p, &[]), "--signal");
+    let selected = inspect(&p, &["--signal", "clk", "--max-value-bytes", "1"]);
+    success(&selected);
+    assert_eq!(trace(&selected)["signals"][0]["value"], "0");
+}
+
+#[test]
+fn change_limits_include_short_rows_and_aliases_but_skip_unrequested_history() {
+    let p = TestProject::new();
+    p.write("wave.vcd", WAVE);
+    let args = [
+        "--signal",
+        "TOP.Pipe.data",
+        "--changes",
+        "--max-value-bytes",
+        "48",
+    ];
+    let mut early = args.to_vec();
+    early.extend(["--at", "0"]);
+    success(&inspect(&p, &early));
+    exceeded(&inspect(&p, &args), "--at");
+    let mut aliases = args.to_vec();
+    aliases.extend(["--signal", "TOP.Pipe.stage.q", "--at", "0"]);
+    exceeded(&inspect(&p, &aliases), "--at");
+    aliases[4] = "128";
+    let output = inspect(&p, &aliases);
+    success(&output);
+    let data = trace(&output);
+    assert_eq!(data["signals"][0]["changes"], data["signals"][1]["changes"]);
+    let mut changes = String::from("$var wire 1 ! q $end\n$enddefinitions $end\n");
+    for i in 0..512 {
+        changes.push_str(&format!("#{i} {}!\n", i % 2));
+    }
+    p.write("wave.vcd", &changes);
+    let small = ["--signal", "q", "--changes", "--max-value-bytes", "1024"];
+    exceeded(&inspect(&p, &small), "--at");
+    success(&inspect(&p, &["--signal", "q", "--max-value-bytes", "1"]));
+}
+
+#[test]
+fn comparison_budget_charges_the_bounded_window_once_and_checks_mismatch_context() {
+    let p = TestProject::new();
+    let mut wave = String::from("$var wire 4 ! q $end\n$enddefinitions $end\n");
+    for i in 0..5000 {
+        wave.push_str(&format!("#{i} b{:b} !\n", i % 16));
+    }
+    p.write("wave.vcd", &wave);
+    p.write("other.vcd", &wave);
+    // Two 4-bit values and one retained 16-byte packed value per file.
+    let args = ["--context", "0", "--max-value-bytes", "40"];
+    let output = compare(&p, &args);
+    success(&output);
+    assert_eq!(trace(&output)["comparison"]["samples"], "5000");
+    exceeded(&compare(&p, &["--max-value-bytes", "40"]), "--context");
+    p.write("other.vcd", &wave.replacen("b0 !", "bz !", 1));
+    exceeded(&compare(&p, &args), "--context");
+    let output = compare(&p, &["--context", "0", "--max-value-bytes", "56"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(trace(&output)["mismatch"]["right"], "zzzz");
+}
+
+#[test]
+fn an_early_fault_survives_shorter_recordings_while_equal_prefixes_cannot_pass() {
+    let p = TestProject::new();
+    let first = waveform(
+        "1ns",
+        "#0 0! b0 % #1 1! b1 % #2 0! #3 1! b10 % #4 0! #5 1! b11 % #6 0!",
+    );
+    let short = waveform("1ns", "#0 0! b0 % #1 1! b1 % #2 0! #3 1! b10 %");
+    let fault = short.replace("#3 1! b10 %", "#3 1! bz %");
+    let by_edge = ["--clock", "Chip.clk", "--signal", "Chip.data"];
+    let by_time = ["--signal", "Chip.data"];
+    for (mode, samples, time) in [
+        (by_edge.as_slice(), "2", "2"),
+        (by_time.as_slice(), "4", "3"),
+    ] {
+        for reversed in [false, true] {
+            p.write("wave.vcd", if reversed { &fault } else { &first });
+            p.write("other.vcd", if reversed { &first } else { &fault });
+            let output = compare(&p, mode);
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            let data = trace(&output);
+            let comparison = &data["comparison"];
+            assert_eq!(comparison["equal"], false);
+            assert_eq!(comparison["samples"], samples);
+            let coverage = &comparison["coverage"];
+            assert_eq!(coverage["complete"], false);
+            assert!(coverage["warning"].as_str().unwrap().contains("compared"));
+            if mode == by_edge {
+                assert_eq!(coverage["left_edges"], if reversed { "2" } else { "3" });
+                assert_eq!(coverage["right_edges"], if reversed { "3" } else { "2" });
+            } else {
+                assert!(coverage["left_edges"].is_null() && coverage["right_edges"].is_null());
+            }
+            assert_eq!(data["mismatch"]["time"], time);
+            assert_eq!(
+                data["mismatch"]["left"],
+                if reversed { "zzzz" } else { "0010" }
+            );
+            let diag = &report(&output)["diagnostics"][0];
+            assert_eq!(diag["code"], "E_TRACE_MISMATCH");
+            assert!(
+                diag["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("incomplete coverage")
+            );
+        }
+        p.write("wave.vcd", &first);
+        p.write("other.vcd", &short);
+        let output = compare(&p, mode);
+        failure(&output);
+        let diag = &report(&output)["diagnostics"][0];
+        assert_eq!(diag["code"], "E_TRACE");
+        assert!(diag["message"].as_str().unwrap().contains("compared"));
+        p.write("other.vcd", &first);
+        let output = compare(&p, mode);
+        success(&output);
+        assert_eq!(trace(&output)["comparison"]["coverage"]["complete"], true);
+        // Even the unpaired tail must be validated before emitting a mismatch.
+        p.write("wave.vcd", &format!("{first}#7 0! #8 b1q %"));
+        p.write("other.vcd", &fault);
+        let output = compare(&p, mode);
+        failure(&output);
+        assert!(
+            report(&output)["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("VCD line")
+        );
+    }
 }

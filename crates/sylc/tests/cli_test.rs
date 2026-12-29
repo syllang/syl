@@ -676,6 +676,12 @@ fn sim_samples_combinationally_derived_clock_transitions() {
 #[path = "cli_test/trace_test.rs"]
 mod trace_test;
 
+#[path = "cli_test/trace_links_test.rs"]
+mod trace_links_test;
+
+#[path = "cli_test/trace_rtl_test.rs"]
+mod trace_rtl_test;
+
 #[path = "cli_test/vcd_inputs_test.rs"]
 mod vcd_inputs_test;
 

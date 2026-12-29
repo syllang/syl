@@ -36,7 +36,12 @@ pub(crate) fn run(
             }
             workflow::format(project.require_inputs()?, check)
         }
-        RunMode::Trace(args) => trace::raw(&args, &common),
+        RunMode::Trace(args) => match args.top.as_deref() {
+            Some(top) => resolve()?.with_analysis(report, |analysis, _| {
+                trace::linked(&args, top, &analysis.snapshot)
+            }),
+            None => trace::raw(&args, &common),
+        },
         RunMode::Check => resolve()?.with_analysis(report, |_, _| Ok(())),
         RunMode::Report(options) => build::report(&options),
         RunMode::Build(options) => resolve()?.with_analysis(report, |analysis, _| {
@@ -69,6 +74,7 @@ pub(crate) fn run(
                 SimDesign::from_hwir(hwir, &args.top, &params).map_err(sim::design_error)?;
             let overlays = sim::apply_memory_overlays(&mut design, &args.mem_init)?;
             sim::run(
+                &analysis.snapshot,
                 &design,
                 &args,
                 analysis
