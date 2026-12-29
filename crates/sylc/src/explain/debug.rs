@@ -110,7 +110,7 @@ pub(super) static ENTRIES: &[Explanation] = &[
     Explanation {
         code: "E_TRACE_MISMATCH",
         summary: "Two recordings disagree at a selected sample.",
-        suggestion: "Read mismatch.path, left_tick, right_tick and context in trace --json. Confirm the timescale or clock alignment. Repair the design or stimulus and regenerate the recording. The two examples show the captured value before and after the repair.",
+        suggestion: "For a regular trace, read mismatch.path, left_tick, right_tick and context. With --case or --witness, read comparison.first_difference and its phase. Look up the path in signals for the source location. A clocked assertion can detect the effect on a later edge. Confirm the alignment and drives before changing the design.",
         example: Example {
             file: "capture.vcd",
             args: &[

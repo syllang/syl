@@ -10,7 +10,6 @@ use crate::{
 pub(crate) use models::ModelOptions;
 use std::{
     cell::Cell,
-    collections::BTreeMap,
     fs::{self, File},
     io::BufWriter,
     path::Path,
@@ -58,9 +57,6 @@ pub(super) fn apply_memory_overlays<'a>(
         images.push(Path::new(file));
     }
     Ok(images)
-}
-pub(super) fn parameters(args: &[String]) -> Result<BTreeMap<String, ParamValue>> {
-    syl_session::instance::parse_parameters(args).map_err(error)
 }
 struct Waves {
     models: models::Models,
