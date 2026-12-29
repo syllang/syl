@@ -1,7 +1,7 @@
 //! Preserve integer widths when an expression loses its assignment context.
 use super::{EirBuilder, Env};
 use crate::{
-    eir::{EirBinaryOp, EirExpr},
+    eir::{EirBinaryOp, EirExpr, EirUnaryOp},
     mir::MirTypeRef,
     program::ElabExpr,
 };
@@ -24,22 +24,40 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         peer_type: impl FnOnce() -> Option<MirTypeRef>,
     ) -> EirExpr {
         use EirBinaryOp::*;
-        // Large decimal constants acquire an extra sign bit in SystemVerilog.
-        // Binary arithmetic and comparisons use the hardware operand's width.
-        // A shift count has its own type independent of the shifted value.
-        // A literal wider than 64 bits has already become a concatenation
-        // of self-sized limbs, which may still be narrower than its peer.
-        let needs_width = matches!(value, EirExpr::Int(n) if n > i32::MAX as u64)
-            || matches!(value, EirExpr::Concat(_));
-        if needs_width
-            && !matches!(op, Shl | Shr | AShr | AndAnd | OrOr)
-            && let Some(ty) = peer_type()
-            && matches!(ty.type_name(), Some("UInt" | "Bits" | "SInt"))
-        {
-            let width = self.width_expr(env.owner, &ty);
-            return EirExpr::call("$resize", vec![width, value]);
+        // A shift distance has its own type, independent of the shifted value.
+        if matches!(op, Shl | Shr | AShr | AndAnd | OrOr) {
+            return value;
         }
-        value
+        let magnitude = match &value {
+            EirExpr::Unary {
+                op: EirUnaryOp::Neg,
+                expr,
+            } => expr.as_ref(),
+            other => other,
+        };
+        // Very wide literals have already become concatenations of limbs.
+        let wide = match magnitude {
+            EirExpr::Int(n) => *n > i32::MAX as u64,
+            EirExpr::Concat(_) => true,
+            _ => return value,
+        };
+        let Some(ty) = peer_type() else { return value };
+        // $signed makes even a small decimal self-sized (at least 32 bits).
+        // Size it before the signed cast so arithmetic wraps at the Syl width.
+        match ty.type_name() {
+            Some("SInt") if ty.array().is_none() => {}
+            Some("UInt" | "Bits") if wide => {}
+            _ => return value,
+        }
+        let resize = |n| EirExpr::call("$resize", vec![self.width_expr(env.owner, &ty), n]);
+        match value {
+            // A concatenation is unsigned. Extend its magnitude before negating.
+            EirExpr::Unary {
+                op: EirUnaryOp::Neg,
+                expr,
+            } => EirExpr::unary(EirUnaryOp::Neg, resize(*expr)),
+            _ => resize(value),
+        }
     }
 
     pub(in crate::eir::build) fn aggregate_part(

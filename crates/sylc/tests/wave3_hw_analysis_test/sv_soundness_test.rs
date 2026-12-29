@@ -321,6 +321,28 @@ fn constant_bitwise_results_reach_the_backend() {
 }
 
 #[test]
+fn signed_decimal_operands_use_their_peers_width_in_cells_and_maps() {
+    let sv = emit(
+        r#"
+map below(x:SInt<8>) -> Bit = x <= -1
+cell Top(x:in SInt<8>, y:in SInt<80>, neg:out Bit, cmp:out Bit,
+         reverse:out Bit, wrapped:out Bit, wide:out Bit, quotient:out SInt<8>) {
+    neg := x < 0
+    cmp := below(x)
+    reverse := -1 eq x
+    wrapped := (x + 1) < 0
+    wide := y < -0x4_0000_0000_0000_0000
+    quotient := x / -2
+}
+"#,
+    );
+    assert!(sv.contains("$signed((8)'(0))"), "{sv}");
+    assert!(sv.contains("$signed((8)'(1))"), "{sv}");
+    assert!(sv.contains("-(80)'({"), "{sv}");
+    check_top_sv(&sv);
+}
+
+#[test]
 fn wide_integer_operands_keep_the_hardware_width() {
     let sv = emit(
         r#"

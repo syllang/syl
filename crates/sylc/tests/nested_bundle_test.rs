@@ -151,12 +151,23 @@ map widened(p:Frame<SInt<7>>) -> SInt<9> = resize<9>(read(p))
 map generic(p:Frame<SInt<7>>) -> SInt<9> = resize<9>(field<SInt<7>>(p))
 map shifted(p:Frame<SInt<7>>) -> SInt<7> = p.field() >> 1
 map unsigned_value(p:Frame<UInt<7>>) -> UInt<9> = resize<9>(p.field())
+map negative(p:Frame<SInt<7>>) -> Bit = p.inner.data < 0
+map wrapped(p:Frame<SInt<7>>) -> Bit = (1 + p.field()) < 0
+map opposite(p:Frame<SInt<7>>) -> Bit = -p.field() < 0
+map converted(p:Frame<UInt<7>>) -> Bit = as_sint(pack(p.inner.data)) < 0
+map enlarged(p:Frame<SInt<7>>) -> Bit = resize<9>(read(p)) < 0
 cell Top(a:in Frame<SInt<7>>, b:in Frame<UInt<7>>,
-         y:out SInt<9>, z:out SInt<9>, s:out SInt<7>, u:out UInt<9>) {
+         y:out SInt<9>, z:out SInt<9>, s:out SInt<7>, u:out UInt<9>,
+         neg:out Bit, inc:out Bit, inv:out Bit, cast:out Bit, ext:out Bit) {
     y := widened(a)
     z := generic(a)
     s := shifted(a)
     u := unsigned_value(b)
+    neg := negative(a)
+    inc := wrapped(a)
+    inv := opposite(a)
+    cast := converted(b)
+    ext := enlarged(a)
 }
 "#,
     )
@@ -168,7 +179,11 @@ cell Top(a:in Frame<SInt<7>>, b:in Frame<UInt<7>>,
             let shifted = (x >> 1) | (x & 64);
             serde_json::json!({
                 "drive": {"a": payload, "b": payload},
-                "expect": {"y": signed, "z": signed, "s": shifted, "u": x}
+                "expect": {
+                    "y": signed, "z": signed, "s": shifted, "u": x,
+                    "neg": x >> 6, "inc": ((x + 1) & 127) >> 6,
+                    "inv": ((128 - x) & 127) >> 6, "cast": x >> 6, "ext": x >> 6
+                }
             })
         })
         .collect();
@@ -193,25 +208,42 @@ cell Top(a:in Frame<SInt<7>>, b:in Frame<UInt<7>>,
         ]),
         "simulate signed map results",
     );
-    if !tool_available("iverilog") {
-        return;
-    }
     run(
         sylc().args(["emit", "design.syl", "--out", "design.sv"]),
         "emit signed map results",
     );
+    if tool_available("verilator") {
+        run(
+            Command::new("verilator").current_dir(&work.0).args([
+                "--lint-only",
+                "--sv",
+                "--top-module",
+                "Top",
+                "design.sv",
+            ]),
+            "lint signed map results",
+        );
+    }
+    if !tool_available("iverilog") {
+        return;
+    }
     fs::write(
         work.0.join("bench.sv"),
         r#"module bench;
         bit [9:0] a, b;
         wire [8:0] y, z, u;
         wire [6:0] s;
+        wire neg, inc, inv, cast, ext;
+        bit [6:0] increment, opposite;
         Top dut(.*);
         initial begin
             for (int i = 0; i < 128; i++) begin
                 a = {2'b10, i[6:0], 1'b1}; b = a; #1;
+                increment = i[6:0] + 7'd1; opposite = -i[6:0];
                 if (y !== {{2{i[6]}}, i[6:0]} || z !== y ||
-                    s !== {i[6],i[6:1]} || u !== {2'b00,i[6:0]})
+                    s !== {i[6],i[6:1]} || u !== {2'b00,i[6:0]} ||
+                    neg !== i[6] || cast !== i[6] || ext !== i[6] ||
+                    inc !== increment[6] || inv !== opposite[6])
                     $fatal(1, "signed map result at vector %0d", i);
             end
             $finish;
