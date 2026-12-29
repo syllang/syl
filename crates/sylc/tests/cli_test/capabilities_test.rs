@@ -70,6 +70,17 @@ fn inventory_distinguishes_globals_flags_positional_arity_and_command_defaults()
         json!(["human", "json"])
     );
     assert_eq!(named(globals, "--std-root")["repeatable"], true);
+    assert_eq!(named(globals, "--resource")["repeatable"], true);
+    let rules = &data["argument_rules"];
+    let choices = &rules["resource_commands"];
+    assert_eq!(choices["with_instance"], rules["instance_commands"]);
+    let direct = choices["without_instance"].as_array().unwrap();
+    for command in ["build", "check", "instance", "sim", "synth", "test"] {
+        assert!(direct.contains(&json!(command)));
+    }
+    assert!(!direct.contains(&json!("emit")));
+    assert_eq!(choices["requires_without_instance"]["test"], "--plan");
+    assert_eq!(choices["requires_without_instance"]["check"], "--top");
     assert_eq!(named(globals, "--no-std")["max_values"], 0);
     assert_eq!(named(&data["arguments"], "--version")["short"], "-V");
 

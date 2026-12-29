@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 use std::{any::TypeId, collections::BTreeSet, path::PathBuf};
 
 const SCHEMA_VERSION: u32 = 1;
+const INSTANCE_COMMANDS: &[&str] = &[
+    "build", "check", "cover", "emit", "inspect", "prove", "replay", "sim", "synth",
+];
 
 #[derive(Debug, PartialEq, Eq, clap::Args)]
 pub(crate) struct Options {
@@ -35,7 +38,12 @@ pub(crate) fn render(options: &Options) -> String {
             "additional_runtime_checks": true,
             "environment_probed": false,
             "legacy_arguments": "emit_only",
-            "instance_commands": ["build", "check", "cover", "emit", "inspect", "prove", "replay", "sim", "synth"],
+            "instance_commands": INSTANCE_COMMANDS,
+            "resource_commands": {
+                "with_instance": INSTANCE_COMMANDS,
+                "without_instance": ["build", "check", "instance", "sim", "synth", "test"],
+                "requires_without_instance": {"check": "--top", "test": "--plan"},
+            },
             "output_conditions": "all",
         },
         "arguments": arguments(&app, |arg| !arg.is_global_set()),
