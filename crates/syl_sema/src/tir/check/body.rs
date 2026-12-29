@@ -128,10 +128,6 @@ impl TypePhaseChecker {
                         );
                         Self::record_recoverable(errors, self.record_expr_type(value, explicit_ty));
                     }
-                    if ty.is_none() {
-                        let inferred = self.infer_expr_type(self.current_owner()?, value);
-                        self.record_decl_local_type(name, *id, *span, inferred)?;
-                    }
                     self.check_static_expansion(
                         value,
                         ty.as_ref().is_none_or(|t| t.path_name() == Some("nat")),
@@ -139,6 +135,9 @@ impl TypePhaseChecker {
                     self.check_const_initializer(value, errors)?;
                     if ty.is_some() {
                         self.check_local_value(*id, value, errors);
+                    } else {
+                        let inferred = self.infer_expr_type(self.current_owner()?, value);
+                        self.record_decl_local_type(name, *id, *span, inferred)?;
                     }
                     Self::record_recoverable(errors, self.record_phase(value, Phase::Const));
                     // Preserve generic width identity instead of substituting a default.

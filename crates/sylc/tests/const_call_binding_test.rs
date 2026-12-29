@@ -48,3 +48,15 @@ fn direct_and_nested_calls_use_the_same_argument_order_for_port_widths() {
         );
     }
 }
+
+#[test]
+fn deep_constant_aliases_keep_their_width_during_elaboration() {
+    use std::fmt::Write;
+
+    let mut source = String::new();
+    for i in 0..1024 {
+        writeln!(source, "const A{i} = (A{})", i + 1).unwrap();
+    }
+    source.push_str("const A1024 = 8\ncell Top(x: in UInt<A0>) {}");
+    assert!(emit(&source).contains("input [7:0] x"));
+}

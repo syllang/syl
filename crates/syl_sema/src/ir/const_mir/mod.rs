@@ -687,4 +687,5 @@ pub enum ConstExprKind {
 #[non_exhaustive]
 pub struct ConstMirBuilder<'a> {
     ctx: &'a dyn ConstMirLoweringContext,
+    aliases: crate::hir::const_alias::ConstAliases,
 }

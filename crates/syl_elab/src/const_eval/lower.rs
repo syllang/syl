@@ -122,15 +122,6 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
         }
     }
 
-    fn with_owner(&self, owner: DefId) -> Self {
-        Self {
-            const_mir: self.const_mir,
-            program: self.program,
-            env: self.env,
-            owner: Some(owner),
-        }
-    }
-
     fn lower(&self, expr: &ElabExpr) -> Result<ConstExpr, CompileError> {
         match &expr.node {
             ElabExprNode::Ident(name) => self.ident_expr(expr, name),
@@ -168,21 +159,37 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
     }
 
     fn ident_expr(&self, expr: &ElabExpr, name: &str) -> Result<ConstExpr, CompileError> {
-        if let Some(value) = self.materialized_struct_local(expr, name) {
-            return Ok(value);
+        let mut scope = Self { ..*self };
+        let mut value = expr;
+        let mut local = name;
+        // Follow aliases iteratively, preserving the declaring scope and the
+        // existing environment lookup at every step. TIR has rejected cycles.
+        for _ in 0..=self.program.consts.len() {
+            if let Some(value) = scope.materialized_struct_local(value, local) {
+                return Ok(value);
+            }
+            if self.env.value(local).is_some() {
+                return Ok(ConstExpr::named_local(local, value.span()));
+            }
+            let Some((def, item)) = scope.resolved_const(value) else {
+                return Err(CompileError::lowering_at(
+                    ConstEvalError::UnknownElaborationIdentifier {
+                        name: local.to_string(),
+                    },
+                    value.span(),
+                ));
+            };
+            scope.owner = Some(def);
+            value = &item.value;
+            while let ElabExprNode::Group(inner) = &value.node {
+                value = inner;
+            }
+            let ElabExprNode::Ident(next) = &value.node else {
+                return scope.lower(value);
+            };
+            local = next;
         }
-        if self.env.value(name).is_some() {
-            return Ok(ConstExpr::named_local(name, expr.span()));
-        }
-        if let Some((owner, item)) = self.resolved_const(expr) {
-            return self.with_owner(owner).lower(&item.value);
-        }
-        Err(CompileError::lowering_at(
-            ConstEvalError::UnknownElaborationIdentifier {
-                name: name.to_string(),
-            },
-            expr.span(),
-        ))
+        Err(self.invalid(expr))
     }
 
     fn aggregate_expr(
@@ -282,7 +289,10 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
         Some(ConstExpr::aggregate(kind, fields, span))
     }
 
-    fn resolved_const(&self, expr: &ElabExpr) -> Option<(DefId, &crate::program::ElabConstItem)> {
+    fn resolved_const(
+        &self,
+        expr: &ElabExpr,
+    ) -> Option<(DefId, &'program crate::program::ElabConstItem)> {
         let owner = self.owner?;
         let Some(ElabResolution::Def(def)) = self.program.expr_resolution(owner, expr) else {
             return None;
