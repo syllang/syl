@@ -29,13 +29,13 @@ target/debug/sylc instance examples/std/skid.syl --top SkidBuffer --param T_WIDT
 target/debug/sylc check examples/std/skid.syl --instance target/tour/skid8.json
 target/debug/sylc test examples/std/skid.syl --plan examples/verification/skid_test.json --replay target/tour/skid.json
 target/debug/sylc sim examples/std/skid.syl --instance target/tour/skid8.json --stimulus target/tour/skid.json --vcd target/tour/skid.vcd
-target/debug/sylc trace examples/std/skid.syl --instance target/tour/skid8.json --vcd target/tour/skid.vcd --signal SkidBuffer.down.payload --changes
+target/debug/sylc trace examples/std/skid.syl --instance target/tour/skid8.json --vcd target/tour/skid.vcd --signal std.skid.SkidBuffer.down.payload --changes
 target/debug/sylc emit examples/std/skid.syl --instance target/tour/skid8.json --out target/tour/skid.sv --source-map target/tour/skid.map.json
 ```
 
 The plan uses seed `42`. Over seven rising edges the scoreboard matches both payloads in order, and the coverage report counts two stalled samples and two transfers. The replay contains ten steps, including input changes between edges.
 
-The trace links `SkidBuffer.down.payload` to its Syl source. Look for `00010001` at tick `#4` and `00100010` at `#15`. Those timestamps mark changes in the data. A transfer requires both `valid` and `ready` on the active clock edge.
+The trace links `std.skid.SkidBuffer.down.payload` to its Syl source. Look for `00010001` at tick `#4` and `00100010` at `#15`. Those timestamps mark changes in the data. A transfer requires both `valid` and `ready` on the active clock edge.
 
 The plan sets `T_WIDTH=8`. The saved instance selects the same eight-bit payload for checking, simulation, tracing and RTL emission. To generate a reusable template instead, replace `--instance target/tour/skid8.json` with `--top SkidBuffer` in the emit command. The template defaults to one bit. The [source map](crates/sylc/src/source_map.rs) relates generated RTL names to Syl declarations.
 
