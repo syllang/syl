@@ -51,7 +51,7 @@
   }},
   "$defs": {
     "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "path": {"type": "string", "minLength": 1, "pattern": "^(?!/)[^:\\\\\u0000-\u001f\u007f]+$"},
+    "path": {"type": "string", "minLength": 1, "pattern": "^(?!/)[^:\\\\\\u0000-\\u001f\\u007f]+$"},
     "input": {
       "type": "object",
       "additionalProperties": false,
