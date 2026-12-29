@@ -24,7 +24,7 @@ bundle Packet {
 cell PacketFifo<D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>, up: in Stream<Packet>.sink,
 ) -> down: Stream<Packet>.source {
-    let queue = place StreamSyncFifo<Packet, 6, 3, 3, D>(clk: clk, rst: rst, up: up)
+    let queue = place StreamSyncFifo<Packet, 6, _, _, D>(clk: clk, rst: rst, up: up)
     down.valid := queue.valid
     down.payload := queue.payload
     queue.ready := down.ready

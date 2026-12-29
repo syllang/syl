@@ -1,10 +1,19 @@
+// A one-word memory still exposes a one-bit address. Wider overrides
+// are allowed. The caller must keep addresses below DEPTH.
+cell CheckRamGeometry<DEPTH: nat = 16, ADDR_W: nat = max(1, clog2(DEPTH))>() {
+    if DEPTH < 1 { compile_error("RAM requires DEPTH >= 1") }
+    const MIN_ADDR: nat = clog2(DEPTH)
+    if ADDR_W < 1 || ADDR_W < MIN_ADDR { compile_error("RAM ADDR_W too small") }
+}
+
 // RAM contents and synchronous read outputs are uninitialized. Read only
 // addresses previously written; DEPTH must fit the ADDR_W address space.
 // Single port: en=0 holds rdata and storage; writes also hold rdata.
-cell SinglePortRam<T, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
+cell SinglePortRam<T, DEPTH: nat = 16, ADDR_W: nat = max(1, clog2(DEPTH)), D: Domain>(
     clk: in Clock<D>, en: in Bit, we: in Bit,
     addr: in UInt<ADDR_W>, wdata: in T,
 ) -> rdata: T {
+    inplace CheckRamGeometry<DEPTH, ADDR_W>()
     mem storage: [DEPTH] T
     mem_write(storage, clk, en and we, addr, wdata)
     mem_read_sync(storage, clk, en and not we, addr, rdata)
@@ -13,20 +22,22 @@ cell SinglePortRam<T, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
 // Independent synchronous read and write ports on one clock. A same-address
 // read/write returns the old word in simulation (read before write); physical
 // RAM collision guarantees depend on the synthesis target.
-cell SimpleDualPortRam<T, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
+cell SimpleDualPortRam<T, DEPTH: nat = 16, ADDR_W: nat = max(1, clog2(DEPTH)), D: Domain>(
     clk: in Clock<D>, we: in Bit, waddr: in UInt<ADDR_W>, wdata: in T,
     re: in Bit, raddr: in UInt<ADDR_W>,
 ) -> rdata: T {
+    inplace CheckRamGeometry<DEPTH, ADDR_W>()
     mem storage: [DEPTH] T
     mem_write(storage, clk, we, waddr, wdata)
     mem_read_sync(storage, clk, re, raddr, rdata)
 }
 
 // Synchronous write, combinational read for distributed RAM and FWFT users.
-cell DistributedRam<T, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
+cell DistributedRam<T, DEPTH: nat = 16, ADDR_W: nat = max(1, clog2(DEPTH)), D: Domain>(
     clk: in Clock<D>, we: in Bit, waddr: in UInt<ADDR_W>, wdata: in T,
     raddr: in UInt<ADDR_W>,
 ) -> rdata: T {
+    inplace CheckRamGeometry<DEPTH, ADDR_W>()
     mem storage: [DEPTH] T
     mem_write(storage, clk, we, waddr, wdata)
     rdata := storage[raddr]
@@ -35,10 +46,11 @@ cell DistributedRam<T, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
 // The caller must prevent concurrent access to the same word across clocks.
 // Only the synchronous read port transfers data into the read domain.
 @cdc_sync(wdata, rdata, rclk)
-cell DualClockSdpRam<T, DEPTH: nat = 8, ADDR_W: nat = 3, W_DOM: Domain, R_DOM: Domain>(
+cell DualClockSdpRam<T, DEPTH: nat = 8, ADDR_W: nat = max(1, clog2(DEPTH)), W_DOM: Domain, R_DOM: Domain>(
     wclk: in Clock<W_DOM>, we: in Bit, waddr: in UInt<ADDR_W>, wdata: in T,
     rclk: in Clock<R_DOM>, re: in Bit, raddr: in UInt<ADDR_W>,
 ) -> rdata: T {
+    inplace CheckRamGeometry<DEPTH, ADDR_W>()
     mem storage: [DEPTH] T
     mem_write(storage, wclk, we, waddr, wdata)
     mem_read_sync(storage, rclk, re, raddr, rdata)
@@ -47,10 +59,12 @@ cell DualClockSdpRam<T, DEPTH: nat = 8, ADDR_W: nat = 3, W_DOM: Domain, R_DOM: D
 // Disabled bytes feed back their previous value at the write address. After
 // flattening, Yosys folds these muxes into the memory's byte write enables.
 // Lane zero occupies the low byte. Reads have the same timing as SDP RAM.
-cell ByteMaskedRam<LANES: nat = 4, DEPTH: nat = 16, ADDR_W: nat = 4, D: Domain>(
+cell ByteMaskedRam<LANES: nat = 4, DEPTH: nat = 16, ADDR_W: nat = max(1, clog2(DEPTH)), D: Domain>(
     clk: in Clock<D>, we: in Bit, waddr: in UInt<ADDR_W>, wdata: in [LANES] UInt<8>,
     wmask: in UInt<LANES>, re: in Bit, raddr: in UInt<ADDR_W>,
 ) -> rdata: [LANES] UInt<8> {
+    inplace CheckRamGeometry<DEPTH, ADDR_W>()
+    if LANES < 1 { compile_error("ByteMaskedRam requires LANES >= 1") }
     mem storage: [DEPTH] [LANES] UInt<8>
     signal prev: [LANES] UInt<8> := storage[waddr]
     let merged = place MergeBytes<LANES>(wmask: wmask, wdata: wdata, prev: prev)
