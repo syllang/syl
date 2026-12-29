@@ -171,6 +171,8 @@ syl_emit|method|syl_emit::CompileError::verilog|fn(kind: VerilogError) -> Self
 syl_emit|method|syl_emit::SystemVerilogBackend::debug_dump|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<String, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::emit_files_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvBundle, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::emit_files|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<EmittedSvBundle, CompileError>
+syl_emit|method|syl_emit::SystemVerilogBackend::emit_top_files_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: &str, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvBundle, CompileError>
+syl_emit|method|syl_emit::SystemVerilogBackend::emit_top_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: &str, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::emit_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::emit|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<String, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::new|fn() -> Self
@@ -200,6 +202,7 @@ syl_emit|use|EmittedSvFile|named|source=files::EmittedSvFile
 syl_emit|use|SourceLocationLookup|named|source=files::SourceLocationLookup
 syl_emit|use|SourceLocation|named|source=files::SourceLocation
 syl_emit|variant|syl_emit::CompileError::InvalidHwir|{ report: syl_hw::HwValidationReport }
+syl_emit|variant|syl_emit::CompileError::Top|(syl_hw::HwSelectionError)
 syl_emit|variant|syl_emit::CompileError::UnsupportedHwir|{ message: String }
 syl_emit|variant|syl_emit::CompileError::Verilog|{ kind: VerilogError }
 syl_emit|variant|syl_emit::VerilogError::MismatchedDelimiter|{ open: char, open_line: usize, close: char, line: usize }
@@ -827,6 +830,7 @@ syl_hw|enum|syl_hw::place::HwPlace|public
 syl_hw|enum|syl_hw::reset::HwPortDomain|public
 syl_hw|enum|syl_hw::reset::HwResetMode|public
 syl_hw|enum|syl_hw::reset::HwResetPolarity|public
+syl_hw|enum|syl_hw::selection::HwSelectionError|public
 syl_hw|enum|syl_hw::validate::diagnostic::HwBindingKind|public
 syl_hw|enum|syl_hw::validate::diagnostic::HwValidationDiagnostic|public
 syl_hw|field|syl_hw::ids::ObjectId::0|usize
@@ -915,6 +919,8 @@ syl_hw|method|syl_hw::parametric::ParametricHwDesign::debug_dump|fn(self: &Self)
 syl_hw|method|syl_hw::parametric::ParametricHwDesign::memory_init_files|fn(self: &Self) -> impl Iterator<Item = &str>
 syl_hw|method|syl_hw::parametric::ParametricHwDesign::modules|fn(self: &Self) -> &[ParametricHwModule]
 syl_hw|method|syl_hw::parametric::ParametricHwDesign::new|fn(modules: Vec<ParametricHwModule>) -> Self
+syl_hw|method|syl_hw::parametric::ParametricHwDesign::root_modules|fn(self: &Self) -> Result<Vec<&ParametricHwModule>, HwSelectionError>
+syl_hw|method|syl_hw::parametric::ParametricHwDesign::select_top|fn(self: &Self, name: &str) -> Result<HwSelection<'_>, HwSelectionError>
 syl_hw|method|syl_hw::parametric::ParametricHwItem::core|fn(item: HwItem, origin: HwOrigin) -> Self
 syl_hw|method|syl_hw::parametric::ParametricHwItem::origin|fn(self: &Self) -> &HwOrigin
 syl_hw|method|syl_hw::parametric::ParametricHwModule::canonical_path|fn(self: &Self) -> &[String]
@@ -932,6 +938,9 @@ syl_hw|method|syl_hw::parametric::ParametricHwModule::with_extern|fn(self: Self,
 syl_hw|method|syl_hw::parametric::ParametricHwModule::with_origin|fn(self: Self, origin: Option<HwOrigin>) -> Self
 syl_hw|method|syl_hw::place::HwPlace::display|fn(self: &Self) -> String
 syl_hw|method|syl_hw::place::HwPlaceExpr::display|fn(self: &Self) -> String
+syl_hw|method|syl_hw::selection::HwSelection::modules|fn(self: &Self) -> &[&ParametricHwModule]
+syl_hw|method|syl_hw::selection::HwSelection::target|fn(self: &Self, instance: &HwInstance) -> Result<&ParametricHwModule, HwSelectionError>
+syl_hw|method|syl_hw::selection::HwSelection::top|fn(self: &Self) -> &ParametricHwModule
 syl_hw|method|syl_hw::validate::HwNormalizer::new|fn() -> Self
 syl_hw|method|syl_hw::validate::HwNormalizer::normalize|fn(self: &Self, design: &ParametricHwDesign) -> Result<NormalizedParametricHwDesign<'a>, HwValidationReport>
 syl_hw|method|syl_hw::validate::HwValidator::new|fn() -> Self
@@ -957,6 +966,7 @@ syl_hw|struct|syl_hw::expr::HwSelectArm|public
 syl_hw|struct|syl_hw::ids::ObjectId|public
 syl_hw|struct|syl_hw::parametric::ParametricHwDesign|public
 syl_hw|struct|syl_hw::parametric::ParametricHwModule|public
+syl_hw|struct|syl_hw::selection::HwSelection|public
 syl_hw|struct|syl_hw::validate::HwNormalizer|public
 syl_hw|struct|syl_hw::validate::HwValidator|public
 syl_hw|struct|syl_hw::validate::NormalizedParametricHwDesign|public
@@ -989,6 +999,8 @@ syl_hw|use|HwResetPolarity|named|source=reset::HwResetPolarity
 syl_hw|use|HwReset|named|source=design::HwReset
 syl_hw|use|HwSelectArm|named|source=expr::HwSelectArm
 syl_hw|use|HwSelectMode|named|source=expr::HwSelectMode
+syl_hw|use|HwSelectionError|named|source=selection::HwSelectionError
+syl_hw|use|HwSelection|named|source=selection::HwSelection
 syl_hw|use|HwUnaryOp|named|source=expr::HwUnaryOp
 syl_hw|use|HwValidationDiagnostic|named|source=diagnostic::HwValidationDiagnostic
 syl_hw|use|HwValidationDiagnostic|named|source=validate::HwValidationDiagnostic
@@ -1093,6 +1105,12 @@ syl_hw|variant|syl_hw::reset::HwResetMode::Async|unit
 syl_hw|variant|syl_hw::reset::HwResetMode::Sync|unit
 syl_hw|variant|syl_hw::reset::HwResetPolarity::ActiveHigh|unit
 syl_hw|variant|syl_hw::reset::HwResetPolarity::ActiveLow|unit
+syl_hw|variant|syl_hw::selection::HwSelectionError::AmbiguousTop|{ name: String, paths: Vec<String> }
+syl_hw|variant|syl_hw::selection::HwSelectionError::DuplicateModule|{ name: String }
+syl_hw|variant|syl_hw::selection::HwSelectionError::ExternTop|{ name: String }
+syl_hw|variant|syl_hw::selection::HwSelectionError::MismatchedTarget|{ instance: String, target: String, path: String }
+syl_hw|variant|syl_hw::selection::HwSelectionError::UnknownTarget|{ instance: String, target: String }
+syl_hw|variant|syl_hw::selection::HwSelectionError::UnknownTop|{ name: String }
 syl_hw|variant|syl_hw::validate::diagnostic::HwBindingKind::GenerateIndex|unit
 syl_hw|variant|syl_hw::validate::diagnostic::HwBindingKind::GenerateLabel|unit
 syl_hw|variant|syl_hw::validate::diagnostic::HwBindingKind::Instance|unit

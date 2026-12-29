@@ -17,9 +17,11 @@ pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Dia
     let options = EmitOptions::new().with_source_comments(output.source_comments);
     let lookup = SourceLookup(analysis.snapshot.source_map());
     if let Some(dir) = output.out_dir {
-        let bundle = backend
-            .emit_files_with_options(hwir, &options, Some(&lookup))
-            .map_err(|err| cli_error("E_EMIT", err.to_string()))?;
+        let bundle = match output.top.as_deref() {
+            Some(top) => backend.emit_top_files_with_options(hwir, top, &options, Some(&lookup)),
+            None => backend.emit_files_with_options(hwir, &options, Some(&lookup)),
+        }
+        .map_err(emit_error)?;
         let list = output.filelist.unwrap_or_else(|| dir.join("filelist.f"));
         fs::create_dir_all(&dir).map_err(|err| {
             cli_error("E_IO", format!("failed to create {}: {err}", dir.display()))
@@ -48,9 +50,11 @@ pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Dia
         ));
         return write_outputs(outputs, analysis.protected());
     }
-    let verilog = backend
-        .emit_with_options(hwir, &options, Some(&lookup))
-        .map_err(|err| cli_error("E_EMIT", err.to_string()))?;
+    let verilog = match output.top.as_deref() {
+        Some(top) => backend.emit_top_with_options(hwir, top, &options, Some(&lookup)),
+        None => backend.emit_with_options(hwir, &options, Some(&lookup)),
+    }
+    .map_err(emit_error)?;
     if let Some(path) = output.out_path {
         write_outputs(vec![(path, &verilog)], analysis.protected())
     } else {
@@ -93,6 +97,14 @@ fn append_filelist_path(list: &mut String, path: &Path) -> Result<(), Box<Diagno
     }
     list.push('\n');
     Ok(())
+}
+
+fn emit_error(error: syl_emit::CompileError) -> Box<Diagnostic> {
+    let code = match error {
+        syl_emit::CompileError::Top(_) => "E_EMIT_TOP",
+        _ => "E_EMIT",
+    };
+    cli_error(code, error.to_string())
 }
 
 struct SourceLookup<'a>(&'a SourceMap);

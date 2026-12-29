@@ -3,24 +3,21 @@
 
 use crate::cli::{CliInvocation, OutputArgs, RunMode, SylcApp, SylcCommand};
 use clap::{Command, CommandFactory, FromArgMatches, Parser};
-use std::{ffi::OsString, path::PathBuf};
+use std::ffi::OsString;
 
 impl OutputArgs {
     fn merge(self, other: Self) -> Result<Self, String> {
-        fn path(
-            a: Option<PathBuf>,
-            b: Option<PathBuf>,
-            flag: &str,
-        ) -> Result<Option<PathBuf>, String> {
+        fn unique<T>(a: Option<T>, b: Option<T>, flag: &str) -> Result<Option<T>, String> {
             if a.is_some() && b.is_some() {
                 return Err(format!("{flag} was specified more than once"));
             }
             Ok(a.or(b))
         }
         Ok(Self {
-            out_path: path(self.out_path, other.out_path, "--out")?,
-            out_dir: path(self.out_dir, other.out_dir, "--out-dir")?,
-            filelist: path(self.filelist, other.filelist, "--filelist")?,
+            top: unique(self.top, other.top, "--top")?,
+            out_path: unique(self.out_path, other.out_path, "--out")?,
+            out_dir: unique(self.out_dir, other.out_dir, "--out-dir")?,
+            filelist: unique(self.filelist, other.filelist, "--filelist")?,
             source_comments: self.source_comments || other.source_comments,
         })
     }

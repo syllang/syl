@@ -699,3 +699,6 @@ mod dispatch_test;
 
 #[path = "cli_test/output_test.rs"]
 mod output_test;
+
+#[path = "cli_test/emit_top_test.rs"]
+mod emit_top_test;

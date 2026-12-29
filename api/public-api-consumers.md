@@ -250,6 +250,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::debug_dump|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<String, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit_files_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvBundle, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit_files|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<EmittedSvBundle, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|method|syl_emit::SystemVerilogBackend::emit_top_files_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: &str, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvBundle, CompileError>` - CLI and build integrations emit one dependency-ordered top closure with source locations and external RTL references.
+- `syl_emit|method|syl_emit::SystemVerilogBackend::emit_top_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: &str, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>` - CLI and build integrations emit one dependency-ordered top closure with source locations and external RTL references.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<String, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::new|fn() -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
@@ -279,6 +281,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_emit|use|SourceLocationLookup|named|source=files::SourceLocationLookup` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|use|SourceLocation|named|source=files::SourceLocation` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|variant|syl_emit::CompileError::InvalidHwir|{ report: syl_hw::HwValidationReport }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|variant|syl_emit::CompileError::Top|(syl_hw::HwSelectionError)` - CLI and build integrations emit one dependency-ordered top closure with source locations and external RTL references.
 - `syl_emit|variant|syl_emit::CompileError::UnsupportedHwir|{ message: String }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|variant|syl_emit::CompileError::Verilog|{ kind: VerilogError }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|variant|syl_emit::VerilogError::MismatchedDelimiter|{ open: char, open_line: usize, close: char, line: usize }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
@@ -906,6 +909,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|enum|syl_hw::reset::HwPortDomain|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|enum|syl_hw::reset::HwResetMode|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|enum|syl_hw::reset::HwResetPolarity|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|enum|syl_hw::selection::HwSelectionError|public` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
 - `syl_hw|enum|syl_hw::validate::diagnostic::HwBindingKind|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|enum|syl_hw::validate::diagnostic::HwValidationDiagnostic|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|field|syl_hw::ids::ObjectId::0|usize` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -994,6 +998,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|method|syl_hw::parametric::ParametricHwDesign::memory_init_files|fn(self: &Self) -> impl Iterator<Item = &str>` - The CLI protects every declared memory image when planning generated files and waveforms.
 - `syl_hw|method|syl_hw::parametric::ParametricHwDesign::modules|fn(self: &Self) -> &[ParametricHwModule]` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::parametric::ParametricHwDesign::new|fn(modules: Vec<ParametricHwModule>) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|method|syl_hw::parametric::ParametricHwDesign::root_modules|fn(self: &Self) -> Result<Vec<&ParametricHwModule>, HwSelectionError>` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|method|syl_hw::parametric::ParametricHwDesign::select_top|fn(self: &Self, name: &str) -> Result<HwSelection<'_>, HwSelectionError>` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
 - `syl_hw|method|syl_hw::parametric::ParametricHwItem::core|fn(item: HwItem, origin: HwOrigin) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::parametric::ParametricHwItem::origin|fn(self: &Self) -> &HwOrigin` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::parametric::ParametricHwModule::canonical_path|fn(self: &Self) -> &[String]` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1011,6 +1017,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|method|syl_hw::parametric::ParametricHwModule::with_origin|fn(self: Self, origin: Option<HwOrigin>) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::place::HwPlace::display|fn(self: &Self) -> String` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::place::HwPlaceExpr::display|fn(self: &Self) -> String` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|method|syl_hw::selection::HwSelection::modules|fn(self: &Self) -> &[&ParametricHwModule]` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|method|syl_hw::selection::HwSelection::target|fn(self: &Self, instance: &HwInstance) -> Result<&ParametricHwModule, HwSelectionError>` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|method|syl_hw::selection::HwSelection::top|fn(self: &Self) -> &ParametricHwModule` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
 - `syl_hw|method|syl_hw::validate::HwNormalizer::new|fn() -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::validate::HwNormalizer::normalize|fn(self: &Self, design: &ParametricHwDesign) -> Result<NormalizedParametricHwDesign<'a>, HwValidationReport>` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::validate::HwValidator::new|fn() -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1036,6 +1045,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|struct|syl_hw::ids::ObjectId|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|struct|syl_hw::parametric::ParametricHwDesign|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|struct|syl_hw::parametric::ParametricHwModule|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|struct|syl_hw::selection::HwSelection|public` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
 - `syl_hw|struct|syl_hw::validate::HwNormalizer|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|struct|syl_hw::validate::HwValidator|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|struct|syl_hw::validate::NormalizedParametricHwDesign|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1068,6 +1078,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|use|HwReset|named|source=design::HwReset` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|use|HwSelectArm|named|source=expr::HwSelectArm` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|use|HwSelectMode|named|source=expr::HwSelectMode` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|use|HwSelectionError|named|source=selection::HwSelectionError` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|use|HwSelection|named|source=selection::HwSelection` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
 - `syl_hw|use|HwUnaryOp|named|source=expr::HwUnaryOp` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|use|HwValidationDiagnostic|named|source=diagnostic::HwValidationDiagnostic` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|use|HwValidationDiagnostic|named|source=validate::HwValidationDiagnostic` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1172,6 +1184,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|variant|syl_hw::reset::HwResetMode::Sync|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::reset::HwResetPolarity::ActiveHigh|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::reset::HwResetPolarity::ActiveLow|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|variant|syl_hw::selection::HwSelectionError::AmbiguousTop|{ name: String, paths: Vec<String> }` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|variant|syl_hw::selection::HwSelectionError::DuplicateModule|{ name: String }` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|variant|syl_hw::selection::HwSelectionError::ExternTop|{ name: String }` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|variant|syl_hw::selection::HwSelectionError::MismatchedTarget|{ instance: String, target: String, path: String }` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|variant|syl_hw::selection::HwSelectionError::UnknownTarget|{ instance: String, target: String }` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|variant|syl_hw::selection::HwSelectionError::UnknownTop|{ name: String }` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
 - `syl_hw|variant|syl_hw::validate::diagnostic::HwBindingKind::GenerateIndex|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::validate::diagnostic::HwBindingKind::GenerateLabel|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::validate::diagnostic::HwBindingKind::Instance|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.

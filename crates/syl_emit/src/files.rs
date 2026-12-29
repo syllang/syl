@@ -107,16 +107,40 @@ impl SystemVerilogBackend {
         options: &EmitOptions,
         lookup: Option<&dyn SourceLocationLookup>,
     ) -> Result<EmittedSvBundle, CompileError> {
-        let design = self.compile_sv_design(hwir, options.source_comments, lookup)?;
+        self.emit_bundle(hwir, None, options, lookup)
+    }
+
+    /// Emit only the selected top and its transitive implementation files.
+    /// The filelist excludes external cells, which require separately linked RTL.
+    pub fn emit_top_files_with_options(
+        &self,
+        hwir: &ParametricHwDesign,
+        top: &str,
+        options: &EmitOptions,
+        lookup: Option<&dyn SourceLocationLookup>,
+    ) -> Result<EmittedSvBundle, CompileError> {
+        self.emit_bundle(hwir, Some(top), options, lookup)
+    }
+
+    fn emit_bundle(
+        &self,
+        hwir: &ParametricHwDesign,
+        top: Option<&str>,
+        options: &EmitOptions,
+        lookup: Option<&dyn SourceLocationLookup>,
+    ) -> Result<EmittedSvBundle, CompileError> {
+        let design = self.compile_sv_design(hwir, top, options.source_comments, lookup)?;
         check::SvBackendValidator::new(&design).validate()?;
         let mut files = Vec::new();
         let mut filelist = String::new();
-        let emitted = hwir
-            .modules()
-            .iter()
-            .filter(|m| !m.is_extern())
-            .collect::<Vec<_>>();
-        for index in dependency_order(&design.modules) {
+        // A selected design is already in HWIR postorder. Re-sorting its SV
+        // edges can move a guarded recursive module behind an unrelated one.
+        let order = if top.is_some() {
+            (0..design.modules.len()).collect()
+        } else {
+            dependency_order(&design.modules)
+        };
+        for index in order {
             let module = &design.modules[index];
             let content =
                 sv_ir::printer::text(std::slice::from_ref(module), options.header_comment);
@@ -127,7 +151,7 @@ impl SystemVerilogBackend {
             files.push(EmittedSvFile {
                 file_name,
                 module_name: module.name.clone(),
-                canonical_path: emitted[index].canonical_path().to_vec(),
+                canonical_path: module.canonical_path.clone(),
                 content,
             });
         }
