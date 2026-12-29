@@ -157,7 +157,22 @@ test('SerialLogger references resolve clocked state and an imported FIFO through
   assert.match(signal.tooltip, /Unknown latency · feedback/)
   const uses = navigationTargets(data, 'consumers')
   assert.ok(uses.some(site => site.uri === uri && site.range.start.line === line))
-  const queue = data.hierarchy.find(instance => instance.id === 'SerialLogger.queue')
+  const original = await client.sendRequest('syl/inspect', params, CancellationToken.None)
+  assert.equal(original.inspection.schema_version, 1)
+  for (const key of ['selected', 'signals', 'paths', 'truncated']) {
+    assert.deepEqual(data[key], original.inspection[key], key)
+  }
+  const global = await inspect(client, { textDocument, top: 'SerialLogger' }, assert.fail, CancellationToken.None)
+  assert.equal(global.schema_version, 1)
+  if (client.initializeResult.capabilities.experimental.sylInspectFocus) {
+    assert.equal(data.schema_version, 2)
+    assert.deepEqual(data.hierarchy.map(item => item.id), ['SerialLogger'])
+    assert.equal(data.hierarchy_total, global.hierarchy.length)
+    assert.equal(data.cdc_edges_total, global.cdc_edges.length)
+  } else {
+    assert.deepEqual(data.hierarchy, global.hierarchy)
+  }
+  const queue = global.hierarchy.find(instance => instance.id === 'SerialLogger.queue')
   assert.equal(queue.source.uri, uri)
   assert.equal(queue.canonical_path, 'std.fifo.StreamSyncFifo')
   assert.match(queue.definition.uri, /\/fifo\.syl$/)
@@ -181,4 +196,99 @@ test('dependency lock errors persist until every affected manifest is cleared by
   assert.equal(update(second), true)
   assert.equal(current.size, 0)
   assert.equal(update(first), false)
+})
+
+function focusedClient(sendRequest, sylInspectFocus = { method: capability.method, version: 2 }) {
+  const experimental = { sylInspect: capability, sylInspectFocus }
+  return { initializeResult: { capabilities: { experimental } }, sendRequest }
+}
+
+function focusResult(selected = 'Top.unit.q') {
+  return {
+    schema_version: 2, selected, top: 'Top',
+    signals: [{
+      id: selected, instance: 'Top.unit', width: 4, kind: 'register',
+      source, clocks: ['Top.clk'], latency: { cycles: 1 },
+      drivers: [{ source, signal: 'Top.x', kind: 'next', role: 'data',
+        bits: { low: 0, high: 3 }, related_bits: { low: 4, high: 7 } }],
+      consumers: []
+    }],
+    hierarchy: [
+      { id: 'Top', kind: 'module', parent: null, parameters: {}, module: 'Top', definition: source },
+      { id: 'Top.unit', kind: 'module', parent: 'Top', parameters: { W: 4 }, module: 'Stage', source }
+    ],
+    hierarchy_total: 1025, cdc_edges: [], cdc_edges_total: 3,
+    paths: [], truncated: false
+  }
+}
+
+test('only a supported focus capability changes signal requests, never global queries', async () => {
+  const params = { textDocument: { uri: source.uri, version: 9 }, parameters: { W: '4' } }
+  const calls = []
+  const send = async (method, request) => {
+    calls.push({ ...request })
+    assert.equal(method, capability.method)
+    return { kind: 'inspection', inspection: request.focus ? focusResult() : { schema_version: 1 } }
+  }
+  const client = focusedClient(send)
+  for (const selector of [{ position: selection }, { signal: 'Top.unit.q' }]) {
+    const args = { ...params, ...selector }
+    assert.equal((await inspect(client, args, assert.fail, CancellationToken.None)).schema_version, 2)
+    assert.deepEqual(calls.pop(), { ...args, focus: true })
+    for (const feature of [null, { method: 'other', version: 2 }, { ...capability, version: 3 }]) {
+      const result = await inspect(focusedClient(send, feature), args, assert.fail, CancellationToken.None)
+      assert.equal(result.schema_version, 1)
+      assert.deepEqual(calls.pop(), args)
+    }
+  }
+  assert.equal((await inspect(client, params, assert.fail, CancellationToken.None)).schema_version, 1)
+  assert.deepEqual(calls.pop(), params)
+})
+
+test('a focused inspection keeps ancestry, crossing scope, source links and bit ranges', () => {
+  const data = focusResult()
+  const [root] = hardwareTree('signal', data)
+  const item = label => root.children.find(child => child.label === label)
+  assert.equal(item('Instance path').description, '2 of 1025 instances')
+  const [top, unit] = item('Instance path').children
+  assert.equal(top.children[0].location, source)
+  assert.equal(unit.location, source)
+  assert.equal(unit.label, 'Top.unit')
+  assert.equal(unit.description, 'Stage<W=4>')
+  assert.equal(item('Related clock crossings').description, '0 of 3 crossings')
+  assert.match(item('Drivers').children[0].description, /\[3:0\] ← \[7:4\]/)
+  data.cdc_edges.push({ from: 'Top.x', to: data.selected, kind: 'synchronizer',
+    source_clock: 'Top.async', destination_clock: 'Top.clk', source })
+  const [paths] = hardwareTree('paths', data)
+  const crossing = paths.children.find(node => node.label === 'Related clock crossings')
+  assert.equal(crossing.description, '1 of 3 crossings')
+  assert.equal(crossing.children[0].children[0].signal, 'Top.x')
+  assert.equal(crossing.children[0].location, source)
+})
+
+test('a stale, mismatched or cancelled focused reply cannot trigger a global retry', async () => {
+  const params = { signal: 'Top.unit.q' }
+  for (const inspection of [
+    { schema_version: 1 }, focusResult('Top.other.q'),
+    { ...focusResult(), hierarchy_total: 0 }, { ...focusResult(), cdc_edges_total: undefined }
+  ]) {
+    let requests = 0
+    const client = focusedClient(async () => {
+      requests++
+      return { kind: 'inspection', inspection }
+    })
+    await assert.rejects(inspect(client, params, assert.fail, CancellationToken.None), /Unexpected hardware response/)
+    assert.equal(requests, 1)
+  }
+  const stale = Object.assign(new Error('Source changed'), { code: -32801 })
+  const client = focusedClient(async () => { throw stale })
+  await assert.rejects(inspect(client, params, assert.fail, CancellationToken.None), error => error === stale)
+  const cancellation = new CancellationTokenSource()
+  const picker = focusedClient(async () => ({ kind: 'chooseSignal', candidates: ['Top.unit.q', 'Top.other.q'] }))
+  const result = await inspect(picker, { position: selection }, items => {
+    cancellation.cancel()
+    return items[0]
+  }, cancellation.token)
+  assert.equal(result, undefined)
+  cancellation.dispose()
 })

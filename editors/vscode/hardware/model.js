@@ -45,31 +45,36 @@ function signalNode(signal, label = signal.id) {
   }
 }
 
+function instanceNode(item, label) {
+  const params = Object.entries(item.parameters).map(([k, v]) => k + '=' + v).join(', ')
+  const prefix = item.kind === 'module' ? '' : item.kind + ' · '
+  const description = prefix + item.module + (params ? '<' + params + '>' : '')
+  const children = []
+  if (item.definition) {
+    children.push({
+      label: 'Cell definition', icon: 'go-to-file', location: item.definition,
+      description: item.canonical_path || item.module
+    })
+  }
+  return {
+    label, description, location: item.source || item.definition, icon: 'symbol-module',
+    tooltip: [item.id, item.kind, description].join('\n'), expanded: !item.parent, children
+  }
+}
+
 function hierarchy(data) {
   const children = groupBy(data.hierarchy, item => item.parent)
   const signals = groupBy(data.signals, s => s.instance)
   const build = item => {
-    const params = Object.entries(item.parameters).map(([k, v]) => k + '=' + v).join(', ')
     const label = item.parent && item.id.startsWith(item.parent + '.')
       ? item.id.slice(item.parent.length + 1)
       : item.id
-    const prefix = item.kind === 'module' ? '' : item.kind + ' · '
-    const description = prefix + item.module + (params ? '<' + params + '>' : '')
-    const nodes = []
-    if (item.definition) {
-      nodes.push({
-        label: 'Cell definition', icon: 'go-to-file', location: item.definition,
-        description: item.canonical_path || item.module
-      })
-    }
-    for (const child of children.get(item.id) || []) nodes.push(build(child))
+    const node = instanceNode(item, label)
+    for (const child of children.get(item.id) || []) node.children.push(build(child))
     for (const [kind, members] of groupBy(signals.get(item.id) || [], s => s.kind)) {
-      nodes.push(group(kind, 'symbol-namespace', members.map(s => signalNode(s, s.name))))
+      node.children.push(group(kind, 'symbol-namespace', members.map(s => signalNode(s, s.name))))
     }
-    return {
-      label, description, location: item.source || item.definition, icon: 'symbol-module',
-      tooltip: [item.id, item.kind, description].join('\n'), expanded: !item.parent, children: nodes
-    }
+    return node
   }
   return (children.get(null) || []).map(build)
 }
@@ -176,6 +181,18 @@ function details(data, pathsOnly) {
         description: [id, caption(mode), caption(polarity)].join(' · ')
       })
     }
+  }
+  if (data.schema_version === 2) {
+    const instances = data.hierarchy.map(item => instanceNode(item, item.id))
+    children.push({
+      ...group('Instance path', 'symbol-module', instances),
+      description: instances.length + ' of ' + data.hierarchy_total + ' instances',
+      tooltip: 'This instance and its ancestors. Use Show Instance Hierarchy for the full design.'
+    }, {
+      ...group('Related clock crossings', 'arrow-swap', crossings(data)),
+      description: data.cdc_edges.length + ' of ' + data.cdc_edges_total + ' crossings',
+      tooltip: 'Crossings involving this signal. Use Show Clock Domain Crossings for the full design.'
+    })
   }
   children.push(...paths(data))
   if (pathsOnly && !data.paths.length) children.push({ label: 'No paths reported', icon: 'info' })
