@@ -46,35 +46,41 @@ impl ConstEvaluator<'_> {
             ConstConversion::ZeroExtend | ConstConversion::Unsigned => false,
             _ => is_signed,
         };
-        let number = {
-            let expected = Some(ScalarDomain::Word {
-                width: Some(target),
-                signed,
-            });
-            match self.mir_expr_value_in(source, env, input.or(expected))? {
-                ConstValue::Word(word) => word.integer(extend(word.is_signed())),
-                ConstValue::Nat(bits) => {
-                    if let Some(ScalarDomain::Word {
-                        width: Some(w @ 1..=64),
-                        signed,
-                    }) = input
-                        && extend(signed)
-                        && bits >> (w - 1) & 1 == 1
-                    {
-                        BigInt::from(bits) - (BigInt::from(1u8) << w)
-                    } else {
-                        BigInt::from(bits)
-                    }
-                }
-                ConstValue::Unknown(ConstKind::Nat) => {
-                    return Ok(ConstValue::Unknown(ConstKind::Nat));
-                }
-                _ => {
-                    return Err(
-                        self.const_error(ConstEvalError::InvalidElaborationExpression, span)
-                    );
-                }
+        let expected = Some(ScalarDomain::Word {
+            width: Some(target),
+            signed,
+        });
+        let narrow = |bits| ConstValue::Nat(bits & (u64::MAX >> (64 - target)));
+        let number = match self.mir_expr_value_in(source, env, input.or(expected))? {
+            ConstValue::Word(word) if word.width() == target => {
+                return Ok(ConstValue::Word(word.reinterpret(signed)));
             }
+            ConstValue::Word(word) if target <= 64 => {
+                return Ok(narrow(word.limbs()[0]));
+            }
+            ConstValue::Word(word) => word.integer(extend(word.is_signed())),
+            ConstValue::Nat(bits) => {
+                // Decode a narrow source using one extra sign bit. No bigint
+                // arithmetic is needed unless the destination is wider.
+                let mut n = i128::from(bits);
+                if let Some(ScalarDomain::Word {
+                    width: Some(w @ 1..=64),
+                    signed,
+                }) = input
+                    && extend(signed)
+                    && bits >> (w - 1) & 1 == 1
+                {
+                    n -= 1_i128 << w;
+                }
+                if target <= 64 {
+                    return Ok(narrow(n as u64));
+                }
+                BigInt::from(n)
+            }
+            ConstValue::Unknown(ConstKind::Nat) => {
+                return Ok(ConstValue::Unknown(ConstKind::Nat));
+            }
+            _ => return Err(self.const_error(ConstEvalError::InvalidElaborationExpression, span)),
         };
         ConstWord::encode(target, signed, number, span)
     }

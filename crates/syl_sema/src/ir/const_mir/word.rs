@@ -93,6 +93,11 @@ impl ConstWord {
         }
     }
 
+    pub(super) fn reinterpret(mut self, signed: bool) -> Self {
+        self.signed = signed;
+        self
+    }
+
     pub(super) fn integer(&self, signed: bool) -> BigInt {
         let digits = self
             .limbs

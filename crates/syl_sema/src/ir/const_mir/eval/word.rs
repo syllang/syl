@@ -306,7 +306,13 @@ impl ConstEvaluator<'_> {
             }
             _ => unreachable!("only integer operations enter this path"),
         };
-        let value = if typed { word.normalize(value) } else { value };
+        let value = if typed {
+            // Even a small mathematical result can require a full-width mask.
+            self.word_budget.materialize(word.width, expr.span())?;
+            word.normalize(value)
+        } else {
+            value
+        };
         Ok(Some((value, typed)))
     }
 }
