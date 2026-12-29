@@ -81,6 +81,8 @@ pub(super) fn describe(path: &[&str]) -> Value {
         ["csr"] => json!([
             {"stream": "directory", "format": "csr", "path_arg": "--out-dir",
              "when_present": ["--out-dir"], "files": ["<name>.syl", "<name>.h", "<name>.rs", "<name>.md"]},
+            {"stream": "directory", "format": "csr", "path_arg": "--out-dir",
+             "when_present": ["--out-dir", "--wiring"], "files": ["<name>Wiring.syl"]},
         ]),
         ["deps"] => json!([
             text(),

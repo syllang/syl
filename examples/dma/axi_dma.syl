@@ -6,6 +6,7 @@ use plan.DmaDescriptor
 use plan.DmaFault
 use engine.DmaEngine
 use generated.DmaCsr.DmaCsr
+use generated.DmaCsr.syl_dmacsr_transform_bias_decode
 
 // Regenerate the control block from registers.toml with sylc csr.
 // Use a common synchronous reset for the DMA, control host and memory.
@@ -38,7 +39,7 @@ cell AxiDma<D: Domain>(
 
     signal job: DmaDescriptor := DmaDescriptor {
         source: src, destination: dst, length: length,
-        gain: gain, bias: as_sint(bias),
+        gain: gain, bias: syl_dmacsr_transform_bias_decode(bias),
     }
     place DmaEngine<D>(
         clk: clk, rst: rst, start: start, job: job, bus: bus,

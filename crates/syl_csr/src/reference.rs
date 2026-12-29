@@ -1,4 +1,4 @@
-use super::{Access, Field, Register, RegisterMap};
+use super::{Access, Field, Register, RegisterMap, signed_bounds};
 use std::fmt::Write;
 
 impl RegisterMap {
@@ -33,6 +33,7 @@ impl RegisterMap {
              Field names add `SHIFT`, `WIDTH` and `MASK`. \
              For mixed words, preserve the desired RW bits and set only the W1C and PULSE bits you intend to trigger.\n"
         ).unwrap();
+        self.signed_reference(&mut out);
         for reg in &self.registers {
             writeln!(out, "## `{:#x}` · `{}`\n", reg.offset, reg.name).unwrap();
             description(&mut out, &reg.description);
@@ -51,6 +52,37 @@ impl RegisterMap {
         }
         out
     }
+
+    fn signed_reference(&self, out: &mut String) {
+        if self.signed_fields().next().is_none() {
+            return;
+        }
+        out.push_str(
+            "## Signed fields\n\n\
+             Each pair of two's complement helpers uses the prefix below. \
+             In C and Rust, `_encode(value)` takes the low field bits and returns \
+             them in position with all other register bits clear. `_decode(word)` \
+             extracts and sign-extends the field. In Syl, `_encode(value)` produces \
+             the raw field port bits and `_decode(raw)` interprets them as an `SInt`. \
+             Access and byte strobes are unchanged.\n\n\
+             | Field | Range | Syl | C | Rust | Helper prefix |\n\
+             | --- | --- | --- | --- | --- | --- |\n",
+        );
+        for (reg, field) in self.signed_fields() {
+            let (min, max) = signed_bounds(field.width);
+            let host = field.host_width();
+            writeln!(
+                out,
+                "| `{}.{}` | {min} to {max} | `SInt<{}>` | `int{host}_t` | `i{host}` | `{}` |",
+                reg.name,
+                field.name,
+                field.width,
+                self.codec_name(reg, field)
+            )
+            .unwrap();
+        }
+        out.push('\n');
+    }
 }
 
 fn field_row(out: &mut String, reg: &Register, field: &Field, digits: usize) {
@@ -61,6 +93,12 @@ fn field_row(out: &mut String, reg: &Register, field: &Field, digits: usize) {
     };
     let reset = match field.access {
         Access::Ro => "live".into(),
+        _ if field.signed => {
+            let bits = field.reset.unwrap_or_default();
+            let shift = u64::BITS - field.width;
+            let signed = ((bits << shift) as i64) >> shift;
+            format!("`{bits:#x}` ({signed})")
+        }
         _ => format!("`{:#x}`", field.reset.unwrap_or_default()),
     };
     let port = field.port(reg);

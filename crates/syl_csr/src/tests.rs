@@ -1,3 +1,5 @@
+mod signed_test;
+
 use super::*;
 use syl_span::SourceId;
 

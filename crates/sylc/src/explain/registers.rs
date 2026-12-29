@@ -100,7 +100,7 @@ pub(super) static ENTRIES: &[Explanation] = &[
     Explanation {
         code: "E_CSR_RESET",
         summary: "A field's reset setting is missing, unexpected or out of range.",
-        suggestion: "Provide an in-range reset for stored rw and w1c fields. Omit reset for live ro inputs and pulse outputs.",
+        suggestion: "Provide an in-range integer reset for stored rw and w1c fields. Set signed = true for signed integers. Quoted hex values specify the raw bits. Omit reset for live ro inputs and pulse outputs.",
         example: map(
             control!(1, 32, 4, r#"{name="enable", lsb=0, width=1, access="rw"}"#),
             CONTROL,

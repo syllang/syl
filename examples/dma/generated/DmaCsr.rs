@@ -91,3 +91,11 @@ pub const SYL_DMACSR_FAULT_PULSE_BITS: u32 = 0x0;
 pub const SYL_DMACSR_FAULT_ADDRESS_SHIFT: u32 = 0x0;
 pub const SYL_DMACSR_FAULT_ADDRESS_WIDTH: u32 = 0x20;
 pub const SYL_DMACSR_FAULT_ADDRESS_MASK: u32 = 0xffffffff;
+
+pub const fn syl_dmacsr_transform_bias_encode(value: i8) -> u32 {
+    ((value as u32) << SYL_DMACSR_TRANSFORM_BIAS_SHIFT) & SYL_DMACSR_TRANSFORM_BIAS_MASK
+}
+
+pub const fn syl_dmacsr_transform_bias_decode(word: u32) -> i8 {
+    ((word & SYL_DMACSR_TRANSFORM_BIAS_MASK) >> SYL_DMACSR_TRANSFORM_BIAS_SHIFT) as i8
+}

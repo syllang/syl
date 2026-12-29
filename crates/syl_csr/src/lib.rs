@@ -27,6 +27,19 @@ impl RegisterMap {
     pub fn name(&self) -> &str {
         &self.name
     }
+
+    fn signed_fields(&self) -> impl Iterator<Item = (&Register, &Field)> {
+        self.registers.iter().flat_map(|reg| {
+            reg.fields
+                .iter()
+                .filter(|f| f.signed)
+                .map(move |field| (reg, field))
+        })
+    }
+
+    fn codec_name(&self, reg: &Register, field: &Field) -> String {
+        format!("syl_{}_{}", self.name.to_ascii_lowercase(), field.stem(reg))
+    }
 }
 
 #[derive(Debug)]
@@ -59,6 +72,7 @@ struct Field {
     lsb: u32,
     width: u32,
     access: Access,
+    signed: bool,
     reset: Option<u64>,
 }
 
@@ -78,10 +92,19 @@ impl Field {
     fn port(&self, reg: &Register) -> String {
         format!("{}_{}", self.access.name(), self.stem(reg))
     }
+
+    fn host_width(&self) -> u32 {
+        self.width.next_power_of_two().max(8)
+    }
 }
 
 fn low_mask(width: u32) -> u64 {
     u64::MAX >> (u64::BITS - width)
+}
+
+fn signed_bounds(width: u32) -> (i64, i64) {
+    let max = (low_mask(width) >> 1) as i64;
+    (-max - 1, max)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

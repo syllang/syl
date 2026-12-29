@@ -140,6 +140,27 @@ fn descriptor(job: Job) -> Descriptor {
     }
 }
 
+fn check_signed_bias(host: &mut Host, memory: &mut Memory) {
+    // Use the MMIO bit layout as an independent oracle for the generated
+    // software encoder. Memory::run checks every transformed pixel.
+    for (bias, word) in [(-128, 0x18080), (-1, 0x1ff80), (0, 0x10080), (127, 0x17f80)] {
+        let job = Job {
+            bias,
+            ..Job::copy(0x400, 0x800, 16)
+        };
+        assert!(dma_driver::submit(host, descriptor(job), true).unwrap());
+        assert_eq!(host.read32(0x14), Ok(word));
+        memory.run(&mut host.dut, job, None);
+        host.dut.step(&[]);
+        host.dut.expect(&[("irq", 1)]);
+        assert_eq!(
+            dma_driver::status(host).unwrap().state,
+            State::Done { bytes: job.length }
+        );
+    }
+    dma_driver::acknowledge(host).unwrap();
+}
+
 // The CSR samples the write two edges after the bridge captures AW and W.
 // A completion just before, on, or just after that sample must leave the
 // original result intact and reject the second command.
@@ -312,6 +333,7 @@ fn software_submits_descriptors_and_acknowledges_interrupts() {
     host.dut.expect(&[("irq", 0)]);
     assert_eq!(dma_driver::status(&mut host).unwrap(), idle);
     assert_eq!(host.read32(0x14), Ok(128));
+    check_signed_bias(&mut host, &mut memory);
     for terminal_edge in 1..=3 {
         check_start_race(&mut host, false, terminal_edge);
         check_start_race(&mut host, true, terminal_edge);

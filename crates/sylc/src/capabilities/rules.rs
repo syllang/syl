@@ -38,6 +38,7 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
         ["inspect"] => json!({
             "--focus": "--signal", "--page-size": "--focus", "--cursor": "--page-size",
         }),
+        ["csr"] => json!({"--wiring": "--out-dir"}),
         ["test"] => json!({
             "--seed": "--plan", "--replay": "--plan", "--failure-vcd": "--plan",
             "--case-out": "--plan",

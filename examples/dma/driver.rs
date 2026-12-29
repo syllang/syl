@@ -55,7 +55,7 @@ pub fn submit<R: RegisterIo>(io: &mut R, job: Descriptor, irq: bool) -> Result<b
     io.write32(SYL_DMACSR_DESTINATION_OFFSET, job.destination)?;
     io.write32(SYL_DMACSR_LENGTH_OFFSET, job.length)?;
     let transform = (u32::from(job.gain) << SYL_DMACSR_TRANSFORM_GAIN_SHIFT)
-        | (u32::from(job.bias as u8) << SYL_DMACSR_TRANSFORM_BIAS_SHIFT)
+        | syl_dmacsr_transform_bias_encode(job.bias)
         | (u32::from(irq) << SYL_DMACSR_TRANSFORM_IRQ_ENABLE_SHIFT);
     io.write32(SYL_DMACSR_TRANSFORM_OFFSET, transform)?;
     io.write32(SYL_DMACSR_COMMAND_OFFSET, SYL_DMACSR_COMMAND_START_MASK)?;

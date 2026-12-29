@@ -100,6 +100,9 @@ fn declared_requirements_are_enforced_by_the_parser() {
         };
         for flag in requires.keys() {
             let mut args = vec!["sylc", cmd["name"].as_str().unwrap()];
+            if cmd["name"] == "csr" {
+                args.push("map.toml");
+            }
             if cmd["name"] == "trace" {
                 args.extend(["--vcd", "x.vcd"]);
             }
