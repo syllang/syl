@@ -42,6 +42,7 @@ fn architecture_std_sources_enter_ordinary_session_pipeline() {
         .collect::<Vec<_>>();
     for expected in [
         "std.arbiter",
+        "std.axi",
         "std.bus",
         "std.assert",
         "std.bundle",
