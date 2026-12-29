@@ -82,14 +82,36 @@ class TransportTests extends munit.FunSuite:
     }
   }
 
-  test("unexpected output or a successful exit following a terminal reply is rejected") {
-    temporary { dir =>
-      val terminal = """{"ok":false,"terminal":true,"step":1,"cycle":0,"error":{"code":"runtime","phase":"drive","message":"bad"}}"""
-      intercept[ProcessError] {
-        host(dir,s"echo '$terminal'\nexit 0").sim()(_.transaction())
-      }
-      intercept[ProcessError] {
-        host(dir,"echo '{\"ok\":true}'\necho extra").sim()(_ => ())
-      }
+  test("only a clean EOF and the exact exit code can complete a recording or replay") {
+    for terminal <- Seq(true, false) do temporary { dir =>
+      val reply = if terminal then
+        """{"ok":false,"terminal":true,"step":1,"cycle":0,"error":{"code":"runtime","phase":"drive","message":"bad"}}"""
+      else """{"ok":true}"""
+      val status = if terminal then 1 else 0
+      def child(ending: String): Design =
+        host(dir, s"echo '$reply'\n$ending").copy(timeoutMs = 500)
+      def capture(design: Design, file: Path): Unit =
+        design.sim(Some(file)) { dut => if terminal then dut.transaction() }
+      val complete = dir.resolve("complete_test.jsonl")
+      def valid = child(s"exit $status")
+      if terminal then intercept[SimulationFailure](capture(valid, complete))
+      else capture(valid, complete)
+      assertEquals(valid.replaySession(complete).failure.nonEmpty, terminal)
+
+      val wrong = Seq(
+        s"exit ${1 - status}", "exit 2", "kill -TERM $$",
+        s"""echo '{"ok":true}'\nexit $status""", s"printf x\nexit $status",
+        "exec sleep 60"
+      )
+      for (ending, index) <- wrong.zipWithIndex do
+        val partial = dir.resolve(s"partial_${index}_test.jsonl")
+        val invalid = child(ending)
+        if ending == "exec sleep 60" then intercept[SessionTimeout](capture(invalid, partial))
+        else
+          val error = intercept[ProcessError](capture(invalid, partial))
+          if ending == "exit 2" then assertEquals(error.exitCode, Some(2))
+        assert(!Files.readString(partial).linesIterator.exists(line => Json.parse(line).has("end")))
+        intercept[ReplayError](invalid.replaySession(complete))
+        intercept[ReplayError](valid.replaySession(partial))
     }
   }

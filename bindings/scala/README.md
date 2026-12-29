@@ -145,7 +145,9 @@ Pass `record = Some(path)` to `design.sim`. The file path is relative to
 the Scala program's working directory. Choose a new file. The SDK streams
 the complete greeting and accepted requests and replies using the
 [shared JSON Lines format](../../docs/verification-protocol.md#record-and-verify-a-session).
-The final count is written only after the simulator exits as expected.
+The SDK writes the final count only after stdout reaches EOF and the simulator
+exits with code 0 after a normal close or code 1 after a terminal failure.
+A timeout, extra output or any other exit leaves the recording incomplete.
 
 Call `val result = design.replaySession(path)` on the same design to start
 a fresh process. This also reads Python and Rust recordings. The verifier

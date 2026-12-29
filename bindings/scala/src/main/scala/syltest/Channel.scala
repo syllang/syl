@@ -106,8 +106,9 @@ private[syltest] final class Channel private (
         process.waitFor()
       }
     finally close()
-    if (status != 0) != terminal then
-      throw ProcessError(s"unexpected sylc exit status $status", diagnostics, exitCode = Some(status))
+    val expected = if terminal then 1 else 0
+    if status != expected then
+      throw ProcessError(s"expected sylc exit status $expected, got $status", diagnostics, exitCode = Some(status))
 
   override def close(): Unit =
     if !closed then
