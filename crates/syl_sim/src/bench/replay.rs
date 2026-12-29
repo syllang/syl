@@ -37,7 +37,19 @@ enum Outcome {
 }
 
 impl TestFailure {
-    fn plan_only(&self) -> bool {
+    fn plan_only(&self, bench: &TestBench<'_>) -> bool {
+        // Internal samples cannot be encoded by a physical port stimulus.
+        // A different top-level mismatch still needs a verified replay.
+        if matches!(
+            self.code,
+            "E_TEST_EXPECT" | "E_TEST_MONITOR" | "E_TEST_TIMEOUT" | "E_TEST_SCOREBOARD"
+        ) && bench
+            .observations
+            .values()
+            .any(|s| s.output().is_none() && self.path.as_deref() == Some(s.name))
+        {
+            return true;
+        }
         match self.code {
             "E_TEST_TIMEOUT" | "E_TEST_SCOREBOARD" => {
                 self.expected.is_none() || self.observed.is_none()
@@ -50,7 +62,11 @@ impl TestFailure {
 }
 
 impl Outcome {
-    fn classify(&self, failure: Option<&TestFailure>) -> Result<&'static str> {
+    fn classify(
+        &self,
+        bench: &TestBench<'_>,
+        failure: Option<&TestFailure>,
+    ) -> Result<&'static str> {
         match (self, failure) {
             (Self::Pass, None) => Ok("pass"),
             (
@@ -73,7 +89,7 @@ impl Outcome {
             {
                 Ok("assertion")
             }
-            (Self::Pass | Self::PlanOnly, Some(f)) if f.plan_only() => Ok("plan_only"),
+            (Self::Pass | Self::PlanOnly, Some(f)) if f.plan_only(bench) => Ok("plan_only"),
             _ => Err(PlanError::new(
                 "replay",
                 "concrete replay diverged from test verdict",
@@ -222,7 +238,7 @@ impl TestBench<'_> {
     ) -> Result<()> {
         let steps = &mut report.stimulus;
         let (outcome, cycle) = self.play(steps.iter(), None)?;
-        let kind = outcome.classify(report.failure.as_deref())?;
+        let kind = outcome.classify(self, report.failure.as_deref())?;
         let mut replay = ReplayReport {
             kind,
             cycle,

@@ -160,6 +160,14 @@ fn human(report: &TestReport) -> String {
         )
         .unwrap();
     }
+    for (alias, sample) in &report.observations {
+        writeln!(
+            text,
+            "observe @{alias} {}={} width={} tick={} cycle={} phase={}",
+            sample.path, sample.value, sample.width, sample.tick, sample.cycle, sample.phase
+        )
+        .unwrap();
+    }
     if let Some(replay) = &report.replay {
         writeln!(
             text,

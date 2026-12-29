@@ -64,9 +64,7 @@ impl Execution<'_> {
                 && let Some(trace) = self.report.stimulus.last_mut()
             {
                 for c in &observer.when {
-                    if c.port.direction != crate::HwDirection::In {
-                        trace.expect.insert(c.port.name.into(), c.value.to_binary());
-                    }
+                    trace.record(c);
                 }
             }
             match &observer.action {
@@ -79,7 +77,7 @@ impl Execution<'_> {
                         })?;
                     }
                 }
-                Action::Scoreboard { port, expected } => {
+                Action::Scoreboard { signal, expected } => {
                     let stats = self
                         .report
                         .scoreboards
@@ -88,11 +86,11 @@ impl Execution<'_> {
                     let index = stats.observed;
                     stats.observed += 1;
                     let Some(check) = expected.get(index) else {
-                        let source = &self.sim.design().signal(port.id).source;
-                        let observed = self.sim.read(port.id).to_binary();
+                        let source = &self.sim.design().signal(signal.id).source;
+                        let observed = self.sim.read(signal.id).to_binary();
                         let mut f = self.fail(
                             "E_TEST_SCOREBOARD",
-                            format!("unexpected extra {}={observed}", port.name),
+                            format!("unexpected extra {}={observed}", signal.name),
                         );
                         f.path = Some(source.path.clone());
                         f.span = Some(source.span());
@@ -122,7 +120,7 @@ impl Execution<'_> {
         // uninitialized valid). Otherwise an unknown must not drop a transfer.
         let mut unknown: Option<&Binding> = None;
         for check in &observer.when {
-            let actual = self.sim.read(check.port.id);
+            let actual = self.sim.read(check.signal.id);
             if actual == &check.value {
                 continue;
             }
@@ -139,11 +137,11 @@ impl Execution<'_> {
             unknown = Some(check);
         }
         if let Some(check) = unknown {
-            let source = &self.sim.design().signal(check.port.id).source;
-            let observed = self.sim.read(check.port.id).to_binary();
+            let source = &self.sim.design().signal(check.signal.id).source;
+            let observed = self.sim.read(check.signal.id).to_binary();
             let mut f = self.fail(
                 "E_TEST_UNKNOWN",
-                format!("indeterminate guard {}={observed}", check.port.name),
+                format!("indeterminate guard {}={observed}", check.signal.name),
             );
             f.path = Some(source.path.clone());
             f.span = Some(source.span());
@@ -162,16 +160,16 @@ impl Execution<'_> {
                     let f = self.fail("E_TEST_EMPTY", "monitor was never enabled");
                     return Err(annotate(f, name, None));
                 }
-                Action::Scoreboard { port, expected } => {
+                Action::Scoreboard { signal, expected } => {
                     let matched = self.report.scoreboards[name].matched;
                     if let Some(next) = expected.get(matched) {
-                        let source = &self.sim.design().signal(port.id).source;
+                        let source = &self.sim.design().signal(signal.id).source;
                         let mut f = self.fail(
                             "E_TEST_SCOREBOARD",
                             format!(
                                 "missing {} transactions on {}, next expected {}",
                                 expected.len() - matched,
-                                port.name,
+                                signal.name,
                                 next.value
                             ),
                         );

@@ -2,7 +2,7 @@ mod observe;
 use observe::Sample;
 
 use super::{
-    PlanError, RunOptions, StimulusStep, TestBench, TestFailure, TestReport,
+    Observation, PlanError, RunOptions, StimulusStep, TestBench, TestFailure, TestReport,
     compile::{Binding, Completion, Port, Step},
 };
 use crate::{
@@ -74,6 +74,7 @@ impl TestBench<'_> {
             monitors: Default::default(),
             scoreboards: Default::default(),
             coverage: Default::default(),
+            observations: Default::default(),
             logs: Vec::new(),
             omitted_logs: 0,
             failure: None,
@@ -100,6 +101,25 @@ impl TestBench<'_> {
         run.report.cycles = run.sim.cycle();
         if let AssertionMode::Test { checked, .. } = run.sim.assertions {
             run.report.assertions = checked;
+        }
+        // Sample only once, before independent replay or minimization can
+        // change the time or values. The finish checks see the last post state.
+        for (alias, signal) in &self.observations {
+            run.report.observations.insert(
+                alias.clone(),
+                Observation {
+                    path: signal.name.into(),
+                    width: signal.width,
+                    value: run.sim.read(signal.id).to_binary(),
+                    tick: run.report.ticks - 1,
+                    cycle: run.report.cycles,
+                    phase: if run.phase == "finish" {
+                        "post"
+                    } else {
+                        run.phase
+                    },
+                },
+            );
         }
         drop(run.sim);
         if capture {
@@ -355,7 +375,10 @@ impl Execution<'_> {
         match &step.completion {
             Completion::LastTick if !last => return Ok(false),
             Completion::Until(checks) => {
-                if let Some(check) = checks.iter().find(|c| self.sim.read(c.port.id) != &c.value) {
+                if let Some(check) = checks
+                    .iter()
+                    .find(|c| self.sim.read(c.signal.id) != &c.value)
+                {
                     if !last {
                         return Ok(false);
                     }
@@ -367,7 +390,7 @@ impl Execution<'_> {
                 }
                 if let Some(trace) = self.report.stimulus.last_mut() {
                     for c in checks {
-                        trace.expect.insert(c.port.name.into(), c.value.to_binary());
+                        trace.record(c);
                     }
                 }
                 self.report.checks += checks.len() as u64;
@@ -401,13 +424,16 @@ impl Execution<'_> {
 
     fn check(&mut self, check: &Binding<'_>) -> Verdict {
         self.report.checks += 1;
-        if self.sim.read(check.port.id) != &check.value {
-            return Err(self.mismatch("E_TEST_EXPECT", check, "output mismatch".into()));
+        if self.sim.read(check.signal.id) != &check.value {
+            let label = if check.signal.output().is_some() {
+                "output mismatch"
+            } else {
+                "internal signal mismatch"
+            };
+            return Err(self.mismatch("E_TEST_EXPECT", check, label.into()));
         }
         if let Some(trace) = self.report.stimulus.last_mut() {
-            trace
-                .expect
-                .insert(check.port.name.into(), check.value.to_binary());
+            trace.record(check);
         }
         Ok(())
     }
@@ -419,18 +445,16 @@ impl Execution<'_> {
         label: String,
     ) -> Box<TestFailure> {
         let expected = check.value.to_binary();
-        let observed = self.sim.read(check.port.id).to_binary();
+        let observed = self.sim.read(check.signal.id).to_binary();
         if let Some(trace) = self.report.stimulus.last_mut() {
-            trace
-                .expect
-                .insert(check.port.name.into(), expected.clone());
+            trace.record(check);
         }
-        let source = &self.sim.design().signal(check.port.id).source;
+        let source = &self.sim.design().signal(check.signal.id).source;
         let mut failure = self.fail(
             code,
             format!(
                 "{label} on {}: expected {expected}, observed {observed}",
-                check.port.name
+                check.signal.name
             ),
         );
         failure.path = Some(source.path.clone());
@@ -438,5 +462,14 @@ impl Execution<'_> {
         failure.expected = Some(expected);
         failure.observed = Some(observed);
         failure
+    }
+}
+
+impl StimulusStep {
+    fn record(&mut self, check: &Binding<'_>) {
+        if let Some(output) = check.signal.output() {
+            self.expect
+                .insert(output.name.into(), check.value.to_binary());
+        }
     }
 }

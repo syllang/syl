@@ -127,6 +127,8 @@ impl TestCase {
                     && matches!(
                         f.code.as_str(),
                         "E_TEST_TIMEOUT"
+                            | "E_TEST_EXPECT"
+                            | "E_TEST_MONITOR"
                             | "E_TEST_SCOREBOARD"
                             | "E_TEST_EMPTY"
                             | "E_TEST_COVERAGE"
@@ -138,7 +140,26 @@ impl TestCase {
                 if sha256(plan.as_bytes()) != self.plan_sha256 {
                     return Err(invalid("plan checksum mismatch"));
                 }
-                TestPlan::parse(plan.as_bytes()).map_err(invalid)?;
+                let plan = TestPlan::parse(plan.as_bytes()).map_err(invalid)?;
+                if matches!(f.code.as_str(), "E_TEST_EXPECT" | "E_TEST_MONITOR") {
+                    // Only a declared observation can make a direct mismatch
+                    // unavailable to a port-only player.
+                    let signal = f.path.as_deref().ok_or_else(invalid_verdict)?;
+                    let relative = signal
+                        .strip_prefix(plan.top())
+                        .and_then(|s| s.strip_prefix('.'));
+                    if !plan
+                        .observations()
+                        .values()
+                        .any(|p| p == signal || Some(p.as_str()) == relative)
+                        || f.location.is_none()
+                        || f.expected.is_none()
+                        || f.observed.is_none()
+                        || !(f.phase == "post" || (f.code == "E_TEST_MONITOR" && f.phase == "pre"))
+                    {
+                        return Err(invalid_verdict());
+                    }
+                }
                 Ok(())
             }
             (kind, Some(f), Some(_), None) if f.path.is_some() && f.location.is_some() => {

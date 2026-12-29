@@ -73,6 +73,8 @@ pub(super) struct Document {
     #[serde(default, deserialize_with = "members")]
     pub resets: BTreeMap<String, Object<Reset>>,
     #[serde(default, deserialize_with = "members")]
+    pub observe: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "members")]
     pub monitors: BTreeMap<String, Object<Monitor>>,
     #[serde(default, deserialize_with = "members")]
     pub scoreboards: BTreeMap<String, Object<Scoreboard>>,
