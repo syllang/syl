@@ -2,6 +2,9 @@ use super::simulation_dir::{SimulationDir, run, tool_available};
 use serde_json::{Value, json};
 use std::{env, fs, process::Command, sync::LazyLock};
 
+const OUT_OF_BOUNDS: &str = "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS";
+const UNRESOLVED: &str = "E_MIDDLE_BOUNDS_UNRESOLVED";
+
 static RTL: LazyLock<bool> = LazyLock::new(|| {
     let installed = tool_available("iverilog") && tool_available("vvp");
     assert!(
@@ -49,6 +52,23 @@ impl Design {
     }
 
     pub(super) fn reject(&self) {
+        self.reject_at(&["place Drive"], &[]);
+    }
+
+    pub(super) fn reject_at(&self, sites: &[&str], bindings: &[&str]) {
+        let details = self.check_failure(&[OUT_OF_BOUNDS], sites);
+        for detail in ["idx(q,7)", "K=2", "Top."].iter().chain(bindings) {
+            assert!(details.contains(detail), "missing {detail} in {details}");
+        }
+    }
+
+    pub(super) fn block_unproved_access(&self, site: &str) {
+        // A stronger analysis can legitimately find a precise witness.
+        self.check_failure(&[UNRESOLVED, OUT_OF_BOUNDS], &[site]);
+    }
+
+    fn check_failure(&self, codes: &[&str], sites: &[&str]) -> String {
+        let mut checked = None;
         for command in ["check", "emit"] {
             let mut cmd = self.sylc(command);
             if command == "emit" {
@@ -58,8 +78,9 @@ impl Design {
             assert_eq!(
                 out.status.code(),
                 Some(1),
-                "{cmd:?}\n{}\n{out:?}",
-                self.source
+                "{cmd:?}\n{}\n{}",
+                self.source,
+                String::from_utf8_lossy(&out.stderr)
             );
             assert!(out.stdout.is_empty());
             assert!(!self.work.0.join("guard_test.sv").exists());
@@ -68,35 +89,35 @@ impl Design {
             assert_eq!(errors.len(), 1, "{}\n{report}", self.source);
             let error = &errors[0];
             assert_eq!(error["severity"], "error");
-            assert_eq!(
-                error["code"], "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS",
+            assert!(
+                codes.contains(&error["code"].as_str().unwrap()),
                 "{}\n{report}",
                 self.source
             );
-            assert!(
-                error["message"].as_str().unwrap().contains("idx(q,7)"),
-                "{report}"
-            );
-            let locations = std::iter::once(&error["location"]).chain(
-                error["related"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|r| &r["location"]),
-            );
-            let mut snippets = Vec::new();
-            for loc in locations {
-                assert_eq!(loc["file"], "guard_test.syl");
-                let start = loc["byte_start"].as_u64().unwrap() as usize;
-                let end = loc["byte_end"].as_u64().unwrap() as usize;
-                snippets.push(&self.source[start..end]);
+            if let Some(expected) = &checked {
+                assert_eq!(expected, error, "check and emit disagree");
+            } else {
+                checked = Some(error.clone());
             }
-            assert!(snippets.iter().any(|s| s.contains("q[7]")), "{report}");
+        }
+        let error = checked.unwrap();
+        let mut snippets = Vec::new();
+        let mut details = Vec::new();
+        for item in std::iter::once(&error).chain(error["related"].as_array().unwrap()) {
+            let loc = &item["location"];
+            assert_eq!(loc["file"], "guard_test.syl");
+            let start = loc["byte_start"].as_u64().unwrap() as usize;
+            let end = loc["byte_end"].as_u64().unwrap() as usize;
+            snippets.push(&self.source[start..end]);
+            details.push(item["message"].as_str().unwrap());
+        }
+        for site in ["q[7]"].iter().chain(sites) {
             assert!(
-                snippets.iter().any(|s| s.contains("place Drive")),
-                "{report}"
+                snippets.iter().any(|s| s.contains(site)),
+                "missing {site} in {error}"
             );
         }
+        details.join("\n")
     }
 
     pub(super) fn simulate(&self, top: &str, params: &[&str], width: usize, active: bool) {
@@ -147,11 +168,14 @@ impl Design {
         }
     }
 
-    pub(super) fn verify_floating_bus(&self) {
+    pub(super) fn verify_bus(&self, active: bool) {
+        self.check();
+        self.emit("Top");
+        self.simulate("Top", &[], 4, active);
         if *RTL {
             fs::write(
                 self.work.0.join("bench_test.sv"),
-                r#"module bench;
+                r#"module bench #(parameter DRIVE = 0);
     wire [3:0] q;
     reg d;
     Top dut(.*);
@@ -159,7 +183,7 @@ impl Design {
         for (int i = 0; i < 2; ++i) begin
             d = i[0];
             #1;
-            if (q !== 4'bzzzz) $fatal(1, "unexpected drive %b", q);
+            if (q !== (DRIVE ? {d, 3'bzzz} : 4'bzzzz)) $fatal(1, "unexpected drive %b", q);
         end
         $finish;
     end
@@ -172,6 +196,11 @@ endmodule
                     "-g2012",
                     "-s",
                     "bench",
+                    if active {
+                        "-Pbench.DRIVE=1"
+                    } else {
+                        "-Pbench.DRIVE=0"
+                    },
                     "-o",
                     "rtl",
                     "guard_test.sv",
