@@ -92,9 +92,10 @@ class WordTests(unittest.TestCase):
         cls.by_key = {case.key: case for case in wide_cases()}
 
     def test_word_controls_and_limits(self):
-        self.assertEqual(len(self.by_key), 483)
+        self.assertEqual(len(self.by_key), 519)
         codes = collections.Counter(c.code for c in self.by_key.values())
-        self.assertEqual(codes, {None: 416, "E_MIDDLE_LITERAL_OUT_OF_RANGE": 64,
+        self.assertEqual(codes, {None: 428, "E_MIDDLE_LITERAL_OUT_OF_RANGE": 64,
+                                 "E_MIDDLE_INVALID_CONST_BINARY": 24,
                                  "E_SYNTAX_INTEGER_LITERAL": 1, "E_MIDDLE_CONST_WORD_LIMIT": 2})
         for width in (8, 63, 64, 65, 127, 128, 256):
             with self.subTest(width=width):

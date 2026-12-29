@@ -136,6 +136,32 @@ def operations(ty):
             yield p.finish(f"{ty}.{scope}.{name}", "wide_ops", ty, ty.bits(ty.wrap(value)))
 
 
+def divisor_cases():
+    """A zero divisor is invalid when evaluating a selected function argument."""
+    for width in (8, 65, 256):
+        for signed in (True, False):
+            ty = Word(width, signed)
+            a = -7 if signed else 7
+            for label, op in (("div", "/"), ("rem", "%")):
+                expr = f"A {op} Zero"
+                for mode in ("direct", "alias", "inactive"):
+                    p = Probe("top" if mode == "direct" else "local", [identity(ty)])
+                    p.origin.extend([decl("A", ty, a), decl("Zero", ty, 0)])
+                    arg = expr
+                    if mode == "alias":
+                        p.origin.append(decl("Tmp", ty, expr))
+                        arg = "Tmp"
+                    if mode == "inactive":
+                        arg = f"match 1 {{ 0 => {expr}, _ => A, }}"
+                    p.origin.append(decl("X", ty, f"hold({arg})"))
+                    key = f"{ty}.{label}.{mode}"
+                    if mode == "inactive":
+                        yield p.finish(key, "wide_inactive", ty, ty.bits(a))
+                    else:
+                        yield p.finish(key, "wide_zero", ty, None,
+                                       code="E_MIDDLE_INVALID_CONST_BINARY")
+
+
 def limits():
     p = Probe("top")
     p.origin.append(decl("X", Word(256), 1 << 128))
@@ -164,6 +190,7 @@ def wide_cases():
             rows.extend(boundary(ty))
             rows.extend(arithmetic(ty))
             rows.extend(operations(ty))
+    rows.extend(divisor_cases())
     rows.extend(limits())
     if len({row.id for row in rows}) != len(rows):
         raise ValueError("Duplicate wide program")
