@@ -2,7 +2,7 @@
 //! checks assertions before register updates. An external simulator may still
 //! commit that edge, so treating its settled values as pre-update is unsound.
 use super::{
-    super::{Edge, Result, TraceArgs, error},
+    super::{Budget, Edge, Result, TraceArgs, error},
     event::Failure,
     stream::Side,
 };
@@ -140,7 +140,11 @@ struct Sample<'a, 'b> {
 }
 
 impl Sample<'_, '_> {
-    fn pair(&self, path: &str) -> Result<Pair> {
+    fn pair(&self, path: &str, budget: &mut Budget) -> Result<Pair> {
+        // The same wide port can appear in multiple retained events (for
+        // example an initial X and a later known difference).
+        budget.signal(self.native.width(path))?;
+        budget.signal(self.peer.width(path))?;
         Ok(Pair {
             path: path.into(),
             cycle: self.cycle,
@@ -152,7 +156,12 @@ impl Sample<'_, '_> {
         })
     }
 
-    fn check(&self, selection: &Selection, comparison: &mut Comparison) -> Result<()> {
+    fn check(
+        &self,
+        selection: &Selection,
+        comparison: &mut Comparison,
+        budget: &mut Budget,
+    ) -> Result<()> {
         // Never attribute later output differences to the design after a
         // stimulus discrepancy. Keep reading both files to validate the prefix.
         if comparison.first_input_conflict.is_some() {
@@ -161,7 +170,7 @@ impl Sample<'_, '_> {
         for path in &selection.inputs {
             let left = self.native.value(path)?;
             if !left.is_known() || left != self.peer.value(path)? {
-                comparison.first_input_conflict = Some(self.pair(path)?);
+                comparison.first_input_conflict = Some(self.pair(path, budget)?);
                 return Ok(());
             }
         }
@@ -177,7 +186,7 @@ impl Sample<'_, '_> {
             if left.is_known() && right.is_known() {
                 comparison.known_pairs += 1;
                 if left != right && comparison.first_difference.is_none() {
-                    comparison.first_difference = Some(self.pair(path)?);
+                    comparison.first_difference = Some(self.pair(path, budget)?);
                 }
             } else if self.cycle == 1
                 && matches!(self.phase, Phase::Setup)
@@ -187,7 +196,7 @@ impl Sample<'_, '_> {
             {
                 comparison.initial_x.push(path.clone());
             } else if comparison.first_unknown.is_none() {
-                comparison.first_unknown = Some(self.pair(path)?);
+                comparison.first_unknown = Some(self.pair(path, budget)?);
             }
         }
         Ok(())
@@ -199,6 +208,7 @@ pub(super) fn compare<'a>(
     peer: &mut Side<'a>,
     selection: &Selection,
     failure: &Failure,
+    budget: &mut Budget,
 ) -> Result<Comparison> {
     let mut result = Comparison::default();
     let cycles = failure.cycle();
@@ -212,7 +222,7 @@ pub(super) fn compare<'a>(
             cycle,
             phase: Phase::Setup,
         }
-        .check(selection, &mut result)?;
+        .check(selection, &mut result, budget)?;
         native.apply(rise);
         peer.apply(other);
         // Check settled input values again to reject same-tick data changes,
@@ -228,7 +238,7 @@ pub(super) fn compare<'a>(
             cycle,
             phase,
         }
-        .check(selection, &mut result)?;
+        .check(selection, &mut result, budget)?;
     }
     if !aborted {
         native.final_fall()?;
@@ -239,7 +249,7 @@ pub(super) fn compare<'a>(
             cycle: cycles,
             phase: Phase::Expectation,
         }
-        .check(selection, &mut result)?;
+        .check(selection, &mut result, budget)?;
     }
     Ok(result)
 }

@@ -328,6 +328,26 @@ fn rejects_partial_coverage_spurious_edges_invalid_tail_and_vacuous_or_unbounded
 }
 
 #[test]
+fn a_wide_port_can_consume_the_budget_again_for_a_second_distinct_event() {
+    let p = project();
+    // Each side selects eleven input bits and the eight-bit payload. Retaining
+    // a pair for both an X and a later difference adds two more 16-byte pairs.
+    p.write(
+        "peer.vcd",
+        &PEER
+            .replace("bx O", "b0 O")
+            .replace("1C b10000000 O", "1C b0 O"),
+    );
+    let limited = |n: &str| query(&p, &["--signal", PAYLOAD, "--max-value-bytes", n]);
+    let out = limited("69");
+    code(&out, "E_TRACE_LIMIT");
+    assert!(out.stdout.is_empty());
+    let r = result(&limited("70"), "different_samples", false);
+    assert_eq!(r["comparison"]["first_unknown"]["cycle"], 1);
+    assert_eq!(r["comparison"]["first_difference"]["cycle"], 2);
+}
+
+#[test]
 fn cannot_treat_an_external_cell_as_a_verified_native_implementation() {
     let p = Project::new("extern cell Top(clk: in Clock, d: in Bit) -> y: Bit");
     let out = p

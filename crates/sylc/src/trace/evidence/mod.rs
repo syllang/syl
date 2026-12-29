@@ -167,7 +167,18 @@ fn compare(
         links,
         &mut budget,
     )?;
-    let comparison = align::compare(&mut native, &mut peer, &selection, &verified.failure)?;
+    if let Some(port) = verified.failure.expected_port() {
+        // Retain both the expected and the observed output in the report.
+        budget.signal(native.width(port))?;
+        budget.signal(native.width(port))?;
+    }
+    let comparison = align::compare(
+        &mut native,
+        &mut peer,
+        &selection,
+        &verified.failure,
+        &mut budget,
+    )?;
     let ticks = (native.time(), peer.time());
     let mut files = BTreeMap::new();
     let signals = report::signals(&native, &peer, &selection, links, &mut files)?;
