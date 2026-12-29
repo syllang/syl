@@ -1,0 +1,101 @@
+use examples.rv32.core.Rv32Core
+
+// After the initial synchronous reset every bus input is arbitrary.
+// Safety must not depend on a maximum stall length or eventual progress.
+cell Rv32ProtocolTest<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    i_ready: in Bit, i_rdata: in UInt<32>, i_fault: in Bit,
+    d_ready: in Bit, d_rdata: in UInt<32>, d_fault: in Bit,
+    fetch_after_stall: out Bit, load_retired: out Bit, store_fault_halt: out Bit,
+) {
+    signal i_valid: Bit
+    signal i_addr: UInt<32>
+    signal d_valid: Bit
+    signal d_addr: UInt<32>
+    signal d_wdata: UInt<32>
+    signal d_wstrb: UInt<4>
+    signal retire_valid: Bit
+    signal retire_pc: UInt<32>
+    signal retire_insn: UInt<32>
+    signal retire_rd: UInt<5>
+    signal retire_data: UInt<32>
+    signal retire_trap: Bit
+    signal retire_cause: UInt<4>
+    signal halted: Bit
+    place Rv32Core<D>(
+        clk: clk, rst: rst,
+        i_valid: i_valid, i_addr: i_addr, i_ready: i_ready, i_rdata: i_rdata, i_fault: i_fault,
+        d_valid: d_valid, d_addr: d_addr, d_wdata: d_wdata, d_wstrb: d_wstrb,
+        d_ready: d_ready, d_rdata: d_rdata, d_fault: d_fault,
+        retire_valid: retire_valid, retire_pc: retire_pc, retire_insn: retire_insn,
+        retire_rd: retire_rd, retire_data: retire_data, retire_trap: retire_trap,
+        retire_cause: retire_cause, halted: halted,
+    )
+
+    reg i_wait: Bit reset(rst, 0)
+    reg d_wait: Bit reset(rst, 0)
+    reg old_pc: UInt<32> reset(rst, 0)
+    reg old_addr: UInt<32> reset(rst, 0)
+    reg old_data: UInt<32> reset(rst, 0)
+    reg old_mask: UInt<4> reset(rst, 0)
+    next i_wait := i_valid and not i_ready
+    next d_wait := d_valid and not d_ready
+    next old_pc := i_addr
+    next old_addr := d_addr
+    next old_data := d_wdata
+    next old_mask := d_wstrb
+    assert(not i_valid or (i_addr[1:0] eq 0), "unaligned instruction request")
+    assert(not retire_valid or (retire_pc[1:0] eq 0), "unaligned retirement")
+    assert(not i_wait or (i_valid and (i_addr eq old_pc)), "changed stalled fetch")
+    assert(not d_wait or (d_valid and (d_addr eq old_addr) and (d_wdata eq old_data) and
+        (d_wstrb eq old_mask)), "changed stalled memory request")
+
+    // WB must report the accepted data transfer on the following edge.
+    signal accepted: Bit := d_valid and d_ready
+    signal store: Bit := d_wstrb != 0
+    signal offset: UInt<2> := d_addr[1:0]
+    signal byte_mask: UInt<4> := UInt<4>(1) << offset
+    signal half_mask: UInt<4> := UInt<4>(3) << offset
+    assert(not store or d_valid, "store strobe without a request")
+    assert(not store or (d_wstrb eq byte_mask) or ((d_wstrb eq half_mask) and not offset[0]) or
+        ((d_wstrb eq 15) and (offset eq 0)), "invalid or unaligned store lanes")
+    for lane in 0..4 {
+        assert(d_wstrb[lane] or (d_wdata[lane * 8 +: 8] eq 0), "disabled store lane carries data")
+    }
+
+    reg transferred: Bit reset(rst, 0)
+    reg wrote: Bit reset(rst, 0)
+    reg faulted: Bit reset(rst, 0)
+    next transferred := accepted
+    next wrote := accepted and store
+    next faulted := accepted and d_fault
+    signal is_load: Bit := retire_insn[6:0] eq 0x03
+    signal is_store: Bit := retire_insn[6:0] eq 0x23
+    signal access: Bit := is_load or is_store
+    assert(not transferred or (retire_valid and access and (is_store eq wrote)),
+        "missing memory retirement")
+    assert(not (retire_valid and access and not retire_trap) or transferred,
+        "memory instruction retired without a transfer")
+    assert(not transferred or (retire_trap eq faulted), "lost or spurious memory fault")
+    signal expected_cause: UInt<4> := select priority { wrote => 7, default => 5, }
+    assert(not faulted or (retire_cause eq expected_cause), "incorrect memory fault cause")
+    assert(not retire_trap or (retire_valid and not d_valid), "younger memory effect at trap")
+    assert((retire_valid and not retire_trap) or (retire_rd eq 0), "spurious register write")
+    assert((retire_rd != 0) or (retire_data eq 0), "nonzero x0 writeback")
+    assert(retire_trap or (retire_cause eq 0), "spurious exception cause")
+
+    reg stopped: Bit reset(rst, 0)
+    next stopped := stopped or retire_trap
+    assert(halted eq stopped, "halt must follow the trap and persist")
+    assert(not halted or (not retire_valid and not d_valid), "architectural effect after halt")
+    assert(not halted or not i_valid or i_wait, "new fetch after halt")
+
+    // Exercise nontrivial witnesses with the same unconstrained inputs.
+    reg stalled_store: Bit reset(rst, 0)
+    reg failed_store: Bit reset(rst, 0)
+    next stalled_store := d_wait and accepted and store and d_fault
+    next failed_store := stalled_store and retire_trap and (retire_cause eq 7)
+    fetch_after_stall := i_wait and i_valid and i_ready and i_fault
+    load_retired := transferred and is_load and not retire_trap and (retire_rd != 0)
+    store_fault_halt := failed_store and halted
+}

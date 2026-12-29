@@ -1,0 +1,90 @@
+// Zero register numbers mean unused source or no architectural write.
+// This lets the hazard and bypass paths share the same comparisons.
+bundle Rv32Control {
+    rs1: UInt<5>,
+    rs2: UInt<5>,
+    rd: UInt<5>,
+    imm: UInt<32>,
+    funct3: UInt<3>,
+    op_imm: Bit,
+    alt: Bit,
+    muldiv: Bit,
+    lui: Bit,
+    auipc: Bit,
+    jal: Bit,
+    jalr: Bit,
+    branch: Bit,
+    load: Bit,
+    store: Bit,
+    trap: Bit,
+    cause: UInt<4>,
+}
+
+cell Rv32Decode(insn: in UInt<32>, fetch_fault: in Bit) -> ctrl: Rv32Control {
+    signal opcode: UInt<7> := insn[6:0]
+    signal f3: UInt<3> := insn[14:12]
+    signal f7: UInt<7> := insn[31:25]
+    signal base: Bit := f7 eq 0
+    signal alt: Bit := f7 eq 0x20
+
+    // Check the *whole* encoding before allowing an operation. In particular
+    // bit 25 is reserved for RV32 shift immediates, including SRAI.
+    signal lui: Bit := opcode eq 0x37
+    signal auipc: Bit := opcode eq 0x17
+    signal jal: Bit := opcode eq 0x6f
+    signal jalr: Bit := (opcode eq 0x67) and (f3 eq 0)
+    signal branch: Bit := (opcode eq 0x63) and (f3[2:1] != 1)
+    signal load: Bit := (opcode eq 0x03) and ((f3 <= 2) or (f3[2:1] eq 2))
+    signal store: Bit := (opcode eq 0x23) and (f3 <= 2)
+    signal shift_imm: Bit := (f3 eq 1) or (f3 eq 5)
+    signal op_imm: Bit := (opcode eq 0x13) and
+        (not shift_imm or base or ((f3 eq 5) and alt))
+    signal muldiv: Bit := (opcode eq 0x33) and (f7 eq 1)
+    signal op_reg: Bit := (opcode eq 0x33) and
+        (base or muldiv or (alt and ((f3 eq 0) or (f3 eq 5))))
+
+    // In-order, single-outstanding data accesses already satisfy FENCE.
+    // Ignore its reserved fields. FENCE.I and CSR instructions need extensions.
+    signal fence: Bit := (opcode eq 0x0f) and (f3 eq 0)
+    signal ecall: Bit := insn eq 0x0000_0073
+    signal ebreak: Bit := insn eq 0x0010_0073
+    signal writes: Bit := lui or auipc or jal or jalr or load or op_imm or op_reg
+    signal normal: Bit := writes or branch or store or fence
+    signal uses_a: Bit := jalr or branch or load or store or op_imm or op_reg
+    signal uses_b: Bit := branch or store or op_reg
+    signal rs1: UInt<5> := select priority { uses_a => insn[19:15], default => 0, }
+    signal rs2: UInt<5> := select priority { uses_b => insn[24:20], default => 0, }
+    signal rd: UInt<5> := select priority { writes => insn[11:7], default => 0, }
+
+    // B and J offsets include the implicit low zero. Bit 31 is the sign in
+    // all four sign-extended formats.
+    signal imm_s: UInt<32> := (sext<32>(insn[31:25]) << 5) or zext<32>(insn[11:7])
+    signal imm_b: UInt<32> := (sext<32>(insn[31:31]) << 12) or
+        (zext<32>(insn[7:7]) << 11) or (zext<32>(insn[30:25]) << 5) or
+        (zext<32>(insn[11:8]) << 1)
+    signal imm_j: UInt<32> := (sext<32>(insn[31:31]) << 20) or
+        (zext<32>(insn[19:12]) << 12) or (zext<32>(insn[20:20]) << 11) or
+        (zext<32>(insn[30:21]) << 1)
+    signal imm: UInt<32> := select priority {
+        lui or auipc => zext<32>(insn[31:12]) << 12,
+        jal => imm_j,
+        branch => imm_b,
+        store => imm_s,
+        default => sext<32>(insn[31:20]),
+    }
+    signal cause: UInt<4> := select priority {
+        fetch_fault => 1,
+        ebreak => 3,
+        ecall => 11,
+        not normal => 2,
+        default => 0,
+    }
+
+    ctrl := Rv32Control {
+        rs1: rs1, rs2: rs2, rd: rd, imm: imm, funct3: f3,
+        op_imm: op_imm, alt: alt and (op_reg or shift_imm), muldiv: muldiv,
+        lui: lui, auipc: auipc, jal: jal, jalr: jalr,
+        branch: branch, load: load, store: store,
+        trap: fetch_fault or not normal, cause: cause,
+    }
+}
