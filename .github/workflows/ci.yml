@@ -53,6 +53,9 @@ jobs:
         run: scripts/quality_gate.sh
 
   commits:
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     steps:
@@ -80,11 +83,11 @@ jobs:
 
       - name: Validate commit messages in push
         if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           range="${{ github.event.before }}..${{ github.sha }}"
           if [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
             range="${{ github.sha }}"
           fi
-          for commit in $(git rev-list --reverse "$range"); do
-            python3 scripts/validate_commit_scope.py --repo "$PWD" commit "$commit"
-          done
+          python3 scripts/validate_commit_scope.py --repo "$PWD" push "$range" --repository "$GITHUB_REPOSITORY"
