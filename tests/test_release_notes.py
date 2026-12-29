@@ -196,6 +196,75 @@ changelog_path = "sim/CHANGELOG.md"
         self.cli(error="symlink")
         self.assertEqual(self.input.read_bytes(), before)
 
+    def install(self, target="x86_64-unknown-linux-gnu"):
+        self.package = self.root / "toolchain"
+        self.manifest = self.package / "manifest.json"
+        self.args = ["--toolchain", self.package]
+        suffix = ".exe" if "windows" in target else ""
+        files = {
+            "INSTALL.txt": b"Syl 2.3.4 offline installation\n",
+            f"bin/sylc{suffix}": b"compiler",
+            f"bin/syl_lsp{suffix}": b"language server",
+            "examples/increment.syl": b"increment",
+            "examples/onboarding/skid.syl": b"skid",
+            EXAMPLE: self.example.read_bytes(),
+        }
+        for name, content in files.items():
+            path = self.package / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        (self.root / "scripts/toolchain").mkdir()
+        (self.root / "scripts/toolchain/increment.syl").write_bytes(b"increment")
+        (self.root / "examples/std").mkdir()
+        (self.root / "examples/std/skid.syl").write_bytes(b"skid")
+        self.inventory = {
+            "schema_version": 1,
+            "version": "2.3.4",
+            "target": target,
+            "embedded_std_sha256": {"skid.syl": hashlib.sha256(b"skid").hexdigest()},
+            "files_sha256": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
+        }
+        self.manifest.write_text(json.dumps(self.inventory))
+
+    def test_checks_cross_target_packages_without_running_binaries(self):
+        self.install("x86_64-pc-windows-msvc")
+        self.cli(*self.args)
+        self.cli("--check", *self.args)
+        (self.package / "bin/sylc.exe").write_bytes(b"broken")
+        self.cli("--check", *self.args, error="hash mismatch for bin/sylc.exe")
+
+    def test_rejects_wrong_package_versions_and_manifest_paths_before_generation(self):
+        self.install()
+        files = self.inventory["files_sha256"]
+        for changes, error in (
+            ({"version": "1.0.0"}, "expected workspace version 2.3.4"),
+            ({"files_sha256": {}}, "missing toolchain binaries"),
+            ({"files_sha256": files | {"../Cargo.toml": "invalid"}}, "invalid path"),
+            ({"embedded_std_sha256": {}}, "embedded standard library"),
+        ):
+            with self.subTest(error=error):
+                self.manifest.write_text(json.dumps(self.inventory | changes))
+                self.cli(*self.args, error=error)
+        bad = b"Syl 1.0.0 offline installation\n"
+        (self.package / "INSTALL.txt").write_bytes(bad)
+        files["INSTALL.txt"] = hashlib.sha256(bad).hexdigest()
+        self.manifest.write_text(json.dumps(self.inventory))
+        self.cli(*self.args, error="expected installation guide for Syl 2.3.4")
+        self.assertFalse(self.output.exists())
+
+    def test_checks_both_installed_and_source_example_bytes(self):
+        self.install()
+        self.cli(*self.args)
+        installed = self.package / EXAMPLE
+        installed.write_bytes(b"changed")
+        self.cli("--check", *self.args, error=f"hash mismatch for {EXAMPLE}")
+        self.inventory["files_sha256"][EXAMPLE] = hashlib.sha256(b"changed").hexdigest()
+        self.manifest.write_text(json.dumps(self.inventory))
+        self.cli("--check", *self.args, error=f"differs from this checkout: {EXAMPLE}")
+        del self.inventory["files_sha256"][EXAMPLE]
+        self.manifest.write_text(json.dumps(self.inventory))
+        self.cli("--check", *self.args, error="examples do not match files_sha256")
+
 
 if __name__ == "__main__":
     unittest.main()

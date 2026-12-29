@@ -3,6 +3,7 @@
 
 Run without flags after editing the task list. Run with --check before a
 release to verify the workspace version, package history and example hashes.
+Add --toolchain DIR to check a freshly extracted package without executing it.
 The release-plz changelogs are read-only inputs.
 """
 
@@ -63,6 +64,52 @@ def read_json(path: Path, version: str) -> dict:
     if data.get("version") != version:
         raise ValueError(f"{path}: expected workspace version {version}, got {data.get('version')!r}")
     return data
+
+
+def check_toolchain(root: Path, version: str) -> None:
+    """Compare the extracted files and the embedded library inventory to this checkout."""
+    manifest = read_json(local_file(root, "manifest.json"), version)
+    target = manifest.get("target")
+    if not isinstance(target, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]+", target):
+        raise ValueError("invalid toolchain target")
+    suffix = ".exe" if "windows" in target else ""
+    files = manifest.get("files_sha256")
+    required = {"INSTALL.txt", f"bin/sylc{suffix}", f"bin/syl_lsp{suffix}"}
+    if not isinstance(files, dict) or not required.issubset(files):
+        raise ValueError("missing toolchain binaries or installation guide in files_sha256")
+
+    # Most installed examples retain their source path. The demo copy of
+    # SkidBuffer is outside examples/std so it cannot shadow the embedded library.
+    sources = {
+        "examples/increment.syl": "scripts/toolchain/increment.syl",
+        "examples/onboarding/skid.syl": "examples/std/skid.syl",
+    }
+    examples = set()
+    for name, expected in files.items():
+        if digest(local_file(root, name)) != expected:
+            raise ValueError(f"toolchain hash mismatch for {name}")
+        if name.startswith("examples/"):
+            examples.add(name)
+            if digest(local_file(ROOT, sources.get(name, name))) != expected:
+                raise ValueError(f"toolchain example differs from this checkout: {name}")
+    if not examples or examples != {
+        path.relative_to(root).as_posix()
+        for path in (root / "examples").rglob("*")
+        if path.is_file() or path.is_symlink()
+    }:
+        raise ValueError("toolchain examples do not match files_sha256")
+    with (root / "INSTALL.txt").open(encoding="utf-8") as guide:
+        if guide.readline().rstrip() != f"Syl {version} offline installation":
+            raise ValueError(f"expected installation guide for Syl {version}")
+
+    std = ROOT / "examples/std"
+    embedded = {
+        path.relative_to(std).as_posix(): digest(local_file(ROOT, path.relative_to(ROOT).as_posix()))
+        for path in std.rglob("*.syl")
+    }
+    if not embedded or embedded != manifest.get("embedded_std_sha256"):
+        raise ValueError("embedded standard library inventory differs from this checkout")
+    print(f"Verified {target}, {len(files)} files, {len(examples)} examples and {len(embedded)} std sources.")
 
 
 def workspace() -> tuple[str, str, dict[str, str]]:
@@ -229,9 +276,14 @@ def render(version: str, repo: str, packages: dict[str, str]) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="fail on stale notes without writing")
+    parser.add_argument(
+        "--toolchain", type=Path, metavar="DIR", help="verify the extracted toolchain directory"
+    )
     args = parser.parse_args()
     version, repo, packages = workspace()
     content = render(version, repo, packages).encode()
+    if args.toolchain is not None:
+        check_toolchain(args.toolchain, version)
     path = ROOT / OUTPUT
     if path.is_symlink():
         raise ValueError(f"refusing a symlink at {OUTPUT}")
