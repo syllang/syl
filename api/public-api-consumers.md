@@ -3183,6 +3183,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|enum|syl_sim::backend::GpuKernelMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::ResolvedBackend|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::SimBackendChoice|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|enum|syl_sim::design::GenerateScope|public` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|enum|syl_sim::design::Selector|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::design::SimError|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::design::SimExpr|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3253,6 +3254,10 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::design::MemWritePort::data|SimExpr` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::MemWritePort::enable|SimExpr` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::MemWritePort::mask|Option<(SimExpr, u32)>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::design::PhysicalBinding::name|String` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
+- `syl_sim|field|syl_sim::design::PhysicalBinding::scopes|Vec<GenerateScope>` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
+- `syl_sim|field|syl_sim::design::PhysicalBindings::instances|Vec<PhysicalBinding>` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
+- `syl_sim|field|syl_sim::design::PhysicalBindings::signals|Vec<PhysicalBinding>` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|field|syl_sim::design::RegId::0|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::ResetDomain::mode|syl_hw::HwResetMode` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::ResetDomain::name|Option<String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3352,6 +3357,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::runtime::UniqueOverlapViolation::cycle|u64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::UniqueOverlapViolation::path|String` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::UniqueOverlapViolation::span|syl_span::Span` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::vcd::reader::VcdSignal::code|String` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|field|syl_sim::vcd::reader::VcdSignal::id|VcdId` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|field|syl_sim::vcd::reader::VcdSignal::range|Option<(i64, i64)>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|field|syl_sim::vcd::reader::VcdSignal::width|u32` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|field|syl_sim::vcd::reader::VcdTick::time|u64` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|field|syl_sim::vcd::reader::VcdTick::updates|std::collections::BTreeMap<VcdId, crate::Value>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|function|syl_sim::backend::select_backend|fn(d: &crate::SimDesign, r: &BackendRequest) -> Result<BackendSelection, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|function|syl_sim::backend::select_local_backend|fn(d: &crate::SimDesign, r: &BackendRequest, cache: crate::gpu_cuda::CudaCache<'_>) -> Result<LocalBackend<'d>, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|function|syl_sim::batch_run::batch_stimulus_word|fn(seed: u64, batch: usize, cycle: u64, port_word: u64, limb: u32) -> u64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3364,6 +3375,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|function|syl_sim::gpu_cuda::kernel::generate_cuda|fn(design: &crate::SimDesign, options: super::CodegenOptions) -> super::GeneratedCuda` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|function|syl_sim::gpu_cuda::kernel::try_generate_cuda|fn(d: &crate::SimDesign, options: super::CodegenOptions) -> Result<super::GeneratedCuda, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|function|syl_sim::gpu_cuda::run_cuda|fn(design: &crate::SimDesign, codegen: CodegenOptions, options: RunnerOptions, executable: impl AsRef<std::path::Path>) -> Result<RunnerResult, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|function|syl_sim::vcd::write_source_digest|fn(out: &mut impl Write, version: u32, sha256: &str) -> io::Result<()>` - Native waveform tools record and read optional versioned source digests to detect stale source links.
 - `syl_sim|method|syl_sim::backend::LocalBackend::run_with_replay|fn(self: &Self, seed: u64, threads: usize, open: impl FnOnce) -> Result<BatchResult, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::backend::LocalBackend::run|fn(self: &Self, seed: u64, threads: usize) -> Result<BatchResult, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::batch_size|fn(self: &Self) -> usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3387,6 +3399,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::tick|fn(self: &mut Self, clock: &str) -> Result<(), BatchFailure>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::with_mode|fn(design: &SimDesign, batch_size: usize, mode: StateMode) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SimDesign::assertion|fn(self: &Self, id: AssertId) -> &SimAssert` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::design::SimDesign::from_hwir_with_bindings|fn(hw: &syl_hw::ParametricHwDesign, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<(Self, PhysicalBindings), SimError>` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|method|syl_sim::design::SimDesign::from_hwir|fn(hw: &syl_hw::ParametricHwDesign, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<Self, SimError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SimDesign::instance_families|fn(self: &Self) -> &[InstanceFamily]` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SimDesign::load_memory_hex|fn(self: &mut Self, path: &str, content: &str) -> Result<(), SimError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3449,6 +3462,18 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::vcd::VcdWriter::finish|fn(self: Self) -> io::Result<W>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::vcd::VcdWriter::new|fn(out: W, design: &SimDesign) -> io::Result<Self>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::vcd::VcdWriter::sample|fn(self: &mut Self, time: u64, sim: &Simulator<'_>) -> io::Result<()>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::vcd::reader::VcdIndex::changes|fn(self: &Self, path: &str) -> Option<&[(u64, Value)]>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdIndex::range|fn(self: &Self) -> Option<(u64, u64)>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdIndex::signals|fn(self: &Self) -> &BTreeMap<String, VcdSignal>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdIndex::timescale_fs|fn(self: &Self) -> Option<u64>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdIndex::value_at|fn(self: &Self, path: &str, tick: u64) -> Option<&Value>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::index|fn(self: Self, include: impl FnMut) -> io::Result<VcdIndex>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::new|fn(input: R) -> io::Result<Self>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::select|fn(self: Self, include: impl FnMut) -> VcdStream<R>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::signals|fn(self: &Self) -> &BTreeMap<String, VcdSignal>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::source_digest|fn(self: &Self) -> Option<(u32, &str)>` - Native waveform tools record and read optional versioned source digests to detect stale source links.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::timescale_fs|fn(self: &Self) -> Option<u64>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdStream::next_tick|fn(self: &mut Self) -> io::Result<Option<VcdTick>>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|struct|syl_sim::backend::BackendRequest|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::backend::BackendSelection|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::backend::LocalBackend|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3469,6 +3494,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::design::MemId|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::MemSyncReadPort|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::MemWritePort|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|struct|syl_sim::design::PhysicalBindings|public` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
+- `syl_sim|struct|syl_sim::design::PhysicalBinding|public` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|struct|syl_sim::design::RegId|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::ResetDomain|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::ResetId|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3500,6 +3527,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::runtime::UniqueOverlapViolation|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::value::Value|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::vcd::VcdWriter|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|struct|syl_sim::vcd::reader::VcdId|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|struct|syl_sim::vcd::reader::VcdIndex|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|struct|syl_sim::vcd::reader::VcdReader|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|struct|syl_sim::vcd::reader::VcdSignal|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|struct|syl_sim::vcd::reader::VcdStream|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|struct|syl_sim::vcd::reader::VcdTick|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|trait_method|syl_sim::runtime::ExternModel::eval|fn(self: &mut Self, inputs: &BTreeMap<String, Value>) -> std::result::Result<BTreeMap<String, Value>, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|trait|syl_sim::runtime::ExternModel|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|AssertId|named|source=design::AssertId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3524,6 +3557,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|use|FastFamilyProgram|named|source=fast_cpu::FastFamilyProgram` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|FastProgram|named|source=fast_cpu::FastProgram` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|FastTile|named|source=fast_cpu::FastTile` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|use|GenerateScope|named|source=design::GenerateScope` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|use|GpuKernelMode|named|source=backend::GpuKernelMode` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|HwBinaryOp|named|source=syl_hw::HwBinaryOp` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|HwDirection|named|source=syl_hw::HwDirection` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3543,6 +3577,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|use|MemWritePort|named|source=design::MemWritePort` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|ParamValue|named|source=design::ParamValue` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|ParamValue|named|source=syl_elab::specialization::ParamValue` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_sim|use|PhysicalBindings|named|source=design::PhysicalBindings` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
+- `syl_sim|use|PhysicalBinding|named|source=design::PhysicalBinding` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|use|RegId|named|source=design::RegId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|ResetDomain|named|source=design::ResetDomain` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|ResetId|named|source=design::ResetId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3570,6 +3606,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|use|TemplateId|named|source=design::TemplateId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|UniqueOverlapViolation|named|source=runtime::UniqueOverlapViolation` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|Value|named|source=value::Value` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|use|VcdId|named|source=reader::VcdId` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|use|VcdIndex|named|source=reader::VcdIndex` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|use|VcdReader|named|source=reader::VcdReader` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|use|VcdSignal|named|source=reader::VcdSignal` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|use|VcdStream|named|source=reader::VcdStream` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|use|VcdTick|named|source=reader::VcdTick` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|use|VcdWriter|named|source=vcd::VcdWriter` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|batch_stimulus_word|named|source=batch_run::batch_stimulus_word` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|generate_cuda|named|source=kernel::generate_cuda` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3594,6 +3636,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuRef|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuSimd|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::GpuCuda|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|variant|syl_sim::design::GenerateScope::Conditional|{ label: String, then_branch: bool }` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
+- `syl_sim|variant|syl_sim::design::GenerateScope::Iteration|{ label: String, variable: String, index: u64 }` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|variant|syl_sim::design::Selector::Index|{ index: Box<SimExpr>, width: u32 }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::Selector::Slice|{ high: u32, low: u32 }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::SimError::CombinationalCycle|{ chain: Vec<String>, span: syl_span::Span, members: Vec<String> }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.

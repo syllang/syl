@@ -81,16 +81,19 @@ impl Lower<'_> {
                     else_items,
                     ..
                 } => {
-                    let mut nested = scope.nested(Generate {
-                        label: label.clone(),
-                        iteration: None,
-                    });
-                    self.block(
-                        if eval(cond, &scope.params)? != 0 {
-                            then_items
-                        } else {
-                            else_items
+                    let then_branch = eval(cond, &scope.params)? != 0;
+                    let mut nested = scope.nested(
+                        Generate {
+                            label: label.clone(),
+                            iteration: None,
                         },
+                        || GenerateScope::Conditional {
+                            label: label.clone(),
+                            then_branch,
+                        },
+                    );
+                    self.block(
+                        if then_branch { then_items } else { else_items },
                         &mut nested,
                     )?;
                 }
@@ -103,10 +106,17 @@ impl Lower<'_> {
                     ..
                 } => {
                     for i in eval(start, &scope.params)?..eval(end, &scope.params)? {
-                        let mut nested = scope.nested(Generate {
-                            label: format!("{label}[{i}]"),
-                            iteration: Some((index.clone(), i)),
-                        });
+                        let mut nested = scope.nested(
+                            Generate {
+                                label: format!("{label}[{i}]"),
+                                iteration: Some((index.clone(), i)),
+                            },
+                            || GenerateScope::Iteration {
+                                label: label.clone(),
+                                variable: index.clone(),
+                                index: i,
+                            },
+                        );
                         nested.params.insert(index.clone(), ParamValue::Nat(i));
                         self.block(items, &mut nested)?;
                     }
