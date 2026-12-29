@@ -3205,6 +3205,7 @@ syl_session|use|WorkspacePackage|named|source=snapshot::WorkspacePackage
 syl_session|use|WorkspacePackage|named|source=workspace::WorkspacePackage
 syl_session|use|WorkspaceSnapshot|named|source=snapshot::WorkspaceSnapshot
 syl_session|use|WorkspaceSnapshot|named|source=workspace::WorkspaceSnapshot
+syl_session|use|dimension|named|source=syl_elab::specialization::dimension
 syl_session|use|source_digest|named|source=inputs::source_digest
 syl_session|variant|syl_session::config::ProjectConfigBuilderError::UninitializedField|(&str)
 syl_session|variant|syl_session::config::ProjectConfigBuilderError::ValidationError|(::derive_builder::export::core::string::String)

@@ -3293,6 +3293,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|WorkspacePackage|named|source=workspace::WorkspacePackage` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|WorkspaceSnapshot|named|source=snapshot::WorkspaceSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|WorkspaceSnapshot|named|source=workspace::WorkspaceSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|dimension|named|source=syl_elab::specialization::dimension` - The CLI rechecks reported port widths against saved bindings using the same evaluator as hardware inspection.
 - `syl_session|use|source_digest|named|source=inputs::source_digest` - Editor clients can compare source snapshots without binding a top or retaining host paths.
 - `syl_session|variant|syl_session::config::ProjectConfigBuilderError::UninitializedField|(&str)` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::config::ProjectConfigBuilderError::ValidationError|(::derive_builder::export::core::string::String)` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
