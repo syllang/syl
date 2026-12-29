@@ -450,3 +450,28 @@ fn symbolic_mask_and_dimension_infer_one_block_per_fpga() {
         check(Command::new("yosys").current_dir(dir.path()).args(["-q","-p",&format!("read_verilog -sv test.sv; {command} -top Masked; select -assert-count 1 t:{primitive}")]));
     }
 }
+
+#[test]
+fn high_bit_operands_and_aggregate_constants_stay_unsigned() {
+    let source = r#"
+        enum Kind: UInt<3> { Ok = 0, Bad = 1 }
+        @layout(packed) bundle Fault { code: Kind, address: UInt<32>, }
+        cell Top(clk: in Clock, x: in UInt<32>, a: in UInt<33>,
+                 y: out UInt<32>, b: out Bit, fault: out Fault) {
+            y := x and 0xffff_f000
+            b := a > 0x1_0000_0000
+            fault := Fault { code: Kind.Bad, address: 0, }
+        }"#;
+    let d = support::lower(&support::compile(&[("literals", source)]), "Top", 1);
+    let mut s = Simulator::new(&d);
+    s.drive_named("x", Value::from_u64(32, 0xdead_beef))
+        .unwrap();
+    for (input, expected) in [(0, 0), (1 << 32, 0), ((1 << 32) + 1, 1)] {
+        s.drive_named("a", Value::from_u64(33, input)).unwrap();
+        s.eval_comb().unwrap();
+        assert_eq!(s.read_named("y").unwrap().as_u64(), Some(0xdead_b000));
+        assert_eq!(s.read_named("b").unwrap().as_u64(), Some(expected));
+        assert_eq!(s.read_named("fault").unwrap().as_u64(), Some(1 << 32));
+    }
+    trace::check_trace("Top", &d, 24, None)
+}

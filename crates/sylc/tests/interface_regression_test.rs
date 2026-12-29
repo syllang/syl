@@ -217,7 +217,7 @@ cell Top<W: nat>(
         )
         .expect("nested generic map calls must lower through middle Map IR before SV emission");
 
-    assert!(verilog.contains("{value, 0}"));
+    assert!(verilog.contains("{value, (W)'(0)}"));
     assert!(!verilog.contains("high_from_value"));
     assert!(!verilog.contains("make_pair"));
 }
@@ -369,4 +369,64 @@ cell Top<W: nat>(y: out Bit) {
 
     assert!(verilog.contains("localparam IDX_W = $clog2(W);"));
     assert!(!verilog.contains("IDX_W = clog2(W);"));
+}
+
+#[test]
+fn imported_bundle_fields_resolve_in_the_declaring_package() {
+    let lib = r#"
+enum Code: UInt<3> { Ok = 0, Err = 1 }
+@layout(packed) bundle Fault { code: Code, address: UInt<32>, }
+"#;
+    for shadow in ["", "enum Code: UInt<7> { Other = 0 }"] {
+        let top = format!("use types.Fault\n{shadow}\ncell Top(x:in Fault) -> y:Fault {{ y:=x }}");
+        let sv = TestCompiler::new()
+            .compile_sources_with_paths(&[(vec!["types".into()], lib), (vec!["top".into()], &top)])
+            .expect("a field type is private to its bundle's declaration");
+        assert!(sv.contains("input [(3 + 32)-1:0] x"), "{sv}");
+        assert!(sv.contains("output [(3 + 32)-1:0] y"), "{sv}");
+        assert!(!sv.contains("Code_WIDTH"), "{sv}");
+    }
+}
+
+#[test]
+fn returned_interface_uses_the_callees_type_without_a_caller_import() {
+    let types = r#"
+// The formal T must shadow this nominal type.
+enum T: UInt<4> { Other = 0 }
+interface Link<T> {
+    value: T
+    ready: Bit
+    view source { out value in ready }
+    view sink { in value out ready }
+}
+"#;
+    let lib = r#"
+use types.Link
+cell Send(x: in UInt<8>, r: out Bit) -> stream: Link<UInt<8>>.source {
+    stream.value := x
+    r := stream.ready
+}
+cell Receive(stream: in Link<UInt<8>>.sink, en: in Bit) -> y: UInt<8> {
+    y := stream.value
+    stream.ready := en
+}
+"#;
+    let top = r#"
+use lib.Send
+use lib.Receive
+cell Top(x: in UInt<8>, en: in Bit, r: out Bit) -> y: UInt<8> {
+    let path = place Send(x:x, r:r)
+    let result = place Receive(stream:path, en:en)
+    y := result
+}
+"#;
+    let sv = TestCompiler::new()
+        .compile_sources_with_paths(&[
+            (vec!["types".into()], types),
+            (vec!["lib".into()], lib),
+            (vec!["top".into()], top),
+        ])
+        .expect("the caller only needs to import the cells");
+    assert!(sv.contains("wire [7:0] path_value;"), "{sv}");
+    assert!(sv.contains("wire path_ready;"), "{sv}");
 }

@@ -193,6 +193,14 @@ impl TypePhaseChecker {
             {
                 if let Some(default) = &generic.default {
                     self.check_const_initializer(default, errors)?;
+                    // A specialized call checks only the defaults it actually uses.
+                    if !self.specialization_stack.contains(&owner) {
+                        let env = TirConstEnv::from_generics(owner, &[], self);
+                        Self::record_recoverable(
+                            errors,
+                            self.check_default_divisors(default, &env),
+                        );
+                    }
                     let actual = self.infer_expr_type(owner, default);
                     if actual != ty {
                         errors.push(CompileError::lowering_at(

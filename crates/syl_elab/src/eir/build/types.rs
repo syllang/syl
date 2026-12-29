@@ -135,11 +135,14 @@ where
         bundle_ty: &MirTypeRef,
         field_ty: &MirTypeRef,
     ) -> MirTypeRef {
+        // Resolve names in the declaration before substituting caller arguments.
+        let declared =
+            self.canonicalize_callsite_type(self.type_def_id(owner, bundle_ty), field_ty);
         let Some(args) = self.type_args(bundle_ty) else {
-            return field_ty.clone();
+            return declared;
         };
         let Some(bundle) = self.bundle_for_type(owner, bundle_ty) else {
-            return field_ty.clone();
+            return declared;
         };
         let mut replacements = HashMap::new();
         for (idx, generic) in bundle.generics.iter().enumerate() {
@@ -147,7 +150,7 @@ where
                 replacements.insert(generic.name.clone(), arg.clone());
             }
         }
-        self.subst_type_vars(field_ty, &replacements)
+        self.subst_type_vars(&declared, &replacements)
     }
 
     pub(super) fn width(&self, owner: Option<DefId>, ty: &MirTypeRef) -> String {
@@ -601,6 +604,24 @@ where
 
     fn canonicalize_path_type(&self, owner: DefId, ty: &MirTypeRef, path: &[String]) -> MirTypeRef {
         let def = if path.len() == 1 {
+            // A formal type shadows a same-named nominal in its package.
+            let generics = self
+                .program
+                .callable_by_def(owner)
+                .map(|cell| cell.generics())
+                .or_else(|| {
+                    self.program
+                        .bundle_by_def(owner)
+                        .map(|b| b.generics.as_slice())
+                })
+                .or_else(|| {
+                    self.program
+                        .interface_by_def(owner)
+                        .map(|i| i.generics.as_slice())
+                });
+            if generics.is_some_and(|params| params.iter().any(|p| p.name == path[0])) {
+                return ty.clone();
+            }
             self.program.resolve_def_id(owner, &path[0])
         } else {
             self.program.canonical_def_id(path)

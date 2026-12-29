@@ -304,7 +304,9 @@ impl<'db> DemandResolver<'db> {
             // and value expressions are. Tokenizing the signature text pulls
             // `const x` through `fn helper(x: nat)`.
             let signature = super::symbol_signature(self.db, self.revision, file, symbol);
-            for ident in super::refs::signature_references(&signature.item) {
+            let (references, reads_constants) = super::refs::item_references(&signature.item);
+            self.reads_constants |= reads_constants;
+            for ident in references {
                 self.demand_if_present(module, &ident);
             }
         }
@@ -351,8 +353,8 @@ impl<'db> DemandResolver<'db> {
                     let symbol = intern_symbol(self.db, &hit.key);
                     let item = super::owner_item(self.db, file, symbol);
                     let references = if type_check {
-                        let (names, has_local_const) = super::refs::item_references(&item.0);
-                        self.reads_constants |= has_local_const;
+                        let (names, reads_constants) = super::refs::item_references(&item.0);
+                        self.reads_constants |= reads_constants;
                         names
                     } else {
                         identifiers(super::owner_item_text(self.db, file, symbol))

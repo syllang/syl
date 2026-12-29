@@ -38,7 +38,10 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                     value: Some(value),
                     ..
                 } => (name.as_str(), value),
-                ElabStmt::Drive { target, value, .. } if let Some(name) = target.wire_name() => {
+                ElabStmt::Drive { target, value, .. } => {
+                    let Some(name) = target.wire_name() else {
+                        continue;
+                    };
                     (name, value)
                 }
                 _ => continue,

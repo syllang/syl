@@ -319,3 +319,53 @@ fn constant_bitwise_results_reach_the_backend() {
     let sv = emit("cell Top()->y:UInt<4>{const K:nat=4 or 1 const N:nat=K xor 3 y:=N}");
     assert!(sv.contains("assign y = 6;"), "{sv}");
 }
+
+#[test]
+fn wide_integer_operands_keep_the_hardware_width() {
+    let sv = emit(
+        r#"
+map page(x:UInt<32>) -> UInt<32> = 0xffff_f000 and x
+cell Top(x:in UInt<32>, a:in UInt<33>, w:in UInt<128>, y:out UInt<32>, z:out UInt<32>, b:out Bit,
+         high:out Bit, mask:out UInt<32>) {
+    y:=x and 0xffff_f000
+    z:=page(x)
+    mask:=0xffff_f000
+    b:=a > 0x1_0000_0000
+    high:=w > 0x1_0000_0000_0000_0000
+}
+"#,
+    );
+    for part in [
+        "assign y = (x & (32)'(33'sd4294963200));",
+        "assign z = ((32)'(33'sd4294963200) & x);",
+        "assign mask = (32)'(33'sd4294963200);",
+        "assign b = (a > (33)'(34'sd4294967296));",
+        "assign high = (w > (128)'(",
+    ] {
+        assert!(sv.contains(part), "{part}\n{sv}");
+    }
+    check_top_sv(&sv);
+}
+
+#[test]
+fn packed_aggregate_literals_use_each_declared_field_width() {
+    let sv = emit(
+        r#"
+enum Kind: UInt<3> { Ok=0, Bad=1 }
+@layout(packed)
+bundle Fault<W:nat> { code: Kind, address: UInt<W>, }
+map make_fault<W:nat>(x:UInt<W>) -> Fault<W> =
+    Fault<W> { code: Kind.Bad, address: 0, }
+map fault_from_value<N:nat>(x: UInt<N>) -> Fault<N> = make_fault<N>(x)
+cell Top(x:in UInt<32>, fault:out Fault<32>, mapped:out Fault<32>) {
+    fault:=Fault<32> {code: Kind.Bad, address: 0, }
+    mapped:=fault_from_value<32>(x)
+}
+"#,
+    );
+    for target in ["fault", "mapped"] {
+        let expected = format!("assign {target} = {{(3)'(1), (32)'(0)}};");
+        assert!(sv.contains(&expected), "{expected}\n{sv}");
+    }
+    check_top_sv(&sv);
+}

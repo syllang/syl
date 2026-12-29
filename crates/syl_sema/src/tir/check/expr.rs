@@ -446,7 +446,11 @@ impl TypePhaseChecker {
             HirExprNode::Index { base, index } => {
                 self.check_array_index(base, index, errors)?;
                 self.check_place_expr(base, errors)?;
-                self.check_hardware_value_expr(index, errors)
+                if let HirExprNode::Range { start, end } = &index.node {
+                    self.check_slice_bounds(base, (start, end), index.span(), errors)
+                } else {
+                    self.check_hardware_value_expr(index, errors)
+                }
             }
             HirExprNode::Group(expr) => self.check_place_expr(expr, errors),
             _ => {

@@ -167,20 +167,18 @@ fn callee_root(expr: &Expr) -> Option<&str> {
 /// Names a signature stub refers to. Generic parameters and undirected value
 /// parameters are skipped. Fields, results, variants, and directed ports do
 /// not hide a const used in a type.
-pub(super) fn signature_references(item: &Item) -> Vec<String> {
-    item_references(item).0
-}
-
-/// A generic companion can evaluate local constants during specialization.
+/// Also report whether checking defaults or local constants can require
+/// evaluating the bodies of referenced functions.
 pub(super) fn item_references(item: &Item) -> (Vec<String>, bool) {
     let binders = signature_binders(item);
     let mut refs = Refs {
         binders: &binders,
         names: Vec::new(),
-        has_local_const: false,
+        reads_constants: false,
+        in_generic_default: false,
     };
     refs.item(item);
-    (refs.names, refs.has_local_const)
+    (refs.names, refs.reads_constants)
 }
 
 fn signature_binders(item: &Item) -> BTreeSet<String> {
@@ -248,7 +246,8 @@ fn bind_params(params: &[Param], binders: &mut BTreeSet<String>) {
 struct Refs<'a> {
     binders: &'a BTreeSet<String>,
     names: Vec<String>,
-    has_local_const: bool,
+    reads_constants: bool,
+    in_generic_default: bool,
 }
 
 impl Refs<'_> {
@@ -316,7 +315,9 @@ impl Refs<'_> {
         for generic in generics {
             self.ty_opt(generic.kind.as_ref());
             if let Some(default) = &generic.default {
+                self.in_generic_default = true;
                 self.expr(default);
+                self.in_generic_default = false;
             }
         }
     }
@@ -381,7 +382,7 @@ impl Refs<'_> {
                 }
             }
             Stmt::Const { ty, value, .. } => {
-                self.has_local_const = true;
+                self.reads_constants = true;
                 self.ty_opt(ty.as_ref());
                 self.expr(value);
             }
@@ -482,6 +483,7 @@ impl Refs<'_> {
                 self.expr(right);
             }
             Expr::Call { callee, args, .. } | Expr::Place { callee, args, .. } => {
+                self.reads_constants |= self.in_generic_default;
                 self.expr(callee);
                 self.call_args(args);
             }

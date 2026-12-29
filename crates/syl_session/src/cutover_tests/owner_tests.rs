@@ -646,3 +646,28 @@ fn whitespace_in_first_of_one_hundred_cells_only_rechecks_one_owner() {
         assert_eq!(snapshot.hwir().unwrap().modules().len(), 100);
     }
 }
+
+#[test]
+fn generic_default_tracks_an_imported_divisor_function_body() {
+    let fixture = PairFixture::new(
+        "fn divisor() -> nat { return 2 }\n",
+        "use lib.divisor\ncell Top<W:nat = pow2(7) / divisor()>() {}\n",
+    );
+    let mut host = fixture.host();
+    let before = host.snapshot().unwrap();
+    assert!(before.semantic_diagnostics().is_empty());
+
+    fixture.write_lib("fn divisor() -> nat { return 0 }\n");
+    let after = host.snapshot().unwrap();
+    let diagnostics = after.semantic_diagnostics();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E_MIDDLE_INVALID_CONST_BINARY")),
+        "{diagnostics:?}"
+    );
+    assert!(before.semantic_diagnostics().is_empty());
+
+    fixture.write_lib("fn divisor() -> nat { return 4 }\n");
+    assert!(host.snapshot().unwrap().semantic_diagnostics().is_empty());
+}

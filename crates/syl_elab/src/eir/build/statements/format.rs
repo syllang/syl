@@ -109,9 +109,9 @@ fn format_const(
     span: syl_span::Span,
     out: &mut Vec<FormatPiece<EirExpr>>,
 ) -> Result<(), CompileError> {
-    use crate::const_eval::ConstValue;
-    match value {
-        ConstValue::Struct(s) => {
+    use crate::const_eval::{ConstKind, ConstValue};
+    match (value, symbolic) {
+        (ConstValue::Struct(s), _) => {
             out.push(FormatPiece::Literal("{ ".into()));
             for (i, field) in s.fields().iter().enumerate() {
                 out.push(FormatPiece::Literal(format!(
@@ -127,24 +127,21 @@ fn format_const(
             }
             out.push(FormatPiece::Literal(" }".into()));
         }
-        ConstValue::Nat(n) => out.push(FormatPiece::Value {
+        (ConstValue::Nat(n), _) => out.push(FormatPiece::Value {
             expr: EirExpr::Int(*n),
             width: None,
             style: scalar_style(spec, "nat"),
         }),
-        ConstValue::Bool(b) => out.push(FormatPiece::Value {
+        (ConstValue::Bool(b), _) => out.push(FormatPiece::Value {
             expr: EirExpr::Bool(*b),
             width: Some("1".into()),
             style: scalar_style(spec, "bool"),
         }),
-        ConstValue::Unknown(kind)
-            if let Some(SymbolicConstValue::Scalar(expr)) = symbolic
-                && matches!(
-                    kind,
-                    crate::const_eval::ConstKind::Nat | crate::const_eval::ConstKind::Bool
-                ) =>
-        {
-            let boolean = matches!(kind, crate::const_eval::ConstKind::Bool);
+        (
+            ConstValue::Unknown(kind @ (ConstKind::Nat | ConstKind::Bool)),
+            Some(SymbolicConstValue::Scalar(expr)),
+        ) => {
+            let boolean = matches!(kind, ConstKind::Bool);
             out.push(FormatPiece::Value {
                 expr: expr.clone(),
                 width: boolean.then(|| "1".into()),
