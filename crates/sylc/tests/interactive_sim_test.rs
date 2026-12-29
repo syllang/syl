@@ -489,3 +489,55 @@ fn final_expectation_precedes_unknown_output_but_earlier_unknowns_still_stop_rep
     assert_eq!(early["error"]["code"], "runtime");
     assert_eq!(early["error"]["actual"], "xxxx");
 }
+
+#[test]
+fn non_strict_unique_warnings_stay_with_their_request_and_include_terminal_samples() {
+    let source = "cell Top(clk:in Clock,i:in Bit)->y:Bit {\n y:= select unique { i=>1,i=>0, default=>0,}\n}\n";
+    let r = run(
+        source,
+        "Top",
+        &[],
+        r#"{"op":"step","drive":{"i":"1"},"clocks":["clk"],"repeat":65}
+{"op":"peek","read":["y"]}
+{"op":"step","drive":{"i":"0"}}
+{"op":"step","drive":{"i":"1"},"expect":{"y":"0"}}"#,
+        false,
+    );
+    assert_eq!(r.len(), 5);
+    assert_eq!(r[1]["step"], 65);
+    assert_eq!(r[1]["warnings_truncated"], true);
+    assert_eq!(r[1]["warnings"].as_array().unwrap().len(), 64);
+    assert_eq!(r[2]["values"]["y"], "1");
+    for quiet in &r[2..4] {
+        assert!(quiet.get("warnings").is_none());
+        assert!(quiet.get("warnings_truncated").is_none());
+    }
+    assert_eq!(r[4]["error"]["code"], "mismatch");
+    assert_eq!(r[4]["warnings_truncated"], false);
+    let last = r[4]["warnings"].as_array().unwrap();
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0]["code"], "W_SIM_UNIQUE");
+    assert_eq!(last[0]["cycle"], 65);
+    assert_eq!(last[0]["location"]["line"], 2);
+    assert_eq!(last[0]["location"]["uri"], "syl-module:///dut_test.syl");
+    assert!(last[0]["path"].as_str().unwrap().starts_with("Top."));
+}
+
+#[test]
+fn warning_bytes_bound_long_hierarchy_names() {
+    let name = "out".repeat(500);
+    let source = format!(
+        "cell Top(clk:in Clock,i:in Bit)->{name}:Bit {{\n {name}:=select unique {{ i=>1,i=>0,default=>0, }}\n}}"
+    );
+    let r = run(
+        &source,
+        "Top",
+        &[],
+        r#"{"op":"step","drive":{"i":"1"},"clocks":["clk"],"repeat":64}"#,
+        true,
+    );
+    assert_eq!(r[1]["warnings_truncated"], true);
+    let warnings = &r[1]["warnings"];
+    assert!((1..64).contains(&warnings.as_array().unwrap().len()));
+    assert!(warnings.to_string().len() <= 65536);
+}

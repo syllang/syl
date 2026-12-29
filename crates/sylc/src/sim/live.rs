@@ -1,10 +1,12 @@
 //! One interactive session owns one reference trajectory. Each input record
 //! gets exactly one flushed JSON response, even for a recoverable rejection.
 mod catalog;
+mod messages;
 mod request;
 
 use super::{MAX_INTERACTIVE_BYTES, Result, error, located, runtime};
 use crate::cli::SimArgs;
+use messages::{Logs, Warnings};
 use request::{Action, Observations, Step};
 use serde_json::{Value as Json, json};
 use std::{
@@ -108,26 +110,36 @@ impl<'d> Session<'d> {
         })
     }
 
-    fn advance(&mut self, step: Step) -> std::result::Result<Json, Failure> {
+    fn pulse(&mut self, step: &Step) -> std::result::Result<(), Failure> {
+        for (id, value) in &step.drive {
+            self.sim
+                .drive(*id, value.clone())
+                .map_err(|e| Failure::runtime(e, "drive"))?;
+        }
+        self.sim
+            .eval_comb()
+            .map_err(|e| Failure::runtime(e, "drive"))?;
+        if !step.rising.is_empty() {
+            self.sim
+                .step_clocks(&step.rising)
+                .map_err(|e| Failure::runtime(e, "rising"))?;
+            self.sim
+                .step_clocks(&step.falling)
+                .map_err(|e| Failure::runtime(e, "falling"))?;
+        }
+        Ok(())
+    }
+
+    fn advance(
+        &mut self,
+        step: Step,
+        warnings: &mut Warnings,
+    ) -> std::result::Result<Json, Failure> {
         for iteration in 1..=step.repeat {
             self.step += 1;
-            for (id, value) in &step.drive {
-                self.sim
-                    .drive(*id, value.clone())
-                    .map_err(|e| Failure::runtime(e, "drive"))?;
-            }
-            self.sim
-                .eval_comb()
-                .map_err(|e| Failure::runtime(e, "drive"))?;
-            if !step.rising.is_empty() {
-                self.sim
-                    .step_clocks(&step.rising)
-                    .map_err(|e| Failure::runtime(e, "rising"))?;
-                self.sim
-                    .step_clocks(&step.falling)
-                    .map_err(|e| Failure::runtime(e, "falling"))?;
-            }
-            self.sim.unique_violations.clear();
+            let sample = self.pulse(&step);
+            warnings.capture(&self.catalog, self.sim.unique_violations.drain(..));
+            sample?;
             if iteration == step.repeat {
                 self.check_expectations(&step)?;
             }
@@ -202,34 +214,6 @@ impl Failure {
     }
 }
 
-/// Retain a bounded prefix of complete DUT messages for one request,
-/// including any messages produced before a terminal failure.
-#[derive(Default)]
-struct Logs {
-    lines: Vec<String>,
-    bytes: usize,
-    truncated: bool,
-}
-
-impl Logs {
-    fn push(&mut self, line: &str) {
-        if self.truncated || self.lines.len() == 128 || line.len() > 65536 - self.bytes {
-            self.truncated = true;
-            return;
-        }
-        self.bytes += line.len();
-        self.lines.push(line.into());
-    }
-
-    fn attach(self, mut response: Json) -> Json {
-        if self.truncated || !self.lines.is_empty() {
-            response["logs"] = self.lines.into();
-            response["logs_truncated"] = self.truncated.into();
-        }
-        response
-    }
-}
-
 fn send(writer: &mut impl Write, response: Json) -> Result<()> {
     serde_json::to_writer(&mut *writer, &response).map_err(error)?;
     writer
@@ -276,14 +260,18 @@ pub(super) fn run(snapshot: &AnalysisSnapshot, design: &SimDesign, args: &SimArg
                 limit,
             }) => session.catalog.page(&prefix, offset, limit),
             Ok(Action::Peek(paths)) => session.observe_values(&paths),
-            Ok(Action::Step(step)) => match session.advance(step) {
-                Ok(response) => logs.take().attach(response),
-                Err(mut failure) => {
-                    let response = failure.response(&session);
-                    send(&mut writer, logs.take().attach(response))?;
-                    return Err(failure.diagnostic);
+            Ok(Action::Step(step)) => {
+                let mut warnings = Warnings::default();
+                let result = session.advance(step, &mut warnings);
+                let attach = |response| warnings.attach(logs.take().attach(response));
+                match result {
+                    Ok(response) => attach(response),
+                    Err(mut failure) => {
+                        send(&mut writer, attach(failure.response(&session)))?;
+                        return Err(failure.diagnostic);
+                    }
                 }
-            },
+            }
         };
         send(&mut writer, response)?;
     }
