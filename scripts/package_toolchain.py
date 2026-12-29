@@ -94,6 +94,7 @@ def build_vsix(staging: Path, output: Path, version: str, offline: bool) -> None
     # build tools. Change only the staged version, without invoking npm version.
     for pattern in (
         "extension.js",
+        "edits/**/*.js",
         "hardware/**/*.js",
         "language-configuration.json",
         "syntaxes/*.json",
