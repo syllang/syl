@@ -1,0 +1,29 @@
+use std.arbiter.RoundRobinArbiter
+use std.contract.arbiter.ArbiterContract
+use std.contract.arbiter.ArbiterRequests
+use std.contract.arbiter.StreamArbiterContract
+use std.stream.Stream
+
+cell ArbiterProbe<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, req: in UInt<3>, ready: in Bit,
+    inject: in Bit, bad_grant: in UInt<3>, bad_valid: in Bit, winner: out UInt<3>,
+    lanes: in [3] Stream<UInt<8>>.tap, stream: in Stream<UInt<8>>.tap,
+) {
+    signal grant: UInt<3>
+    signal valid: Bit
+    place RoundRobinArbiter<3, D>(clk: clk, rst: rst, req: req, ready: ready, grant: grant, grant_valid: valid)
+    winner := grant
+    signal observed: UInt<3> := select priority {
+        inject => bad_grant,
+        default => grant,
+    }
+    signal offered: Bit := select priority {
+        inject => bad_valid,
+        default => valid,
+    }
+    place ArbiterRequests<3, D>(clk: clk, rst: rst, req: req, ready: ready, grant: grant)
+    place ArbiterContract<3, D>(
+        clk: clk, rst: rst, req: req, ready: ready, grant: observed, grant_valid: offered,
+    )
+    place StreamArbiterContract<UInt<8>, 3, D>(clk: clk, rst: rst, up: lanes, down: stream)
+}

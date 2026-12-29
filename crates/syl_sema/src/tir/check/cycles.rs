@@ -8,7 +8,7 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use syl_hir::{DefId, LocalId};
 
-const MAX_TYPE_EXPANSION_DEPTH: usize = 64;
+pub(super) const MAX_TYPE_EXPANSION_DEPTH: usize = 64;
 type StructExpansionKey = (DefId, Vec<TirGenericArg>);
 
 impl TypePhaseChecker {

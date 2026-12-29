@@ -58,6 +58,20 @@ impl ParametricHwDesign {
         format!("hwir modules={} [{}]", self.modules.len(), modules,)
     }
 
+    /// Borrow the memory image paths in declaration order across every module.
+    ///
+    /// Visits both alternatives of each static conditional and each loop body
+    /// once. Paths are returned as declared, including repeated references.
+    pub fn memory_init_files(&self) -> impl Iterator<Item = &str> {
+        self.modules
+            .iter()
+            .flat_map(ParametricHwModule::leaf_items)
+            .filter_map(|item| match item {
+                HwItem::MemoryDecl { init_file, .. } => init_file.as_deref(),
+                _ => None,
+            })
+    }
+
     /// Returns all modules in this design.
     pub fn modules(&self) -> &[ParametricHwModule] {
         &self.modules
@@ -133,6 +147,49 @@ impl ParametricHwModule {
     pub fn items(&self) -> &[ParametricHwItem] {
         &self.items
     }
+
+    /// Visit hardware leaves under both parametric and core generate constructs.
+    /// Traverse ordinary flat modules without allocating a work list.
+    pub(crate) fn leaf_items(&self) -> impl Iterator<Item = &HwItem> {
+        let mut roots = self.items.iter();
+        let mut pending = Vec::new();
+        let mut core = Vec::new();
+        std::iter::from_fn(move || {
+            loop {
+                let item = if let Some(item) = core.pop() {
+                    item
+                } else {
+                    match pending.pop().or_else(|| roots.next())? {
+                        ParametricHwItem::Core { item, .. } => item,
+                        ParametricHwItem::StaticIf {
+                            then_items,
+                            else_items,
+                            ..
+                        } => {
+                            pending.extend(then_items.iter().chain(else_items).rev());
+                            continue;
+                        }
+                        ParametricHwItem::StaticFor { items, .. } => {
+                            pending.extend(items.iter().rev());
+                            continue;
+                        }
+                    }
+                };
+                match item {
+                    HwItem::StaticIf {
+                        then_items,
+                        else_items,
+                        ..
+                    } => {
+                        core.extend(then_items.iter().chain(else_items).rev());
+                    }
+                    HwItem::StaticFor { items, .. } => core.extend(items.iter().rev()),
+                    _ => return Some(item),
+                }
+            }
+        })
+    }
+
     pub fn with_canonical_path(mut self, path: Vec<String>) -> Self {
         self.canonical_path = path;
         self
@@ -199,3 +256,6 @@ impl ParametricHwItem {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

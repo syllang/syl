@@ -1,0 +1,9 @@
+[
+  {"drive":{"rst":1,"en":0,"d":0}, "clocks":["clk"], "expect":{"q":0}},
+  {"drive":{"rst":0,"en":1,"d":18}, "clocks":["clk"], "expect":{"q":33}},
+  {"drive":{"en":0,"d":255}, "clocks":["clk"], "expect":{"q":33}},
+  {"drive":{"en":1,"d":"01xz0011"}, "expect":{"q":33}},
+  {"clocks":["clk"], "expect":{"q":"001101xz"}},
+  {"drive":{"rst":1}, "clocks":["clk"], "expect":{"q":0}},
+  {"drive":{"rst":0,"d":90}, "clocks":["clk"], "expect":{"q":165}}
+]

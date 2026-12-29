@@ -16,6 +16,7 @@ pub(crate) struct ElabSignatureGenericParam {
     pub(crate) name: String,
     pub(crate) kind: Option<MirTypeRef>,
     pub(crate) default: Option<ElabExpr>,
+    pub(crate) nat_default: Option<MirTypeRef>,
 }
 
 impl From<&HirSignatureGenericParam> for ElabSignatureGenericParam {
@@ -25,6 +26,7 @@ impl From<&HirSignatureGenericParam> for ElabSignatureGenericParam {
             name: value.name.clone(),
             kind: value.kind.clone(),
             default: value.default.as_ref().map(ElabExpr::from),
+            nat_default: value.default.as_ref().and_then(MirTypeRef::nat_argument),
         }
     }
 }

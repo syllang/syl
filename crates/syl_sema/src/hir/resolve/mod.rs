@@ -306,7 +306,14 @@ impl<'a> HirNameResolver<'a> {
                     self.resolve_block(owner, block);
                 }
             }
-            HirStmt::ElabFor { id, name, body, .. } => {
+            HirStmt::ElabFor {
+                id,
+                name,
+                range,
+                body,
+                ..
+            } => {
+                self.resolve_expr(owner, range);
                 self.scopes.push();
                 self.push_local_id(name, *id);
                 self.resolve_block(owner, body);

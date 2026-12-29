@@ -21,6 +21,7 @@ AST nodes, and syntax-level error recovery.
 ## Allowed Dependencies
 
 - `syl_span`
+- `syl_sv_names` for synthesis attribute keys
 
 ## Forbidden Dependencies
 

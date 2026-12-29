@@ -1,0 +1,16 @@
+use std.skid.SkidBuffer
+use std.stream.Stream
+cell Wrap<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, up: in Stream<UInt<8>>.sink) -> down: Stream<UInt<8>>.source {
+    let buffered = place SkidBuffer<UInt<8>, D>(clk: clk, rst: rst, up: up)
+    buffered.ready := down.ready
+    down.valid := buffered.valid
+    down.payload := buffered.payload
+}
+cell Checked<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, up: in Stream<UInt<8>>.sink,
+    down_ready: in Bit, down_valid: out Bit, down_payload: out UInt<8>,
+) {
+    let wrapper = inplace Wrap<D>(clk: clk, rst: rst, up: up)
+    wrapper.ready := down_ready
+    down_valid := wrapper.valid
+    down_payload := wrapper.payload
+}

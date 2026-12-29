@@ -23,8 +23,16 @@ impl EirModule {
         self.cdc_crossings = crossings;
         self
     }
-    pub(crate) fn cdc_crossings(&self) -> &[syl_sema::SummaryCdcCrossing] {
-        &self.cdc_crossings
+    pub(crate) fn cdc_crossings<'a>(
+        &'a self,
+        opaque: &'a syl_sema::OpaqueSummaryTable,
+    ) -> &'a [syl_sema::SummaryCdcCrossing] {
+        opaque
+            .get(&self.canonical_path().join("."))
+            .or_else(|| opaque.get(self.name()))
+            .filter(|summary| !summary.cdc_crossings().is_empty())
+            .map(|summary| summary.cdc_crossings())
+            .unwrap_or(&self.cdc_crossings)
     }
     pub(crate) fn new(
         name: impl Into<String>,

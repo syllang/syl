@@ -1,0 +1,77 @@
+// RV32M funct3 directly selects MUL, MULH, MULHSU, MULHU, DIV, DIVU,
+// REM or REMU. Hold valid, op and operands through the ready edge.
+// The first edge loads the magnitudes. Each of the next 32 edges consumes
+// one bit. Reset cancels the operation, including a pending result.
+cell Rv32MulDiv<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    valid: in Bit, op: in UInt<3>, lhs: in UInt<32>, rhs: in UInt<32>,
+    ready: out Bit, result: out UInt<32>,
+) {
+    reg remaining: UInt<6> reset(rst, 0)
+    reg complete: Bit reset(rst, 0)
+    reg operand: UInt<32> reset(rst, 0)
+    reg partial: UInt<64> reset(rst, 0)
+    reg negative: Bit reset(rst, 0)
+
+    signal busy: Bit := remaining != 0
+    signal start: Bit := valid and not busy and not complete
+    next remaining := select priority {
+        start => 32,
+        busy => remaining - 1,
+        default => 0,
+    }
+    next complete := remaining eq 1
+    ready := complete and not rst
+
+    // MUL's low half is independent of signedness. The magnitude of INT_MIN
+    // fits in UInt<32>, so INT_MIN / -1 wraps to INT_MIN without a special case.
+    signal divide: Bit := op[2]
+    signal both_signed: Bit := (op eq 1) or (divide and not op[0])
+    signal neg_a: Bit := lhs[31] and (both_signed or (op eq 2))
+    signal neg_b: Bit := rhs[31] and both_signed
+    signal a: UInt<32> := select priority { neg_a => UInt<32>(0) - lhs, default => lhs, }
+    signal b: UInt<32> := select priority { neg_b => UInt<32>(0) - rhs, default => rhs, }
+    next operand := select priority { start => b, default => operand, }
+
+    // An unsigned divide by zero sets every quotient bit and leaves the
+    // dividend in the remainder. Only the remainder needs sign correction.
+    signal negate: Bit := select priority {
+        op eq 6 => neg_a,
+        divide and (rhs eq 0) => 0,
+        default => neg_a xor neg_b,
+    }
+    next negative := select priority { start => negate, default => negative, }
+
+    // Shift-and-add multiplication consumes the multiplier from the right.
+    // Keep the carry in bit 32 of the sum before shifting it into the product.
+    signal addend: UInt<32> := select priority { partial[0] => operand, default => 0, }
+    signal sum: UInt<33> := zext<33>(partial[63:32]) + zext<33>(addend)
+    signal product: UInt<64> := (zext<64>(sum) << 31) or zext<64>(partial[31:1])
+
+    // Restoring division brings down one dividend bit from the left.
+    // The current prefix has at most 32 bits. Bit 32 of the difference is
+    // the borrow and selects the old remainder when subtraction underflows.
+    signal trial: UInt<32> := partial[62:31]
+    signal diff: UInt<33> := zext<33>(trial) - zext<33>(operand)
+    signal upper: UInt<32> := select priority { diff[32] => trial, default => diff[31:0], }
+    signal qbit: UInt<64> := select priority { diff[32] => 0, default => 1, }
+    signal division: UInt<64> := (zext<64>(upper) << 32) or (zext<64>(partial[30:0]) << 1) or qbit
+    next partial := select priority {
+        start => zext<64>(a),
+        busy and divide => division,
+        busy => product,
+        default => partial,
+    }
+
+    // Negating the full product borrows from the high half iff low != 0.
+    signal high_product: Bit := not divide and (op != 0)
+    signal magnitude: UInt<32> := select priority {
+        high_product or (divide and op[1]) => partial[63:32],
+        default => partial[31:0],
+    }
+    result := select priority {
+        not negative => magnitude,
+        high_product and (partial[31:0] != 0) => not magnitude,
+        default => UInt<32>(0) - magnitude,
+    }
+}

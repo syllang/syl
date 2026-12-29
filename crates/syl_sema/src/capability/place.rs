@@ -3,13 +3,13 @@ use crate::{
     hir::view::HirDesignViewExt,
     hir::{HirBodyExpr, HirDesign, HirExprNode},
 };
-use syl_hir::{DefId, LocalId};
+use syl_hir::{DefId, ExprId, HirLocalKind, LocalId};
 use syl_span::Span;
 
 #[non_exhaustive]
 pub(super) struct Place {
     root: PlaceRoot,
-    projections: Vec<String>,
+    projections: Vec<IndexProjection>,
     field: Option<String>,
     field_suffixes: Vec<String>,
     span: Span,
@@ -73,14 +73,36 @@ impl<'a> PlaceResolver<'a> {
                     expr = base;
                 }
                 HirExprNode::Index { base, index } => {
-                    components.push(PlaceComponent::Index(
-                        IndexProjection { expr: index }.display(),
-                    ));
+                    components.push(PlaceComponent::Index(self.index_projection(index)));
                     expr = base;
                 }
                 HirExprNode::Group(base) => expr = base,
                 _ => return PlaceResolution::NotPlace,
             }
+        }
+    }
+
+    fn index_projection(&self, mut index: &HirBodyExpr) -> IndexProjection {
+        while let HirExprNode::Group(inner) = &index.node {
+            index = inner;
+        }
+        match &index.node {
+            HirExprNode::Int(value) => IndexProjection::Literal(*value),
+            HirExprNode::Ident(name) => match self.hir.expr_resolution(self.owner, index) {
+                Ok(Some(HirResolution::Local(id)))
+                    if self.hir.local(id).is_some_and(|local| {
+                        matches!(
+                            local.kind,
+                            HirLocalKind::Loop | HirLocalKind::Const | HirLocalKind::Generic
+                        )
+                    }) =>
+                {
+                    IndexProjection::Local(id, name.clone())
+                }
+                Ok(Some(HirResolution::Def(id))) => IndexProjection::Def(id, name.clone()),
+                _ => IndexProjection::Expression(index.id(), name.clone()),
+            },
+            _ => IndexProjection::Expression(index.id(), format!("expr@{}", index.span().start)),
         }
     }
 
@@ -123,7 +145,7 @@ impl PlaceRoot {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct PlaceKey {
     root: LocalId,
-    projections: Vec<String>,
+    projections: Vec<IndexProjection>,
     field: Option<String>,
     field_suffixes: Vec<String>,
 }
@@ -131,25 +153,24 @@ pub(super) struct PlaceKey {
 #[non_exhaustive]
 enum PlaceComponent {
     Field(String),
-    Index(String),
+    Index(IndexProjection),
 }
 
-#[non_exhaustive]
-struct IndexProjection<'a> {
-    expr: &'a HirBodyExpr,
+// A same-spelling loop variable in an inner scope must not match a driver
+// from the outer loop. Mutable and computed indices are occurrence-specific.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum IndexProjection {
+    Literal(u128),
+    Local(LocalId, String),
+    Def(DefId, String),
+    Expression(ExprId, String),
 }
 
-impl<'a> IndexProjection<'a> {
+impl IndexProjection {
     fn display(&self) -> String {
-        let mut expr = self.expr;
-        while let HirExprNode::Group(inner) = &expr.node {
-            expr = inner;
-        }
-        match &expr.node {
-            HirExprNode::Ident(name) => name.clone(),
-            HirExprNode::Int(value) => value.to_string(),
-            HirExprNode::Bool(value) => value.to_string(),
-            _ => format!("expr@{}", expr.span().start),
+        match self {
+            Self::Literal(value) => value.to_string(),
+            Self::Local(_, name) | Self::Def(_, name) | Self::Expression(_, name) => name.clone(),
         }
     }
 }
@@ -159,7 +180,7 @@ impl Place {
         let mut out = self.root.name.clone();
         for projection in &self.projections {
             out.push('[');
-            out.push_str(projection);
+            out.push_str(&projection.display());
             out.push(']');
         }
         if let Some(field) = &self.field {
@@ -210,5 +231,17 @@ impl Place {
             field: self.field.clone(),
             field_suffixes: self.field_suffixes.clone(),
         }
+    }
+
+    pub(super) fn array_field_key(&self) -> Option<PlaceKey> {
+        let [index] = self.projections.as_slice() else {
+            return None;
+        };
+        if matches!(index, IndexProjection::Expression(..)) {
+            return None;
+        }
+        let mut key = self.key();
+        key.projections.clear();
+        Some(key)
     }
 }

@@ -53,6 +53,7 @@ pub struct BackendRequest {
     pub stimulus: bool,
     pub direct_vcd: bool,
     pub strict_unique: bool,
+    /// Require four-state execution and reject unknown outputs or sampled assertions.
     pub fail_on_x: bool,
     pub gpu_available: bool,
     pub gpu_cache_hit: bool,

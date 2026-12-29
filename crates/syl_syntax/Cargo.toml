@@ -15,3 +15,4 @@ derive_builder.workspace = true
 strum.workspace = true
 strum_macros.workspace = true
 syl_span.workspace = true
+syl_sv_names.workspace = true

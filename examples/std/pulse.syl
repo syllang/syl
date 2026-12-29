@@ -24,13 +24,17 @@ cell EdgeDetector<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, level: in Bit,
     any_edge := level xor previous
 }
 
-// CYCLES must be positive and representable in CNT_W bits.
-cell PulseStretcher<CYCLES: nat = 4, CNT_W: nat = 3, D: Domain>(
+// Counts through CYCLES, including the trigger cycle. For positive n,
+// clog2(n / 2 + 1) + 1 equals clog2(n + 1) without overflowing at max nat.
+cell PulseStretcher<CYCLES: nat = 4, CNT_W: nat = clog2(CYCLES / 2 + 1) + 1, D: Domain>(
     clk: in Clock<D>, rst: in Reset<D>, trigger: in Bit,
 ) -> pulse: Bit {
+    if CYCLES < 1 { compile_error("PulseStretcher requires CYCLES >= 1") }
+    const MIN_COUNT: nat = clog2(CYCLES / 2 + 1) + 1
+    if CNT_W < 1 || CNT_W < MIN_COUNT { compile_error("PulseStretcher CNT_W too small") }
     reg remaining: UInt<CNT_W> reset(rst, 0)
     next remaining := select priority {
-        trigger => CYCLES,
+        trigger => UInt<CNT_W>(CYCLES),
         remaining eq 0 => 0,
         default => remaining - 1,
     }

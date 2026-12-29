@@ -180,6 +180,7 @@ fn multi_file_options_require_emission_and_consistent_destinations() {
         vec!["--out-dir", "dir"],
         vec!["--filelist", "list"],
         vec!["--source-comments"],
+        vec!["--source-map", "map.json"],
     ] {
         for before in [true, false] {
             let mut args = vec!["sylc"];
@@ -197,6 +198,14 @@ fn multi_file_options_require_emission_and_consistent_destinations() {
         vec!["sylc", "--out", "one", "emit", "--out-dir", "many"],
         vec!["sylc", "emit", "--out", "one", "--out-dir", "many"],
         vec!["sylc", "--filelist", "list"],
+        vec![
+            "sylc",
+            "--source-map",
+            "a.json",
+            "emit",
+            "--source-map",
+            "b.json",
+        ],
     ] {
         assert!(parse(&args).is_err(), "{args:?}");
     }
@@ -294,4 +303,22 @@ fn option_values_cannot_swallow_a_flag_or_an_end_of_options_marker() {
             ..Default::default()
         })
     );
+}
+
+#[test]
+fn top_selection_is_explicit_and_confined_to_emit_arguments() {
+    for mode in ["emit", "check", "sim", "test"] {
+        let invocation = parse(&["sylc", "--top", mode, "emit", "file.syl"]).unwrap();
+        assert!(
+            matches!(invocation.mode, RunMode::Emit(args) if args.top.as_deref() == Some(mode))
+        );
+    }
+    for args in [
+        vec!["sylc", "--top", "A", "emit", "--top", "B", "file.syl"],
+        vec!["sylc", "--top", "A", "check", "file.syl"],
+        vec!["sylc", "check", "--top", "A", "file.syl"],
+        vec!["sylc", "--top", "A", "sim", "file.syl", "--top", "B"],
+    ] {
+        assert!(parse(&args).is_err(), "accepted {args:?}");
+    }
 }

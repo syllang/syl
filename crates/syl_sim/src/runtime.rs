@@ -80,8 +80,16 @@ pub enum StateMode {
 
 pub(crate) enum AssertionMode {
     Stop,
+    /// Plans count enabled checks and fail on indeterminate assertions.
+    Test {
+        checked: u64,
+        unknown: bool,
+    },
     Record(Option<(u64, AssertId)>),
-    Replay { step: u64, id: AssertId },
+    Replay {
+        step: u64,
+        id: AssertId,
+    },
 }
 
 type LogSink<'d> = Box<dyn FnMut(&str) + 'd>;
@@ -96,6 +104,9 @@ pub struct Simulator<'d> {
     models: BTreeMap<InstanceId, External>,
     pub(crate) assertions: AssertionMode,
     pub(crate) stimulus_step: Option<u64>,
+    /// Fail if an assertion's reset or enabled condition is unknown at its
+    /// sampling edge. Four-state simulation otherwise skips these checks.
+    pub fail_on_unknown_assertion: bool,
     pub strict_unique: bool,
     pub unique_violations: Vec<UniqueOverlapViolation>,
 }
@@ -217,6 +228,7 @@ impl<'d> Simulator<'d> {
             log_lines: Vec::new(),
             assertions: AssertionMode::Stop,
             stimulus_step: None,
+            fail_on_unknown_assertion: false,
             strict_unique: false,
             unique_violations: Vec::new(),
         }
@@ -662,10 +674,23 @@ impl<'d> Simulator<'d> {
             .enumerate()
             .filter(|(_, a)| rising.contains(&a.clock))
         {
-            if a.reset_mask
-                .is_none_or(|r| self.reset_level(r) == Logic::Zero)
-                && self.eval(&a.condition, 0, (&a.source).into())?.truth() == Logic::Zero
-            {
+            let mask = a.reset_mask.map_or(Logic::Zero, |r| self.reset_level(r));
+            if mask == Logic::One {
+                continue;
+            }
+            let value = if mask == Logic::Zero {
+                self.eval(&a.condition, 0, (&a.source).into())?.truth()
+            } else {
+                Logic::X
+            };
+            let indeterminate = matches!(value, Logic::X | Logic::Z);
+            if let AssertionMode::Test { checked, unknown } = &mut self.assertions {
+                *checked += 1;
+                *unknown = indeterminate;
+            } else if indeterminate && !self.fail_on_unknown_assertion {
+                continue;
+            }
+            if value != Logic::One {
                 let cycle = self.stimulus_step.unwrap_or_else(|| self.cycle() + 1);
                 let coordinate = (cycle, AssertId(id));
                 match &mut self.assertions {
@@ -687,7 +712,13 @@ impl<'d> Simulator<'d> {
                     path: a.source.path.clone(),
                     span: a.source.span(),
                     cycle,
-                    message: self.format_message(&a.message, (&a.source).into())?,
+                    message: if mask != Logic::Zero {
+                        "assertion reset is unknown".into()
+                    } else if indeterminate {
+                        "assertion condition is unknown".into()
+                    } else {
+                        self.format_message(&a.message, (&a.source).into())?
+                    },
                 }
                 .into());
             }

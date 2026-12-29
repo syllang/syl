@@ -1,5 +1,6 @@
+use crate::manifest::PackageCatalog;
 use derive_builder::Builder;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 /// Configuration for a Syl project — sets workspace, standard library,
 /// and package search roots.
@@ -15,6 +16,8 @@ pub struct ProjectConfig {
     no_std: bool,
     #[builder(default)]
     package_roots: Vec<PathBuf>,
+    #[builder(default, setter(skip))]
+    pub(crate) packages: Arc<PackageCatalog>,
 }
 
 impl ProjectConfig {
@@ -40,6 +43,22 @@ impl ProjectConfig {
 
     pub fn package_roots(&self) -> &[PathBuf] {
         &self.package_roots
+    }
+
+    /// Replace legacy search paths while preserving the locked package graph.
+    pub fn with_search_roots(
+        mut self,
+        std_roots: Vec<PathBuf>,
+        package_roots: Vec<PathBuf>,
+    ) -> Self {
+        self.std_roots = std_roots;
+        self.package_roots = package_roots;
+        self
+    }
+
+    pub(crate) fn with_packages(mut self, packages: Arc<PackageCatalog>) -> Self {
+        self.packages = packages;
+        self
     }
 
     pub fn with_workspace_root(mut self, root: PathBuf) -> Self {

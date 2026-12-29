@@ -1,9 +1,37 @@
-//! Hierarchical four-state Value Change Dump output.
+//! Hierarchical four-state Value Change Dump input and output.
+mod header;
+mod reader;
+mod tokens;
+pub use reader::{VcdId, VcdIndex, VcdReader, VcdSignal, VcdStream, VcdTick};
+
 use crate::{SignalId, SimDesign, Simulator, Value};
 use std::{
     collections::BTreeMap,
     io::{self, Write},
 };
+
+const DIGEST_MARKER: &str = "syl.trace.source";
+
+fn valid_digest(version: u32, sha256: &str) -> bool {
+    version > 0
+        && sha256.len() == 64
+        && sha256
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Append optional versioned source metadata before constructing a VCD writer.
+/// Generic VCD consumers can ignore this standard header comment. The producer
+/// defines the versioned digest inputs and is responsible for checking freshness.
+pub fn write_source_digest(out: &mut impl Write, version: u32, sha256: &str) -> io::Result<()> {
+    if !valid_digest(version, sha256) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected positive source digest version and lowercase SHA-256",
+        ));
+    }
+    writeln!(out, "$comment {DIGEST_MARKER} {version} {sha256} $end")
+}
 
 #[derive(Default)]
 struct Scope<'a> {

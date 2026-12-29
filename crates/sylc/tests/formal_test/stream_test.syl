@@ -1,0 +1,27 @@
+use std.stream.Stream
+use std.skid.SkidBuffer
+
+// A stalled output must keep its offer, including the returning ready edge.
+cell HoldOnStall<W: nat, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    valid: in Bit, ready: in Bit, payload: in UInt<W>,
+) {
+    reg waiting: Bit reset(rst, 0)
+    reg last: UInt<W> reset(rst, 0)
+    next waiting := valid and not ready
+    next last := payload
+    assert(not waiting or valid, "valid dropped during backpressure")
+    assert(not waiting or (payload eq last), "payload changed during backpressure {last:#x} -> {payload:#x}")
+}
+
+cell CheckedSkid<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, up: in Stream<UInt<8>>.sink,
+) -> down: Stream<UInt<8>>.source {
+    let buffered = place SkidBuffer<UInt<8>, D>(clk: clk, rst: rst, up: up)
+    buffered.ready := down.ready
+    down.valid := buffered.valid
+    down.payload := buffered.payload
+    place HoldOnStall<8, D>(
+        clk: clk, rst: rst, valid: buffered.valid, ready: down.ready, payload: buffered.payload,
+    )
+}

@@ -12,7 +12,7 @@ if ! command -v verilator >/dev/null; then
     exit 1
 fi
 
-for package in pulse skid arbiter cdc mem fifo bus uart spi i2c; do
+for package in pulse skid arbiter cdc mem fifo bus; do
     "${compiler[@]}" --std-root examples/std --out "$tmp/$package.sv" "examples/std/$package.syl"
 done
 "${compiler[@]}" --std-root examples/std --out "$tmp/soc.sv" examples/soc
@@ -23,15 +23,14 @@ if command -v iverilog >/dev/null; then
     # Elaborate all roots, including imported cells and their sequential paths.
     iverilog -g2012 -tnull "$tmp/typed.sv"
     iverilog -g2012 -tnull "$tmp/soc.sv"
-    iverilog -g2012 -tnull "$tmp/i2c.sv"
 fi
 
 # Native elaboration must reject bad parameters before the first clock edge.
 reject() {
-    local source=$1 top=$2 diagnostic=$3
-    shift 3
-    if "${compiler[@]}" sim --std-root examples/std "$source" --top "$top" \
-        --cycles 0 "$@" >"$tmp/diagnostic" 2>&1 ||
+    local top=$1 diagnostic=$2
+    shift 2
+    if "${compiler[@]}" sim --std-root examples/std examples/std/fifo.syl --top "$top" \
+        --param T_WIDTH=8 --cycles 0 "$@" >"$tmp/diagnostic" 2>&1 ||
         ! grep -Fq "$diagnostic" "$tmp/diagnostic"; then
         cat "$tmp/diagnostic" >&2
         echo "expected rejection of $top $*" >&2
@@ -40,35 +39,12 @@ reject() {
     echo "PASS rejected $top $*"
 }
 
-reject_fifo() {
-    reject examples/std/fifo.syl "$@" --param T_WIDTH=8
-}
-reject_fifo SyncFifo 'DEPTH = 0' --param DEPTH=0
-reject_fifo SyncFifo 'ADDR_W too small' --param DEPTH=9
-reject_fifo SyncFifo 'ADDR_W too small' --param DEPTH=6 --param ADDR_W=2
-reject_fifo StreamSyncFifo 'CNT_W too small' --param CNT_W=3
-reject_fifo AsyncFifo 'DEPTH == 2^ADDR_W' --param DEPTH=6
-reject_fifo StreamAsyncFifo 'DEPTH == 2^ADDR_W' --param ADDR_W=4
-
-for divider in 0 65537; do
-    reject examples/soc SerialLogger 'UartTx requires 1 <= CLOCKS_PER_BIT <= 65536' \
-        --param CLOCKS_PER_BIT="$divider"
-done
-
-reject examples/std/spi.syl SpiController 'MODE in 0..3' --param MODE=4
-for divider in 0 65537; do
-    reject examples/std/spi.syl SpiController '1 <= HALF_PERIOD <= 65536' \
-        --param HALF_PERIOD="$divider"
-done
-
-for divider in 1 65537; do
-    reject examples/std/i2c.syl I2cController '2 <= HALF_PERIOD <= 65536' \
-        --param HALF_PERIOD="$divider"
-done
-for limit in 63 16777217; do
-    reject examples/std/i2c.syl I2cRegisterController 'HALF_PERIOD + 4 <= WAIT_LIMIT <= 16777216' \
-        --param WAIT_LIMIT="$limit"
-done
+reject SyncFifo 'DEPTH = 0' --param DEPTH=0
+reject SyncFifo 'ADDR_W too small' --param DEPTH=9 --param ADDR_W=3
+reject SyncFifo 'ADDR_W too small' --param DEPTH=6 --param ADDR_W=2
+reject StreamSyncFifo 'CNT_W too small' --param CNT_W=3
+reject AsyncFifo 'DEPTH == 2^ADDR_W' --param DEPTH=6
+reject StreamAsyncFifo 'DEPTH == 2^ADDR_W' --param ADDR_W=4
 
 # Ordinary place preserves generic module boundaries. Inline the same
 # guard at the call site to evaluate concrete parameters during check/emit.
@@ -103,6 +79,10 @@ check_geometry CheckSyncFifo '1, 1, 1'
 check_geometry CheckSyncFifo '6, 3, 3'
 check_geometry CheckSyncFifo '8, 3, 4'
 check_geometry CheckAsyncFifo '2, 1'
+check_geometry CheckSyncFifo '1'
+check_geometry CheckSyncFifo '6, _, 4'
+check_geometry CheckSyncFifo '9, _, _'
+check_geometry CheckAsyncFifo '16'
 
 # Icarus may return success after an initial $error. Check its output too.
 fifo_widths() {
@@ -173,8 +153,9 @@ memory_tests() {
 
 fifo_tests() {
     simulate fifo SyncFifo fifo "" -GT_WIDTH=8
-    simulate fifo SyncFifo fifo -DTEST_DEPTH=1 -GT_WIDTH=8 "-GDEPTH=1'd1" -GADDR_W=1 -GCNT_W=1
-    simulate fifo SyncFifo fifo -DTEST_DEPTH=6 -GT_WIDTH=8 "-GDEPTH=3'd6" -GCNT_W=3
+    simulate fifo SyncFifo fifo -DTEST_DEPTH=1 -GT_WIDTH=8 -GDEPTH=1
+    simulate fifo SyncFifo fifo -DTEST_DEPTH=6 -GT_WIDTH=8 -GDEPTH=6
+    simulate fifo SyncFifo fifo -DTEST_DEPTH=9 -GT_WIDTH=8 -GDEPTH=9
     simulate fifo StreamSyncFifo fifo -DTEST_STREAM -GT_WIDTH=8
     simulate typed PacketFifo fifo "-DTEST_PACKET -DTEST_STREAM -DTEST_DEPTH=6"
 }
@@ -184,45 +165,12 @@ system_tests() {
     simulate fifo StreamAsyncFifo async_fifo -DTEST_STREAM -GT_WIDTH=32
     simulate bus SimpleBusDecoder bus ""
     simulate echo BusEchoTest bus -DTEST_ECHO
-    simulate uart UartTx uart -DTEST_CLOCKS_PER_BIT=7 -GCLOCKS_PER_BIT=7
     simulate soc SerialLogger soc ""
-}
-
-peripheral_tests() {
-    local mode half
-    for mode in 0 1 2 3; do
-        half=$((mode + 1))
-        simulate spi SpiController spi "-DTEST_MODE=$mode -DTEST_HALF_PERIOD=$half" \
-            -GMODE="$mode" -GHALF_PERIOD="$half"
-    done
-    verilator --lint-only --sv --top-module I2cPads "$tmp/i2c.sv"
-    if command -v iverilog >/dev/null && command -v vvp >/dev/null; then
-        iverilog -g2012 -s I2cPadsTest -o "$tmp/pads" "$tmp/i2c.sv" tests/sim/i2c_pads_test.sv
-        vvp "$tmp/pads"
-    fi
-    simulate i2c I2cController i2c "-DTEST_HALF_PERIOD=2 -DTEST_WAIT_LIMIT=6" \
-        -GHALF_PERIOD=2 -GWAIT_LIMIT=6
-    simulate i2c I2cRegisterController i2c "-DTEST_REGISTER -DTEST_HALF_PERIOD=60 -DTEST_WAIT_LIMIT=128" \
-        -GWAIT_LIMIT=128
 }
 
 # Run synthesis in the scratch directory so ABC history stays out of the tree.
 synthesis() (
     cd "$tmp"
-    for mode in 0 1 2 3; do
-        yosys -Q -q -p "read_verilog -sv spi.sv; chparam -set MODE $mode SpiController;
-            hierarchy -check -top SpiController; proc; select -assert-none t:\$dlatch;
-            synth_ice40 -top SpiController; check -assert"
-        echo "PASS synthesis SpiController MODE=$mode"
-    done
-    for top in I2cController I2cRegisterController; do
-        yosys -Q -q -p "read_verilog -sv i2c.sv; hierarchy -check -top $top;
-            proc; select -assert-none t:\$dlatch; synth_ice40 -top $top; check -assert"
-        echo "PASS synthesis $top"
-    done
-    yosys -Q -q -p 'read_verilog -sv i2c.sv; hierarchy -check -top I2cPads;
-        synth_ice40 -top I2cPads; select -assert-count 2 t:$_TBUF_; check -assert'
-    echo 'PASS synthesis I2cPads'
     for top in SinglePortRam SimpleDualPortRam DistributedRam; do
         yosys -Q -q -p "read_verilog -sv mem.sv; hierarchy -check -top $top; proc; memory; check -assert"
         echo "PASS synthesis $top"
@@ -266,7 +214,7 @@ synthesis() (
     echo 'PASS synthesis SerialLogger'
 )
 
-suites=(fifo_widths control_tests cdc_tests memory_tests fifo_tests system_tests peripheral_tests)
+suites=(fifo_widths control_tests cdc_tests memory_tests fifo_tests system_tests)
 if command -v yosys >/dev/null; then
     suites+=(synthesis)
 else

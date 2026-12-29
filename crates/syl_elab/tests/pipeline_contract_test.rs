@@ -281,6 +281,12 @@ fn generated_loop_index_never_reads_a_signal_from_the_other_branch() {
             assert!(facts.contains_read("T", "idx(bus,idx_0)"));
             assert_eq!(facts.read_count(), 2);
             assert_eq!(output.driver_facts().unwrap().read_count(), 2);
+            assert!(
+                output.diagnostics().is_empty(),
+                "{:?}",
+                output.diagnostics()
+            );
+            assert!(output.hwir().is_some());
         }
     }
 }

@@ -565,3 +565,6 @@ fn a_parent_fault_reports_after_child_and_parent_sample_the_edge() {
 
 #[path = "wave3_hw_analysis_test/sv_soundness_test.rs"]
 mod sv_soundness_test;
+
+#[path = "wave3_hw_analysis_test/sv_keywords_test.rs"]
+mod sv_keywords_test;

@@ -1,8 +1,13 @@
 use crate::{
     eir::{EirExpansion, EirExpr, EirOrigin},
     mir::MirTypeRef,
+    program::{ElabBlock, ElabStmt},
 };
-use std::collections::HashMap;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 use syl_hir::DefId;
 use syl_span::Span;
 
@@ -30,16 +35,39 @@ pub(crate) struct VarInfo {
     pub(crate) numbering_value: Option<NumberingValue>,
 }
 
+#[derive(Default)]
+struct LabelSeries {
+    assigned: HashMap<Span, usize>,
+    next: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CapturedRoot {
+    Static,
+    Memory,
+}
+
 #[derive(Default, Clone)]
 #[non_exhaustive]
 pub(crate) struct Env {
+    // Saturating subtraction applies to constant nat expressions only.
+    pub(super) natural_arithmetic: bool,
+    // Physical symbols in substituted arguments outlive the caller's lexical
+    // bindings. Keep their read semantics without exposing names to the callee.
+    pub(super) captured_roots: Rc<HashMap<String, CapturedRoot>>,
     pub(crate) vars: HashMap<String, VarInfo>,
+    pub(super) software_declarations: HashMap<String, Span>,
     pub(crate) type_replacements: HashMap<String, MirTypeRef>,
     // Clones for generated branches share the enclosing module's numbering.
-    labels: std::rc::Rc<std::cell::RefCell<HashMap<String, Vec<Span>>>>,
-    pub(super) reserved: std::collections::HashSet<String>,
+    labels: Rc<RefCell<HashMap<String, LabelSeries>>>,
+    reserved: Rc<HashSet<String>>,
+    enclosing: Vec<Rc<HashSet<String>>>,
+    nested_names: Rc<HashSet<String>>,
+    scoped_names: HashMap<String, Option<String>>,
     control_aliases: HashMap<String, String>,
     vars_by_static_type: HashMap<String, Vec<String>>,
+    /// An enclosing generate condition or loop bound is still symbolic.
+    pub(super) deferred_guards: bool,
     pub(crate) expansion_stack: Vec<EirExpansion>,
     pub(crate) owner: Option<DefId>,
     pub(crate) prefix: Option<String>,
@@ -47,6 +75,14 @@ pub(crate) struct Env {
 }
 
 impl Env {
+    pub(super) fn declare_static_name(&mut self, name: &str) {
+        Rc::make_mut(&mut self.captured_roots).insert(name.to_owned(), CapturedRoot::Static);
+    }
+
+    pub(super) fn declare_memory_name(&mut self, name: &str) {
+        Rc::make_mut(&mut self.captured_roots).insert(name.to_owned(), CapturedRoot::Memory);
+    }
+
     pub(crate) fn with_owner(owner: DefId) -> Self {
         Self {
             owner: Some(owner),
@@ -54,11 +90,24 @@ impl Env {
         }
     }
 
-    pub(crate) fn with_prefix(prefix: impl Into<String>) -> Self {
+    /// In-place expansion creates an independent Syl scope but shares the
+    /// caller's RTL namespace. Borrow the already reserved names at each
+    /// level without copying every caller declaration per expansion.
+    pub(super) fn inline_scope(&self, prefix: impl Into<String>) -> Self {
+        let mut enclosing = self.enclosing.clone();
+        enclosing.push(Rc::clone(&self.reserved));
         Self {
+            enclosing,
+            captured_roots: Rc::clone(&self.captured_roots),
+            deferred_guards: self.deferred_guards,
+            expansion_stack: self.expansion_stack.clone(),
             prefix: Some(prefix.into()),
             ..Self::default()
         }
+    }
+
+    fn is_reserved(&self, reserved: &HashSet<String>, name: &str) -> bool {
+        reserved.contains(name) || self.enclosing.iter().any(|scope| scope.contains(name))
     }
 
     pub(crate) fn insert(&mut self, name: impl Into<String>, code: EirExpr, ty: MirTypeRef) {
@@ -134,6 +183,10 @@ impl Env {
 
     fn insert_var(&mut self, name: impl Into<String>, var: VarInfo) {
         let name = name.into();
+        if var.software_local {
+            // The previous value may have been captured by an earlier call.
+            self.type_replacements.remove(&name);
+        }
         let static_type = var.ty.type_name().map(ToOwned::to_owned);
         if let Some(previous) = self.vars.insert(name.clone(), var)
             && let Some(static_type) = previous.ty.type_name().map(ToOwned::to_owned)
@@ -163,7 +216,31 @@ impl Env {
         self.vars.get(name)
     }
 
+    // An inner declaration may shadow a mutable local or one of its fields.
+    pub(super) fn outer_software_var(&self, name: &str, outer: &Env) -> Option<&VarInfo> {
+        let root = name.split_once('.').map_or(name, |(root, _)| root);
+        if self.software_declarations.get(root) != outer.software_declarations.get(root) {
+            return None;
+        }
+        self.var(name).filter(|var| var.software_local)
+    }
+
+    // Return wires and captured scalar arguments share the caller's RTL
+    // namespace. A child declaration with the same spelling needs a fresh name.
+    pub(super) fn reserve_physical_name(&mut self, physical: &str) {
+        Rc::make_mut(&mut self.reserved).insert(physical.to_owned());
+        self.scoped_names.entry(physical.to_owned()).or_default();
+    }
+
     pub(crate) fn local_name(&self, name: &str) -> String {
+        let key = self.qualified_name(name);
+        match self.scoped_names.get(&key) {
+            Some(Some(physical)) => physical.clone(),
+            _ => key,
+        }
+    }
+
+    fn qualified_name(&self, name: &str) -> String {
         self.prefix
             .as_ref()
             .map(|prefix| format!("{prefix}_{name}"))
@@ -174,7 +251,100 @@ impl Env {
         EirOrigin::new(span, self.expansion_stack.clone())
     }
 
+    /// A wire crossing generate boundaries must avoid declarations in either
+    /// branch, including nested blocks. Local loop indices and instance names
+    /// only reserve names visible in their own scope.
+    pub(super) fn reserve_declarations(&mut self, body: &ElabBlock) {
+        let mut names = (*self.reserved).clone();
+        names.extend(self.vars.keys().cloned());
+        let mut blocks = vec![body];
+        while let Some(block) = blocks.pop() {
+            for stmt in &block.stmts {
+                match stmt {
+                    ElabStmt::Let { name, .. }
+                    | ElabStmt::Signal { name, .. }
+                    | ElabStmt::Mem { name, .. }
+                    | ElabStmt::Reg { name, .. }
+                    | ElabStmt::Const { name, .. } => {
+                        names.insert(self.qualified_name(name));
+                    }
+                    ElabStmt::ElabIf {
+                        then_block,
+                        else_block,
+                        ..
+                    } => {
+                        blocks.push(then_block);
+                        if let Some(block) = else_block {
+                            blocks.push(block);
+                        }
+                    }
+                    ElabStmt::ElabFor { body, .. } => blocks.push(body),
+                    _ => {}
+                }
+            }
+        }
+        self.nested_names = Rc::new(names);
+    }
+
+    /// Captured expressions contain physical names. Preserve references to
+    /// enclosing declarations even when a child block reuses a Syl name.
+    /// Keys include the expansion prefix, so unrolled iterations stay distinct.
+    pub(super) fn enter_scope(&mut self, body: &ElabBlock) {
+        Rc::make_mut(&mut self.reserved).extend(self.vars.keys().cloned());
+        let mut declarations = Vec::new();
+        for stmt in &body.stmts {
+            let (name, span) = match stmt {
+                ElabStmt::Let { name, span, .. }
+                | ElabStmt::Signal { name, span, .. }
+                | ElabStmt::Mem { name, span, .. }
+                | ElabStmt::Reg { name, span, .. }
+                | ElabStmt::Const { name, span, .. } => (name, *span),
+                _ => continue,
+            };
+            let key = self.qualified_name(name);
+            Rc::make_mut(&mut self.reserved).insert(key.clone());
+            let renamed = self
+                .scoped_names
+                .contains_key(&key)
+                .then(|| self.wire_label(&format!("syl_shadow_{key}"), span));
+            declarations.push((key, renamed));
+        }
+        self.scoped_names.extend(declarations);
+        for name in self.vars.keys() {
+            let key = self.qualified_name(name);
+            self.scoped_names.entry(key).or_default();
+        }
+    }
+
+    /// A statically selected branch emits its items in the enclosing RTL
+    /// scope. Reserve their names for siblings without exposing the bindings.
+    pub(super) fn reserve_flattened(&mut self, child: &Self) {
+        let reserved = Rc::make_mut(&mut self.reserved);
+        for name in child.scoped_names.keys() {
+            if !self.scoped_names.contains_key(name) {
+                reserved.insert(name.clone());
+                self.scoped_names.insert(name.clone(), None);
+            }
+        }
+    }
+
+    pub(super) fn generated_binding(&self, name: String, span: Span) -> String {
+        if self.is_reserved(&self.reserved, &name) || self.nested_names.contains(&name) {
+            self.wire_label(&name, span)
+        } else {
+            name
+        }
+    }
+
+    pub(super) fn wire_label(&self, prefix: &str, span: Span) -> String {
+        self.allocate_label(prefix, span, &self.nested_names)
+    }
+
     pub(crate) fn unique_label(&self, prefix: &str, span: Span) -> String {
+        self.allocate_label(prefix, span, &self.reserved)
+    }
+
+    fn allocate_label(&self, prefix: &str, span: Span, reserved: &HashSet<String>) -> String {
         let mut label = prefix.to_string();
         for expansion in &self.expansion_stack {
             label.push('_');
@@ -186,20 +356,41 @@ impl Env {
                 }
             }
         }
+        self.numbered_label(label, span, prefix == "gen_if", reserved)
+    }
+
+    pub(super) fn instance_label(&self, name: String, span: Span) -> String {
+        if self.is_reserved(&self.reserved, &name) {
+            self.numbered_label(name, span, false, &self.reserved)
+        } else {
+            name
+        }
+    }
+
+    fn numbered_label(
+        &self,
+        label: String,
+        span: Span,
+        conditional: bool,
+        reserved: &HashSet<String>,
+    ) -> String {
         let mut labels = self.labels.borrow_mut();
-        let occurrences = labels.entry(label.clone()).or_default();
-        let ordinal = occurrences
-            .iter()
-            .position(|s| *s == span)
-            .unwrap_or_else(|| {
-                occurrences.push(span);
-                occurrences.len() - 1
-            });
-        (0usize..)
-            .map(|n| format!("{label}_{n}"))
-            .filter(|candidate| !self.reserved.contains(candidate))
-            .nth(ordinal)
-            .expect("finite declarations cannot exhaust generated names")
+        let series = labels.entry(label.clone()).or_default();
+        if let Some(suffix) = series.assigned.get(&span) {
+            return format!("{label}_{suffix}");
+        }
+        loop {
+            let suffix = series.next;
+            series.next += 1;
+            let candidate = format!("{label}_{suffix}");
+            // A conditional occupies two sibling names in generated RTL.
+            if !self.is_reserved(reserved, &candidate)
+                && (!conditional || !self.is_reserved(reserved, &format!("{candidate}_else")))
+            {
+                series.assigned.insert(span, suffix);
+                return candidate;
+            }
+        }
     }
 
     pub(crate) fn push_expansion(

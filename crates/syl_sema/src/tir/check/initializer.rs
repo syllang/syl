@@ -9,7 +9,7 @@ use syl_syntax::{BinaryOp, UnaryOp};
 impl TypePhaseChecker {
     // Visit every alternative, even when elaboration can select one immediately.
     pub(super) fn check_const_initializer(
-        &self,
+        &mut self,
         expr: &HirBodyExpr,
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
@@ -67,6 +67,139 @@ impl TypePhaseChecker {
         Ok(())
     }
 
+    // A failed constant fold may just mean a parameter is still symbolic.
+    // Reject unrepresentable operations only on a selected default's path.
+    pub(in crate::tir) fn check_default_arithmetic(
+        &self,
+        expr: &HirBodyExpr,
+        env: &TirConstEnv,
+        natural: bool,
+    ) -> Result<(), CompileError> {
+        self.check_static_expansion(expr, natural)?;
+        self.check_default_path(expr, env, natural)
+    }
+
+    fn check_default_path(
+        &self,
+        expr: &HirBodyExpr,
+        env: &TirConstEnv,
+        natural: bool,
+    ) -> Result<(), CompileError> {
+        use HirExprNode as E;
+        use syl_hir::MirPattern;
+        let visit = |expr: &HirBodyExpr| self.check_default_path(expr, env, natural);
+        let invalid = |actual: String| {
+            CompileError::lowering_at(
+                TirError::TypeMismatch {
+                    expected: "representable natural default".into(),
+                    actual,
+                },
+                expr.span(),
+            )
+        };
+        match &expr.node {
+            E::Int(n) if natural && *n > u128::from(u64::MAX) => {
+                return Err(invalid(n.to_string()));
+            }
+            E::Unary {
+                op: UnaryOp::Neg,
+                expr: operand,
+            } if natural => {
+                visit(operand)?;
+                if env.const_nat_value(operand, self) != Some(0) {
+                    return Err(invalid("negative natural value".into()));
+                }
+            }
+            E::Binary { op, left, right } => {
+                visit(left)?;
+                // Const evaluation short-circuits boolean operators. Defer
+                // an unknown condition until its arguments have been bound.
+                if matches!(op, BinaryOp::AndAnd | BinaryOp::OrOr)
+                    && env.const_bool_value(left, self) != Some(*op == BinaryOp::AndAnd)
+                {
+                    return Ok(());
+                }
+                visit(right)?;
+                if matches!(op, BinaryOp::Div | BinaryOp::Rem)
+                    && env.const_nat_value(right, self) == Some(0)
+                {
+                    return Err(CompileError::lowering_at(
+                        crate::ConstEvalError::InvalidConstBinaryExpression,
+                        right.span(),
+                    ));
+                }
+                // A checked shift count alone cannot detect lost high bits.
+                // Subtraction on nat values saturates at zero.
+                if natural
+                    && matches!(op, BinaryOp::Add | BinaryOp::Mul | BinaryOp::Shl)
+                    && let Some(a) = env.const_nat_value(left, self)
+                    && let Some(b) = env.const_nat_value(right, self)
+                    && syl_hir::MirBinaryOp::from(*op).eval_nat(a, b).is_none()
+                {
+                    return Err(invalid(format!("{a} {} {b}", <&'static str>::from(*op))));
+                }
+            }
+            E::Group(inner) | E::Unary { expr: inner, .. } | E::Field { base: inner, .. } => {
+                visit(inner)?
+            }
+            E::Call { callee, args } => {
+                // Casts can take signed literals. Other function parameters
+                // are checked against their own declarations.
+                let math = natural
+                    && self
+                        .expr_name(callee)
+                        .as_deref()
+                        .and_then(syl_hir::math::NatBuiltin::resolve)
+                        .is_some();
+                for arg in args {
+                    self.check_default_path(&arg.value, env, math)?;
+                }
+            }
+            E::Select { arms, .. } => {
+                let mut fallback = None;
+                for arm in arms {
+                    if matches!(&arm.pattern.node, E::Ident(name) if name == "default") {
+                        fallback = Some(&arm.value);
+                        continue;
+                    }
+                    self.check_default_path(&arm.pattern, env, false)?;
+                    let selected = env.const_bool_value(&arm.pattern, self).or_else(|| {
+                        env.const_nat_value(&arm.pattern, self)
+                            .map(|value| value != 0)
+                    });
+                    match selected {
+                        Some(true) => return visit(&arm.value),
+                        Some(false) => {}
+                        None => return Ok(()),
+                    }
+                }
+                if let Some(value) = fallback {
+                    visit(value)?;
+                }
+            }
+            E::Match { expr: target, arms } => {
+                self.check_default_path(target, env, false)?;
+                for arm in arms {
+                    let matched = match &arm.pattern {
+                        MirPattern::Int(n, _) => env.const_nat_value(target, self).map(|v| v == *n),
+                        MirPattern::Bool(b, _) => {
+                            env.const_bool_value(target, self).map(|v| v == *b)
+                        }
+                        MirPattern::Wildcard(_) => Some(true),
+                        _ => None,
+                    };
+                    match matched {
+                        Some(true) => return visit(&arm.value),
+                        Some(false) => {}
+                        None => return Ok(()),
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(super) fn hardware_integer(
         &self,
         expr: &HirBodyExpr,
@@ -92,7 +225,10 @@ impl TypePhaseChecker {
                 Some(HirResolution::Local(id)) => {
                     return Ok(self.local_nats.get(&id).copied().map(i128::from));
                 }
-                Some(HirResolution::Def(id)) if let Some(item) = self.hir.consts().get(&id) => {
+                Some(HirResolution::Def(id)) => {
+                    let Some(item) = self.hir.consts().get(&id) else {
+                        return Ok(None);
+                    };
                     if depth >= self.hir.consts().len() {
                         return Ok(None);
                     }

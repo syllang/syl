@@ -7,6 +7,7 @@ pub(crate) struct EirObject {
     width: EirBound,
     kind: EirObjectKind,
     activity: EirSignalActivity,
+    guard: EirGuard,
     origin: EirOrigin,
 }
 
@@ -17,6 +18,7 @@ pub(crate) struct EirObjectInput {
     pub(crate) width: EirBound,
     pub(crate) kind: EirObjectKind,
     pub(crate) activity: EirSignalActivity,
+    pub(crate) guard: EirGuard,
     pub(crate) origin: EirOrigin,
 }
 
@@ -28,6 +30,7 @@ impl EirObject {
             width: input.width,
             kind: input.kind,
             activity: input.activity,
+            guard: input.guard,
             origin: input.origin,
         }
     }
@@ -50,6 +53,10 @@ impl EirObject {
 
     pub(crate) fn activity(&self) -> EirSignalActivity {
         self.activity
+    }
+
+    pub(crate) fn guard(&self) -> &EirGuard {
+        &self.guard
     }
 
     pub(crate) fn origin(&self) -> &EirOrigin {

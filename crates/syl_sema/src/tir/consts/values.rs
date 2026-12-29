@@ -71,7 +71,7 @@ impl TirConstEnv {
         checker: &TypePhaseChecker,
     ) -> Option<bool> {
         match op {
-            BinaryOp::EqEq => {
+            BinaryOp::EqEq | BinaryOp::EqWord => {
                 if let (Some(lhs), Some(rhs)) = (
                     self.const_nat_value(left, checker),
                     self.const_nat_value(right, checker),
@@ -113,12 +113,18 @@ impl TirConstEnv {
             BinaryOp::GtEq => {
                 Some(self.const_nat_value(left, checker)? >= self.const_nat_value(right, checker)?)
             }
-            BinaryOp::AndAnd => Some(
-                self.const_bool_value(left, checker)? && self.const_bool_value(right, checker)?,
-            ),
-            BinaryOp::OrOr => Some(
-                self.const_bool_value(left, checker)? || self.const_bool_value(right, checker)?,
-            ),
+            BinaryOp::AndAnd | BinaryOp::OrOr => {
+                // A decisive left operand short-circuits. When it remains
+                // symbolic, a decisive right operand still fixes the result.
+                let decisive = op == BinaryOp::OrOr;
+                match self.const_bool_value(left, checker) {
+                    Some(b) if b == decisive => Some(b),
+                    Some(_) => self.const_bool_value(right, checker),
+                    None => self
+                        .const_bool_value(right, checker)
+                        .filter(|b| *b == decisive),
+                }
+            }
             _ => None,
         }
     }
@@ -230,6 +236,20 @@ impl TirConstEnv {
                     None
                 }
             }),
+            HirExprNode::Select { arms, .. } => {
+                let mut fallback = None;
+                for arm in arms {
+                    if matches!(&arm.pattern.node, HirExprNode::Ident(name) if name == "default") {
+                        fallback = Some(&arm.value);
+                    } else if self
+                        .const_bool_value(&arm.pattern, checker)
+                        .or_else(|| self.const_nat_value(&arm.pattern, checker).map(|v| v != 0))?
+                    {
+                        return self.const_nat_value(&arm.value, checker);
+                    }
+                }
+                self.const_nat_value(fallback?, checker)
+            }
             HirExprNode::Group(expr) => self.const_nat_value(expr, checker),
             HirExprNode::Field { base, field } => self
                 .const_struct_value(base, checker)

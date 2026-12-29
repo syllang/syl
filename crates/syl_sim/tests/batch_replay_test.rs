@@ -24,6 +24,46 @@ fn design(top: &str, source: &str) -> SimDesign {
 }
 
 #[test]
+fn fail_on_x_preserves_unknown_storage_in_detection_and_replay() {
+    let d = design(
+        "T",
+        "cell T(clk:in Clock) -> q:Bit {
+            reg cold:Bit
+            next cold := 0
+            assert(not cold)
+            q := 1
+        }",
+    );
+    let options = BatchOptions {
+        batch: 3,
+        cycles: 2,
+        ..Default::default()
+    };
+    let run = |o| run_batch(&d, ResolvedBackend::CpuRef, o).unwrap().failure;
+    assert!(run(options).is_none());
+    assert!(
+        run(BatchOptions {
+            state_mode: StateMode::FourState,
+            ..options
+        })
+        .is_none()
+    );
+
+    let strict = BatchOptions {
+        fail_on_x: true,
+        ..options
+    };
+    let (coordinate, failure) = run(strict).expect("the first rising edge sees X");
+    assert_eq!((coordinate.cycle, coordinate.batch), (1, 0));
+    assert_eq!(failure.message, "assertion condition is unknown");
+    assert_eq!(
+        replay_failure(&d, strict, coordinate, None).unwrap(),
+        failure
+    );
+    assert!(replay_failure(&d, options, coordinate, None).is_err());
+}
+
+#[test]
 fn final_words_and_earliest_assertion_agree_for_all_four_shapes() {
     let device = match gpu_cuda::probe_cuda() {
         Ok(()) => true,

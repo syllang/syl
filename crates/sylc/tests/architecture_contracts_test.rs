@@ -1,3 +1,6 @@
+#[path = "architecture_contracts_test/metadata_test.rs"]
+mod metadata;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -7,6 +10,14 @@ use std::{
 #[test]
 fn architecture_readmes_cover_contract_sections() {
     for contract in crate_contracts() {
+        if contract.readme_mentions.is_empty() {
+            assert!(
+                metadata::workspace()[contract.name].private,
+                "only private harnesses may skip the public README contract: {}",
+                contract.name
+            );
+            continue;
+        }
         let readme_path = workspace_root()
             .join("crates")
             .join(contract.name)
@@ -33,23 +44,40 @@ fn architecture_readmes_cover_contract_sections() {
     }
 }
 
+fn assert_contract_coverage(
+    packages: &metadata::Workspace,
+    names: impl IntoIterator<Item = &'static str>,
+) {
+    let mut uncovered: BTreeSet<_> = packages.keys().map(String::as_str).collect();
+    for name in names {
+        assert!(
+            uncovered.remove(name),
+            "duplicate or stale workspace dependency contract for {name}"
+        );
+    }
+    assert!(
+        uncovered.is_empty(),
+        "workspace members missing dependency contracts: {uncovered:?}"
+    );
+}
+
 #[test]
 fn architecture_manifests_match_dependency_contract() {
+    let packages = metadata::workspace();
+    assert_contract_coverage(
+        packages,
+        crate_contracts().iter().map(|contract| contract.name),
+    );
     for contract in crate_contracts() {
-        let manifest_path = workspace_root()
-            .join("crates")
-            .join(contract.name)
-            .join("Cargo.toml");
-        let manifest = read_text(&manifest_path);
-
-        let dependencies = workspace_dependency_names(dependency_names(manifest_section(
-            &manifest,
-            "dependencies",
-        )));
-        let dev_dependencies = workspace_dependency_names(optional_dependency_names(
-            optional_manifest_section(&manifest, "dev-dependencies"),
-        ));
-
+        let package = &packages[contract.name];
+        let dependencies = workspace_dependencies(&package.normal);
+        let dev_dependencies = workspace_dependencies(&package.dev);
+        let build_dependencies = workspace_dependencies(&package.build);
+        assert!(
+            build_dependencies.is_empty(),
+            "{} has unregistered workspace [build-dependencies]: {build_dependencies:?}",
+            contract.name
+        );
         assert_eq!(
             dependencies,
             set_of(contract.dependencies),
@@ -73,10 +101,10 @@ fn architecture_workspace_dependencies_stay_one_way_and_acyclic() {
 
     for contract in contracts {
         ranks.insert(contract.name, contract.rank);
-        graph.insert(
-            contract.name,
-            manifest_workspace_dependencies(contract.name),
-        );
+        let package = &metadata::workspace()[contract.name];
+        let mut edges = workspace_dependencies(&package.normal);
+        edges.extend(workspace_dependencies(&package.build));
+        graph.insert(contract.name, edges);
     }
 
     for (crate_name, dependencies) in &graph {
@@ -214,6 +242,7 @@ struct CrateContract {
     rank: usize,
     dependencies: &'static [&'static str],
     dev_dependencies: &'static [&'static str],
+    /// Empty only for private test harnesses without a public surface.
     readme_mentions: &'static [&'static str],
 }
 
@@ -248,9 +277,16 @@ fn crate_contracts() -> &'static [CrateContract] {
             readme_mentions: &["`std` only", "syl_syntax", "syl_sema", "syl_elab", "syl_hw"],
         },
         CrateContract {
+            name: "syl_sv_names",
+            rank: 0,
+            dependencies: &[],
+            dev_dependencies: &[],
+            readme_mentions: &["`std` only", "SystemVerilog", "syl_elab", "syl_emit"],
+        },
+        CrateContract {
             name: "syl_syntax",
             rank: 1,
-            dependencies: &["syl_span"],
+            dependencies: &["syl_span", "syl_sv_names"],
             dev_dependencies: &[],
             readme_mentions: &[
                 "syl_span",
@@ -292,7 +328,7 @@ fn crate_contracts() -> &'static [CrateContract] {
         CrateContract {
             name: "syl_elab",
             rank: 4,
-            dependencies: &["syl_hir", "syl_hw", "syl_sema", "syl_span"],
+            dependencies: &["syl_hir", "syl_hw", "syl_sema", "syl_span", "syl_sv_names"],
             dev_dependencies: &["syl_syntax"],
             readme_mentions: &[
                 "syl_hir",
@@ -327,7 +363,7 @@ fn crate_contracts() -> &'static [CrateContract] {
         CrateContract {
             name: "syl_emit",
             rank: 5,
-            dependencies: &["syl_hw"],
+            dependencies: &["syl_hw", "syl_sv_names"],
             dev_dependencies: &[],
             readme_mentions: &["syl_hw", "syl_elab", "SystemVerilog", "backend entry point"],
         },
@@ -382,17 +418,34 @@ fn crate_contracts() -> &'static [CrateContract] {
             ],
         },
         CrateContract {
+            name: "syl_csr",
+            rank: 2,
+            dependencies: &["syl_span", "syl_syntax"],
+            dev_dependencies: &[],
+            readme_mentions: &["syl_span", "syl_syntax", "SimpleBus", "schema_version"],
+        },
+        CrateContract {
+            name: "syl_fuzz",
+            rank: 4,
+            dependencies: &["syl_sema", "syl_span", "syl_syntax"],
+            dev_dependencies: &[],
+            readme_mentions: &[],
+        },
+        CrateContract {
             name: "sylc",
             rank: 9,
             dependencies: &[
+                "syl_csr",
                 "syl_emit",
                 "syl_session",
                 "syl_sim",
                 "syl_span",
+                "syl_sv_names",
                 "syl_syntax",
             ],
             dev_dependencies: &["syl_elab", "syl_hw", "syl_query", "syl_sema"],
             readme_mentions: &[
+                "syl_csr",
                 "syl_session",
                 "syl_emit",
                 "syl_elab",
@@ -431,17 +484,12 @@ fn read_text(path: &Path) -> String {
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
 }
 
-fn manifest_workspace_dependencies(crate_name: &str) -> Vec<String> {
-    let manifest_path = workspace_root()
-        .join("crates")
-        .join(crate_name)
-        .join("Cargo.toml");
-    let manifest = read_text(&manifest_path);
-    dependency_names(manifest_section(&manifest, "dependencies"))
-        .into_iter()
-        .filter(|dependency| {
-            dependency == "syl" || dependency == "sylc" || dependency.starts_with("syl_")
-        })
+fn workspace_dependencies(names: &BTreeSet<String>) -> BTreeSet<String> {
+    let packages = metadata::workspace();
+    names
+        .iter()
+        .filter(|name| packages.contains_key(*name) || name.starts_with("syl_"))
+        .cloned()
         .collect()
 }
 
@@ -449,60 +497,89 @@ fn set_of(values: &[&str]) -> BTreeSet<String> {
     values.iter().map(|value| (*value).to_string()).collect()
 }
 
-fn dependency_names(section: &str) -> BTreeSet<String> {
-    optional_dependency_names(Some(section))
-}
+const FIXTURE_CONTRACTS: [&str; 7] = [
+    "syl_span",
+    "syl_hw",
+    "syl_elab",
+    "syl_emit",
+    "syl_sim",
+    "syl_syntax",
+    "syl_hir",
+];
 
-fn workspace_dependency_names(dependencies: BTreeSet<String>) -> BTreeSet<String> {
-    dependencies
-        .into_iter()
-        .filter(|name| name == "syl" || name == "sylc" || name.starts_with("syl_"))
-        .collect()
-}
-
-fn optional_dependency_names(section: Option<&str>) -> BTreeSet<String> {
-    let mut dependencies = BTreeSet::new();
-    let Some(section) = section else {
-        return dependencies;
-    };
-
-    for line in section.lines() {
-        let line = line
-            .split_once('#')
-            .map(|(head, _)| head)
-            .unwrap_or(line)
-            .trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Some((key, _)) = line.split_once('=') else {
-            continue;
+fn fixture_workspace() -> metadata::Workspace {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("Cargo.toml"),
+        r#"
+        [workspace]
+        members = ["crates/*"]
+        resolver = "2"
+        [workspace.dependencies]
+        inherited = { package = "syl_hw", path = "crates/syl_hw" }
+    "#,
+    )
+    .unwrap();
+    for name in ["frontend"].into_iter().chain(FIXTURE_CONTRACTS) {
+        let dir = root.join("crates").join(name);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        let dependencies = if name == "frontend" {
+            r#"
+                publish = false
+                [dependencies]
+                syl_span = { path = "../syl_span" }
+                inherited.workspace = true
+                parser = { package = "syl_syntax", path = "../syl_syntax", optional = true }
+                [target.'cfg(target_os = "none")'.dependencies]
+                lowering = { package = "syl_hir", path = "../syl_hir" }
+                [target.'cfg(target_os = "none")'.dependencies.special]
+                package = "syl_elab"
+                path = "../syl_elab"
+                optional = true
+                [dev-dependencies]
+                printer = { package = "syl_emit", path = "../syl_emit" }
+                [build-dependencies]
+                syl_sim = { path = "../syl_sim" }
+            "#
+        } else {
+            ""
         };
-        let Some(name) = key.trim().split('.').next() else {
-            continue;
-        };
-        if !name.is_empty() {
-            dependencies.insert(name.to_string());
-        }
+        fs::write(
+            dir.join("Cargo.toml"),
+            format!(
+                "[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n{dependencies}"
+            ),
+        )
+        .unwrap();
     }
-
-    dependencies
+    metadata::read(root)
 }
 
-fn manifest_section<'a>(manifest: &'a str, section: &str) -> &'a str {
-    optional_manifest_section(manifest, section)
-        .unwrap_or_else(|| panic!("missing [{section}] section in manifest"))
+#[test]
+#[should_panic(expected = r#"workspace members missing dependency contracts: {"frontend"}"#)]
+fn architecture_rejects_an_unregistered_private_workspace_member() {
+    let packages = fixture_workspace();
+    assert_contract_coverage(&packages, FIXTURE_CONTRACTS);
 }
 
-fn optional_manifest_section<'a>(manifest: &'a str, section: &str) -> Option<&'a str> {
-    let header = format!("[{section}]");
-    let start = manifest.find(&header)?;
-    let tail = &manifest[start + header.len()..];
-    let end = tail.find("\n[").unwrap_or(tail.len());
-    Some(&tail[..end])
+#[test]
+fn architecture_dependencies_use_package_names_on_every_target() {
+    let packages = fixture_workspace();
+    let edges = &packages["frontend"];
+    assert!(edges.private);
+    assert!(!packages["syl_span"].private);
+    assert_eq!(
+        edges.normal,
+        set_of(&["syl_span", "syl_hw", "syl_elab", "syl_syntax", "syl_hir"])
+    );
+    assert_eq!(edges.required, set_of(&["syl_span", "syl_hw"]));
+    assert_eq!(edges.dev, set_of(&["syl_emit"]));
+    assert_eq!(edges.build, set_of(&["syl_sim"]));
 }
 
-fn dependency_cycles(graph: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
+fn dependency_cycles(graph: &BTreeMap<&'static str, BTreeSet<String>>) -> Vec<String> {
     let mut state = BTreeMap::new();
     let mut stack = Vec::new();
     let mut cycles = BTreeSet::new();
@@ -516,7 +593,7 @@ fn dependency_cycles(graph: &BTreeMap<&'static str, Vec<String>>) -> Vec<String>
 
 fn visit_for_cycles(
     crate_name: &'static str,
-    graph: &BTreeMap<&'static str, Vec<String>>,
+    graph: &BTreeMap<&'static str, BTreeSet<String>>,
     state: &mut BTreeMap<&'static str, VisitState>,
     stack: &mut Vec<&'static str>,
     cycles: &mut BTreeSet<String>,

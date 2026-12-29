@@ -32,6 +32,24 @@ impl Vfs for TestVfs {
     fn canonicalize(&self, path: &Path) -> Result<PathBuf, ProjectError> {
         Ok(normalize_lexical(path))
     }
+    fn children(&self, path: &Path) -> Result<Option<Vec<PathBuf>>, ProjectError> {
+        if self.files.contains_key(path) {
+            return Ok(None);
+        }
+        let entries = self
+            .files
+            .keys()
+            .filter_map(|file| file.strip_prefix(path).ok()?.components().next())
+            .map(|component| path.join(component))
+            .collect::<std::collections::BTreeSet<_>>();
+        if entries.is_empty() {
+            return Err(ProjectError::ReadDir {
+                path: path.into(),
+                source: std::io::ErrorKind::NotFound.into(),
+            });
+        }
+        Ok(Some(entries.into_iter().collect()))
+    }
 }
 
 pub(super) struct TempDir(pub PathBuf);

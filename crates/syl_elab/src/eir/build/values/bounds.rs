@@ -3,6 +3,94 @@ use super::{EirBuilder, Env};
 use crate::{CompileError, eir::EirExpr};
 
 impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
+    // Context-sized fills have no hardware root on which driver DRC can
+    // check bounds. Size them before selecting, and check the whole range
+    // of possible indices just as for reads of concrete hardware places.
+    pub(in crate::eir::build) fn index_source(
+        &self,
+        value: EirExpr,
+        index: Option<&EirExpr>,
+        env: &Env,
+        ty: impl FnOnce() -> Option<crate::mir::MirTypeRef>,
+    ) -> EirExpr {
+        if !Self::is_fill(&value) {
+            return value;
+        }
+        let Some(ty) = ty() else {
+            return EirExpr::unsupported("a fill projection needs a known packed type");
+        };
+        if let Some(index) = index {
+            let limit = match ty.array() {
+                Some((len, _)) => self.length_bound(env.owner, len),
+                None => self.width_bound(env.owner, &ty),
+            };
+            let size = Self::eval_local_nat_expr(limit.expr(), env);
+            let upper = match index {
+                EirExpr::Int(i) => Some(*i),
+                EirExpr::Zero => Some(0),
+                _ => self
+                    .fixed_width(index, env)
+                    .and_then(|w| 1_u64.checked_shl(w.try_into().ok()?)?.checked_sub(1)),
+            };
+            if !matches!((upper, size), (Some(i), Some(n)) if i < n) {
+                self.bound_error.borrow_mut().get_or_insert_with(|| {
+                    CompileError::lowering_at(
+                        crate::TirError::TypeMismatch {
+                            expected: format!("index within bounds 0..{}", limit.source()),
+                            actual: format!("index {}", index.fact_key()),
+                        },
+                        ty.span(),
+                    )
+                });
+            }
+        }
+        if Self::needs_fill_context(&value) {
+            EirExpr::call("$resize", vec![self.width_expr(env.owner, &ty), value])
+        } else {
+            value
+        }
+    }
+
+    pub(super) fn needs_fill_context(value: &EirExpr) -> bool {
+        match value {
+            EirExpr::Zero | EirExpr::HighZ => true,
+            EirExpr::Mux {
+                then_value,
+                else_value,
+                ..
+            } => Self::needs_fill_context(then_value) && Self::needs_fill_context(else_value),
+            EirExpr::Select { arms, default, .. } => {
+                Self::needs_fill_context(default)
+                    && arms.iter().all(|arm| Self::needs_fill_context(arm.value()))
+            }
+            _ => false,
+        }
+    }
+
+    pub(in crate::eir::build) fn size_part_source(
+        &self,
+        value: &mut EirExpr,
+        env: &Env,
+        ty: impl FnOnce() -> Option<crate::mir::MirTypeRef>,
+    ) {
+        if Self::needs_fill_context(value) {
+            let source = std::mem::replace(value, EirExpr::Zero);
+            *value = self.index_source(source, None, env, ty);
+        }
+    }
+
+    fn is_fill(value: &EirExpr) -> bool {
+        match value {
+            EirExpr::Call { name, args } if name == "$resize" && args.len() == 2 => {
+                Self::is_fill(&args[1])
+            }
+            EirExpr::Index { value, .. }
+            | EirExpr::IndexedPartSelect { value, .. }
+            | EirExpr::Slice { value, .. } => Self::is_fill(value),
+            _ => Self::needs_fill_context(value),
+        }
+    }
+
     pub(in crate::eir::build) fn eval_local_nat_expr(expr: &EirExpr, env: &Env) -> Option<u64> {
         match expr {
             EirExpr::Int(value) => Some(*value),
@@ -31,6 +119,18 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             } => {
                 let pred = Self::eval_local_nat_expr(cond, env)?;
                 Self::eval_local_nat_expr(if pred != 0 { then_value } else { else_value }, env)
+            }
+            EirExpr::Select { arms, default, .. } => {
+                for arm in arms {
+                    let selected = match arm.guard() {
+                        EirExpr::Bool(value) => *value,
+                        guard => Self::eval_local_nat_expr(guard, env)? != 0,
+                    };
+                    if selected {
+                        return Self::eval_local_nat_expr(arm.value(), env);
+                    }
+                }
+                Self::eval_local_nat_expr(default, env)
             }
             EirExpr::Ident(name) => env.var(name).and_then(|var| {
                 if matches!(&var.code, EirExpr::Ident(inner) if inner == name) {

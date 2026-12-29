@@ -13,3 +13,7 @@ Build the server with `cargo build -p syl_lsp` in the repository. In this
 directory run `npm ci` and `npm test`. The tests load the grammar with TextMate
 and Oniguruma and connect to the debug server over stdio. Set `SYL_LSP` to test
 another binary. Run `code --extensionDevelopmentPath="$PWD"` to try it in VS Code.
+
+To exercise hardware navigation and source maps in the extension host, put the
+matching `syl_lsp` on PATH and run
+`code --extensionDevelopmentPath="$PWD" --extensionTestsPath="$PWD/tests/extension-host.test.js"`.

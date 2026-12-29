@@ -64,8 +64,9 @@ impl<'a> DiagnosticRenderer<'a> {
     }
 
     fn display_path(&self, file: &SourceFile) -> String {
-        DocumentUri::new(file.uri()).to_file_path().map_or_else(
-            || file.uri().to_string(),
+        let uri = file.artifact_uri();
+        DocumentUri::new(uri).to_file_path().map_or_else(
+            || uri.to_string(),
             |path| {
                 path.strip_prefix(self.display_base)
                     .unwrap_or(&path)
@@ -80,7 +81,7 @@ impl<'a> DiagnosticRenderer<'a> {
         let range = SourceRange::new(file.text(), span);
         Some(JsonLocation {
             file: self.display_path(file),
-            uri: file.uri().into(),
+            uri: file.artifact_uri().into(),
             byte_start: span.start,
             byte_end: span.end,
             start_line: range.start_line + 1,
@@ -282,7 +283,7 @@ pub(crate) fn project_error(error: ProjectError) -> Box<Diagnostic> {
         ProjectError::ManifestInvalid { .. } => "E_MANIFEST_INVALID",
         ProjectError::OpaqueSummaryParse { .. } => "E_OPAQUE_SUMMARY_PARSE",
         ProjectError::OpaqueSummaryInvalid { .. } => "E_OPAQUE_SUMMARY_INVALID",
-        _ => "E_PROJECT",
+        _ => error.dependency_code().unwrap_or("E_PROJECT"),
     };
     Box::new(
         Diagnostic::new(Span::default(), error.to_string())

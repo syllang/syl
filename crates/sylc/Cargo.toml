@@ -15,14 +15,24 @@ name = "sylc"
 path = "src/main.rs"
 
 [dependencies]
+roxmltree = "0.21"
+tempfile = "3.10"
+toml.workspace = true
 syl_sim.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
+url.workspace = true
+syl_csr.workspace = true
 syl_emit.workspace = true
 syl_session.workspace = true
 syl_span.workspace = true
+syl_sv_names.workspace = true
 syl_syntax.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = "0.1"
@@ -32,4 +42,3 @@ syl_elab.workspace = true
 syl_hw.workspace = true
 syl_query.workspace = true
 syl_sema.workspace = true
-tempfile = "3"

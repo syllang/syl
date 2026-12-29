@@ -41,6 +41,7 @@ pub(crate) enum ElabStmt {
     },
     Let {
         name: String,
+        ty: Option<MirTypeRef>,
         value: Option<ElabExpr>,
         span: Span,
     },
@@ -124,12 +125,13 @@ impl From<&HirStmt> for ElabStmt {
             },
             HirStmt::Let {
                 name,
-                ty: _,
+                ty,
                 value,
                 span,
                 ..
             } => Self::Let {
                 name: name.clone(),
+                ty: ty.clone(),
                 value: value.as_ref().map(ElabExpr::from),
                 span: *span,
             },

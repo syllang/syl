@@ -1,16 +1,30 @@
 use super::guard::DriverGuardSet;
 use crate::{
     CompileError, DriverError,
+    driver::{CreateKind, DriverFacts},
     eir::{EirBound, EirDesign, EirGuard, EirGuardFrame, EirItem, EirModule, EirOrigin},
 };
 use std::collections::{BTreeMap, BTreeSet};
+use syl_hw::ObjectId;
 
 pub(super) struct MemoryPortDrcChecker<'a> {
     eir: &'a EirDesign,
+    facts: &'a DriverFacts,
+    memories: BTreeSet<ObjectId>,
 }
 impl<'a> MemoryPortDrcChecker<'a> {
-    pub(super) fn new(eir: &'a EirDesign) -> Self {
-        Self { eir }
+    pub(super) fn new(eir: &'a EirDesign, facts: &'a DriverFacts) -> Self {
+        let memories = facts
+            .creates()
+            .iter()
+            .filter(|create| matches!(create.kind(), CreateKind::Memory))
+            .map(|create| create.object_id())
+            .collect();
+        Self {
+            eir,
+            facts,
+            memories,
+        }
     }
     pub(super) fn collect_errors(&self) -> Vec<CompileError> {
         let mut errors = Vec::new();
@@ -22,22 +36,17 @@ impl<'a> MemoryPortDrcChecker<'a> {
     fn check_module(&self, module: &EirModule, errors: &mut Vec<CompileError>) {
         let mut items = Vec::new();
         guarded_items(module.items(), &mut Vec::new(), &mut items);
-        let names = items
-            .iter()
-            .filter_map(|(i, _)| {
-                if let EirItem::MemoryDecl { name, .. } = i {
-                    Some(name.as_str())
-                } else {
-                    None
-                }
-            })
-            .collect::<BTreeSet<_>>();
-        let mut writers = BTreeMap::<&str, Vec<(&EirOrigin, &EirGuard)>>::new();
+        let mut writers = BTreeMap::<ObjectId, Vec<(&EirOrigin, &EirGuard)>>::new();
         for (item, guard) in &items {
             match item {
                 EirItem::MemoryWrite { memory, origin, .. }
                 | EirItem::MemorySyncRead { memory, origin, .. } => {
-                    if !names.contains(memory.as_str()) {
+                    let Some(id) = self
+                        .facts
+                        .objects()
+                        .object_id(module.name(), memory, guard)
+                        .filter(|id| self.memories.contains(id))
+                    else {
                         errors.push(CompileError::driver_error(
                             DriverError::UnknownHardwareObject {
                                 module: module.name().into(),
@@ -46,9 +55,9 @@ impl<'a> MemoryPortDrcChecker<'a> {
                             origin.span(),
                         ));
                         continue;
-                    }
+                    };
                     if matches!(item, EirItem::MemoryWrite { .. }) {
-                        let previous = writers.entry(memory).or_default();
+                        let previous = writers.entry(id).or_default();
                         if let Some((old_origin, _)) = previous.iter().find(|(_, old_guard)| {
                             !DriverGuardSet::new(old_guard, guard).is_mutually_exclusive()
                         }) {

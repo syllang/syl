@@ -391,3 +391,174 @@ fn oscillating_inout_drive_reports_the_extern_instance() {
         "{error}"
     );
 }
+
+#[test]
+fn min_max_and_clog2_defaults_keep_natural_widths_under_sv_overrides() {
+    let work = SimulationDir::new("min_max");
+    let d = design(
+        &work,
+        "cell Top<A:nat=7,B:nat=3,Hi:nat=max(A,B),Lo:nat=min(A,B),
+            Nested:nat=max(min(A,B),clog2(A+B)), Span:nat=max(A,B)-min(A,B),
+            Fits:bool=(A == max(A,B)), Exact:bool=(clog2(A) == B),
+        >(hi:out UInt<8>,lo:out UInt<8>,nested:out UInt<8>,span:out UInt<8>,
+          fits:out Bit,exact:out Bit) {
+            hi:=UInt<8>(Hi)
+            lo:=UInt<8>(Lo)
+            nested:=UInt<8>(Nested)
+            span:=UInt<8>(Span)
+            if Fits { fits:=1 } else { fits:=0 }
+            if Exact { exact:=1 } else { exact:=0 }
+        }",
+    );
+    let mut sim = Simulator::new(&d);
+    sim.eval_comb().unwrap();
+    let native: Vec<_> = [
+        ("hi", 7),
+        ("lo", 3),
+        ("nested", 4),
+        ("span", 4),
+        ("fits", 1),
+        ("exact", 1),
+    ]
+    .into_iter()
+    .map(|(name, expected)| {
+        let value = sim.read_named(name).unwrap();
+        assert_eq!(value.as_u64(), Some(expected), "{name}");
+        value.to_binary()
+    })
+    .collect();
+    let bench = r#"module tb; wire [7:0] hi, lo, nested, span; wire fits, exact;
+        Top #(.A(7), .B(3)) dut(.*);
+        initial begin #1; $display("sample %b", hi); $display("sample %b", lo);
+        $display("sample %b", nested); $display("sample %b", span);
+        $display("sample %b", fits); $display("sample %b", exact); $finish; end endmodule"#;
+    compare_icarus(&work, bench, &native);
+    if tool_available("verilator") {
+        // Unsized -G arguments remain 32 bits, unlike widened nat results.
+        run(
+            Command::new("verilator").current_dir(&work.0).args([
+                "--lint-only",
+                "--sv",
+                "--top-module",
+                "Top",
+                "-GA=7",
+                "-GB=3",
+                "top.sv",
+            ]),
+            "Verilator parameter overrides",
+        );
+    }
+}
+
+#[test]
+fn symbolic_localparams_keep_high_bits_inside_clog2() {
+    let work = SimulationDir::new("wide_localparams");
+    let design = design(
+        &work,
+        "cell Top<N:nat=1>()->z:UInt<64>{
+            const W:nat=clog2((N<<34)+1)
+            signal x:UInt<W> := not zero<UInt<W>>()
+            z:=resize<64>(x)
+        }",
+    );
+    let mut sim = Simulator::new(&design);
+    sim.eval_comb().unwrap();
+    assert_eq!(
+        sim.read_named("z").unwrap().as_u64(),
+        Some((1u64 << 35) - 1)
+    );
+    let bench = r#"module tb;
+        wire [63:0] a,b;
+        Top #(.N(1)) first(.z(a));
+        Top #(.N(17)) second(.z(b));
+        initial begin #1; $display("sample %b",a); $display("sample %b",b); $finish;end
+    endmodule"#;
+    compare_icarus(
+        &work,
+        bench,
+        &[
+            format!("{:064b}", (1u64 << 35) - 1),
+            format!("{:064b}", (1u64 << 39) - 1),
+        ],
+    );
+    if tool_available("verilator") {
+        run(
+            Command::new("verilator").current_dir(&work.0).args([
+                "--lint-only",
+                "--top-module",
+                "Top",
+                "-GN=17",
+                "top.sv",
+            ]),
+            "wide localparam lint",
+        );
+    }
+}
+
+#[test]
+fn natural_defaults_saturate_before_later_arithmetic_on_both_sides_of_a_call() {
+    fn expected(n: u64) -> Vec<String> {
+        let widths = [
+            n.saturating_sub(2) + 2,
+            4u64.saturating_sub(n) + 2,
+            n.saturating_sub(3) + 1,
+        ];
+        let mut outputs = widths.map(|w| format!("{:064b}", (1u64 << w) - 1)).to_vec();
+        outputs.push("1111".into());
+        outputs
+    }
+
+    for mode in ["place", "inplace"] {
+        let work = SimulationDir::new(&format!("nat_sub_{mode}"));
+        let source = "
+            cell Up<N:nat,W:nat=(N-2)+2>()->q:UInt<W>{q:=not zero<UInt<W>>()}
+            cell Down<N:nat,W:nat=(4-N)+2>()->q:UInt<W>{q:=not zero<UInt<W>>()}
+            cell Top<N:nat=1>(x:in UInt<4>, a:out UInt<64>, b:out UInt<64>, c:out UInt<64>, d:out UInt<4>){
+                let up=place Up<N,_>()
+                let down=place Down<N,_>()
+                const LOCAL:nat=N-2-1+1
+                signal local_bits:UInt<LOCAL>:=not zero<UInt<LOCAL>>()
+                a:=resize<64>(up)
+                b:=resize<64>(down)
+                c:=resize<64>(local_bits)
+                d:=x-UInt<4>(1)
+            }".replace("place", mode);
+        let design = design(&work, &source);
+        let mut sim = Simulator::new(&design);
+        sim.drive_named("x", Value::from_u64(4, 0)).unwrap();
+        sim.eval_comb().unwrap();
+        let native = ["a", "b", "c", "d"].map(|p| sim.read_named(p).unwrap().to_binary());
+        assert_eq!(native.as_slice(), expected(1));
+        let mut bench = String::from("module tb;\n");
+        let mut checks = String::new();
+        let mut results = Vec::new();
+        for n in [0u64, 1, 2, 3, 4, 5, 8, 13] {
+            writeln!(
+                bench,
+                "wire [63:0] a{n},b{n},c{n}; wire [3:0] d{n};
+              Top #(.N({n})) test{n}(.x(4'd0),.a(a{n}),.b(b{n}),.c(c{n}),.d(d{n}));"
+            )
+            .unwrap();
+            for p in ["a", "b", "c", "d"] {
+                writeln!(checks, "$display(\"sample %b\",{p}{n});").unwrap();
+            }
+            results.extend(expected(n));
+        }
+        writeln!(bench, "initial begin #1; {checks} $finish; end endmodule").unwrap();
+        compare_icarus(&work, &bench, &results);
+        if tool_available("verilator") {
+            for n in ["-GN=0", "-GN=13"] {
+                run(
+                    Command::new("verilator").current_dir(&work.0).args([
+                        "--lint-only",
+                        "--top-module",
+                        "Top",
+                        n,
+                        "top.sv",
+                    ]),
+                    "saturating nat lint",
+                );
+            }
+        }
+    }
+}

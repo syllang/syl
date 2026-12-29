@@ -1,0 +1,88 @@
+use std.stage.Stage
+use std.pipeline.stage_link
+use std.pipeline.drop_link
+use std.contract.pipeline.StageStable
+use std.contract.pipeline.StageLinkContract
+use std.contract.pipeline.DropLinkContract
+
+cell StageInput(
+    valid: in Bit, payload: in UInt<8>, ready: out Bit, cancel: out Bit,
+) -> port: Stage<UInt<8>>.source {
+    port.valid := valid
+    port.payload := payload
+    ready := port.ready
+    cancel := port.cancel
+}
+
+@layout(packed)
+bundle Sample {
+    ready: Bit,
+    cancel: Bit,
+    valid: Bit,
+    payload: UInt<8>,
+}
+
+cell SampleStage<D: Domain, HOLD: bool, COLLAPSE: bool>(
+    clk: in Clock<D>, rst: in Reset<D>, valid: in Bit, payload: in UInt<8>,
+    ready: in Bit, cancel: in Bit, fault: in UInt<3>,
+) -> sample: Sample {
+    signal ack: Bit
+    signal kill: Bit
+    let source = place StageInput(valid: valid, payload: payload, ready: ack, cancel: kill)
+    let link = place stage_link<UInt<8>, D, HOLD, COLLAPSE>(clk: clk, rst: rst, up: source)
+    link.ready := ready
+    link.cancel := cancel
+    sample := Sample {
+        ready: ack, cancel: kill, valid: link.valid, payload: link.payload,
+    }
+    signal observed: UInt<8> := select priority {
+        fault eq 4 => payload,
+        default => link.payload,
+    }
+    place StageLinkContract<UInt<8>, D, COLLAPSE>(
+        clk: clk, rst: rst, up_valid: valid, up_payload: payload,
+        up_ready: ack xor (fault eq 1), up_cancel: kill xor (fault eq 2),
+        down_valid: link.valid xor (fault eq 3), down_payload: observed, down_ready: ready, down_cancel: cancel,
+    )
+}
+
+cell PipelineProbe<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, valid: in Bit, payload: in UInt<8>,
+    ready: in Bit, cancel: in Bit, fault: in UInt<3>, drop: in Bit, leak: in Bit,
+    stage: in Stage<UInt<8>>.tap, flush: in Bit,
+    plain: out Sample, holding: out Sample, collapsing: out Sample, both: out Sample,
+) {
+    let a = place SampleStage<D, false, false>(
+        clk: clk, rst: rst, valid: valid, payload: payload, ready: ready, cancel: cancel, fault: zero<UInt<3>>(),
+    )
+    let b = place SampleStage<D, true, false>(
+        clk: clk, rst: rst, valid: valid, payload: payload, ready: ready, cancel: cancel, fault: zero<UInt<3>>(),
+    )
+    let c = place SampleStage<D, false, true>(
+        clk: clk, rst: rst, valid: valid, payload: payload, ready: ready, cancel: cancel, fault: fault,
+    )
+    let d = place SampleStage<D, true, true>(
+        clk: clk, rst: rst, valid: valid, payload: payload, ready: ready, cancel: cancel, fault: zero<UInt<3>>(),
+    )
+    plain := a
+    holding := b
+    collapsing := c
+    both := d
+
+    signal ack: Bit
+    signal kill: Bit
+    let source = place StageInput(valid: valid, payload: payload, ready: ack, cancel: kill)
+    let filtered = place drop_link<UInt<8>>(up: source, drop: drop)
+    filtered.ready := ready
+    filtered.cancel := cancel
+    signal forwarded: UInt<8> := select priority {
+        fault eq 5 => 0,
+        default => filtered.payload,
+    }
+    place DropLinkContract<UInt<8>, D>(
+        clk: clk, rst: rst, drop: drop,
+        up_valid: valid, up_ready: ack, up_cancel: kill, up_payload: payload,
+        down_valid: filtered.valid or leak, down_ready: ready, down_cancel: cancel, down_payload: forwarded,
+    )
+    place StageStable<UInt<8>, D>(clk: clk, rst: rst, stage: stage, flush: flush)
+}
