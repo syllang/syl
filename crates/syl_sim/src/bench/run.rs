@@ -11,6 +11,16 @@ use crate::{
 
 type Verdict<T = ()> = Result<T, Box<TestFailure>>;
 
+pub(super) fn simulator(design: &crate::SimDesign) -> Simulator<'_> {
+    let mut sim = Simulator::new(design);
+    sim.strict_unique = true;
+    sim.assertions = AssertionMode::Test {
+        checked: 0,
+        unknown: false,
+    };
+    sim
+}
+
 impl TestBench<'_> {
     /// Start a fresh simulator. Only a configuration error prevents a report.
     /// A failed DUT check is returned in the report with its first location.
@@ -29,12 +39,7 @@ impl TestBench<'_> {
     }
 
     pub(super) fn simulator(&self) -> Result<Simulator<'_>, PlanError> {
-        let mut sim = Simulator::new(self.design);
-        sim.strict_unique = true;
-        sim.assertions = AssertionMode::Test {
-            checked: 0,
-            unknown: false,
-        };
+        let mut sim = simulator(self.design);
         for clock in &self.clocks {
             sim.drive(clock.port.id, Value::zero(1))
                 .map_err(|e| PlanError::new(clock.port.name, e.to_string()))?;

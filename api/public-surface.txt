@@ -3337,6 +3337,7 @@ syl_sim|enum|syl_sim::backend::CpuSimdMode|public
 syl_sim|enum|syl_sim::backend::GpuKernelMode|public
 syl_sim|enum|syl_sim::backend::ResolvedBackend|public
 syl_sim|enum|syl_sim::backend::SimBackendChoice|public
+syl_sim|enum|syl_sim::bench::ReplayFailure|public
 syl_sim|enum|syl_sim::design::GenerateScope|public
 syl_sim|enum|syl_sim::design::Selector|public
 syl_sim|enum|syl_sim::design::SimError|public
@@ -3601,6 +3602,7 @@ syl_sim|function|syl_sim::backend::select_local_backend|fn(d: &crate::SimDesign,
 syl_sim|function|syl_sim::batch_run::batch_stimulus_word|fn(seed: u64, batch: usize, cycle: u64, port_word: u64, limb: u32) -> u64
 syl_sim|function|syl_sim::batch_run::replay_failure|fn(d: &SimDesign, o: BatchOptions<'_>, expected: FailureCoordinate, writer: Option<&mut dyn Write>) -> Result<AssertionFailure, RuntimeError>
 syl_sim|function|syl_sim::batch_run::run_batch|fn(d: &SimDesign, backend: ResolvedBackend, o: BatchOptions<'_>) -> Result<BatchResult, RuntimeError>
+syl_sim|function|syl_sim::bench::replay_stimulus|fn(design: &crate::SimDesign, steps: &[StimulusStep], vcd: Option<&mut dyn std::io::Write>) -> Result<Option<ReplayFailure>, PlanError>
 syl_sim|function|syl_sim::gpu_cuda::cache::probe_cuda|fn() -> Result<(), String>
 syl_sim|function|syl_sim::gpu_cuda::compile_cuda_executable|fn(source: &str, output: impl AsRef<std::path::Path>) -> Result<std::path::PathBuf, String>
 syl_sim|function|syl_sim::gpu_cuda::compile_cuda|fn(source: &str, output: impl AsRef<std::path::Path>) -> Result<std::path::PathBuf, String>
@@ -3902,6 +3904,9 @@ syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuJit|unit
 syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuRef|unit
 syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuSimd|unit
 syl_sim|variant|syl_sim::backend::SimBackendChoice::GpuCuda|unit
+syl_sim|variant|syl_sim::bench::ReplayFailure::Assertion|{ step: usize, phase: &str, failure: crate::AssertionFailure }
+syl_sim|variant|syl_sim::bench::ReplayFailure::Mismatch|{ step: usize, cycle: u64, path: String, span: syl_span::Span, expected: String, observed: String }
+syl_sim|variant|syl_sim::bench::ReplayFailure::Runtime|{ step: usize, phase: &str, cycle: u64, message: String }
 syl_sim|variant|syl_sim::design::GenerateScope::Conditional|{ label: String, then_branch: bool }
 syl_sim|variant|syl_sim::design::GenerateScope::Iteration|{ label: String, variable: String, index: u64 }
 syl_sim|variant|syl_sim::design::Selector::Index|{ index: Box<SimExpr>, width: u32 }

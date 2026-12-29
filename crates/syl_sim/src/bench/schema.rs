@@ -3,9 +3,61 @@
 use crate::ParamValue;
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
-    de::{Error, MapAccess, Visitor, value::MapAccessDeserializer},
+    de::{Error, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
 };
 use std::{collections::BTreeMap, fmt, marker::PhantomData, ops::Deref};
+
+impl<'de> Deserialize<'de> for super::StimulusStep {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Default, Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        struct Step {
+            #[serde(deserialize_with = "pins")]
+            drive: BTreeMap<String, String>,
+            #[serde(deserialize_with = "clocks")]
+            clocks: Vec<String>,
+            #[serde(deserialize_with = "pins")]
+            expect: BTreeMap<String, String>,
+        }
+        let Object(Step {
+            drive,
+            clocks,
+            expect,
+        }) = Object::deserialize(d)?;
+        Ok(Self {
+            drive,
+            clocks,
+            expect,
+        })
+    }
+}
+
+// Bound an individual imported record during parsing. The complete sequence
+// is charged again, including bit strings and names, before simulation.
+fn pins<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, String>, D::Error> {
+    named_values(d, 64 * 1024 * 1024 / 640)
+}
+
+fn clocks<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    struct Clocks;
+    impl<'de> Visitor<'de> for Clocks {
+        type Value = Vec<String>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a list of clock names")
+        }
+        fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
+            let mut names = Vec::new();
+            while let Some(name) = seq.next_element()? {
+                if names.len() >= 1024 * 1024 {
+                    return Err(Error::custom("too many clocks in a replay step"));
+                }
+                names.push(name);
+            }
+            Ok(names)
+        }
+    }
+    d.deserialize_seq(Clocks)
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,7 +226,14 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
 fn members<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     d: D,
 ) -> Result<BTreeMap<String, T>, D::Error> {
-    struct Members<T>(PhantomData<T>);
+    named_values(d, usize::MAX)
+}
+
+fn named_values<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    d: D,
+    limit: usize,
+) -> Result<BTreeMap<String, T>, D::Error> {
+    struct Members<T>(usize, PhantomData<T>);
     impl<'de, T: Deserialize<'de>> Visitor<'de> for Members<T> {
         type Value = BTreeMap<String, T>;
 
@@ -185,6 +244,9 @@ fn members<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
         fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
             let mut entries = BTreeMap::new();
             while let Some(name) = map.next_key::<String>()? {
+                if entries.len() >= self.0 {
+                    return Err(Error::custom("too many ports in a replay step"));
+                }
                 if entries.contains_key(&name) {
                     return Err(Error::custom(format!("duplicate name {name:?}")));
                 }
@@ -193,7 +255,7 @@ fn members<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
             Ok(entries)
         }
     }
-    d.deserialize_map(Members(PhantomData))
+    d.deserialize_map(Members(limit, PhantomData))
 }
 
 // Keep the JSON contract local to the test protocol. The shared elaborator
