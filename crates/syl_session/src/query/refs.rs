@@ -14,56 +14,68 @@ use syl_syntax::{
 
 /// Cell names expanded with `inplace`. A `place`d cell is a separate module.
 pub(super) fn inplace_callees(item: &Item) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
+    placement_callees(item, true)
+}
+
+pub(super) fn placement_callees(item: &Item, inline_only: bool) -> BTreeSet<String> {
+    let mut names = PlacementNames {
+        inline_only,
+        names: BTreeSet::new(),
+    };
     match item {
-        Item::Cell(item) => inplace_block(&item.body, &mut names),
-        Item::Fn(item) => inplace_block(&item.body, &mut names),
-        Item::Map(item) => inplace_expr(&item.body, &mut names),
+        Item::Cell(item) => placement_block(&item.body, &mut names),
+        Item::Fn(item) => placement_block(&item.body, &mut names),
+        Item::Map(item) => placement_expr(&item.body, &mut names),
         _ => {}
     }
-    names
+    names.names
 }
 
-fn inplace_block(block: &Block, names: &mut BTreeSet<String>) {
+struct PlacementNames {
+    inline_only: bool,
+    names: BTreeSet<String>,
+}
+
+fn placement_block(block: &Block, names: &mut PlacementNames) {
     for stmt in &block.stmts {
-        inplace_stmt(stmt, names);
+        placement_stmt(stmt, names);
     }
     if let Some(tail) = &block.tail {
-        inplace_expr(tail, names);
+        placement_expr(tail, names);
     }
 }
 
-fn inplace_stmt(stmt: &Stmt, names: &mut BTreeSet<String>) {
+fn placement_stmt(stmt: &Stmt, names: &mut PlacementNames) {
     match stmt {
         Stmt::Mem { init, .. } => {
             for value in init.iter().flatten() {
-                inplace_expr(value, names);
+                placement_expr(value, names);
             }
         }
-        Stmt::Const { value, .. } => inplace_expr(value, names),
+        Stmt::Const { value, .. } => placement_expr(value, names),
         Stmt::Let { value, .. } | Stmt::Var { value, .. } | Stmt::Signal { value, .. } => {
             if let Some(value) = value {
-                inplace_expr(value, names);
+                placement_expr(value, names);
             }
         }
         Stmt::Reg {
             reset: Some(reset), ..
         } => {
             if let Some(domain) = &reset.domain {
-                inplace_expr(domain, names);
+                placement_expr(domain, names);
             }
-            inplace_expr(&reset.value, names);
+            placement_expr(&reset.value, names);
         }
         Stmt::Assign { target, value, .. } | Stmt::Drive { target, value, .. } => {
-            inplace_expr(target, names);
-            inplace_expr(value, names);
+            placement_expr(target, names);
+            placement_expr(value, names);
         }
         Stmt::Next { value, .. } => {
-            inplace_expr(value, names);
+            placement_expr(value, names);
         }
         Stmt::While { cond, body, .. } => {
-            inplace_expr(cond, names);
-            inplace_block(body, names);
+            placement_expr(cond, names);
+            placement_block(body, names);
         }
         Stmt::ElabIf {
             cond,
@@ -71,24 +83,24 @@ fn inplace_stmt(stmt: &Stmt, names: &mut BTreeSet<String>) {
             else_block,
             ..
         } => {
-            inplace_expr(cond, names);
-            inplace_block(then_block, names);
+            placement_expr(cond, names);
+            placement_block(then_block, names);
             if let Some(else_block) = else_block {
-                inplace_block(else_block, names);
+                placement_block(else_block, names);
             }
         }
         Stmt::ElabFor { range, body, .. } => {
-            inplace_expr(range, names);
-            inplace_block(body, names);
+            placement_expr(range, names);
+            placement_block(body, names);
         }
-        Stmt::Expr(expr) => inplace_expr(expr, names),
-        Stmt::Return(Some(value), _) => inplace_expr(value, names),
+        Stmt::Expr(expr) => placement_expr(expr, names),
+        Stmt::Return(Some(value), _) => placement_expr(value, names),
         Stmt::Return(None, _) | Stmt::Error { .. } => {}
         _ => {}
     }
 }
 
-fn inplace_expr(expr: &Expr, names: &mut BTreeSet<String>) {
+fn placement_expr(expr: &Expr, names: &mut PlacementNames) {
     match expr {
         Expr::Place {
             callee,
@@ -96,59 +108,61 @@ fn inplace_expr(expr: &Expr, names: &mut BTreeSet<String>) {
             inplace,
             ..
         } => {
-            if *inplace && let Some(name) = callee_root(callee) {
-                names.insert(name.to_string());
+            if (!names.inline_only || *inplace)
+                && let Some(name) = callee_root(callee)
+            {
+                names.names.insert(name.to_string());
             }
-            inplace_expr(callee, names);
+            placement_expr(callee, names);
             for arg in args {
-                inplace_expr(&arg.value, names);
+                placement_expr(&arg.value, names);
             }
         }
-        Expr::Unary { expr, .. } | Expr::Group(expr, _) => inplace_expr(expr, names),
+        Expr::Unary { expr, .. } | Expr::Group(expr, _) => placement_expr(expr, names),
         Expr::Binary { left, right, .. }
         | Expr::Range {
             start: left,
             end: right,
             ..
         } => {
-            inplace_expr(left, names);
-            inplace_expr(right, names);
+            placement_expr(left, names);
+            placement_expr(right, names);
         }
         Expr::Call { callee, args, .. } => {
-            inplace_expr(callee, names);
+            placement_expr(callee, names);
             for arg in args {
-                inplace_expr(&arg.value, names);
+                placement_expr(&arg.value, names);
             }
         }
-        Expr::GenericApp { callee, .. } => inplace_expr(callee, names),
+        Expr::GenericApp { callee, .. } => placement_expr(callee, names),
         Expr::Aggregate { fields, .. } => {
             for field in fields {
-                inplace_expr(&field.value, names);
+                placement_expr(&field.value, names);
             }
         }
-        Expr::Field { base, .. } => inplace_expr(base, names),
+        Expr::Field { base, .. } => placement_expr(base, names),
         Expr::Index { base, index, .. } => {
-            inplace_expr(base, names);
-            inplace_expr(index, names);
+            placement_expr(base, names);
+            placement_expr(index, names);
         }
-        Expr::Block(block) => inplace_block(block, names),
+        Expr::Block(block) => placement_block(block, names),
         Expr::Match { expr, arms, .. } => {
-            inplace_expr(expr, names);
+            placement_expr(expr, names);
             for arm in arms {
-                inplace_expr(&arm.value, names);
+                placement_expr(&arm.value, names);
             }
         }
         Expr::Select { arms, .. } => {
             for arm in arms {
-                inplace_expr(&arm.pattern, names);
-                inplace_expr(&arm.value, names);
+                placement_expr(&arm.pattern, names);
+                placement_expr(&arm.value, names);
             }
         }
         Expr::For { range, body, .. } => {
-            inplace_expr(range, names);
-            inplace_block(body, names);
+            placement_expr(range, names);
+            placement_block(body, names);
         }
-        Expr::CompileError { message, .. } => inplace_expr(message, names),
+        Expr::CompileError { message, .. } => placement_expr(message, names),
         Expr::Ident(_, _) | Expr::Int(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => {}
         _ => {}
     }
@@ -484,6 +498,15 @@ impl Refs<'_> {
             }
             Expr::Call { callee, args, .. } | Expr::Place { callee, args, .. } => {
                 self.reads_constants |= self.in_generic_default;
+                // A field is normally just a member of its base. In a call
+                // position it can name an extension method in this module.
+                let mut root = callee.as_ref();
+                while let Expr::GenericApp { callee: inner, .. } | Expr::Group(inner, _) = root {
+                    root = inner;
+                }
+                if let Expr::Field { field, .. } = root {
+                    self.names.push(field.clone());
+                }
                 self.expr(callee);
                 self.call_args(args);
             }

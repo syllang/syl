@@ -7,7 +7,7 @@ use crate::{
     CompileError,
     hir::resolve::HirResolution,
     hir::view::HirDesignViewExt,
-    hir::{HirBodyExpr, HirCallable, HirDefKind, HirDesign},
+    hir::{HirBodyExpr, HirCallable, HirDefKind, HirDesign, HirMapItem},
     ir::{mir::MirTypeRef, mir::MirTypeRefExt, mir_type_resolve::MirTypeDefinitionResolver},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +15,8 @@ use syl_hir::DefId;
 
 pub(super) trait CapabilityContext {
     fn callables(&self) -> &BTreeMap<DefId, HirCallable>;
+
+    fn maps(&self) -> &BTreeMap<DefId, HirMapItem>;
 
     fn resolve_place(&self, owner: DefId, expr: &HirBodyExpr) -> PlaceResolution;
 
@@ -43,6 +45,10 @@ pub(super) trait CapabilityContext {
 impl CapabilityContext for HirDesign {
     fn callables(&self) -> &BTreeMap<DefId, HirCallable> {
         self.callables()
+    }
+
+    fn maps(&self) -> &BTreeMap<DefId, HirMapItem> {
+        self.maps()
     }
 
     fn resolve_place(&self, owner: DefId, expr: &HirBodyExpr) -> PlaceResolution {

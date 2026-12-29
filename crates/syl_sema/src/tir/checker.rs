@@ -330,8 +330,12 @@ impl TypePhaseChecker {
         }
         self.current_owner = None;
         self.current_owner_span = None;
+        let resolve_method = |owner, callee: &HirBodyExpr| {
+            self.extension_method_call(owner, callee)
+                .map(|call| call.method)
+        };
         if errors.is_empty()
-            && let Err(error) = CapabilityChecker::new(self.hir()).check()
+            && let Err(error) = CapabilityChecker::new(self.hir(), &resolve_method).check()
         {
             errors.push(error);
         }

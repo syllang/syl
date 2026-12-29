@@ -170,6 +170,7 @@ struct DemandResolver<'db> {
     walk: DemandWalk<'db>,
     inplace: BTreeSet<String>,
     scanned: HashSet<SymbolKey>,
+    observer_cells: HashSet<SymbolKey>,
     reads_constants: bool,
 }
 
@@ -186,6 +187,7 @@ impl<'db> DemandResolver<'db> {
             },
             inplace: BTreeSet::new(),
             scanned: HashSet::new(),
+            observer_cells: HashSet::new(),
             reads_constants: false,
         }
     }
@@ -312,7 +314,43 @@ impl<'db> DemandResolver<'db> {
         }
     }
 
-    /// Pull full bodies of functions, maps, and `inplace` cells the owner expands.
+    // Input-only observers must have a visible implementation all the way
+    // down, including non-generic child placements. Track exact symbols so
+    // unrelated modules with a same-named cell remain independent.
+    fn observe_hierarchy(&mut self, module: &'db [String], name: &str) {
+        let mut pending = vec![(module, name.to_string())];
+        while let Some((module, name)) = pending.pop() {
+            let Some(file) = file_for_module(self.db, self.revision, module) else {
+                continue;
+            };
+            for hit in named_hits(self.db, file, &name) {
+                if !self.observer_cells.insert(hit.key.clone()) {
+                    continue;
+                }
+                let symbol = intern_symbol(self.db, &hit.key);
+                match hit.key.kind {
+                    SymbolKind::Use => {
+                        let contract = declaration_contract(self.db, self.revision, symbol);
+                        if let Some(path) = contract.use_path.as_ref()
+                            && let Some(target) = import_module(path)
+                            && let Some(leaf) = path.last()
+                        {
+                            pending.push((target, leaf.clone()));
+                        }
+                    }
+                    SymbolKind::Cell => {
+                        let item = super::owner_item(self.db, file, symbol);
+                        for child in super::refs::placement_callees(&item.0, false) {
+                            pending.push((module, child));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Pull full bodies needed by specialization, observer checks or elaboration.
     fn expand_companion_bodies(&mut self, owner: SymbolId, type_check: bool) {
         loop {
             let mut scanned_new = false;
@@ -329,8 +367,17 @@ impl<'db> DemandResolver<'db> {
                             let symbol = intern_symbol(self.db, &hit.key);
                             let sig = super::symbol_signature(self.db, self.revision, file, symbol);
                             match &sig.item {
-                                Item::Cell(c) => !c.generics.is_empty(),
-                                Item::Map(m) => !m.generics.is_empty(),
+                                Item::Cell(c) => {
+                                    if !same_symbol(self.db, owner, &hit.key)
+                                        && potential_observer(c)
+                                    {
+                                        self.observe_hierarchy(module, &name);
+                                    }
+                                    !c.generics.is_empty() || self.observer_cells.contains(&hit.key)
+                                }
+                                Item::Map(m) => {
+                                    !m.generics.is_empty() || m.params.iter().any(view_parameter)
+                                }
                                 _ => false,
                             }
                         }
@@ -450,6 +497,25 @@ impl<'db> DemandResolver<'db> {
             ));
         }
         files
+    }
+}
+
+fn potential_observer(cell: &syl_syntax::CallableItem) -> bool {
+    use syl_syntax::ParamDirection;
+    cell.result.is_none()
+        && cell
+            .params
+            .iter()
+            .all(|p| p.dir == Some(ParamDirection::In))
+        && cell.params.iter().any(view_parameter)
+}
+
+fn view_parameter(param: &syl_syntax::Param) -> bool {
+    use syl_syntax::TypeExpr;
+    match &param.ty {
+        TypeExpr::ViewSelect { .. } => true,
+        TypeExpr::Array { elem, .. } => matches!(elem.as_ref(), TypeExpr::ViewSelect { .. }),
+        _ => false,
     }
 }
 

@@ -275,7 +275,7 @@ impl TypePhaseChecker {
             .flatten()
                 && self.hir.def_kind(call.method) == Some(HirDefKind::Map)
             {
-                return Ok(());
+                return self.check_hardware_value_expr(call.receiver, errors);
             }
             let Some(name) = self.expr_name(callee) else {
                 errors.push(CompileError::lowering_at(
@@ -360,6 +360,19 @@ impl TypePhaseChecker {
                 callee.span(),
             ));
         } else {
+            if let Some(call) = Self::record_recoverable(
+                errors,
+                self.checked_extension_method_call(self.current_owner()?, callee),
+            )
+            .flatten()
+                && self.hir.def_kind(call.method) == Some(HirDefKind::Map)
+            {
+                self.check_map_expr(call.receiver, errors)?;
+                for arg in args {
+                    self.check_map_expr(&arg.value, errors)?;
+                }
+                return Ok(());
+            }
             let Some(name) = self.expr_name(callee) else {
                 errors.push(CompileError::lowering_at(
                     TirError::InvalidElaborationExpression,
@@ -372,18 +385,6 @@ impl TypePhaseChecker {
             };
             let builtin =
                 BuiltinResolver::new(&self.hir, self.current_owner).resolve_call_callee(callee);
-            if let Some(call) = Self::record_recoverable(
-                errors,
-                self.checked_extension_method_call(self.current_owner()?, callee),
-            )
-            .flatten()
-                && self.hir.def_kind(call.method) == Some(HirDefKind::Map)
-            {
-                for arg in args {
-                    self.check_map_expr(&arg.value, errors)?;
-                }
-                return Ok(());
-            }
             if !matches!(
                 builtin,
                 Some(BuiltinIntrinsic::HighZ | BuiltinIntrinsic::Zero)
