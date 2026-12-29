@@ -1,0 +1,6 @@
+{
+  "name": "syl-vsix-packager",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "dependencies": { "@vscode/vsce": "4.1.1" }
+}
