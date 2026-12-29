@@ -124,10 +124,12 @@ def build_vsix(staging: Path, output: Path, version: str, offline: bool) -> None
 
 def installation(version: str, prefix: str) -> bytes:
     if os.name == "nt":
+        python = "python"
         checksum = f"Get-FileHash -Algorithm SHA256 .\\{prefix}.zip"
         extract = f"Expand-Archive .\\{prefix}.zip -DestinationPath ."
         path = '$env:Path = "$PWD\\bin;$env:Path"'
     else:
+        python = "python3"
         sha256 = "shasum -a 256" if "apple-darwin" in prefix else "sha256sum"
         checksum = f"{sha256} {prefix}.zip"
         extract = f"unzip {prefix}.zip"
@@ -156,6 +158,15 @@ Both programs include the standard library and need writable temporary storage.
 An explicit std root, SYL_STD_ROOT or a nearby share/syl/std or examples/std
 can override the embedded sources.
 
+Optional offline exercise with Python 3.11 or later
+
+    {python} -I -B examples/agent/diagnose.py
+
+This script creates a temporary project, locates a duplicate driver using
+the compiler's JSON diagnostics, removes that specific duplicate, and
+checks both inverter inputs against the simulator. It links the resulting
+waveform to the source and generated RTL. It uses no model or network.
+
 To enable VS Code, install editor/syl-{version}.vsix via Install from VSIX,
 then open a .syl file in a trusted workspace. Restart VS Code after changing
 PATH or set syl.lsp.path in user settings to the absolute syl_lsp executable
@@ -180,6 +191,7 @@ def package(staging: Path, output: Path, offline: bool) -> None:
     files["INSTALL.txt"] = installation(version, prefix)
     (output / "INSTALL.txt").write_bytes(files["INSTALL.txt"])
     files["examples/increment.syl"] = (ASSETS / "increment.syl").read_bytes()
+    files["examples/agent/diagnose.py"] = (ROOT / "examples/agent/diagnose.py").read_bytes()
 
     std = ROOT / "examples/std"
     manifest = pretty(
