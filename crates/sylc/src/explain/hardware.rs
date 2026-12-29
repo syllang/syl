@@ -60,6 +60,22 @@ cell Top(q: inout [2]Bit, i: in Bit, d: in Bit) {
         ),
     },
     Explanation {
+        code: "E_MIDDLE_HIDDEN_INOUT_ENABLE",
+        summary: "An indexed inout drive receives a tri-state value through an intermediate signal or instance.",
+        suggestion: "Follow the related location to the high-impedance driver. Pass its data and enable separately and select z() directly on the indexed pin. This keeps the selected lane released when the enable is low.",
+        example: inout(
+            r#"cell Top(q: inout [2]Bit, i: in Bit, en: in Bit, d: in Bit) {
+    signal pin: Bit := select { en => d, default => z<Bit>() }
+    q[i] := pin
+}
+"#,
+            r#"cell Top(q: inout [2]Bit, i: in Bit, en: in Bit, d: in Bit) {
+    q[i] := select { en => d, default => z<Bit>() }
+}
+"#,
+        ),
+    },
+    Explanation {
         code: "E_MIDDLE_INOUT_DECODE_LIMIT",
         summary: "An indexed inout drive needs too many selectable lanes.",
         suggestion: "Multiply the sizes of the run-time dimensions and compare the result with the reported limit. Use a fixed slice or smaller subarray where the interface permits. Here only bit zero of the selected row is wired, so the decoder selects 128 lanes instead of 8192.",
