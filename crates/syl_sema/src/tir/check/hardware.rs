@@ -117,7 +117,7 @@ impl TypePhaseChecker {
         {
             return self.check_range(expected, n, expr.span());
         }
-        if !self.expr_compatible_for_return(expected, expr) {
+        if !self.hardware_value_compatible(owner, expected, &actual, expr) {
             if matches!(expected, TirType::Reset { .. }) && !matches!(actual, TirType::Reset { .. })
             {
                 return Err(CompileError::lowering_at(
@@ -128,11 +128,9 @@ impl TypePhaseChecker {
                     expr.span(),
                 ));
             }
+            let (expected, actual) = self.mismatch_labels(expected, &actual);
             return Err(CompileError::lowering_at(
-                TirError::TypeMismatch {
-                    expected: expected.label(),
-                    actual: actual.label(),
-                },
+                TirError::TypeMismatch { expected, actual },
                 expr.span(),
             ));
         }

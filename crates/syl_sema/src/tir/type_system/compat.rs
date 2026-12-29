@@ -156,28 +156,18 @@ impl TypePhaseChecker {
         }
     }
 
-    pub(in crate::tir) fn expr_compatible_for_return(
+    pub(in crate::tir) fn hardware_value_compatible(
         &self,
+        owner: DefId,
         expected: &TirType,
+        actual: &TirType,
         expr: &HirBodyExpr,
     ) -> bool {
-        use crate::hir::HirExprNode;
-        match &expr.node {
-            HirExprNode::Group(inner) => self.expr_compatible_for_return(expected, inner),
-            HirExprNode::Match { arms, .. } => arms
-                .iter()
-                .all(|arm| self.expr_compatible_for_return(expected, &arm.value)),
-            HirExprNode::Select { arms, .. } => arms
-                .iter()
-                .all(|arm| self.expr_compatible_for_return(expected, &arm.value)),
-            _ => self.current_owner().is_ok_and(|owner| {
-                self.types_compatible_for_return(
-                    expected,
-                    &self.infer_expr_type(owner, expr),
-                    self.is_contextual_hardware_value(owner, expr),
-                )
-            }),
-        }
+        self.types_compatible_for_return(
+            expected,
+            actual,
+            self.is_contextual_hardware_value(owner, expr),
+        )
     }
 
     // A complete array length must be positive. On that domain, N-K and
@@ -292,18 +282,24 @@ impl TypePhaseChecker {
                         | TirType::SInt { .. }
                 )
             {
-                Self::record_recoverable(errors, self.check_hardware_type(expected, expr));
+                // A typed nested branch has already checked its own arms against
+                // that type. Contextual literals still need the enclosing width.
+                if !self.types_compatible_for_return(expected, actual, false) {
+                    Self::record_recoverable(errors, self.check_hardware_type(expected, expr));
+                }
             } else if !self.types_compatible_for_return(
                 expected,
                 actual,
                 self.is_contextual_hardware_value(owner, expr),
             ) {
+                let mut value = *expr;
+                while let crate::hir::HirExprNode::Group(inner) = &value.node {
+                    value = inner;
+                }
+                let (expected, actual) = self.mismatch_labels(expected, actual);
                 errors.push(CompileError::lowering_at(
-                    TirError::TypeMismatch {
-                        expected: expected.label(),
-                        actual: actual.label(),
-                    },
-                    expr.span(),
+                    TirError::TypeMismatch { expected, actual },
+                    value.span(),
                 ));
             }
         }

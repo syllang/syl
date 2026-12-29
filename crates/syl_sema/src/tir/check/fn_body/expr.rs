@@ -13,6 +13,16 @@ impl TypePhaseChecker {
         env: &FnTypeEnv,
         errors: &mut Vec<CompileError>,
     ) -> Result<TirType, CompileError> {
+        self.check_fn_expr_in(expr, env, false, errors)
+    }
+
+    pub(super) fn check_fn_expr_in(
+        &mut self,
+        expr: &HirBodyExpr,
+        env: &FnTypeEnv,
+        returning: bool,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<TirType, CompileError> {
         let owner = self.current_owner()?;
         self.checked_exprs += 1;
         let ty = match &expr.node {
@@ -27,9 +37,8 @@ impl TypePhaseChecker {
                     .unwrap_or_else(|| self.infer_expr_type(owner, expr)),
                 _ => self.infer_expr_type(owner, expr),
             },
-            HirExprNode::Group(inner) | HirExprNode::GenericApp { callee: inner, .. } => {
-                self.check_fn_expr(inner, env, errors)?
-            }
+            HirExprNode::Group(inner) => self.check_fn_expr_in(inner, env, returning, errors)?,
+            HirExprNode::GenericApp { callee, .. } => self.check_fn_expr(callee, env, errors)?,
             HirExprNode::Unary { op, expr: inner } => {
                 let actual = self.check_fn_expr(inner, env, errors)?;
                 let expected = match op {
@@ -125,7 +134,7 @@ impl TypePhaseChecker {
                 }
             }
             HirExprNode::Block(block) => {
-                self.check_fn_block(block, &mut env.clone(), errors)?;
+                self.check_fn_block_in(block, &mut env.clone(), returning, errors)?;
                 block
                     .tail
                     .as_ref()
@@ -136,9 +145,11 @@ impl TypePhaseChecker {
                 let target_ty = self.check_fn_expr(target, env, errors)?;
                 self.check_patterns(target, &target_ty, arms, errors);
                 for arm in arms {
-                    self.check_fn_expr(&arm.value, env, errors)?;
+                    self.check_fn_expr_in(&arm.value, env, returning, errors)?;
                 }
-                self.check_branch_types(arms.iter().map(|arm| &arm.value), errors);
+                if !returning || !arms.iter().any(|arm| Self::fn_arm_has_block(&arm.value)) {
+                    self.check_branch_types(arms.iter().map(|arm| &arm.value), errors);
+                }
                 self.infer_branch_type(owner, arms.iter().map(|arm| &arm.value))
             }
             HirExprNode::Place { callee, args, .. } => {
