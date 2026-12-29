@@ -1,12 +1,12 @@
 //! Bind cell arguments in the same order for port types and inline bodies.
+use super::super::connections::BoundCall;
 use super::{EirBuilder, Env};
 use crate::{
     const_eval::ConstValue,
-    eir::{EirBinaryOp, EirExpr, EirParamBind},
+    eir::{EirBinaryOp, EirExpr, EirItem, EirParamBind},
     mir::{MirBinaryOp, MirConstExpr, MirTypeRef},
     program::{ElabExpr, ElabExprNode, ElabSignatureGenericParam},
 };
-use std::collections::HashMap;
 use syl_hir::DefId;
 
 impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
@@ -172,43 +172,24 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         }
     }
 
-    pub(in crate::eir::build) fn generic_actuals_for_elab(
+    fn actual_param(
         &self,
-        def: DefId,
-        callee: &ElabExpr,
+        generic: &ElabSignatureGenericParam,
+        arg: &MirTypeRef,
         env: &Env,
-    ) -> Vec<EirParamBind> {
-        let ElabExprNode::GenericApp { args, .. } = &callee.node else {
-            return Vec::new();
+    ) -> EirParamBind {
+        let Some(kind) = &generic.kind else {
+            return EirParamBind::new(
+                format!("{}_WIDTH", generic.name),
+                self.width(env.owner, arg),
+            );
         };
-        let mut out = Vec::new();
-        if let Some(callable) = self.program.callable_by_def(def) {
-            for (idx, generic) in callable.generics().iter().enumerate() {
-                if self.is_domain_param(generic) {
-                    continue;
-                }
-                if let Some(arg) = self.explicit_cell_arg(args.get(idx), generic, env) {
-                    let owner = env.owner.or(Some(def));
-                    if generic.kind.is_none() {
-                        out.push(EirParamBind::new(
-                            format!("{}_WIDTH", generic.name),
-                            self.width(owner, &arg),
-                        ));
-                    } else {
-                        let value = if matches!(
-                            generic.kind.as_ref().and_then(MirTypeRef::path_name),
-                            Some("nat" | "bool")
-                        ) {
-                            self.type_value(owner, &arg)
-                        } else {
-                            self.type_value_in_env(owner, &arg, env)
-                        };
-                        out.push(EirParamBind::new(&generic.name, value));
-                    }
-                }
-            }
-        }
-        out
+        let value = if matches!(kind.path_name(), Some("nat" | "bool")) {
+            self.type_value(env.owner, arg)
+        } else {
+            self.type_value_in_env(env.owner, arg, env)
+        };
+        EirParamBind::new(&generic.name, value)
     }
 
     fn type_value_in_env(&self, owner: Option<DefId>, ty: &MirTypeRef, env: &Env) -> String {
@@ -230,56 +211,33 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         self.type_value(owner, ty)
     }
 
-    pub(in crate::eir::build) fn call_type_replacements(
+    // Evaluate each actual and default once. The result wire, port
+    // connections and an inline body all use the same captured names.
+    pub(in crate::eir::build) fn bind_call_generics(
         &self,
-        def: DefId,
         callee: &ElabExpr,
-        caller: &Env,
-    ) -> HashMap<String, MirTypeRef> {
-        let mut env = Env::with_owner(def);
-        if let Some(callable) = self.program.callable_by_def(def) {
-            self.insert_call_generics(&mut env, callable.generics(), callee, caller);
-        }
-        env.type_replacements
-    }
-
-    // Fold package constants at the declaration before replacing generic
-    // names. An argument may itself refer to a different caller-side name.
-    fn specialize_nat_default(&self, expr: &MirTypeRef, env: &Env) -> MirTypeRef {
-        let mut replacements = env.type_replacements.clone();
-        let mut nodes: Vec<_> = expr.nat_expr().into_iter().collect();
-        while let Some(node) = nodes.pop() {
-            if let Some(name) = node.ident()
-                && !replacements.contains_key(name)
-                && let EirExpr::Int(n) = self.elab_ident(name, env)
-            {
-                replacements.insert(
-                    name.to_owned(),
-                    MirTypeRef::path_type(vec![n.to_string()], node.span()),
-                );
-            } else if let Some((_, args)) = node.builtin() {
-                nodes.extend(args);
-            } else if let Some((_, left, right)) = node.binary() {
-                nodes.extend([left, right]);
-            }
-        }
-        expr.subst(&replacements)
-    }
-
-    pub(in crate::eir::build) fn insert_call_generics(
-        &self,
-        env: &mut Env,
-        generics: &[ElabSignatureGenericParam],
-        callee: &ElabExpr,
-        caller: &Env,
-    ) {
+        caller: &mut Env,
+        items: &mut Vec<EirItem>,
+    ) -> BoundCall {
+        let Some(def) = self.callee_def_from_elab(callee, caller) else {
+            return BoundCall::default();
+        };
+        let Some(callable) = self.program.callable_by_def(def) else {
+            return BoundCall::default();
+        };
+        let mut bound = BoundCall::default();
+        let env = &mut bound.env;
+        env.owner = Some(def);
         let args = match &callee.node {
             ElabExprNode::GenericApp { args, .. } => args.as_slice(),
             _ => &[],
         };
-        for (idx, generic) in generics.iter().enumerate() {
+        for (idx, generic) in callable.generics().iter().enumerate() {
             let actual = self.explicit_cell_arg(args.get(idx), generic, caller);
             if let Some(arg) = &actual {
+                if !self.is_domain_param(generic) {
+                    bound.params.push(self.actual_param(generic, arg, caller));
+                }
                 env.type_replacements
                     .insert(generic.name.clone(), arg.clone());
             }
@@ -290,11 +248,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             let value = if let Some(arg) = actual {
                 self.type_arg_value(caller.owner, &arg)
             } else if let Some(default) = &generic.default {
-                let value = match self.elab_const_value(default, env) {
-                    Ok(ConstValue::Nat(n)) => EirExpr::Int(n),
-                    Ok(ConstValue::Bool(b)) => EirExpr::Bool(b),
-                    _ => self.elab_expr(default, env),
-                };
+                let value = self.parameter_default(default, env, kind.path_name() == Some("nat"));
                 // A selection can become constant only after the earlier
                 // parameters are supplied. Never capture a caller name in
                 // the callee environment while folding its selected arm.
@@ -303,6 +257,28 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                     && let Some(n) = Self::eval_local_nat_expr(&value, &Env::default())
                 {
                     EirExpr::Int(n)
+                } else {
+                    value
+                };
+                // A series of dependent defaults is a graph, not an
+                // expanded tree. Materialize each symbolic calculation
+                // before declaring a wire whose width depends on it.
+                let value = if !matches!(
+                    value,
+                    EirExpr::Int(_) | EirExpr::Bool(_) | EirExpr::Ident(_)
+                ) && (generic.nat_default.is_some()
+                    || kind.path_name() == Some("bool"))
+                {
+                    let name =
+                        caller.wire_label(&format!("syl_param_{}", generic.name), callee.span());
+                    items.push(EirItem::StaticParam {
+                        name: name.clone(),
+                        value,
+                        origin: caller.origin(callee.span()).with_field(&generic.name),
+                    });
+                    caller.reserve_physical_name(&name);
+                    caller.declare_static_name(&name);
+                    EirExpr::ident(name)
                 } else {
                     value
                 };
@@ -317,11 +293,6 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                 };
                 if let Some(arg) = replacement {
                     env.type_replacements.insert(generic.name.clone(), arg);
-                } else if let Some(expr) = &generic.nat_default {
-                    // Keep the caller's symbolic operands in the type of a
-                    // returned wire. A child's parameter is out of scope there.
-                    let actual = self.specialize_nat_default(expr, env);
-                    env.type_replacements.insert(generic.name.clone(), actual);
                 } else if kind.path_name() == Some("nat") {
                     self.constant_error.borrow_mut().get_or_insert_with(|| {
                         crate::CompileError::lowering_at(
@@ -342,5 +313,6 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             };
             env.insert(&generic.name, value, kind.clone());
         }
+        bound
     }
 }

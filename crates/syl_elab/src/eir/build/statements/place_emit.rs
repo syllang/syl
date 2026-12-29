@@ -6,7 +6,7 @@ use crate::{
 };
 use syl_span::Span;
 
-use super::super::connections::{InstanceEmitRequest, ViewSignalSpec};
+use super::super::connections::{BoundCall, InstanceEmitRequest, ViewSignalSpec};
 use super::{EirBuilder, Env, ExprPlaceEmit};
 
 #[non_exhaustive]
@@ -47,8 +47,8 @@ where
         request: NamedExprPlaceEmit<'_>,
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
-        let mut items = self.capture_mutable_args(request.callee, env);
-        if let Some(result_ty) = self.callable_result_type_from_elab(request.callee, env) {
+        let (mut items, binding) = self.capture_call(request.callee, env);
+        if let Some(result_ty) = self.bound_result_type(&binding.env) {
             let mut signal_env = env.clone();
             items.extend(self.emit_result_signals(
                 ViewSignalSpec {
@@ -61,6 +61,7 @@ where
             ));
         }
         items.extend(self.emit_instance(InstanceEmitRequest {
+            binding,
             source_name: request.source_name,
             inst_name: request.inst_name,
             callee: request.callee,
@@ -72,10 +73,20 @@ where
         Ok(items)
     }
 
+    pub(super) fn capture_call(
+        &self,
+        callee: &ElabExpr,
+        env: &mut Env,
+    ) -> (Vec<EirItem>, BoundCall) {
+        let mut items = self.capture_mutable_args(callee, env);
+        let binding = self.bind_call_generics(callee, env, &mut items);
+        (items, binding)
+    }
+
     // Parameter bindings and dependent result types need an immutable
     // name for a symbolic software expression. A subsequent assignment
     // invalidates the snapshot in Env, leaving earlier instances intact.
-    pub(super) fn capture_mutable_args(&self, callee: &ElabExpr, env: &mut Env) -> Vec<EirItem> {
+    fn capture_mutable_args(&self, callee: &ElabExpr, env: &mut Env) -> Vec<EirItem> {
         let mut items = Vec::new();
         let ElabExprNode::GenericApp { args, .. } = &callee.node else {
             return items;

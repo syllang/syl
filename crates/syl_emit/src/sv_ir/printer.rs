@@ -167,6 +167,16 @@ impl<'a> SvPrinter<'a> {
         self.out.push_str("endmodule\n");
     }
 
+    // Evaluate with a positive sign bit over the full u64 domain, then
+    // expose the same natural width (at least 32 bits) as a literal.
+    fn computed_nat(&mut self, name: &str, expression: &str, pad: &str, end: &str) -> String {
+        let value = format!("{name}$nat");
+        self.out.push_str(&format!(
+            "{pad}localparam signed [64:0] {value} = {expression}{end}\n"
+        ));
+        format!("(({value} <= 65'sd2147483647) ? 32 : 1 + $clog2({value} + 65'd1))'({value})")
+    }
+
     fn param(&mut self, param: &SvParam, comma: &str) {
         let default = match &param.default {
             SvParamDefault::Text(text) => symbolic(text).into_owned(),
@@ -183,17 +193,7 @@ impl<'a> SvPrinter<'a> {
                     .push_str(&format!(" = {text}{comma}\n    `endif\n"));
                 return;
             }
-            SvParamDefault::ComputedNat(expr) => {
-                // Evaluate the full u64 domain with a positive sign bit. Once
-                // computed, a nat used in hardware has a signed decimal's
-                // natural width (at least 32 bits), just like a literal.
-                let value = format!("{}$nat", param.name);
-                self.out
-                    .push_str(&format!("    localparam signed [64:0] {value} = {expr},\n"));
-                format!(
-                    "(({value} <= 65'sd2147483647) ? 32 : 1 + $clog2({value} + 65'd1))'({value})"
-                )
-            }
+            SvParamDefault::ComputedNat(expr) => self.computed_nat(&param.name, expr, "    ", ","),
         };
         self.doc(4, param.doc.as_deref());
         self.out.push_str("    parameter ");
@@ -262,10 +262,16 @@ impl<'a> SvPrinter<'a> {
         match item {
             SvItem::Source(comment) => self.doc(indent, Some(comment)),
             SvItem::LocalParam { name, value } => {
+                let computed = expr::needs_wide_local(value)
+                    .then(|| self.computed_nat(name, &parameter_expression(value), &pad, ";"));
                 self.out.push_str(&format!("{pad}localparam "));
                 self.identifier("localparam", name, |_| {});
                 self.out.push_str(" = ");
-                self.expr(value);
+                if let Some(text) = computed {
+                    self.out.push_str(&text);
+                } else {
+                    self.expr(value);
+                }
                 self.out.push_str(";\n");
             }
             SvItem::Wire { width, name, kind } => {

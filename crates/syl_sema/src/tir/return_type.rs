@@ -144,6 +144,7 @@ impl<'a> ReturnTypeResolver<'a> {
                         super::type_system::TirConstTermResolver::new(self.checker, self.callee_def)
                             .nat_argument(default)
                 {
+                    term.check_expanded_size(&bindings, default.span())?;
                     let term = term.substitute(&bindings);
                     if term.invalid_dimension() {
                         return Err(CompileError::lowering_at(
