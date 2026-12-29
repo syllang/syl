@@ -159,6 +159,15 @@ pub(super) static ENTRIES: &[Explanation] = &[
         ),
     },
     Explanation {
+        code: "E_MIDDLE_CONST_WORD_LIMIT",
+        summary: "A hardware constant exceeds the width or arithmetic budget for compile-time evaluation.",
+        suggestion: "Keep each constant within 1,048,576 bits and each expression within 4,194,304 operations on 64-bit words. Check shift counts and operand widths, especially for multiplication and division. Move calculations that need runtime inputs into the circuit.",
+        example: source(
+            "const Mask: UInt<1048577> = 1\n",
+            "const Mask: UInt<256> = 1\n",
+        ),
+    },
+    Explanation {
         code: "E_MIDDLE_BOOL_IN_HARDWARE_VALUE",
         summary: "A compile-time bool is being used as a hardware value.",
         suggestion: "Use Bit values for hardware signals. To choose hardware at elaboration time, use a bool condition in an if statement.",
