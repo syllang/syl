@@ -1,7 +1,8 @@
 use super::{
-    BasicBlock, BlockId, ConstEvalEnv, ConstExpr, ConstFunction, ConstFunctionParts, ConstLocal,
-    ConstMirBuilder, ConstMirLoweringContext, ConstMirProgram, ConstStmt, ConstStructDef,
-    ConstStructFieldDef, ConstStructKind, Terminator, lower::ExprLowerer,
+    BasicBlock, BlockId, ConstEvalEnv, ConstEvaluator, ConstExpr, ConstFunction,
+    ConstFunctionParts, ConstLocal, ConstMirBuilder, ConstMirLoweringContext, ConstMirProgram,
+    ConstStmt, ConstStructDef, ConstStructFieldDef, ConstStructKind, Terminator,
+    lower::ExprLowerer,
 };
 use crate::{
     CompileError,
@@ -84,15 +85,15 @@ impl<'a> ConstMirBuilder<'a> {
             .lower_expr(expr)
     }
 
-    pub(crate) fn lower_const_expr_in(
+    pub(crate) fn lower_const_expr_in<'p>(
         &self,
         owner: DefId,
         expr: &HirBodyExpr,
-        program: &ConstMirProgram,
         env: &ConstEvalEnv,
+        evaluator: impl Fn() -> ConstEvaluator<'p>,
     ) -> ConstExpr {
         ExprLowerer::new(self, owner)
-            .with_guards(&|guard| program.evaluator().expr_value(guard, &mut env.clone()).ok())
+            .with_guards(&|guard| evaluator().expr_value(guard, &mut env.clone()).ok())
             .lower_expr(expr)
     }
 }

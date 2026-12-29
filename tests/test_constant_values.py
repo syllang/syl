@@ -15,7 +15,7 @@ from reference_test import Case, Word
 from scalar_cases_test import CORPUS_SHA256, scalar_cases
 from wide_cases_test import wide_cases
 from word_backends_test import check_batch, check_verilator, chunks, unsupported
-from word_cost_test import workload
+from word_cost_test import measure, workload
 
 
 class ConstantTests(unittest.TestCase):
@@ -152,3 +152,20 @@ class WordTests(unittest.TestCase):
         source, expected = workload(8, 3)
         self.assertEqual(source.count("hold(A - "), 3)
         self.assertEqual(expected, "011111100111111110000000")
+
+    def test_isolated_benchmark_checks_results_and_process_status(self):
+        if sys.platform not in ("linux", "darwin"):
+            cmd = [sys.executable, "-B", VALUES / "word_cost_test.py", sys.executable]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires Linux or macOS", result.stderr)
+            return
+        cmd = [sys.executable, "-I", "-S", "-c"]
+        good = [*cmd, 'print("q=101")']
+        result = measure(good, VALUES, "101")
+        self.assertGreater(result["peak_rss_bytes"], 0)
+        self.assertGreater(result["wall_ns"], 0)
+        with self.assertRaisesRegex(ValueError, "expected q"):
+            measure(good, VALUES, "111")
+        with self.assertRaisesRegex(ValueError, "exited 17"):
+            measure([*cmd, "raise SystemExit(17)"], VALUES, "101")

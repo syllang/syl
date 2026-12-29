@@ -1,10 +1,7 @@
 //! Scalar domains retained when lowering typed constants to const MIR.
-use super::{BindingRef, PackedWidthResolver, TirDesign, TirType};
+use super::{BindingRef, PackedWidthResolver, TirDesign, TirType, TypeId};
 use crate::tir::TirConstTerm;
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, OnceLock},
-};
+use std::{collections::BTreeMap, sync::OnceLock};
 use syl_hir::{DefId, ExprId, HirExprNode, MirTypeRef, resolution::HirResolution};
 
 #[derive(Clone, Copy)]
@@ -53,19 +50,35 @@ struct DeferredWord {
 
 enum WordType {
     Known(ScalarDomain),
-    Deferred(Arc<DeferredWord>),
+    Deferred(Box<DeferredWord>),
 }
 
 pub(super) struct WordTypes {
-    expressions: BTreeMap<ExprId, WordType>,
-    bindings: BTreeMap<BindingRef, WordType>,
+    expressions: Vec<(ExprId, TypeId)>,
+    bindings: Vec<(BindingRef, TypeId)>,
+    // TypeId is the arena index. Resolve a layout once per interned type,
+    // even in a long sequence of aliases.
+    layouts: Vec<Option<WordType>>,
+}
+
+// The source maps are ordered and unique. Preserve that order for binary
+// search without rebuilding two trees for every constant initializer.
+fn word_index<K: Copy>(
+    types: &BTreeMap<K, TypeId>,
+    layouts: &[Option<WordType>],
+) -> Vec<(K, TypeId)> {
+    types
+        .iter()
+        .filter_map(|(&id, &ty)| {
+            layouts.get(ty.get())?.as_ref()?;
+            Some((id, ty))
+        })
+        .collect()
 }
 
 impl WordTypes {
     pub(super) fn new(tir: &TirDesign) -> Self {
-        let mut deferred = BTreeMap::new();
-        let mut word = |id| {
-            let ty = tir.type_table.get(id)?;
+        let word = |(_, ty): (TypeId, &TirType)| {
             let domain = ScalarDomain::of(ty)?;
             let ScalarDomain::Word {
                 width: None,
@@ -80,27 +93,23 @@ impl WordTypes {
                 }
                 _ => return None,
             };
-            let layout = deferred.entry(id).or_insert_with(|| {
-                Arc::new(DeferredWord {
-                    term: term.clone(),
-                    signed,
-                    domain: OnceLock::new(),
-                })
-            });
-            Some(WordType::Deferred(Arc::clone(layout)))
+            Some(WordType::Deferred(Box::new(DeferredWord {
+                term: term.clone(),
+                signed,
+                domain: OnceLock::new(),
+            })))
         };
+        let layouts: Vec<_> = tir.type_table.iter().map(word).collect();
         Self {
-            expressions: tir
-                .expr_types
-                .iter()
-                .filter_map(|(&id, &ty)| Some((id, word(ty)?)))
-                .collect(),
-            bindings: tir
-                .binding_types
-                .iter()
-                .filter_map(|(&id, &ty)| Some((id, word(ty)?)))
-                .collect(),
+            expressions: word_index(&tir.expr_types, &layouts),
+            bindings: word_index(&tir.binding_types, &layouts),
+            layouts,
         }
+    }
+
+    fn layout<K: Ord + Copy>(&self, index: &[(K, TypeId)], id: K) -> Option<&WordType> {
+        let position = index.binary_search_by_key(&id, |&(key, _)| key).ok()?;
+        self.layouts.get(index[position].1.get())?.as_ref()
     }
 }
 
@@ -146,15 +155,13 @@ impl PackedWidthResolver {
 
     fn binding_domain(&self, binding: BindingRef) -> Option<ScalarDomain> {
         self.2
-            .bindings
-            .get(&binding)
+            .layout(&self.2.bindings, binding)
             .map(|word| self.word_domain(word))
     }
 
     fn annotated_domain(&self, id: ExprId) -> Option<ScalarDomain> {
         self.2
-            .expressions
-            .get(&id)
+            .layout(&self.2.expressions, id)
             .map(|word| self.word_domain(word))
     }
 

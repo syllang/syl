@@ -168,20 +168,18 @@ impl TirConstEnv {
             else {
                 continue;
             };
-            let Some(local) = checker.hir.locals().iter().find(|local| local.id == *id) else {
+            let Some(local) = checker.hir.local(*id) else {
                 return Ok(None);
             };
             env.bind(local.name.clone(), value);
         }
-        for (name, id) in &self.visible {
-            if let Some(bits) = self.words.get(id).and_then(|word| word.to_const(&program)) {
-                env.bind(name.clone(), bits);
-            }
-        }
-        let lowered = lowering.lower_const_expr_in(self.owner, expr, &program, &env);
-        let mut evaluator = program.evaluator();
+        // A block can contain many immutable words. Borrow only those read by
+        // this initializer, using the same resolved locals for guards and values.
+        let word = |id| self.words.get(&id)?.to_const(&program);
+        let evaluator = || program.evaluator().with_local_words(&word);
+        let lowered = lowering.lower_const_expr_in(self.owner, expr, &env, evaluator);
         Ok(TirConstValue::from_const(
-            evaluator.mir_expr_value_in(&lowered, &mut env, domain)?,
+            evaluator().mir_expr_value_in(&lowered, &mut env, domain)?,
         ))
     }
 }
