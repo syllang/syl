@@ -4,6 +4,7 @@ use crate::{
     mir::{MirBinaryOp, MirConstExpr, MirConstExprFacts, MirTypeRef, MirUnaryOp},
     program::{
         ElabBundleItem, ElabConstItem, ElabDefKind, ElabEnumItem, ElabInterfaceItem, ElabProgram,
+        ElabSignatureGenericParam,
     },
 };
 use std::collections::HashMap;
@@ -129,28 +130,28 @@ where
         ty.args()?.first()
     }
 
-    pub(super) fn subst_bundle_field_type(
+    pub(super) fn subst_field_type(
         &self,
         owner: Option<DefId>,
-        bundle_ty: &MirTypeRef,
+        aggregate: &MirTypeRef,
         field_ty: &MirTypeRef,
     ) -> MirTypeRef {
-        // Resolve names in the declaration before substituting caller arguments.
-        let declared =
-            self.canonicalize_callsite_type(self.type_def_id(owner, bundle_ty), field_ty);
-        let Some(args) = self.type_args(bundle_ty) else {
-            return declared;
+        let Some(def) = self.type_def_id(owner, aggregate) else {
+            return field_ty.clone();
         };
-        let Some(bundle) = self.bundle_for_type(owner, bundle_ty) else {
-            return declared;
+        // Field declarations resolve in the aggregate's module. Resolve
+        // nominal types and constants before substituting caller arguments.
+        let field = self.canonicalize_declared_type(def, field_ty);
+        let Some(args) = aggregate.args() else {
+            return field;
         };
-        let mut replacements = HashMap::new();
-        for (idx, generic) in bundle.generics.iter().enumerate() {
-            if let Some(arg) = args.get(idx) {
-                replacements.insert(generic.name.clone(), arg.clone());
-            }
-        }
-        self.subst_type_vars(&declared, &replacements)
+        let replacements = ElabTypeDefinitionResolver::new(self.program)
+            .generics(def)
+            .iter()
+            .zip(args)
+            .map(|(param, arg)| (param.name.clone(), arg.clone()))
+            .collect();
+        self.subst_type_vars(&field, &replacements)
     }
 
     pub(super) fn width(&self, owner: Option<DefId>, ty: &MirTypeRef) -> String {
@@ -222,7 +223,7 @@ where
         let parts: Vec<String> = bundle
             .fields
             .iter()
-            .map(|field| self.width(owner, &self.subst_bundle_field_type(owner, ty, &field.ty)))
+            .map(|field| self.width(owner, &self.subst_field_type(owner, ty, &field.ty)))
             .collect();
         if parts.is_empty() {
             "1".to_string()
@@ -239,9 +240,9 @@ where
         let Some(first) = fields.next() else {
             return EirExpr::Int(1);
         };
-        let first_ty = self.subst_bundle_field_type(owner, ty, &first.ty);
+        let first_ty = self.subst_field_type(owner, ty, &first.ty);
         fields.fold(self.width_expr(owner, &first_ty), |sum, field| {
-            let field_ty = self.subst_bundle_field_type(owner, ty, &field.ty);
+            let field_ty = self.subst_field_type(owner, ty, &field.ty);
             EirExpr::binary(EirBinaryOp::Add, sum, self.width_expr(owner, &field_ty))
         })
     }
@@ -372,16 +373,12 @@ where
         ty: &MirTypeRef,
     ) -> MirTypeRef {
         owner
-            .map(|owner| self.canonicalize_type_for_owner(owner, ty))
+            .map(|owner| self.canonicalize_type_for_owner(owner, ty, true))
             .unwrap_or_else(|| ty.clone())
     }
 
     pub(super) fn type_name(&self, ty: &MirTypeRef) -> Option<String> {
         ty.type_name().map(str::to_string)
-    }
-
-    pub(super) fn type_args<'b>(&self, ty: &'b MirTypeRef) -> Option<&'b [MirTypeRef]> {
-        ty.args()
     }
 
     pub(super) fn subst_type_vars(
@@ -568,20 +565,25 @@ where
             })
     }
 
-    fn canonicalize_type_for_owner(&self, owner: DefId, ty: &MirTypeRef) -> MirTypeRef {
+    // A declaration still needs unqualified formal parameters for substitution.
+    pub(super) fn canonicalize_declared_type(&self, owner: DefId, ty: &MirTypeRef) -> MirTypeRef {
+        self.canonicalize_type_for_owner(owner, ty, false)
+    }
+
+    fn canonicalize_type_for_owner(&self, owner: DefId, ty: &MirTypeRef, bind: bool) -> MirTypeRef {
         if let Some(path) = ty.path() {
-            return self.canonicalize_path_type(owner, ty, path);
+            return self.canonicalize_path_type(owner, ty, path, bind);
         }
         if let Some((len, elem)) = ty.array() {
             return MirTypeRef::array_type(
                 len.clone(),
-                self.canonicalize_type_for_owner(owner, elem),
+                self.canonicalize_type_for_owner(owner, elem, bind),
                 ty.span(),
             );
         }
         if let Some((base, view)) = ty.view_select() {
             return MirTypeRef::view_select_type(
-                self.canonicalize_type_for_owner(owner, base),
+                self.canonicalize_type_for_owner(owner, base, bind),
                 view.to_string(),
                 ty.span(),
             );
@@ -591,10 +593,10 @@ where
                 .args()
                 .unwrap_or_default()
                 .iter()
-                .map(|arg| self.canonicalize_type_for_owner(owner, arg))
+                .map(|arg| self.canonicalize_type_for_owner(owner, arg, bind))
                 .collect();
             return MirTypeRef::generic_type(
-                self.canonicalize_type_for_owner(owner, base),
+                self.canonicalize_type_for_owner(owner, base, bind),
                 args,
                 ty.span(),
             );
@@ -602,36 +604,41 @@ where
         ty.clone()
     }
 
-    fn canonicalize_path_type(&self, owner: DefId, ty: &MirTypeRef, path: &[String]) -> MirTypeRef {
-        let def = if path.len() == 1 {
-            // A formal type shadows a same-named nominal in its package.
-            let generics = self
-                .program
-                .callable_by_def(owner)
-                .map(|cell| cell.generics())
-                .or_else(|| {
-                    self.program
-                        .bundle_by_def(owner)
-                        .map(|b| b.generics.as_slice())
-                })
-                .or_else(|| {
-                    self.program
-                        .interface_by_def(owner)
-                        .map(|i| i.generics.as_slice())
-                });
-            if generics.is_some_and(|params| params.iter().any(|p| p.name == path[0])) {
-                return ty.clone();
-            }
-            self.program.resolve_def_id(owner, &path[0])
-        } else {
-            self.program.canonical_def_id(path)
-        };
+    fn canonicalize_path_type(
+        &self,
+        owner: DefId,
+        ty: &MirTypeRef,
+        path: &[String],
+        bind: bool,
+    ) -> MirTypeRef {
+        // An open type argument can cross another cell's lexical scope
+        // through inplace. Keep its owner so it stays a width parameter even
+        // if that cell sees a definition with the same unqualified name.
+        if bind
+            && let [name] = path
+            && self.program.callable_by_def(owner).is_some_and(|cell| {
+                cell.generics()
+                    .iter()
+                    .any(|g| g.kind.is_none() && g.name == *name)
+            })
+            && let Some(parent) = self.program.canonical_path(owner)
+        {
+            let mut qualified = parent.segments().to_vec();
+            qualified.push(name.clone());
+            return MirTypeRef::path_type(qualified, ty.span());
+        }
+        let def = ElabTypeDefinitionResolver::new(self.program).path_def_id(owner, path);
         let Some(def) = def else {
             return ty.clone();
         };
         if !matches!(
             self.program.def_kind(def),
-            Some(ElabDefKind::Enum | ElabDefKind::Bundle | ElabDefKind::Interface)
+            Some(
+                ElabDefKind::Enum
+                    | ElabDefKind::Bundle
+                    | ElabDefKind::Interface
+                    | ElabDefKind::Const
+            )
         ) {
             return ty.clone();
         }
@@ -696,8 +703,25 @@ impl<'a> ElabTypeDefinitionResolver<'a> {
         None
     }
 
+    fn generics(&self, owner: DefId) -> &[ElabSignatureGenericParam] {
+        if let Some(cell) = self.program.callable_by_def(owner) {
+            cell.generics()
+        } else if let Some(bundle) = self.program.bundle_by_def(owner) {
+            &bundle.generics
+        } else if let Some(interface) = self.program.interface_by_def(owner) {
+            &interface.generics
+        } else {
+            &[]
+        }
+    }
+
     fn path_def_id(&self, owner: DefId, path: &[String]) -> Option<DefId> {
         if path.len() == 1 {
+            // Keep the same lexical precedence as TIR. A type parameter T
+            // hides any visible bundle or enum with the same name.
+            if self.generics(owner).iter().any(|g| g.name == path[0]) {
+                return None;
+            }
             return self.program.resolve_def_id(owner, &path[0]);
         }
         self.program.canonical_def_id(path)

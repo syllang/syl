@@ -66,7 +66,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             EirExpr::Call { ref name, .. } if name == "$resize" => value,
             _ => {
                 let ty = self
-                    .subst_bundle_field_type(env.owner, bundle, field)
+                    .subst_field_type(env.owner, bundle, field)
                     .subst(&env.type_replacements);
                 let width = self.width_expr(env.owner, &ty);
                 EirExpr::call("$resize", vec![width, value])

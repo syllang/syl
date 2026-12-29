@@ -430,3 +430,58 @@ cell Top(x: in UInt<8>, en: in Bit, r: out Bit) -> y: UInt<8> {
     assert!(sv.contains("wire [7:0] path_value;"), "{sv}");
     assert!(sv.contains("wire path_ready;"), "{sv}");
 }
+
+#[test]
+fn packed_widths_follow_type_origins_through_imports_and_inplace() {
+    let sv = TestCompiler::new()
+        .compile_sources_with_paths(&[
+            (
+                vec!["types".into()],
+                r#"
+                const WIDTH:nat = 8
+                bundle Inner { flag:Bit, data:UInt<WIDTH> }
+                enum Mode:Bits<3> { Idle, Busy, Done }
+                bundle Packet { mode:Mode, payload:Inner }
+                interface Channel<T> { data:Packet view tap { in data } }
+            "#,
+            ),
+            (
+                vec!["relay".into()],
+                r#"
+                bundle U { other: Bit }
+                cell Echo<T>(x:in T) -> y:T {
+                    signal temp:T := x
+                    y := temp
+                }
+                cell Relay<U>(x:in U) -> y:U {
+                    let result = inplace Echo<U>(x:x)
+                    y := result
+                }
+            "#,
+            ),
+            (
+                vec!["top".into()],
+                r#"
+                use types.Packet
+                use types.Channel
+                use relay.Relay
+                const WIDTH:nat = 2
+                bundle Inner { wrong:Bit }
+                cell Top(p:in Channel<Bit>.tap) -> y:Packet {
+                    let q = place Relay<Packet>(x:p.data)
+                    let r = inplace Relay<Packet>(x:q)
+                    y := r
+                }
+            "#,
+            ),
+        ])
+        .unwrap();
+    let (_, relay) = sv.split_once("module Relay").unwrap();
+    let (relay, top) = relay.split_once("module Top").unwrap();
+    assert!(relay.contains("[(U_WIDTH)-1:0] result_temp"), "{sv}");
+    for name in ["p_data", "y", "q", "r", "r_result", "r_result_temp"] {
+        assert!(top.contains(&format!("[(3 + 1 + 8)-1:0] {name}")), "{sv}");
+    }
+    assert!(top.contains(".U_WIDTH(3 + 1 + 8)"), "{sv}");
+    assert!(!top.contains("T_WIDTH"), "{sv}");
+}

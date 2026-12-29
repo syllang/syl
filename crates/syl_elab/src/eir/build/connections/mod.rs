@@ -17,7 +17,7 @@ use crate::{
         ElabPortDirection, ElabStmt, ElabViewDirection,
     },
 };
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use syl_sema::binding::ActualFormalBinder;
 use syl_span::Span;
 
@@ -105,7 +105,7 @@ where
                 .fields
                 .iter()
                 .find(|decl| decl.name == field.name)
-                .map(|decl| self.subst_interface_field_type(env.owner, spec.base, &decl.ty));
+                .map(|decl| self.subst_field_type(env.owner, spec.base, &decl.ty));
             if let Some(field_ty) = field_ty {
                 let direction = match field.direction {
                     ElabViewDirection::In => EirDirection::In,
@@ -156,30 +156,6 @@ where
             }
         }
         Ok(())
-    }
-
-    pub(super) fn subst_interface_field_type(
-        &self,
-        owner: Option<syl_hir::DefId>,
-        interface_ty: &MirTypeRef,
-        field_ty: &MirTypeRef,
-    ) -> MirTypeRef {
-        // Resolve names in the declaration before substituting caller arguments.
-        let declared =
-            self.canonicalize_callsite_type(self.type_def_id(owner, interface_ty), field_ty);
-        let Some(args) = self.type_args(interface_ty) else {
-            return declared;
-        };
-        let Some(interface) = self.interface_for_type(owner, interface_ty) else {
-            return declared;
-        };
-        let mut replacements: HashMap<String, MirTypeRef> = HashMap::new();
-        for (idx, generic) in interface.generics.iter().enumerate() {
-            if let Some(arg) = args.get(idx) {
-                replacements.insert(generic.name.clone(), arg.clone());
-            }
-        }
-        self.subst_type_vars(&declared, &replacements)
     }
 
     pub(super) fn emit_result_signals(
@@ -377,8 +353,7 @@ where
         );
         self.bind_cell_args(&request, &mut cell_env)?;
         if let Some(result) = &request.item.result {
-            let result_ty =
-                self.specialize_type_for_elab(&result.ty, request.callable_def, request.callee);
+            let result_ty = result.ty.subst(&cell_env.type_replacements);
             self.bind_cell_result(request.inst_name, &result.name, &result_ty, &mut cell_env);
         }
         let items = self.emit_body(&request.item.body, &mut cell_env)?;
@@ -474,11 +449,20 @@ where
         request: &CellInlineRequest<'_>,
         cell_env: &mut Env,
     ) -> Result<(), CompileError> {
-        let formals = self.callable_params_for_elab(
-            request.callable_def,
-            request.callable_name,
-            request.callee,
-        )?;
+        // The caller's type names were resolved by insert_call_generics.
+        // Reinterpreting raw actuals here could bind them to a different
+        // definition or to a shadowing parameter in the inlined cell.
+        let formals: Vec<_> = request
+            .item
+            .params
+            .iter()
+            .map(|param| {
+                (
+                    param.name.clone(),
+                    param.ty.subst(&cell_env.type_replacements),
+                )
+            })
+            .collect();
         let mut binder = ActualFormalBinder::new(&formals);
         for arg in request.args {
             let formal = binder.resolve(request.callable_name, arg.name.as_deref(), arg.span)?;

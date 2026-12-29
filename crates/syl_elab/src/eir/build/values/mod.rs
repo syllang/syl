@@ -633,7 +633,7 @@ where
         let (base, _) = ty.view_select()?;
         let interface = self.interface_for_type(owner, base)?;
         let field_decl = interface.fields.iter().find(|decl| decl.name == field)?;
-        Some(self.subst_interface_field_type(owner, base, &field_decl.ty))
+        Some(self.subst_field_type(owner, base, &field_decl.ty))
     }
 
     pub(super) fn elab_index_expr(
@@ -706,7 +706,7 @@ where
         let bundle = self.bundle_for_type(owner, ty)?;
         let mut low = EirBound::new("0", EirExpr::Int(0));
         for decl in bundle.fields.iter().rev() {
-            let width = self.width_bound(owner, &self.subst_bundle_field_type(owner, ty, &decl.ty));
+            let width = self.width_bound(owner, &self.subst_field_type(owner, ty, &decl.ty));
             let high = EirBound::new(
                 format!("({}) + ({}) - 1", low.source(), width.source()),
                 EirExpr::binary(

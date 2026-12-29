@@ -560,7 +560,7 @@ where
         callee: &ElabExpr,
     ) -> Option<crate::mir::MirTypeRef> {
         let result = self.callable_result_for(def)?;
-        let declared = self.canonicalize_callsite_type(Some(def), &result.ty);
+        let declared = self.canonicalize_declared_type(def, &result.ty);
         Some(self.specialize_type_for_elab(&declared, def, callee))
     }
 
