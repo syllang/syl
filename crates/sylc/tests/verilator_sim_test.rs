@@ -188,3 +188,6 @@ mod native_diff_test;
 
 #[path = "verilator_sim_test/sv_contracts_test.rs"]
 mod sv_contracts_test;
+
+#[path = "verilator_sim_test/trace_test.rs"]
+mod trace_test;

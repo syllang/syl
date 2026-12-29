@@ -84,6 +84,7 @@ impl SylcApp {
             Some(SylcCommand::Build { options, files }) => (RunMode::Build(options), files.inputs),
             Some(SylcCommand::Synth { options, files }) => (RunMode::Synth(options), files.inputs),
             Some(SylcCommand::Report(options)) => (RunMode::Report(options), Vec::new()),
+            Some(SylcCommand::Trace(args)) => (RunMode::Trace(Box::new(args)), Vec::new()),
             Some(SylcCommand::Sim(args)) => {
                 let inputs = vec![args.input.clone()];
                 (RunMode::Sim(Box::new(args)), inputs)
