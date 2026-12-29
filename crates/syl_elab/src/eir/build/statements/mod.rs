@@ -459,7 +459,7 @@ where
         if !yes.items.is_empty() || !no.items.is_empty() {
             items.push(EirItem::SymbolicStaticIf {
                 cond: symbolic_cond,
-                label: env.unique_label("gen_if", request.span),
+                label: env.generate_label("gen_if"),
                 then_items: yes.items,
                 else_items: no.items,
                 origin: env.origin(request.span),
@@ -520,10 +520,14 @@ where
             MirTypeRef::path_type(vec!["Bit".to_string()], span),
         );
         let mut loop_env = env.clone();
-        loop_env.prefix = Some(local_name);
+        loop_env.prefix = Some(local_name.clone());
         self.emit_for(
             ForEmit {
-                binding: Some(binding_name),
+                binding: Some(if env.unrolled {
+                    &local_name
+                } else {
+                    binding_name
+                }),
                 name: loop_name,
                 range_expr: range,
                 body,
