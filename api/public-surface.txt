@@ -2295,6 +2295,7 @@ syl_sema|variant|syl_sema::contract::SymbolKind::Interface|unit
 syl_sema|variant|syl_sema::contract::SymbolKind::Map|unit
 syl_sema|variant|syl_sema::contract::SymbolKind::Struct|unit
 syl_sema|variant|syl_sema::contract::SymbolKind::Use|unit
+syl_sema|variant|syl_sema::diagnostic::error::CapabilityError::MissingInput|{ callable: String, name: String }
 syl_sema|variant|syl_sema::diagnostic::error::CapabilityError::NotDrivable|{ target: String }
 syl_sema|variant|syl_sema::diagnostic::error::CapabilityError::NotReadable|{ target: String }
 syl_sema|variant|syl_sema::diagnostic::error::CapabilityError::SelectGuardRequiresBit|unit

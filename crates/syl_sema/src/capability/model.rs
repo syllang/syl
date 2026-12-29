@@ -171,6 +171,11 @@ impl FieldCaps {
         self.whole_write || field.is_some_and(|field| self.drivable.contains(field))
     }
 
+    /// An open inout is legal. A view needs a connection if any field is input-only.
+    pub(super) fn requires_input(&self) -> bool {
+        (self.whole_read && !self.whole_write) || !self.readable.is_subset(&self.drivable)
+    }
+
     fn can_read_local_drive(&self) -> bool {
         self.read_local_drives
     }

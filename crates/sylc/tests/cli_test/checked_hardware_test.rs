@@ -1,6 +1,51 @@
 use super::{TestProject, failure, report, success};
 
 #[test]
+fn missing_placed_input_stops_check_emission_and_simulation_at_the_call() {
+    let p = TestProject::new();
+    let device = "cell Add(a: in UInt<8>, b: in UInt<8>) -> sum: UInt<8> { sum := a + b }";
+    let top = "use device.Add\ncell Top(x: in UInt<8>) -> y: UInt<8> {
+        let value = place Add(a: x)
+        y := value
+    }";
+    p.write("device.syl", device);
+    p.write("top.syl", top);
+    for mode in ["check", "emit", "sim"] {
+        let mut args = vec![mode, "--no-std", "--diagnostics-format=json", "top.syl"];
+        if mode == "sim" {
+            args.extend(["--top", "Top"]);
+        }
+        let result = p.run("", &args);
+        failure(&result);
+        let data = report(&result);
+        let errors = data["diagnostics"].as_array().unwrap();
+        assert_eq!(errors.len(), 1, "{data}");
+        let error = &errors[0];
+        assert_eq!(error["code"], "E_MIDDLE_MISSING_INPUT", "{data}");
+        for (location, file, source, expected) in [
+            (&error["location"], "top.syl", top, "Add"),
+            (
+                &error["related"][0]["location"],
+                "device.syl",
+                device,
+                "b: in UInt<8>",
+            ),
+        ] {
+            assert!(location["file"].as_str().unwrap().ends_with(file));
+            let start = location["byte_start"].as_u64().unwrap() as usize;
+            let end = location["byte_end"].as_u64().unwrap() as usize;
+            assert_eq!(&source[start..end], expected);
+        }
+    }
+    p.write("top.syl", &top.replace("a: x", "a: x, b: x"));
+    p.write("drive.json", r#"[{"drive":{"x":7},"expect":{"y":14}}]"#);
+    success(&p.run(
+        "",
+        &["sim", "top.syl", "--top", "Top", "--stimulus", "drive.json"],
+    ));
+}
+
+#[test]
 fn checked_fsm_is_validated_in_its_defining_file_and_reports_both_state_locations() {
     let p = TestProject::new();
     let device = include_str!("../../../../examples/mvp/job_controller.syl");

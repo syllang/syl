@@ -207,6 +207,15 @@ pub(super) static ENTRIES: &[Explanation] = &[
         ),
     },
     Explanation {
+        code: "E_MIDDLE_MISSING_INPUT",
+        summary: "A placed cell has an input with no connection.",
+        suggestion: "Connect the named port to a value of the declared type. For an interface, check each field direction in the selected view. Even an outgoing stream may need a ready input.",
+        example: source(
+            "cell Copy(x: in Bit, y: out Bit) { y := x }\ncell Top(d: in Bit, q: out Bit) { place Copy(y: q) }\n",
+            "cell Copy(x: in Bit, y: out Bit) { y := x }\ncell Top(d: in Bit, q: out Bit) { place Copy(x: d, y: q) }\n",
+        ),
+    },
+    Explanation {
         code: "E_MIDDLE_UNKNOWN_PARAMETER",
         summary: "A named argument does not match a parameter or port on the callee.",
         suggestion: "Check the callee declaration. Use its parameter or port name on the left and a value from the caller on the right.",
