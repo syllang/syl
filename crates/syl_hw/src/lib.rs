@@ -17,7 +17,7 @@ pub use design::{
     HwModule, HwOrigin, HwParam, HwParamBind, HwPort, HwReset,
 };
 pub use expr::{HwBinaryOp, HwExpr, HwSelectArm, HwSelectMode, HwUnaryOp};
-pub use parametric::{ParametricHwDesign, ParametricHwItem, ParametricHwModule};
+pub use parametric::{ParamValue, ParametricHwDesign, ParametricHwItem, ParametricHwModule};
 pub use place::{HwPlace, HwPlaceExpr};
 pub use selection::{HwSelection, HwSelectionError};
 pub use validate::{

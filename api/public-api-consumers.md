@@ -95,7 +95,6 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_csr|struct|syl_csr::RegisterMap|public` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
 - `syl_elab|enum|syl_elab::metadata::model::HardwareCellSummaryBuilderError|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|enum|syl_elab::metadata::model::HardwareCreateKind|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
-- `syl_elab|enum|syl_elab::specialization::ParamValue|public` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|field|syl_elab::specialization::path::Generate::iteration|Option<(String, u64)>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|field|syl_elab::specialization::path::Generate::label|String` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|field|syl_elab::specialization::path::SourceName::expansions|Vec<String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
@@ -271,6 +270,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|use|HardwareReadFact|named|source=model::HardwareReadFact` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|MapIrStage|named|source=output::MapIrStage` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|MapIrStage|named|source=pipeline::MapIrStage` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|use|ParamValue|named|source=syl_hw::ParamValue` - Simulation, inspection and SystemVerilog emission share typed natural and boolean parameter values.
 - `syl_elab|use|SourceName|named|source=path::SourceName` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|dimension|named|source=constant::dimension` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|eval|named|source=constant::eval` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
@@ -281,8 +281,6 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Memory|unit` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Signal|unit` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Storage|unit` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
-- `syl_elab|variant|syl_elab::specialization::ParamValue::Bool|(bool)` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
-- `syl_elab|variant|syl_elab::specialization::ParamValue::Nat|(u64)` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_emit|enum|syl_emit::CompileError|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|enum|syl_emit::VerilogError|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|field|syl_emit::files::EmitOptions::header_comment|bool` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
@@ -984,6 +982,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|enum|syl_hw::expr::HwUnaryOp|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|enum|syl_hw::format::FormatPiece|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|enum|syl_hw::format::FormatStyle|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|enum|syl_hw::parametric::ParamValue|public` - Simulation, inspection and SystemVerilog emission share typed natural and boolean parameter values.
 - `syl_hw|enum|syl_hw::parametric::ParametricHwItem|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|enum|syl_hw::place::HwPlaceExpr|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|enum|syl_hw::place::HwPlace|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1177,6 +1176,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|use|HwValidator|named|source=validate::HwValidator` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|use|NormalizedParametricHwDesign|named|source=validate::NormalizedParametricHwDesign` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|use|ObjectId|named|source=ids::ObjectId` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|use|ParamValue|named|source=parametric::ParamValue` - Simulation, inspection and SystemVerilog emission share typed natural and boolean parameter values.
 - `syl_hw|use|ParametricHwDesign|named|source=parametric::ParametricHwDesign` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|use|ParametricHwItem|named|source=parametric::ParametricHwItem` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|use|ParametricHwModule|named|source=parametric::ParametricHwModule` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1251,6 +1251,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|variant|syl_hw::format::FormatStyle::Hex|{ upper: bool, prefix: bool, digits: u16 }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::format::FormatStyle::Signed|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::format::FormatStyle::Unsigned|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|variant|syl_hw::parametric::ParamValue::Bool|(bool)` - Simulation, inspection and SystemVerilog emission share typed natural and boolean parameter values.
+- `syl_hw|variant|syl_hw::parametric::ParamValue::Nat|(u64)` - Simulation, inspection and SystemVerilog emission share typed natural and boolean parameter values.
 - `syl_hw|variant|syl_hw::parametric::ParametricHwItem::Core|{ item: crate::HwItem, origin: crate::HwOrigin }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::parametric::ParametricHwItem::StaticFor|{ index: String, start: crate::HwExpr, end: crate::HwExpr, label: String, items: Vec<ParametricHwItem>, origin: crate::HwOrigin }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::parametric::ParametricHwItem::StaticIf|{ cond: crate::HwExpr, label: String, then_items: Vec<ParametricHwItem>, else_items: Vec<ParametricHwItem>, origin: crate::HwOrigin }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.

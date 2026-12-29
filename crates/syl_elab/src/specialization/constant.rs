@@ -4,15 +4,6 @@ use super::{Bindings, ParamValue, Result, invalid};
 
 use syl_hw::{HwBinaryOp as Op, HwExpr, HwUnaryOp};
 
-impl ParamValue {
-    fn number(self) -> u64 {
-        match self {
-            Self::Nat(n) => n,
-            Self::Bool(b) => u64::from(b),
-        }
-    }
-}
-
 fn binary(op: Op, a: u64, b: u64) -> Result<u64> {
     let n = match op {
         Op::Add => a.checked_add(b),
@@ -98,7 +89,10 @@ fn lookup(name: &str, env: &Bindings) -> Result<u64> {
         _ => env
             .get(name)
             .copied()
-            .map(ParamValue::number)
+            .map(|value| match value {
+                ParamValue::Nat(n) => n,
+                ParamValue::Bool(b) => u64::from(b),
+            })
             .ok_or_else(|| format!("unbound static name {name}")),
     }
 }

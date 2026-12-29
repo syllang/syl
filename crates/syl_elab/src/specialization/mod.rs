@@ -7,14 +7,8 @@ mod path;
 pub use constant::{dimension, eval, number};
 pub use path::{Generate, SourceName, qualify_local_paths};
 use std::collections::BTreeMap;
+pub use syl_hw::ParamValue;
 use syl_hw::{HwInstance, ParametricHwModule};
-
-/// Concrete value of a generic hardware parameter.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum ParamValue {
-    Nat(u64),
-    Bool(bool),
-}
 
 /// Parameters in a module or generated scope, ordered by name.
 pub type Bindings = BTreeMap<String, ParamValue>;
