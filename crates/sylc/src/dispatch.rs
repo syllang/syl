@@ -3,7 +3,7 @@
 use crate::{
     Report,
     cli::{CliInvocation, RunMode},
-    emit,
+    emit, import_sv,
     project::{ResolvedProject, missing_graph},
     runner, sim, workflow,
 };
@@ -24,6 +24,10 @@ pub(crate) fn run(
     let resolve = || ResolvedProject::resolve(&common, inputs, cwd);
     match mode {
         RunMode::Init(path) => workflow::init(&path),
+        RunMode::ImportSv(options) => {
+            let project = resolve()?;
+            import_sv::run(&options, &project.inputs, project.protected())
+        }
         RunMode::Fmt(check) => {
             let mut project = resolve()?;
             // Only fmt defaults to the current directory without a manifest.

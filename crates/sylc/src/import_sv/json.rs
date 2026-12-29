@@ -1,0 +1,220 @@
+//! Decode only the elaborated boundary from Verilator's --json-only output.
+use super::{
+    Result,
+    abi::{Abi, Parameter, Port, Range},
+    boundary::{self, Type},
+    invalid,
+    options::Request,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Deserialize)]
+struct Netlist {
+    modulesp: Vec<Module>,
+    miscsp: Vec<Misc>,
+}
+
+#[derive(Deserialize)]
+struct Module {
+    #[serde(rename = "type")]
+    kind: String,
+    name: String,
+    #[serde(default)]
+    stmtsp: Vec<Statement>,
+}
+
+// Ignore implementation expressions and child logic. Real IP trees can be
+// much deeper than serde_json's recursion limit for generic JSON values.
+#[derive(Deserialize)]
+struct Statement {
+    #[serde(rename = "type")]
+    kind: String,
+    name: String,
+    direction: Option<String>,
+    #[serde(rename = "varType")]
+    var_type: Option<String>,
+    dtypep: Option<String>,
+    #[serde(default)]
+    valuep: Vec<Constant>,
+    #[serde(default)]
+    sentreep: Vec<Value>,
+    // Verilator switched from BEGIN.stmtsp to GENBLOCK.itemsp.
+    #[serde(default, alias = "stmtsp")]
+    itemsp: Vec<Statement>,
+}
+
+#[derive(Deserialize)]
+struct Constant {
+    #[serde(rename = "type")]
+    kind: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Misc {
+    #[serde(default)]
+    typesp: Vec<Value>,
+}
+
+pub(super) fn has_signed_types(bytes: &[u8]) -> Result<bool> {
+    let tree: Netlist = serde_json::from_slice(bytes)
+        .map_err(|err| invalid(format!("unsupported Verilator probe JSON: {err}")))?;
+    let mut basic = false;
+    let mut packed = false;
+    for ty in tree.miscsp.iter().flat_map(|m| &m.typesp) {
+        if ty["signed"] == true {
+            basic |= ty["type"] == "BASICDTYPE" && ty["keyword"] == "logic" && ty["range"] == "2:0";
+            packed |= ty["type"] == "PACKARRAYDTYPE" && ty["declRange"] == "[1:0]";
+        }
+    }
+    Ok(basic && packed)
+}
+
+pub(super) fn decode(
+    bytes: &[u8],
+    meta: &[u8],
+    names: &[String],
+    request: &Request,
+) -> Result<Abi> {
+    #[derive(Deserialize)]
+    struct Metadata {
+        files: BTreeMap<String, Source>,
+    }
+    #[derive(Deserialize)]
+    struct Source {
+        filename: String,
+    }
+    let metadata: Metadata = serde_json::from_slice(meta)
+        .map_err(|err| invalid(format!("unsupported Verilator file metadata: {err}")))?;
+    boundary::sources(
+        names,
+        metadata.files.into_values().map(|file| file.filename),
+    )?;
+    let tree: Netlist = serde_json::from_slice(bytes)
+        .map_err(|err| invalid(format!("unsupported Verilator JSON tree: {err}")))?;
+    let module = tree
+        .modulesp
+        .iter()
+        .find(|m| m.kind == "MODULE" && m.name == request.module)
+        .ok_or_else(|| invalid(format!("missing SV module '{}'", request.module)))?;
+    let mut types = BTreeMap::new();
+    for ty in tree.miscsp.iter().flat_map(|m| &m.typesp) {
+        if ty["type"] == "PARAMTYPEDTYPE" {
+            return Err(invalid("unsupported SV type parameters"));
+        }
+        types.insert(field(ty, "addr")?, ty);
+    }
+    let mut parameters = Vec::new();
+    let mut ports = Vec::new();
+    let mut controls = boundary::Controls::default();
+    for var in &module.stmtsp {
+        check_edges(request, var, &mut controls)?;
+        if var.kind != "VAR" {
+            continue;
+        }
+        let name = &var.name;
+        let resolve = || {
+            boundary::shape(name, var.dtypep.as_deref().unwrap_or_default(), |id| {
+                let ty = types
+                    .get(id)
+                    .ok_or_else(|| invalid(format!("unknown SV type '{id}' for '{name}'")))?;
+                dtype(ty)
+            })
+        };
+        if var.var_type.as_deref() == Some("GPARAM") {
+            let shape = resolve()?;
+            let [constant] = var.valuep.as_slice() else {
+                return Err(invalid(format!("expected a constant parameter '{name}'")));
+            };
+            if constant.kind != "CONST" {
+                return Err(invalid(format!(
+                    "unsupported non-integral parameter '{name}'"
+                )));
+            }
+            parameters.push(Parameter::new(
+                request,
+                name,
+                shape,
+                boundary::constant(&constant.name)?,
+            )?);
+        } else if var.direction.as_deref() != Some("NONE") {
+            let direction =
+                boundary::direction(var.direction.as_deref().unwrap_or_default(), name)?;
+            ports.push(Port::new(request, name, direction, resolve()?)?);
+        }
+    }
+    controls.finish(request)?;
+    Abi::new(request, parameters, ports)
+}
+
+fn field<'a>(node: &'a Value, name: &str) -> Result<&'a str> {
+    node[name]
+        .as_str()
+        .ok_or_else(|| invalid(format!("missing Verilator JSON field '{name}'")))
+}
+
+fn dtype(node: &Value) -> Result<Type<'_>> {
+    Ok(match field(node, "type")? {
+        "BASICDTYPE" => Type::Basic {
+            keyword: field(node, "keyword")?,
+            range: node
+                .get("range")
+                .map(|raw| range(raw.as_str().unwrap_or_default()))
+                .transpose()?,
+            signed: node["signed"] == true,
+        },
+        "REFDTYPE" => Type::Alias(field(node, "refDTypep")?),
+        "UNPACKARRAYDTYPE" => {
+            Type::Unpacked(field(node, "refDTypep")?, range(field(node, "declRange")?)?)
+        }
+        "PACKARRAYDTYPE" => Type::Packed(
+            field(node, "refDTypep")?,
+            range(field(node, "declRange")?)?,
+            Some(node["signed"] == true),
+        ),
+        kind => Type::Unsupported(kind),
+    })
+}
+
+fn range(raw: &str) -> Result<Range> {
+    let bounds = raw
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(raw);
+    let (left, right) = bounds
+        .split_once(':')
+        .ok_or_else(|| invalid(format!("unsupported SV range '{raw}'")))?;
+    boundary::bounds(left, right)
+}
+
+fn check_edges(
+    request: &Request,
+    stmt: &Statement,
+    controls: &mut boundary::Controls,
+) -> Result<()> {
+    controls.instances |= stmt.kind == "CELL";
+    for item in &stmt.itemsp {
+        check_edges(request, item, controls)?;
+    }
+    for tree in &stmt.sentreep {
+        let senses = tree["sensesp"]
+            .as_array()
+            .ok_or_else(|| invalid("unsupported SV sensitivity list"))?;
+        let mut edges = Vec::new();
+        for sense in senses {
+            let edge = field(sense, "edgeType")?;
+            if edge == "CHANGED" {
+                continue;
+            }
+            let signal = &sense["sensp"][0];
+            if signal["type"] != "VARREF" {
+                return Err(invalid("unsupported SV edge expression"));
+            }
+            edges.push((field(signal, "name")?, edge));
+        }
+        controls.events(request, edges)?;
+    }
+    Ok(())
+}

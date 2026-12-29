@@ -1,0 +1,9 @@
+use generated.Bias.Bias
+cell Top<D: Domain>(
+    clk: in Clock<D>,
+    rst: in Reset<D, Async, ActiveLow>,
+    x: in SInt<8>,
+    y: out SInt<8>,
+) {
+    let bias = place Bias<D>(clk: clk, rst_n: rst, x: x, result: y)
+}

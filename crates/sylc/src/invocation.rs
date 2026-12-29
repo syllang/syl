@@ -75,6 +75,7 @@ impl SylcApp {
             Some(SylcCommand::Init { path } | SylcCommand::New { path }) => {
                 (RunMode::Init(path), Vec::new())
             }
+            Some(SylcCommand::ImportSv { options, inputs }) => (RunMode::ImportSv(options), inputs),
             Some(SylcCommand::Fmt { check, files }) => (RunMode::Fmt(check), files.inputs),
             Some(SylcCommand::Test { options, files }) => (RunMode::Test(options), files.inputs),
             Some(SylcCommand::Sim(args)) => {

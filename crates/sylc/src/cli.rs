@@ -45,6 +45,14 @@ pub(crate) struct SylcApp {
 pub(crate) enum SylcCommand {
     /// Type-check and run elaboration DRC without emitting SystemVerilog.
     Check(CheckArgs),
+    /// Bind a SystemVerilog module to an extern cell using Verilator.
+    ImportSv {
+        #[command(flatten)]
+        options: crate::import_sv::Options,
+        /// Standalone .v or .sv files in compilation order.
+        #[arg(required = true, value_name = "SOURCE")]
+        inputs: Vec<PathBuf>,
+    },
     /// Create a project in the current directory or at PATH.
     Init {
         #[arg(default_value = ".")]
@@ -181,6 +189,7 @@ pub(crate) struct OutputArgs {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RunMode {
+    ImportSv(crate::import_sv::Options),
     Init(PathBuf),
     Fmt(bool),
     Test(TestOptions),
