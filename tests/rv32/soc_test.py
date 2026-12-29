@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Build RV32IM firmware, exercise the Syl SoC and synthesize its pin-level top."""
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+BUILD = ROOT / "examples/rv32/firmware/build.py"
+STD = ROOT / "examples/std"
+PIN_CASES = {
+    "demo": (1, "54"),
+    "fault": (0, "a1"),
+    "exit": (0, "b2"),
+    "duplicate_exit": (0, "c3"),
+}
+
+
+def run(*args, cwd=ROOT):
+    subprocess.run(args, cwd=cwd, check=True)
+
+
+def reject(message, *args, cwd=ROOT):
+    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    if not result.returncode or message not in result.stderr:
+        raise RuntimeError(f"expected rejection containing {message!r}: {result.stderr}")
+
+
+def firmware(work):
+    demo = work / "demo"
+    repeat = work / "repeat"
+    for destination in (demo, repeat):
+        run(sys.executable, BUILD, destination)
+    for name in ("firmware.hex", "firmware.elf"):
+        if (demo / name).read_bytes() != (repeat / name).read_bytes():
+            raise RuntimeError(f"non-reproducible {name}")
+    for case in PIN_CASES:
+        if case != "demo":
+            run(sys.executable, BUILD, work / case, "--source", HERE / f"{case}_test.c")
+
+    # The linker must reject ROM overflow and leave room for the stack.
+    for region, decl, error in (
+        ("rom", "const volatile int x[1024] = {1}", "ROM"),
+        ("ram", "volatile int x[1024]", "reserve 1 KiB for the stack"),
+    ):
+        source = work / f"{region}_overflow_test.c"
+        source.write_text(decl + ";\nint main(void) { return x[0]; }\n", encoding="ascii")
+        reject(error, sys.executable, BUILD, work / region, "--source", source)
+        if (work / region).exists():
+            raise RuntimeError(f"published an invalid {region} image")
+    print("PASS deterministic firmware and linker limits", flush=True)
+
+
+def verilator(work):
+    demo = work / "demo"
+    run("verilator", "--lint-only", "--sv", "--top-module", "Rv32Pins", "soc.sv", cwd=demo)
+    for top, bench, params, flags in (
+        ("Rv32Bus", "bus", ["-GCLKS_PER_BIT=3"], "-DTEST_CLKS_PER_BIT=3"),
+        ("Rv32Soc", "soc", [], ""),
+    ):
+        obj = work / bench
+        run("verilator", "--cc", "--exe", "--build", "-j", "2", "--sv",
+            "--top-module", top, "--Mdir", obj, *params, "-CFLAGS", f"-std=c++17 {flags}",
+            "soc.sv", HERE / f"{bench}_test.cpp", "-o", "sim", cwd=demo)
+        run(obj / "sim", cwd=demo)
+    run(work / "soc/sim", "--fault", cwd=work / "fault")
+
+
+def simulate_pins(executable, directory, passed, gpio):
+    # Icarus may report a runtime $error and still exit successfully.
+    result = subprocess.run(["vvp", executable, f"+pass={passed}", f"+gpio={gpio}"],
+                            cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print(result.stdout, end="", flush=True)
+    if (result.returncode or "PASS Rv32Pins" not in result.stdout
+            or "ERROR:" in result.stdout or "FATAL:" in result.stdout):
+        raise RuntimeError(f"pin checks failed for {directory.name}")
+
+
+def pins(work):
+    demo = work / "demo"
+    run("iverilog", "-g2012", "-s", "Rv32PinsTest", "-o", "pins_sim",
+        "soc.sv", HERE / "pins_test.sv", cwd=demo)
+    for case, (passed, gpio) in PIN_CASES.items():
+        simulate_pins(demo / "pins_sim", work / case, passed, gpio)
+
+    # Replay the optimized, technology-independent netlist. The ECP5 RAM
+    # primitives in Yosys are black boxes, so check mapping separately.
+    # Use the same 12 MHz, 115200 baud approximation for both netlists.
+    setup = ("read_verilog -sv soc.sv; chparam -set CLKS_PER_BIT 104 Rv32Pins; "
+             "hierarchy -check -top Rv32Pins; proc; "
+             "select -assert-none t:$dlatch t:$adlatch t:$dlatchsr; ")
+    run("yosys", "-Q", "-q", "-p", setup + "flatten; opt; memory -nomap; opt; "
+        "check -assert; write_verilog -noattr lowered.v", cwd=demo)
+    run("iverilog", "-g2012", "-DYOSYS_NETLIST", "-s", "Rv32PinsTest", "-o", "lowered_sim",
+        "lowered.v", HERE / "pins_test.sv", cwd=demo)
+    simulate_pins(demo / "lowered_sim", demo, 1, "54")
+    run("yosys", "-Q", "-q", "-p", setup + "synth_ecp5 -top Rv32Pins -json mapped.json; check -assert; "
+        "select -assert-min 2 t:DP16KD; tee -o stats.json stat -json", cwd=demo)
+    stats = json.loads((demo / "stats.json").read_text(encoding="utf-8"))
+    cells = stats["design"]["num_cells_by_type"]
+    print(f"PASS Rv32Pins ECP5 synthesis LUT4={cells['LUT4']} DP16KD={cells['DP16KD']} "
+          f"TRELLIS_FF={cells['TRELLIS_FF']}", flush=True)
+
+
+def route(demo):
+    # These are package sites for a timing experiment. There is no board
+    # pinout, external delay constraint, or programming step.
+    run("nextpnr-ecp5", "--quiet", "--Werror", "--25k", "--package", "CABGA381", "--speed", "6",
+        "--freq", "12", "--seed", "1", "--threads", "1", "--json", "mapped.json",
+        "--lpf", HERE / "ecp5_test.lpf", "--report", "route.json", "--textcfg", "route.config",
+        cwd=demo)
+    report = json.loads((demo / "route.json").read_text(encoding="utf-8"))
+    if not (demo / "route.config").stat().st_size or not report["critical_paths"]:
+        raise RuntimeError("missing routed configuration or timing paths")
+    usage = report["utilization"]
+    if usage["TRELLIS_IO"]["used"] != 13 or usage["DP16KD"]["used"] < 2:
+        raise RuntimeError("expected 13 package pins and block RAM")
+    clocks = report["fmax"]
+    if len(clocks) != 1:
+        raise RuntimeError(f"expected one routed clock, got {clocks}")
+    timing = next(iter(clocks.values()))
+    estimate = timing["achieved"]
+    if timing["constraint"] != 12 or not math.isfinite(estimate) or estimate < 12:
+        raise RuntimeError(f"12 MHz internal clock timing check failed: {timing}")
+    print(f"PASS LFE5U-25F-6CABGA381 routed clock estimate {estimate:.2f} MHz, target 12 MHz",
+          flush=True)
+
+
+def native_boot(compiler, demo):
+    steps = [{"drive": {"rst": 1}, "clocks": ["clk"],
+              "expect": {"halted": 0, "tx": 1, "exit_valid": 0}}]
+    steps += [{"drive": {"rst": 0}, "clocks": ["clk"]}] * 10000
+    steps.append({"expect": {"halted": 1, "tx": 1, "gpio": 0x54, "exit_valid": 1, "exit_code": 0}})
+    (demo / "boot_test.json").write_text(json.dumps(steps), encoding="ascii")
+    run(*compiler, "sim", "--std-root", STD, "--package-root", ROOT, ROOT / "examples/rv32/soc.syl",
+        "--top", "Rv32Soc", "--fail-on-x", "--stimulus", "boot_test.json", cwd=demo)
+    print("PASS Rv32Soc native four-state boot", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native", action="store_true", help="also boot in Syl's four-state simulator")
+    parser.add_argument("--route", action="store_true",
+                        help="check package-only timing with nextpnr-ecp5 at 12 MHz")
+    args = parser.parse_args()
+    if args.route and not shutil.which("nextpnr-ecp5"):
+        parser.error("--route requires nextpnr-ecp5 on PATH")
+    for tool in ("clang", "ld.lld", "llvm-objcopy", "verilator", "iverilog", "vvp", "yosys"):
+        if not shutil.which(tool):
+            parser.error(f"{tool} is required on PATH")
+    if os.environ.get("SYLC"):
+        path = shutil.which(os.environ["SYLC"])
+        if not path:
+            parser.error("SYLC must name an executable")
+        compiler = [Path(path).resolve()]
+    else:
+        compiler = ["cargo", "run", "--quiet", "--manifest-path", ROOT / "Cargo.toml", "-p", "sylc", "--"]
+
+    target = ROOT / "target"
+    target.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target) as directory:
+        work = Path(directory)
+        demo = work / "demo"
+        firmware(work)
+        run(*compiler, "--std-root", STD, "--out", demo / "soc.sv", "examples/rv32/soc_pins.syl")
+        reject("UartTx requires 1 <= CLOCKS_PER_BIT <= 65536", *compiler, "sim",
+               "--std-root", STD, "--package-root", ROOT, ROOT / "examples/rv32/soc_bus.syl",
+               "--top", "Rv32Bus", "--param", "CLKS_PER_BIT=0", "--cycles", "0", cwd=demo)
+        verilator(work)
+        pins(work)
+        if args.route:
+            route(demo)
+        if args.native:
+            native_boot(compiler, demo)
+
+
+if __name__ == "__main__":
+    main()
