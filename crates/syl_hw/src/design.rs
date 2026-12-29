@@ -605,6 +605,7 @@ pub struct HwInstance {
     params: Vec<HwParamBind>,
     name: String,
     connections: Vec<HwConnection>,
+    open_outputs: Vec<String>,
 }
 
 impl HwInstance {
@@ -621,6 +622,7 @@ impl HwInstance {
             params,
             name: name.into(),
             connections,
+            open_outputs: Vec::new(),
         }
     }
 
@@ -648,10 +650,23 @@ impl HwInstance {
         &self.name
     }
 
-    /// Returns the port connections for this instance.
+    /// Returns the ports connected to expressions on this instance.
     pub fn connections(&self) -> &[HwConnection] {
         &self.connections
     }
+
+    /// Marks output ports explicitly left open, using their physical names.
+    /// Omitted ports remain absent from both lists.
+    pub fn with_open_outputs(mut self, names: Vec<String>) -> Self {
+        self.open_outputs = names;
+        self
+    }
+
+    /// Returns the explicitly open output names in binding order.
+    pub fn open_outputs(&self) -> &[String] {
+        &self.open_outputs
+    }
+
     pub fn with_target_canonical_path(mut self, path: Vec<String>) -> Self {
         self.target_canonical_path = path;
         self

@@ -17,6 +17,53 @@ fn module(name: &str, ports: Vec<HwPort>, items: Vec<ParametricHwItem>) -> Param
 }
 
 #[test]
+fn explicit_open_outputs_are_checked_against_physical_port_directions_and_bindings() {
+    let design = |open: &[&str]| {
+        let instance = HwInstance::new(
+            "Child",
+            vec![],
+            "u",
+            vec![HwConnection::new("q", HwExpr::Ident("wire_q".into()))],
+        )
+        .with_open_outputs(open.iter().map(|name| name.to_string()).collect());
+        assert_eq!(instance.connections().len(), 1);
+        assert_eq!(instance.open_outputs(), open);
+        ParametricHwDesign::new(vec![
+            module(
+                "Child",
+                vec![
+                    HwPort::new(HwDirection::In, "1", "d"),
+                    HwPort::new(HwDirection::InOut, "1", "io"),
+                    HwPort::new(HwDirection::Out, "1", "q"),
+                    HwPort::new(HwDirection::Out, "1", "debug"),
+                ],
+                vec![],
+            ),
+            module(
+                "Top",
+                vec![HwPort::new(HwDirection::Out, "1", "wire_q")],
+                vec![item(HwItem::Instance(instance))],
+            ),
+        ])
+    };
+    let validator = HwValidator::new();
+    validator.validate(&design(&["debug"])).unwrap();
+    let invalid = design(&["q", "debug", "debug", "missing", "d", "io"]);
+    let report = validator.validate(&invalid).unwrap_err();
+    use HwValidationDiagnostic::*;
+    assert!(
+        matches!(report.diagnostics(), [
+        DuplicateInstanceBinding { name: q, .. },
+        DuplicateInstanceBinding { name: debug, .. },
+        UnknownInstancePort { name: missing, .. },
+        InvalidOpenOutput { name: d, .. },
+        InvalidOpenOutput { name: io, .. },
+    ] if q == "q" && debug == "debug" && missing == "missing" && d == "d" && io == "io"),
+        "{report}"
+    );
+}
+
+#[test]
 fn rejects_duplicate_module_names() {
     let report = HwValidator::new()
         .validate(&ParametricHwDesign::new(vec![
