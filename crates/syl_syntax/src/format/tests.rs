@@ -100,6 +100,31 @@ fn negative_literals_and_prefix_operators_stay_attached_to_operands() {
 }
 
 #[test]
+fn contextual_keywords_keep_import_dots_tight_and_declarations_separate() {
+    check_layout(
+        "use std . bundle . ReadyValid
+use struct . bundle . some ;
+use std . struct // split path
+ . Payload
+bundle   Packet{data:Bit}
+struct   Wrap{tag:Bit}
+map field(p:Packet)->Bit=p . data",
+        "use std.bundle.ReadyValid
+use struct.bundle.some;
+use std.struct // split path
+    .Payload
+bundle Packet {
+    data: Bit
+}
+struct Wrap {
+    tag: Bit
+}
+map field(p: Packet) -> Bit = p.data
+",
+    );
+}
+
+#[test]
 fn qualified_generic_types_and_calls_remain_distinct_from_relations() {
     check_layout(
         "cell Wrap<D:Domain>(up:in std.stream.Stream<UInt<8>>.sink){

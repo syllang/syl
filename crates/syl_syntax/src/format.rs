@@ -256,12 +256,18 @@ fn layout(tokens: &[Lexeme]) -> Option<String> {
         // own colon spacing. Indexed part selects read `data[base +: width]`.
         let slice = text == ":" && enclosing == Some(Group::Index) && prev.text != "+";
         let unary_minus = text == "-" && !prev.ends_value;
+        // Like Parser::expect_path_segment, treat these declaration keywords
+        // as names at the start of an import path or after a path separator.
+        let path_name = matches!(prev.text, "use" | ".")
+            && matches!(token.kind, LexemeKind::Token(K::KwBundle | K::KwStruct));
         prev = Previous {
             text,
-            ends_value: matches!(
-                token.kind,
-                LexemeKind::Token(K::Ident(_) | K::Int(_) | K::Bool(_) | K::Str(_) | K::KwThis)
-            ) || matches!(text, ")" | "}")
+            ends_value: path_name
+                || matches!(
+                    token.kind,
+                    LexemeKind::Token(K::Ident(_) | K::Int(_) | K::Bool(_) | K::Str(_) | K::KwThis)
+                )
+                || matches!(text, ")" | "}")
                 || closed_group == Some(Group::Index)
                 || (text == ">" && generic),
             tight_right: matches!(text, "(" | "[" | "." | ".." | "@" | "!")
