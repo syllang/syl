@@ -1,7 +1,7 @@
 use super::{
     activity::DriverSignalActivityChecker,
     bounds::DriverBoundsChecker,
-    coverage::{DriverCompletenessChecker, DriverReadCompletenessChecker},
+    coverage::{DriverCompletenessChecker, DriverReadCompletenessChecker, SignalProofs},
     guard::DriverGuardSet,
     tristate::DriveConflict,
 };
@@ -74,8 +74,7 @@ impl<'a> DriverDrcChecker<'a> {
         self.check_drive_facts();
         self.check_read_facts();
         self.collect_out_completeness();
-        self.collect_read_completeness();
-        self.collect_signal_activity();
+        self.collect_signal_coverage();
         self.errors.extend(super::comb::collect_errors(self.eir));
         self.errors.extend(
             super::memory::MemoryPortDrcChecker::new(self.eir, self.facts).collect_errors(),
@@ -231,24 +230,22 @@ impl<'a> DriverDrcChecker<'a> {
         self.errors.extend(checker.collect_errors());
     }
 
-    fn collect_read_completeness(&mut self) {
+    fn collect_signal_coverage(&mut self) {
+        let mut proofs = SignalProofs::default();
         let checker = DriverReadCompletenessChecker::new(
             self.facts.objects(),
             self.facts.drives(),
             self.facts.reads(),
             self.facts.creates(),
         );
-        self.errors.extend(checker.collect_errors());
-    }
-
-    fn collect_signal_activity(&mut self) {
+        self.errors.extend(checker.collect_errors(&mut proofs));
         self.errors.extend(
             DriverSignalActivityChecker::new(
                 self.facts.creates(),
                 self.facts.drives(),
                 self.facts.objects(),
             )
-            .collect_errors(),
+            .collect_errors(&mut proofs),
         );
     }
 

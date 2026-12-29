@@ -35,3 +35,13 @@ fn eir_expr_constructs_bound_formula_without_source_parsing() {
 
     assert!(total.is_symbolic_extent_times("N", &DriverBound::from_eir_expr(&width)));
 }
+
+#[test]
+fn products_only_flatten_multiplicative_factors() {
+    let grouped = DriverBound::new("(A + B * C) * D");
+    assert!(!grouped.is_symbolic_extent("(A + B) * C * D"));
+    assert!(grouped.is_symbolic_extent("D * (C * B + A)"));
+    assert!(DriverBound::new("(A * B) * (C * D)").is_symbolic_extent("D * (B * C) * A"));
+    assert!(!DriverBound::new("(B * C + 1) * D").is_symbolic_extent("B * (C + 1) * D"));
+    assert!(!DriverBound::new("(A - B) * C + 1").is_strictly_greater_than(&DriverBound::new("0")));
+}

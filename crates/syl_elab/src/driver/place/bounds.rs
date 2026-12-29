@@ -267,7 +267,7 @@ impl DriverStaticRange {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
 pub(crate) struct DriverBoundFormula {
-    terms: BTreeMap<String, i128>,
+    terms: BTreeMap<Vec<ProductFactor>, i128>,
     constant: i128,
 }
 
@@ -344,7 +344,7 @@ impl DriverBoundFormula {
 
     fn from_symbol(source: impl Into<String>) -> Self {
         let mut terms = BTreeMap::new();
-        terms.insert(source.into(), 1);
+        terms.insert(vec![ProductFactor::Atom(source.into())], 1);
         Self { terms, constant: 0 }
     }
 
@@ -383,25 +383,50 @@ impl DriverBoundFormula {
         if let Some(value) = other.signed_constant() {
             return self.scale(value);
         }
-        Some(Self::from_symbol(
-            SymbolicProduct::new([self.canonical(), other.canonical()]).canonical(),
-        ))
+        // Sort the factors of a product for commutativity. A sum is one
+        // factor: splitting its terms would equate (A + B*C)*D and
+        // (A + B)*C*D. Keep it grouped without expanding a polynomial.
+        let (mut factors, left) = self.as_product();
+        let (other_factors, right) = other.as_product();
+        factors.extend(other_factors);
+        factors.sort();
+        Some(Self {
+            terms: BTreeMap::from([(factors, left.checked_mul(right)?)]),
+            constant: 0,
+        })
+    }
+
+    fn as_product(&self) -> (Vec<ProductFactor>, i128) {
+        if self.constant == 0
+            && self.terms.len() == 1
+            && let Some((factors, coefficient)) = self.terms.first_key_value()
+        {
+            return (factors.clone(), *coefficient);
+        }
+        (vec![ProductFactor::Sum(self.clone())], 1)
+    }
+
+    fn is_nonnegative(&self) -> bool {
+        self.constant >= 0
+            && self.terms.iter().all(|(factors, coeff)| {
+                *coeff >= 0 && factors.iter().all(ProductFactor::is_nonnegative)
+            })
     }
 
     fn is_strictly_greater_than(&self, other: &Self) -> bool {
         let Some(diff) = self.subtract(other) else {
             return false;
         };
-        diff.constant > 0 && diff.terms.values().all(|coeff| *coeff >= 0)
+        diff.constant > 0 && diff.is_nonnegative()
     }
 
-    fn add_term(&mut self, term: &str, coeff: i128) -> Option<()> {
+    fn add_term(&mut self, term: &[ProductFactor], coeff: i128) -> Option<()> {
         let current = self.terms.get(term).copied().unwrap_or(0);
         let next = current.checked_add(coeff)?;
         if next == 0 {
             self.terms.remove(term);
         } else {
-            self.terms.insert(term.to_string(), next);
+            self.terms.insert(term.to_vec(), next);
         }
         Some(())
     }
@@ -424,26 +449,23 @@ impl DriverBoundFormula {
         }
         Some(result)
     }
+}
 
-    fn canonical(&self) -> String {
-        let mut parts = Vec::new();
-        for (term, coeff) in &self.terms {
-            parts.push(Self::term_canonical(term, *coeff));
-        }
-        if self.constant != 0 || parts.is_empty() {
-            parts.push(self.constant.to_string());
-        }
-        parts.join("+")
-    }
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+enum ProductFactor {
+    Atom(String),
+    Sum(DriverBoundFormula),
+}
 
-    fn term_canonical(term: &str, coeff: i128) -> String {
-        if coeff == 1 {
-            return term.to_string();
+impl ProductFactor {
+    fn is_nonnegative(&self) -> bool {
+        match self {
+            // EIR may use a whole source expression as an opaque name.
+            // Only bare parameters can be assumed to be naturals.
+            Self::Atom(name) => name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            Self::Sum(formula) => formula.is_nonnegative(),
         }
-        if coeff == -1 {
-            return format!("-{term}");
-        }
-        format!("{coeff}*{term}")
     }
 }
 
@@ -551,38 +573,6 @@ impl<'a> DriverBoundExpression<'a> {
 }
 
 #[non_exhaustive]
-struct SymbolicProduct {
-    factors: Vec<String>,
-}
-
-impl SymbolicProduct {
-    fn new<const N: usize>(factors: [String; N]) -> Self {
-        let mut product = Self {
-            factors: Vec::new(),
-        };
-        for factor in factors {
-            product.extend(factor);
-        }
-        product.normalize();
-        product
-    }
-
-    fn canonical(&self) -> String {
-        self.factors.join("*")
-    }
-
-    fn extend(&mut self, factor: String) {
-        for nested in TopLevelProduct::new(&factor).factors() {
-            self.factors.push(nested);
-        }
-    }
-
-    fn normalize(&mut self) {
-        self.factors.sort();
-    }
-}
-
-#[non_exhaustive]
 struct SymbolicFactor<'a> {
     source: &'a str,
 }
@@ -618,40 +608,6 @@ impl<'a> SymbolicFactor<'a> {
             }
         }
         (depth == 0).then_some(&source[1..source.len().saturating_sub(1)])
-    }
-}
-
-#[non_exhaustive]
-struct TopLevelProduct<'a> {
-    source: &'a str,
-}
-
-impl<'a> TopLevelProduct<'a> {
-    fn new(source: &'a str) -> Self {
-        Self { source }
-    }
-
-    fn factors(&self) -> Vec<String> {
-        let mut factors = Vec::new();
-        let mut depth = 0usize;
-        let mut start = 0usize;
-        for (idx, byte) in self.source.bytes().enumerate() {
-            match byte {
-                b'(' => depth = depth.saturating_add(1),
-                b')' => {
-                    if let Some(next_depth) = depth.checked_sub(1) {
-                        depth = next_depth;
-                    }
-                }
-                b'*' if depth == 0 => {
-                    factors.push(self.source[start..idx].to_string());
-                    start = idx + 1;
-                }
-                _ => {}
-            }
-        }
-        factors.push(self.source[start..].to_string());
-        factors
     }
 }
 
