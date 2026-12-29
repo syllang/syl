@@ -73,7 +73,7 @@ def replay(path: Path, header: Json, send: Callable[[Json], Json]) -> ReplayRepo
                     or row.keys() != {"request", "reply"}
                     or not isinstance(row["reply"], dict)
                     or not isinstance(request, dict)
-                    or request.get("op") not in ("step", "peek", "describe", "signals")
+                    or request.get("op") not in ("step", "peek", "describe", "signals", "memory")
                 ):
                     raise ReplayError(f"invalid recorded request {count + 1}")
                 reply = send(request)

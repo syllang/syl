@@ -219,7 +219,7 @@ class Simulation:
                     or (error["code"] == "invalid") == reply["terminal"]
                 ):
                     raise ValueError("invalid error response")
-            if not reply["ok"] or request["op"] in ("step", "peek"):
+            if not reply["ok"] or request["op"] in ("step", "peek", "memory"):
                 step, cycle = reply["step"], reply["cycle"]
                 if type(step) is not int or type(cycle) is not int:
                     raise ValueError("invalid counters")
@@ -229,8 +229,9 @@ class Simulation:
                     count = request.get("repeat", 1) if request["op"] == "step" else 0
                     if step != self._steps + count or (not count and cycle != self._cycle):
                         raise ValueError("unexpected simulator step")
-                    values = reply["values"]
-                    if set(values.keys()) != set(request.get("read", ())):
+                    if request["op"] == "memory":
+                        self._check_memory(request, reply)
+                    elif set(reply["values"].keys()) != set(request.get("read", ())):
                         raise ValueError("read selection changed")
                 self._steps, self._cycle = step, cycle
             if request["op"] == "step" and (reply["ok"] or reply["terminal"]):
@@ -253,6 +254,21 @@ class Simulation:
             self._channel.stop()
             raise ProtocolError(f"invalid interactive reply: {exc}") from exc
         return reply
+
+    def _check_memory(self, request: Json, reply: Json) -> None:
+        if (
+            reply["path"] not in (request["path"], self.top + "." + request["path"])
+            or type(reply["address"]) is not int
+            or reply["address"] != request["address"]
+            or type(reply["depth"]) is not int
+            or type(reply["width"]) is not int
+            or reply["width"] <= 0
+            or not isinstance(reply["words"], list)
+            or len(reply["words"]) != request.get("count", 1)
+            or reply["address"] + len(reply["words"]) > reply["depth"]
+            or any(not isinstance(word, str) or len(word) != reply["width"] for word in reply["words"])
+        ):
+            raise ValueError("unexpected memory range or width")
 
     def _call(self, request: Json) -> Json:
         reply = self._send(request)
@@ -423,6 +439,26 @@ class Simulation:
 
     def peek(self, path: str) -> Value:
         return self.read(path)[path]
+
+    def read_memory(self, path: str, address: int, count: int) -> list[Value]:
+        """Read consecutive words of the current memory without pulsing any clock."""
+        _name(path)
+        if type(address) is not int or address < 0:
+            raise ValueError("address must be a nonnegative word index")
+        if type(count) is not int or not 1 <= count <= 256:
+            raise ValueError("count must be an integer in 1..256")
+        if not self.steps:
+            self.transaction()
+        reply = self._call({"op": "memory", "path": path, "address": address, "count": count})
+        try:
+            return [Value(word) for word in reply["words"]]
+        except ValueError as exc:
+            self._channel.stop()
+            raise ProtocolError("invalid four-state memory word") from exc
+
+    def memory(self, path: str, address: int) -> Value:
+        """Read one word by memory path and zero-based word index."""
+        return self.read_memory(path, address, 1)[0]
 
     def wait_until(
         self,

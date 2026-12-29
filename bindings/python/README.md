@@ -114,6 +114,24 @@ saved choice with `Design(path, instance="skid97.json")`. These options are mutu
 `manifest`, `std_root`, `no_std` and `resources` select project inputs. Simulation also accepts
 `strict_unique`, `fail_on_x` and `mem_init`. Use the same flags for replay.
 
+## Inspect a FIFO's storage
+
+Memory access is read-only. Use an exact full or top-relative path and a zero-based word
+address. Read up to 256 consecutive words at a time. The first read on an untouched session
+settles once. Repeated reads never pulse a clock or modify the contents.
+
+```python
+from syltest import Design
+
+fifo = Design("examples/std/fifo.syl", "SyncFifo", params={"T_WIDTH": 8, "DEPTH": 4})
+with fifo.sim() as dut:
+    dut.reset()
+    dut.step(drive={"push": 1, "pop": 0, "wdata": 17})
+    assert dut.memory("storage", 0) == 17
+    words = dut.read_memory("storage", 0, 4)
+    assert [word.bits for word in words] == ["00010001", "xxxxxxxx", "xxxxxxxx", "xxxxxxxx"]
+```
+
 ## Record once, check again
 
 Opt in with a new file. This example deliberately gets the first byte wrong. `Mismatch`
