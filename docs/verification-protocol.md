@@ -252,7 +252,9 @@ sylc test examples/formal/checked_skid.syl --plan skid_plan_test.json --json
 A passing run returns `observations.first.value` equal to `00010001` at zero-based
 tick 2, cycle 3, phase `post`. Each observation holds the full path, width, value,
 tick, cycle and phase at completion or the first failure. The field is omitted
-when no aliases are declared.
+when no aliases are declared. The phase is `drive`, `pre`, `rising`, `falling`
+or `post`. A failure during end-of-test checks uses the final `post` sample.
+The sample reflects the original run, even if minimization shortens the replay.
 
 To check the same plan against a saved concrete selection, run both commands
 from the repository root.
@@ -284,9 +286,13 @@ not count as a check. Use ordinary top ports for drives, random inputs, clock
 and reset schedules and handshakes.
 
 Clocked monitors, scoreboards and coverage sample before a scheduled rising
-edge. Unclocked observers sample after settling. Step expectations run at the
-end of each completed iteration. Plans accept fitting unsigned integers,
-booleans for a single bit and exact-width bit strings.
+edge. A clocked scoreboard skips transfers during its domain's reset. Unclocked
+observers sample after settling. Each monitor must trigger, scoreboards must
+match their entire expected sequence and coverage bins require one hit by
+default. Step expectations run at the end of each completed iteration. Plans
+accept fitting unsigned integers, booleans for a single bit and exact-width bit
+strings. A plan may occupy up to 4 MiB and schedule up to 1,000,000 ticks
+including the full timeouts for repeated steps.
 
 For an internal mismatch, use `--case-out case_test.json` to retain the complete
 plan. A `plan_only` case requires rerunning its `plan_json` with the recorded
