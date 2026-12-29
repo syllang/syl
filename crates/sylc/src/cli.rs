@@ -171,6 +171,7 @@ pub(crate) struct SimArgs {
     #[arg(long = "mem-init", value_name = "MEMORY=FILE")]
     pub mem_init: Vec<String>,
     /// JSON array of steps with drive, clocks and expect fields.
+    /// Use each port once per map. Unsigned values must fit the port.
     #[arg(long)]
     pub stimulus: Option<PathBuf>,
     #[arg(long)]

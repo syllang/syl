@@ -1,12 +1,13 @@
 mod batch;
+mod json;
 mod models;
+mod stimulus;
 use crate::{
     cli::SimArgs,
     cli_error,
     output::{Destination, OutputError, write_stdout_line},
 };
 pub(crate) use models::ModelOptions;
-use serde::Deserialize;
 use std::{
     cell::Cell,
     collections::BTreeMap,
@@ -78,30 +79,6 @@ pub(super) fn parameters(args: &[String]) -> Result<BTreeMap<String, ParamValue>
     }
     Ok(out)
 }
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Literal {
-    UInt(u64),
-    Bool(bool),
-    Bits(String),
-}
-impl Literal {
-    fn value(&self, width: u32) -> Result<Value> {
-        Ok(match self {
-            Self::UInt(n) => Value::from_u64(width, *n),
-            Self::Bool(b) => Value::from_u64(width, u64::from(*b)),
-            Self::Bits(s) => s.parse::<Value>().map_err(error)?.resized(width),
-        })
-    }
-}
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct Step {
-    drive: BTreeMap<String, Literal>,
-    clocks: Vec<String>,
-    expect: BTreeMap<String, Literal>,
-}
-
 struct Waves {
     models: models::Models,
     writer: Option<VcdWriter<BufWriter<File>>>,
@@ -109,8 +86,9 @@ struct Waves {
 }
 impl Waves {
     fn drive(&mut self, sim: &mut Simulator, id: SignalId, value: Value) -> Result<()> {
-        self.models.driven(id, &value);
-        sim.drive(id, value).map_err(runtime)
+        sim.drive(id, value).map_err(runtime)?;
+        self.models.driven(id, sim.read(id));
+        Ok(())
     }
     fn sample(&mut self, sim: &Simulator, step: u64, phase: &'static str) -> Result<()> {
         if let Some(w) = &mut self.writer {
@@ -170,12 +148,8 @@ pub(super) fn run<'a>(
     sim.strict_unique = args.strict_unique;
     let steps = args
         .stimulus
-        .as_ref()
-        .map(|path| {
-            let bytes = fs::read(path).map_err(|e| error(format!("{}: {e}", path.display())))?;
-            serde_json::from_slice::<Vec<Step>>(&bytes)
-                .map_err(|e| error(format!("{}: {e}", path.display())))
-        })
+        .as_deref()
+        .map(|path| stimulus::load(path, &sim))
         .transpose()?;
     let destination = args
         .vcd
@@ -258,23 +232,14 @@ pub(super) fn run<'a>(
             check(&sim)?
         }
         for (i, step) in steps.into_iter().enumerate() {
-            for (name, literal) in step.drive {
-                let id = sim.port(&name).map_err(runtime)?;
-                if sim.clock(&name).is_ok() {
-                    return Err(error(format!("step {i}: use clocks to pulse {name}")));
-                }
-                waves.drive(&mut sim, id, literal.value(design.signal(id).width)?)?;
+            for port in step.drive {
+                waves.drive(&mut sim, port.signal, port.value)?;
             }
-            let clocks = step
-                .clocks
-                .iter()
-                .map(|n| sim.clock(n))
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(runtime)?;
-            check_logs(waves.pulse(&mut sim, &clocks, i as u64))?;
-            for (name, literal) in step.expect {
-                let id = sim.port(&name).map_err(runtime)?;
-                let expected = literal.value(design.signal(id).width)?;
+            check_logs(waves.pulse(&mut sim, &step.clocks, i as u64))?;
+            for port in step.expect {
+                let id = port.signal;
+                let name = port.name;
+                let expected = port.value.resized(design.signal(id).width);
                 if sim.read(id) != &expected {
                     return Err(located(
                         design.signal(id).source.span(),

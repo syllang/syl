@@ -211,7 +211,7 @@ fn malformed_frames_incomplete_or_ambiguous_values_and_exit_errors_fail_closed()
         ("crash", "early exit"),
         ("error", "bad vector"),
         ("missing", "missing model output"),
-        ("duplicate", "duplicate model output"),
+        ("duplicate", "duplicate port y"),
         ("extra", "unexpected model output"),
         ("short", "width 1"),
         ("wide", "width 1"),

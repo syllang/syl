@@ -2,12 +2,10 @@
 //! request. Init and finish return empty outputs. Eval returns every output,
 //! including each inout's own drive, as MSB-first packed four-state bits.
 use super::{Sample, Target, process::Process};
-use serde::{
-    Deserialize, Deserializer,
-    de::{self, MapAccess, Visitor},
-};
+use crate::sim::json::{Object, PortMap};
+use serde::Deserialize;
 use serde_json::{Value as Json, json};
-use std::{collections::BTreeMap, fmt};
+use std::collections::BTreeMap;
 use syl_sim::{HwDirection, ParamValue, Simulator, Value};
 
 const VERSION: u32 = 1;
@@ -128,10 +126,7 @@ impl Client {
     }
 
     fn decode(&self, reply: &[u8], seq: u64, op: &str) -> Result<BTreeMap<String, Value>, String> {
-        if !reply.trim_ascii_start().starts_with(b"{") {
-            return Err("invalid model reply: expected a JSON object".into());
-        }
-        let reply: Reply =
+        let Object(reply): Object<Reply> =
             serde_json::from_slice(reply).map_err(|e| format!("invalid model reply: {e}"))?;
         if reply.version != VERSION || reply.seq != seq {
             return Err(format!(
@@ -142,7 +137,7 @@ impl Client {
         if let Some(error) = reply.error {
             return Err(format!("model reported an error: {error}"));
         }
-        let Outputs(mut outputs) = reply.outputs.ok_or("reply is missing outputs")?;
+        let PortMap(mut outputs) = reply.outputs.ok_or("reply is missing outputs")?;
         let mut values = BTreeMap::new();
         if op == "eval" {
             for (name, width) in &self.outputs {
@@ -171,33 +166,6 @@ impl Client {
 struct Reply {
     version: u32,
     seq: u64,
-    outputs: Option<Outputs>,
+    outputs: Option<PortMap<String>>,
     error: Option<String>,
-}
-
-// Serde's ordinary map deserializer silently replaces duplicated keys.
-struct Outputs(BTreeMap<String, String>);
-
-impl<'de> Deserialize<'de> for Outputs {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct OutputVisitor;
-        impl<'de> Visitor<'de> for OutputVisitor {
-            type Value = Outputs;
-
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("an object of output bit strings")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Outputs, A::Error> {
-                let mut outputs = BTreeMap::new();
-                while let Some((name, bits)) = map.next_entry::<String, String>()? {
-                    if outputs.insert(name.clone(), bits).is_some() {
-                        return Err(de::Error::custom(format!("duplicate model output {name}")));
-                    }
-                }
-                Ok(Outputs(outputs))
-            }
-        }
-        deserializer.deserialize_map(OutputVisitor)
-    }
 }
