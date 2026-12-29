@@ -280,6 +280,12 @@ pub struct PhysicalBindings {
     pub signals: Vec<PhysicalBinding>,
 }
 
+/// Concrete simulation graph for one parameterized top.
+///
+/// Native specialization accepts up to 512 nested instances including the top.
+/// It also limits total expansion work to one million units, counting instances,
+/// path storage, ports, hardware items and bindings copied into generated scopes.
+/// Exceeding either limit returns [`SimError::Invalid`] before simulation.
 #[derive(Default, Debug)]
 pub struct SimDesign {
     /// Instance zero is the top. IDs index these vectors directly.

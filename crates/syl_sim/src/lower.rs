@@ -1,3 +1,4 @@
+mod expand;
 mod expr;
 mod items;
 
@@ -5,6 +6,7 @@ use crate::{
     constant::{Bindings, Result, dimension, invalid},
     design::*,
 };
+use expand::{Block, Budget};
 use std::collections::{BTreeMap, BTreeSet};
 use syl_elab::specialization::{self, Generate, SourceName};
 use syl_hw::{
@@ -30,6 +32,7 @@ pub(crate) fn concretize(
         design: SimDesign::default(),
         physical,
         active: BTreeSet::new(),
+        budget: Budget::default(),
         templates: BTreeMap::new(),
         clocks: BTreeMap::new(),
         resets: BTreeMap::new(),
@@ -41,7 +44,7 @@ pub(crate) fn concretize(
             scopes: Vec::new(),
         });
     }
-    lower.instance(
+    let root = lower.instance(
         module,
         Placement {
             parent: None,
@@ -52,6 +55,7 @@ pub(crate) fn concretize(
             connections: BTreeMap::new(),
         },
     )?;
+    lower.expand(root)?;
     let mut design = lower.design;
     specialization::qualify_local_paths(
         design
@@ -76,6 +80,7 @@ struct Lower<'a> {
     design: SimDesign,
     physical: Option<&'a mut PhysicalBindings>,
     active: BTreeSet<TemplateId>,
+    budget: Budget,
     templates: BTreeMap<(&'a str, Bindings), TemplateId>,
     paths: BTreeSet<String>,
     clocks: BTreeMap<SignalId, DomainId>,
@@ -217,7 +222,13 @@ impl<'a> Lower<'a> {
             })
     }
 
-    fn instance(&mut self, module: &'a ParametricHwModule, place: Placement<'_>) -> Result<()> {
+    fn instance(
+        &mut self,
+        module: &'a ParametricHwModule,
+        place: Placement<'_>,
+    ) -> Result<Block<'a>> {
+        self.budget
+            .instance(self.active.len(), module, &place.path)?;
         let params = specialization::bindings(module, &place.params).map_err(SimError::Invalid)?;
         let template = self.template(module, &params);
         if !self.active.insert(template) {
@@ -291,7 +302,7 @@ impl<'a> Lower<'a> {
         if let Some(name) = connections.keys().next() {
             return invalid(format!("unknown formal {}.{name}", scope.path));
         }
-        if module.is_extern() {
+        let items = if module.is_extern() {
             self.design.externs.push(SimExternInstance {
                 clocks: self.design.instances[id.0]
                     .ports
@@ -302,11 +313,11 @@ impl<'a> Lower<'a> {
                 instance: id,
                 connections: extern_ports,
             });
+            &[]
         } else {
-            self.block(module.items(), &mut scope)?;
-        }
-        self.active.remove(&template);
-        Ok(())
+            module.items()
+        };
+        self.block(Some(template), items, scope)
     }
 
     fn declare(
@@ -378,7 +389,12 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
-    fn child(&mut self, instance: &HwInstance, origin: &HwOrigin, scope: &Scope) -> Result<()> {
+    fn child(
+        &mut self,
+        instance: &HwInstance,
+        origin: &HwOrigin,
+        scope: &Scope,
+    ) -> Result<Block<'a>> {
         let module = self
             .selection
             .target(instance)
