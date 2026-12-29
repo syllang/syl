@@ -234,3 +234,88 @@ fn saved_identity_does_not_disambiguate_the_plans_short_name() {
         }
     }
 }
+
+#[test]
+fn canonical_child_path_from_a_verified_trace_works_in_a_short_name_plan() {
+    let p = TestProject::new();
+    p.write(
+        "dut_test.syl",
+        include_str!("../../../../examples/mvp/counter.syl"),
+    );
+    export(&p, "CounterPair", &["--param", "W=4"]);
+    let trace_args = [
+        "dut_test.syl",
+        "--instance",
+        SAVED,
+        "--vcd",
+        "counts_test.vcd",
+    ];
+    success(&p.run("", &[&["sim", "--cycles", "2"][..], &trace_args].concat()));
+    let traced = p.run(
+        "",
+        &[
+            &[
+                "trace",
+                "--json",
+                "--signal",
+                "dut_test.CounterPair.left.count",
+            ][..],
+            &trace_args,
+        ]
+        .concat(),
+    );
+    success(&traced);
+    let trace: Value = serde_json::from_slice(&traced.stdout).unwrap();
+    assert_eq!(trace["vcd"]["provenance"]["status"], "verified");
+    let path = &trace["signals"][0]["path"];
+    assert_eq!(path, "dut_test.CounterPair.left.count");
+    let mut plan = json!({
+        "schema_version":1, "top":"CounterPair","params":{"W":4},
+        "clocks":{"clk":{"period":1}},"resets":{"rst":{"ticks":1}},
+        "observe":{"count":path},
+        "steps":[
+            {"drive":{"enable_left":1,"enable_right":0,"clear":0}},
+            {"expect":{"@count":1}}
+        ]
+    });
+    p.write("plan_test.json", &plan.to_string());
+    let ok = run(&p, SELECT);
+    success(&ok);
+    let actual: Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(
+        actual["observations"]["count"]["path"],
+        "CounterPair.left.count"
+    );
+    assert_eq!(actual["observations"]["count"]["value"], "0001");
+
+    plan["steps"][1]["expect"]["@count"] = json!(2);
+    p.write("plan_test.json", &plan.to_string());
+    let failed = run(&p, &[SELECT, &["--case-out", "case_test.json"]].concat());
+    assert_eq!(report(&failed)["diagnostics"][0]["code"], "E_TEST_EXPECT");
+    let case = read(&p, "case_test.json");
+    assert_eq!(case["kind"], "plan_only");
+    assert_eq!(case["expected"]["path"], "CounterPair.left.count");
+    assert_eq!(case["expected"]["location"]["module"], "dut_test.Counter");
+    assert_eq!(case["plan_json"], plan.to_string());
+    replay::playback(&p, &[], "unreplayable");
+
+    let raw = fs::read_to_string(p.0.join("case_test.json")).unwrap();
+    for wrong in [
+        "other.CounterPair.left.count",
+        "dut_test.CounterPairX.left.count",
+        "dut_test.Counter.left.count",
+    ] {
+        plan["observe"]["count"] = json!(wrong);
+        let changed = plan.to_string();
+        p.write("plan_test.json", &changed);
+        reject_without_effects(&p, &[], "E_TEST_PLAN");
+
+        // Recompute both checksums to exercise path validation at import.
+        let edited = strict::replace(&raw, path.as_str().unwrap(), wrong);
+        let hash = format!("{:x}", Sha256::digest(changed.as_bytes()));
+        let edited = strict::replace(&edited, case["plan_sha256"].as_str().unwrap(), &hash);
+        p.write("case_test.json", &edited);
+        let invalid = replay::playback(&p, &[], "invalid");
+        assert!(!invalid["message"].as_str().unwrap().contains("checksum"));
+    }
+}

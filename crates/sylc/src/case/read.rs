@@ -94,6 +94,27 @@ impl TestCase {
         Ok(case)
     }
 
+    // The failure uses the plan's native root. A copied observation may
+    // instead name the saved top, even when the declaration is in a child.
+    fn declares_observation(&self, plan: &TestPlan, signal: &str) -> bool {
+        let Some(relative) = signal
+            .strip_prefix(&self.top)
+            .and_then(|s| s.strip_prefix('.'))
+        else {
+            return false;
+        };
+        plan.top() == self.top
+            && !relative.is_empty()
+            && plan.observations().values().any(|path| {
+                path == signal
+                    || path == relative
+                    || path
+                        .strip_prefix(self.instance.top())
+                        .and_then(|s| s.strip_prefix('.'))
+                        == Some(relative)
+            })
+    }
+
     fn validate(&self) -> Result<()> {
         let digest =
             |s: &str| s.len() == 64 && s.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'));
@@ -145,13 +166,7 @@ impl TestCase {
                     // Only a declared observation can make a direct mismatch
                     // unavailable to a port-only player.
                     let signal = f.path.as_deref().ok_or_else(invalid_verdict)?;
-                    let relative = signal
-                        .strip_prefix(plan.top())
-                        .and_then(|s| s.strip_prefix('.'));
-                    if !plan
-                        .observations()
-                        .values()
-                        .any(|p| p == signal || Some(p.as_str()) == relative)
+                    if !self.declares_observation(&plan, signal)
                         || f.location.is_none()
                         || f.expected.is_none()
                         || f.observed.is_none()

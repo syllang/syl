@@ -7,7 +7,7 @@ fn original(p: &TestProject) -> String {
 
 // Preserve the canonical field order and update the outer checksum to test
 // the validation and simulation layers independently of accidental edits.
-fn replace(text: &str, before: &str, after: &str) -> String {
+pub(super) fn replace(text: &str, before: &str, after: &str) -> String {
     let (body, _) = text.rsplit_once(",\"sha256\":").unwrap();
     let edited = body.replacen(before, after, 1);
     assert_ne!(body, edited);
