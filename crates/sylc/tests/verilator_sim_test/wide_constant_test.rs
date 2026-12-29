@@ -89,6 +89,33 @@ fn extension_and_reinterpretation_keep_the_source_sign_and_destination_width() {
 }
 
 #[test]
+fn conversions_keep_local_widths_without_capturing_global_aliases() {
+    let source = "
+        fn keep(x:SInt<127>)->SInt<127>{x}
+        fn short(x:SInt<65>)->SInt<65>{x}
+        const S:SInt<8> = -2
+        const W:nat = 65
+        const Global:SInt<W> = sext<W>(S)
+        cell Top(a:out SInt<127>, b:out SInt<65>, c:out SInt<127>) {
+            const W:nat = 127
+            const Local:SInt<W> = sext<W>(S)
+            const X=keep(Local)
+            const Y=short(Global)
+            const Z=keep(sext<max(1,W)>(S))
+            a:=X b:=Y c:=Z
+        }";
+    compare_words(
+        "wide_local",
+        source,
+        &[
+            ("a", "1".repeat(126) + "0"),
+            ("b", "1".repeat(64) + "0"),
+            ("c", "1".repeat(126) + "0"),
+        ],
+    );
+}
+
+#[test]
 fn signed_values_and_top_bits_survive_calls_aliases_and_selected_arms() {
     for w in [65, 127, 128, 256] {
         let shift = w - 1;

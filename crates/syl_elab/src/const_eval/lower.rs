@@ -428,7 +428,7 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
                             return Err(self.invalid(callee));
                         };
                         Some(
-                            self.conversion_width(width)
+                            self.conversion_width(expr, width)
                                 .ok_or_else(|| self.invalid(callee))?,
                         )
                     }
@@ -472,9 +472,17 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
         Ok(ConstExpr::call(def, values, expr.span()))
     }
 
-    fn conversion_width(&self, arg: &MirTypeRef) -> Option<u64> {
+    fn conversion_width(&self, expr: &ElabExpr, arg: &MirTypeRef) -> Option<u64> {
         if let Some(n) = arg.path_name().and_then(|name| name.parse().ok()) {
             return Some(n);
+        }
+        // The checker already resolved local widths in the conversion's
+        // declaration scope, including nested type arguments such as max(1,W).
+        if let Some(TirType::UInt { width } | TirType::SInt { width } | TirType::Bits { width }) =
+            self.program.expr_type(self.owner?, expr)
+            && let TirConstTerm::NatLiteral(width) = width
+        {
+            return Some(*width);
         }
         // A width argument can name a package constant or a symbolic
         // generic. Use the same resolution as a packed type declaration.
