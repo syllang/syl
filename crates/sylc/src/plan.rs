@@ -51,6 +51,8 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
     let plan = TestPlan::parse(&bytes).map_err(error)?;
     let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
     analysis.validate_resources(plan.top())?;
+    // Keep the plan's top spelling and explicit overrides for binding and case export.
+    analysis.specialize_overrides(Some(plan.top()), plan.parameters(), "E_SIM")?;
     let design = plan
         .design_with_images(hwir, |d| analysis.read_image(d))
         .map_err(|e| analysis.load_error(e))?;

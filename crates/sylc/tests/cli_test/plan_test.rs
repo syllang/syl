@@ -614,3 +614,98 @@ fn plan_specialization_handles_finite_recursion_and_reports_depth_overflow() {
             .contains("instance depth")
     );
 }
+
+const READ: &str = "cell Leaf<K:nat=3>(q:in [pow2(K)]Bit, d:out Bit) { d := q[7] }
+cell Top<N:nat=2, M:nat=N+1>(q:in [pow2(M)]Bit, d:out Bit) {
+    place Leaf<M>(q:q, d:d)
+}";
+
+fn instance_project(source: &str, top: &str, params: Value, step: Value) -> TestProject {
+    let p = TestProject::new();
+    p.write("top.syl", source);
+    let plan = json!({"schema_version":1, "top":top, "params":params, "steps":[step]});
+    p.write("plan.json", &plan.to_string());
+    p
+}
+
+#[test]
+fn plan_instance_errors_match_check_and_sim_before_writing_any_case() {
+    const JSON: &str = "--diagnostics-format=json";
+    const WRITE: &str = "cell Leaf<K:nat=3>(q:inout [pow2(K)]Bit, d:in Bit) { q[7] := d }
+cell Top<N:nat=2, M:nat=N+1>(q:inout [pow2(M)]Bit, d:in Bit) {
+    place Leaf<M>(q:q, d:d)
+}";
+    for (source, step) in [
+        (READ, json!({"drive":{"q":0}, "expect":{"d":0}})),
+        (WRITE, json!({"drive":{"d":0}, "expect":{"q":"0zzz"}})),
+    ] {
+        let p = instance_project(source, "Top", json!({"N":1}), step);
+        let previous = p.write("previous_test.json", "keep");
+        let run = |cmd| {
+            p.run(
+                "",
+                &[cmd, "top.syl", "--top", "Top", "--param", "N=1", JSON],
+            )
+        };
+        let check = run("check");
+        failure(&check);
+        let expected = report(&check);
+        let diag = &expected["diagnostics"][0];
+        assert_eq!(diag["code"], "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+        assert_eq!(diag["location"]["start_line"], 3);
+        assert_eq!(diag["related"][0]["location"]["start_line"], 1);
+        for out in [
+            run("sim"),
+            test(&p, &[]),
+            test(&p, &["--case-out", "new_test.json"]),
+            test(&p, &["--case-out", "previous_test.json"]),
+        ] {
+            failure(&out);
+            assert_eq!(report(&out), expected);
+        }
+        assert!(!p.0.join("new_test.json").exists());
+        assert_eq!(fs::read_to_string(previous).unwrap(), "keep");
+
+        let invalid_override = test(&p, &["--resource", "unknown_test.hex=missing_test.hex"]);
+        failure(&invalid_override);
+        assert_eq!(report(&invalid_override)["diagnostics"][0]["code"], "E_CLI");
+    }
+}
+
+#[test]
+fn plan_instance_checks_preserve_top_spelling_defaults_and_failure_evidence() {
+    for (top, expected) in [("Top", 0), ("top.Top", 0), ("Top", 1)] {
+        let step = json!({"drive":{"q":0}, "expect":{"d":expected}});
+        let p = instance_project(READ, top, json!({"N":2}), step);
+        let case_name = "run_test.json";
+        let out = test(&p, &["--case-out", case_name]);
+        let result = results(&out);
+        assert_eq!(result["top"], top);
+        assert_eq!(result["ticks"], 1);
+        let case: Value = serde_json::from_slice(&fs::read(p.0.join(case_name)).unwrap()).unwrap();
+        assert_eq!(case["top"], top);
+        assert_eq!(case["instance"]["top"], "top.Top");
+        assert_eq!(case["instance"]["defaulted"], json!(["M"]));
+        if expected == 0 {
+            success(&out);
+            assert_eq!(result["status"], "PASS");
+            assert_eq!(case["kind"], "pass");
+        } else {
+            assert_eq!(out.status.code(), Some(1));
+            assert_eq!(result["failure"]["code"], "E_TEST_EXPECT");
+            assert_eq!(case["kind"], "mismatch");
+            assert_eq!(case["expected"]["code"], "E_TEST_EXPECT");
+        }
+    }
+}
+
+#[test]
+fn plan_instance_selection_and_parameter_errors_keep_the_simulation_code() {
+    for (top, params) in [("Top", json!({"UNKNOWN": 2})), ("Unknown", json!({"N": 2}))] {
+        let step = json!({"drive":{"q":0}, "expect":{"d":0}});
+        let p = instance_project(READ, top, params, step);
+        let out = test(&p, &[]);
+        failure(&out);
+        assert_eq!(report(&out)["diagnostics"][0]["code"], "E_SIM");
+    }
+}
