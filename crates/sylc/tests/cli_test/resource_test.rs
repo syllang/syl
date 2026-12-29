@@ -218,6 +218,35 @@ fn misplaced_duplicate_and_unknown_overrides_are_rejected() {
 }
 
 #[test]
+fn invalid_resource_names_are_rejected_before_any_missing_default_lookup() {
+    let p = TestProject::new();
+    p.write("design.syl", SOURCE);
+    p.write("new.hex", IMAGE);
+    p.write(
+        "plan.json",
+        r#"{"schema_version":1,"top":"Rom","steps":[{"expect":{"q":90}}]}"#,
+    );
+    for command in [["sim", "--top", "Rom"], ["test", "--plan", "plan.json"]] {
+        for wrong in ["typo.hex=new.hex", "unused.hex=new.hex"] {
+            let output = p.run(
+                "",
+                &[&command[..], &["design.syl", "--resource", wrong, JSON]].concat(),
+            );
+            failure(&output);
+            let diagnostic = &report(&output)["diagnostics"][0];
+            assert_eq!(diagnostic["code"], "E_CLI", "{diagnostic}");
+            assert!(
+                diagnostic["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("not declared"),
+                "{diagnostic}"
+            );
+        }
+    }
+}
+
+#[test]
 fn build_stages_original_bytes_under_the_declared_rtl_name_in_each_directory() {
     let p = fixture(true);
     success(&p.run("", &["instance", "--top", "Rom", "--out", "selected.json"]));

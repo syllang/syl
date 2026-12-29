@@ -45,6 +45,7 @@ fn only_concrete_memories_request_an_image_including_with_trace_bindings() {
         br#"{"schema_version":1,"top":"Rom","params":{"SWAP":true},"steps":[{"expect":{"q":255}}]}"#,
     )
     .unwrap();
+    assert_eq!(plan.top(), "Rom");
     let design = plan
         .design_with_images(hw, |declared| {
             assert_eq!(declared, "alternate.hex");

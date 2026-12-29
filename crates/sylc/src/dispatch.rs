@@ -107,12 +107,12 @@ pub(crate) fn run(
             let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
             let target =
                 crate::instance::Concrete::select(analysis, args.top.as_deref(), &args.params)?;
-            let mut design =
-                SimDesign::from_hwir_with_images(hwir, target.top()?, &target.parameters, |d| {
-                    analysis.read_image(d)
-                })
-                .map_err(|e| analysis.load_error(e))?;
-            analysis.validate_resources(&design)?;
+            let top = target.top()?;
+            analysis.validate_resources(top)?;
+            let mut design = SimDesign::from_hwir_with_images(hwir, top, &target.parameters, |d| {
+                analysis.read_image(d)
+            })
+            .map_err(|e| analysis.load_error(e))?;
             let overlays = sim::apply_memory_overlays(&mut design, &args.mem_init)?;
             sim::run(
                 &analysis.snapshot,

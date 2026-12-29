@@ -46,10 +46,10 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
     let error = |e| cli_error("E_TEST_PLAN", format!("{}: {e}", path.display()));
     let plan = TestPlan::parse(&bytes).map_err(error)?;
     let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
+    analysis.validate_resources(plan.top())?;
     let design = plan
         .design_with_images(hwir, |d| analysis.read_image(d))
         .map_err(|e| analysis.load_error(e))?;
-    analysis.validate_resources(&design)?;
     let bench = plan.compile(&design).map_err(error)?;
     let run_options = RunOptions {
         seed: args.seed,

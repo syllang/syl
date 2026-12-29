@@ -67,6 +67,12 @@ impl PlanError {
 pub struct TestPlan(schema::Document);
 
 impl TestPlan {
+    /// The module selector exactly as written in the plan. Callers can
+    /// validate top-specific inputs before reading any declared images.
+    pub fn top(&self) -> &str {
+        &self.0.top
+    }
+
     /// Reject unknown fields, duplicate names, positional records and
     /// unsupported schema versions. Semantic checks occur in `compile`.
     pub fn parse(bytes: &[u8]) -> Result<Self, PlanError> {
