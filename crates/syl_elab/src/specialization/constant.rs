@@ -109,7 +109,7 @@ pub fn dimension(source: &str, env: &Bindings) -> Result<u32> {
 /// Evaluate a dimension or parameter expression encoded by HWIR lowering.
 pub fn number(source: &str, env: &Bindings) -> Result<u64> {
     let mut parser = Parser { rest: source, env };
-    let value = parser.infix(0)?;
+    let value = parser.infix(0, 0)?;
     if !parser.rest.trim().is_empty() {
         return invalid(format!("invalid static expression {source}"));
     }
@@ -130,7 +130,7 @@ impl Parser<'_> {
         }
     }
 
-    fn infix(&mut self, precedence: u8) -> Result<u64> {
+    fn infix(&mut self, precedence: u8, depth: usize) -> Result<u64> {
         const OPS: &[(&str, u8, Op)] = &[
             ("||", 1, Op::OrOr),
             ("&&", 2, Op::AndAnd),
@@ -152,7 +152,7 @@ impl Parser<'_> {
             ("/", 10, Op::Div),
             ("%", 10, Op::Rem),
         ];
-        let mut value = self.atom()?;
+        let mut value = self.atom(depth)?;
         while let Some(&(token, level, op)) = OPS
             .iter()
             .find(|(token, _, _)| self.rest.trim_start().starts_with(token))
@@ -161,25 +161,30 @@ impl Parser<'_> {
                 break;
             }
             self.eat(token);
-            value = binary(op, value, self.infix(level + 1)?)?;
+            value = binary(op, value, self.infix(level + 1, depth + 1)?)?;
         }
         Ok(value)
     }
 
-    fn atom(&mut self) -> Result<u64> {
+    fn atom(&mut self, depth: usize) -> Result<u64> {
+        // Imported dimensions can include arbitrary unary chains, nested
+        // calls and parentheses. Long flat sums consume constant depth.
+        if depth >= 128 {
+            return invalid("static expression nesting exceeds 128 levels");
+        }
         if self.eat("$clog2(") || self.eat("call($clog2,") {
-            let n = self.infix(0)?;
+            let n = self.infix(0, depth + 1)?;
             self.expect(")")?;
             return Ok(u64::from(64 - n.saturating_sub(1).leading_zeros()));
         }
         if self.eat("!") {
-            return Ok((self.atom()? == 0).into());
+            return Ok((self.atom(depth + 1)? == 0).into());
         }
         if self.eat("-") {
-            return binary(Op::Sub, 0, self.atom()?);
+            return binary(Op::Sub, 0, self.atom(depth + 1)?);
         }
         if self.eat("32'(") {
-            let n = self.infix(0)?;
+            let n = self.infix(0, depth + 1)?;
             self.expect(")")?;
             return u32::try_from(n)
                 .map(u64::from)
@@ -194,11 +199,11 @@ impl Parser<'_> {
             return digits.parse().map_err(|_| format!("invalid nat {digits}"));
         }
         if self.eat("(") || self.eat("65'(") {
-            let mut value = self.infix(0)?;
+            let mut value = self.infix(0, depth + 1)?;
             if self.eat("?") {
-                let a = self.infix(0)?;
+                let a = self.infix(0, depth + 1)?;
                 self.expect(":")?;
-                let b = self.infix(0)?;
+                let b = self.infix(0, depth + 1)?;
                 value = if value != 0 { a } else { b };
             }
             self.expect(")")?;
@@ -219,7 +224,7 @@ impl Parser<'_> {
             }
             return lookup(key, self.env);
         }
-        let a = self.infix(0)?;
+        let a = self.infix(0, depth + 1)?;
         if matches!(key, "not" | "neg") {
             self.expect(")")?;
             return if key == "not" {
@@ -229,10 +234,10 @@ impl Parser<'_> {
             };
         }
         self.expect(",")?;
-        let b = self.infix(0)?;
+        let b = self.infix(0, depth + 1)?;
         if key == "mux" {
             self.expect(",")?;
-            let c = self.infix(0)?;
+            let c = self.infix(0, depth + 1)?;
             self.expect(")")?;
             return Ok(if a != 0 { b } else { c });
         }
