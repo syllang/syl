@@ -25,6 +25,34 @@ pub enum Solver {
     Z3,
 }
 
+impl Solver {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Yices => "yices",
+            Self::Z3 => "z3",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Mode<'a> {
+    Prove,
+    Bmc,
+    Output(&'a str),
+    Stream(&'a str),
+    Named,
+}
+
+impl Mode<'_> {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Prove => "prove",
+            Self::Bmc => "bmc",
+            _ => "cover",
+        }
+    }
+}
+
 /// A builder for a single formal job. Clone it to run several modes with
 /// the same assumptions. Give each run its own output directory.
 #[derive(Debug, Clone)]
@@ -108,22 +136,22 @@ impl<'a> Formal<'a> {
 
     /// Run a k-induction proof.
     pub fn prove(self) -> Result<Report> {
-        self.run("prove", None)
+        self.run(Mode::Prove)
     }
 
     /// Check the bounded prefix. A pass returns [`Status::Bounded`].
     pub fn bmc(self) -> Result<Report> {
-        self.run("bmc", None)
+        self.run(Mode::Bmc)
     }
 
     /// Search for a high value on a one-bit top output.
     pub fn cover(self, output: &str) -> Result<Report> {
-        self.run("cover", Some(("--goal", output)))
+        self.run(Mode::Output(output))
     }
 
     /// Search for an output stream stall followed by a transfer.
     pub fn cover_stream(self, source: &str) -> Result<Report> {
-        self.run("cover", Some(("--cover-stream", source)))
+        self.run(Mode::Stream(source))
     }
 
     /// Search for a named host-defined cover goal.
@@ -134,56 +162,56 @@ impl<'a> Formal<'a> {
 
     /// Search for the single cover goal added via [`Formal::property`].
     pub fn cover_properties(self) -> Result<Report> {
-        self.run("cover", None)
+        self.run(Mode::Named)
     }
 
-    fn run(self, mode: &str, goal: Option<(&str, &str)>) -> Result<Report> {
+    fn run(self, mode: Mode<'_>) -> Result<Report> {
         if self.depth == 0 || self.timeout == 0 {
             return Err(Error::Invalid("depth and timeout must be positive".into()));
         }
-        let mut cmd = self
-            .design
-            .command(if mode == "cover" { "cover" } else { "prove" })?;
-        if mode == "bmc" {
-            cmd.arg("--bmc");
+        let mut cmd = self.design.command(if mode.name() == "cover" {
+            "cover"
+        } else {
+            "prove"
+        })?;
+        match mode {
+            Mode::Prove | Mode::Named => (),
+            Mode::Bmc => {
+                cmd.arg("--bmc");
+            }
+            Mode::Output(port) => {
+                cmd.arg("--goal").arg(port);
+            }
+            Mode::Stream(stream) => {
+                cmd.arg("--cover-stream").arg(stream);
+            }
         }
-        if let Some((flag, target)) = goal {
-            cmd.arg(flag).arg(target);
-        }
-        let solver = match self.solver {
-            Solver::Yices => "yices",
-            Solver::Z3 => "z3",
-        };
         cmd.arg("--json")
             .arg("--depth")
             .arg(self.depth.to_string())
             .arg("--timeout")
             .arg(self.timeout.to_string())
             .arg("--solver")
-            .arg(solver);
+            .arg(self.solver.name());
         if let Some(cycles) = self.reset_cycles {
             cmd.arg("--reset-cycles").arg(cycles.to_string());
         }
-        for stream in self.streams {
+        for stream in &self.streams {
             cmd.arg("--assume-stream").arg(stream);
         }
-        if let Some(path) = self.out_dir {
+        if let Some(path) = &self.out_dir {
             cmd.arg("--out-dir").arg(path);
         }
 
-        let mut properties;
-        if !self.properties.is_empty() {
-            properties = tempfile::NamedTempFile::new()?;
-            let file = serde_json::json!({
-                "schema_version":1,
-                "properties": self.properties
-            });
-            serde_json::to_writer(properties.as_file_mut(), &file)
+        let document = properties::document(&self.properties)?;
+        let mut file;
+        if let Some(properties) = &document {
+            file = tempfile::NamedTempFile::new()?;
+            serde_json::to_writer(file.as_file_mut(), properties)
                 .map_err(crate::error::protocol)?;
-            cmd.arg("--properties")
-                .arg(properties.path().canonicalize()?);
+            cmd.arg("--properties").arg(file.path().canonicalize()?);
         }
-        report::job(self.design, run(&mut cmd)?, mode, self.depth)
+        report::job(&self, run(&mut cmd)?, mode, document.as_ref())
     }
 }
 

@@ -60,3 +60,19 @@ fn formal_builder_emits_typed_property_nodes() {
         })
     );
 }
+
+#[test]
+fn excessive_expression_trees_are_rejected_before_launching_a_tool() {
+    let design = syltest::Design::new("unavailable.syl", "Top").sylc("missing-sylc");
+    let deep = (0..1000).fold(port("a"), |expr, _| !expr);
+    let mut wide = port("a");
+    for _ in 0..10 {
+        wide = wide.clone().and(wide);
+    }
+    for expr in [deep, wide] {
+        let job = design
+            .formal()
+            .property(Property::assert("check", bits("1")).when(expr));
+        assert!(matches!(job.prove(), Err(Error::Invalid(_))));
+    }
+}

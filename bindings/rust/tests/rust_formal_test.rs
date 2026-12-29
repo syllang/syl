@@ -98,6 +98,7 @@ fn a_non_stalled_edge_captures_the_previous_payload() -> Result<()> {
         .when(!port("stall").past());
     let proof = job(&design, tmp.path().join("capture"))
         .property(capture)
+        .reset_cycles(2)
         .prove()?;
     proof.require(Status::Proved)?;
     assert_eq!(proof.raw["assertions"][0], "property.captured");

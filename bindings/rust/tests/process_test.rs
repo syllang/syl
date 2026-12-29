@@ -58,12 +58,20 @@ exit 1"#,
     Ok(())
 }
 
+fn proof() -> serde_json::Value {
+    serde_json::json!({
+        "schema_version":1, "top":"Top", "status":"proved", "mode":"prove",
+        "message":"proof", "depth":16, "out_dir":"result", "goal":null,
+        "solver":"yices", "timeout_seconds":60, "parameters":{},
+        "environment":{"synchronous_reset":null,"hold_valid_and_payload_after_stall":[]}
+    })
+}
+
 #[test]
 fn solver_error_is_distinct_from_a_failed_assertion() -> Result<()> {
-    let message = serde_json::json!({
-        "schema_version":1,"top":"Top","status":"missing_tool","mode":"prove",
-        "message":"solver is missing","depth":16,"out_dir":"unavailable"
-    });
+    let mut message = proof();
+    message["status"] = "missing_tool".into();
+    message["message"] = "solver is missing".into();
     let (_tmp, design) = script(&format!("echo '{message}'\nexit 1"));
     let report = design.formal().prove()?;
     report.require(syltest::formal::Status::MissingTool)?;
@@ -73,10 +81,7 @@ fn solver_error_is_distinct_from_a_failed_assertion() -> Result<()> {
 
 #[test]
 fn nonzero_exit_cannot_be_claimed_as_a_proof() {
-    let message = serde_json::json!({
-        "schema_version":1,"top":"Top","status":"proved","mode":"prove",
-        "message":"spurious proof","depth":16,"out_dir":"unavailable"
-    });
+    let message = proof();
     let (_tmp, design) = script(&format!("echo '{message}'\nexit 1"));
     assert!(matches!(design.formal().prove(), Err(Error::Protocol(_))));
     let (_tmp, design) = script(&format!("echo '{message}'\nexit 0"));
@@ -114,5 +119,65 @@ echo '{reply}'"#
         );
         assert!(!dut.is_open());
     }
+    Ok(())
+}
+
+#[test]
+fn successful_proof_requires_the_submitted_property_document() {
+    let mut message = proof();
+    let run = |msg: &serde_json::Value| {
+        let (_tmp, design) = script(&format!("echo '{msg}'\nexit 0"));
+        design
+            .formal()
+            .assert("checked", syltest::formal::port("a"))
+            .prove()
+    };
+    assert!(matches!(run(&message), Err(Error::Protocol(_))));
+    message["properties"] = serde_json::json!({
+        "schema_version":1,
+        "properties":[{"name":"checked","kind":"assert","expr":{"port":"b"}}]
+    });
+    assert!(matches!(run(&message), Err(Error::Protocol(_))));
+}
+
+#[test]
+fn proof_cannot_silently_change_the_job_or_add_assumptions() -> Result<()> {
+    let mut message = proof();
+    message["parameters"] = serde_json::json!({"WIDTH":8,"INJECT":true});
+    let run = |msg: &serde_json::Value| {
+        let (_tmp, design) = script(&format!("echo '{msg}'\nexit 0"));
+        design
+            .param("WIDTH", "08")
+            .param("INJECT", true)
+            .formal()
+            .out_dir("result")
+            .prove()
+    };
+    run(&message)?.require(syltest::formal::Status::Proved)?;
+    for (field, invalid) in [
+        ("/parameters/WIDTH", serde_json::json!(9)),
+        ("/parameters/INJECT", serde_json::json!(1)),
+        ("/solver", serde_json::json!("z3")),
+        ("/timeout_seconds", serde_json::json!(20)),
+        ("/depth", serde_json::json!(17)),
+        ("/out_dir", serde_json::json!("elsewhere")),
+        (
+            "/environment/hold_valid_and_payload_after_stall",
+            serde_json::json!(["up"]),
+        ),
+        (
+            "/goal",
+            serde_json::json!({"kind":"output_high","port":"ok"}),
+        ),
+    ] {
+        let mut changed = message.clone();
+        *changed.pointer_mut(field).unwrap() = invalid;
+        assert!(matches!(run(&changed), Err(Error::Protocol(_))), "{field}");
+    }
+    let (_tmp, design) = script(&format!("echo '{message}'\nexit 0"));
+    assert!(matches!(
+        design.formal().reset_cycles(2).prove(),
+        Err(Error::Protocol(_))
+    ));
     Ok(())
 }

@@ -19,6 +19,7 @@ pub struct Design {
     cwd: Option<PathBuf>,
     pub(crate) top: Option<String>,
     args: Vec<OsString>,
+    pub(crate) parameters: Vec<(String, String)>,
 }
 
 impl Design {
@@ -28,6 +29,7 @@ impl Design {
             cwd: None,
             top,
             args: Vec::new(),
+            parameters: Vec::new(),
         }
     }
 
@@ -77,8 +79,9 @@ impl Design {
 
     /// Bind a top parameter, e.g. `.param("WIDTH", 16)`.
     /// A saved instance cannot be overridden.
-    pub fn param(self, name: &str, value: impl std::fmt::Display) -> Self {
-        self.option("--param", format!("{name}={value}"))
+    pub fn param(mut self, name: &str, value: impl std::fmt::Display) -> Self {
+        self.parameters.push((name.into(), value.to_string()));
+        self
     }
 
     /// Select a project manifest.
@@ -117,7 +120,10 @@ impl Design {
         cmd.arg(name).args(&self.args);
         if let Some(top) = &self.top {
             cmd.arg("--top").arg(top);
-        } else if self.args.iter().any(|arg| arg == "--param") {
+            for (name, value) in &self.parameters {
+                cmd.arg("--param").arg(format!("{name}={value}"));
+            }
+        } else if !self.parameters.is_empty() {
             return Err(Error::Invalid("cannot override a saved instance".into()));
         }
         Ok(cmd)

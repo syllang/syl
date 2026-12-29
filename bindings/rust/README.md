@@ -176,13 +176,16 @@ names. Formal sampling occurs before active rising edges. A property with
 `past()` skips the first active sample and can refer back one edge.
 Assumptions, including their enables, may only constrain inputs. Clocks
 and resets are managed by the formal harness. Choose one coverage goal
-per cover run.
+per cover run. One job may include up to 64 properties, with 32 levels
+of nesting and 1,024 total expression nodes including enables.
 
 For designs with Syl assertions, use `design.formal().prove()?`. A stream
 sink can be constrained with `assume_stream("up")` and an output stream
 exercised with `cover_stream("down")`. See the
 [real solver tests](tests/rust_formal_test.rs) for working examples.
 
+The SDK checks that a report matches the submitted properties, coverage
+goal, explicit parameters, stream assumptions and solver settings.
 Always check the exact status or call `require`. A completed job may have
 failed, timed out or found only a bounded result. `Status::Proved` requires
 an induction proof. `Status::Bounded` means no violation within the tested

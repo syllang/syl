@@ -1,6 +1,7 @@
+use super::{Formal, Mode, Property};
 use crate::{Design, Error, Result, error::protocol};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{path::PathBuf, process::Output};
 
 /// Solver outcome. A bounded pass does not establish an induction proof.
@@ -185,32 +186,104 @@ fn text<'a>(raw: &'a Value, key: &str) -> Result<&'a str> {
         .ok_or_else(|| protocol(format!("missing {key}")))
 }
 
-pub(super) fn job(design: &Design, out: Output, mode: &str, depth: u32) -> Result<Report> {
-    let raw = parse(design, &out, mode)?;
-    let status: Status = serde_json::from_value(raw["status"].clone()).map_err(protocol)?;
-    if raw["depth"] != depth
-        || !match status {
-            Status::Proved => mode == "prove",
-            Status::Bounded => mode == "bmc",
-            Status::Covered | Status::Unreached => mode == "cover",
-            _ => true,
+// A successful exit alone cannot identify which job the tool checked.
+fn verify_job(
+    job: &Formal<'_>,
+    mode: Mode<'_>,
+    properties: Option<&Value>,
+    raw: &Value,
+) -> Result<()> {
+    let goal = match mode {
+        Mode::Prove | Mode::Bmc => Value::Null,
+        Mode::Output(port) => json!({"kind":"output_high","port":port}),
+        Mode::Stream(stream) => json!({"kind":"stall_then_transfer","stream":stream}),
+        Mode::Named => {
+            let name = job
+                .properties
+                .iter()
+                .find_map(Property::cover_name)
+                .ok_or_else(|| protocol("missing cover property"))?;
+            json!({"kind":"property","name":name})
         }
+    };
+    if raw.get("properties") != properties || raw.get("goal") != Some(&goal) {
+        return Err(protocol("formal properties or cover goal changed"));
+    }
+    if raw["depth"] != job.depth
+        || raw["solver"] != job.solver.name()
+        || raw["timeout_seconds"] != job.timeout
     {
-        return Err(protocol(format!("inconsistent {mode} status or depth")));
+        return Err(protocol("formal depth, solver or timeout changed"));
+    }
+    let env = &raw["environment"];
+    let mut streams = job.streams.clone();
+    streams.sort_unstable();
+    if env["hold_valid_and_payload_after_stall"] != json!(streams) {
+        return Err(protocol("formal stream assumptions changed"));
+    }
+    let reset = env
+        .get("synchronous_reset")
+        .ok_or_else(|| protocol("missing reset policy"))?;
+    if reset.is_null() {
+        if job.reset_cycles.unwrap_or(0) != 0 {
+            return Err(protocol("missing requested reset"));
+        }
+    } else if reset["cycles"] != job.reset_cycles.unwrap_or(1) {
+        return Err(protocol("formal reset length changed"));
+    }
+    for (name, value) in &job.design.parameters {
+        let expected = match value.as_str() {
+            "true" => Value::Bool(true),
+            "false" => Value::Bool(false),
+            n => Value::from(n.parse::<u64>().map_err(protocol)?),
+        };
+        if raw["parameters"][name] != expected {
+            return Err(protocol(format!("formal parameter {name} changed")));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn job(
+    job: &Formal<'_>,
+    out: Output,
+    mode: Mode<'_>,
+    properties: Option<&Value>,
+) -> Result<Report> {
+    let raw = parse(job.design, &out, mode.name())?;
+    verify_job(job, mode, properties, &raw)?;
+    let status: Status = serde_json::from_value(raw["status"].clone()).map_err(protocol)?;
+    if !match status {
+        Status::Proved => mode.name() == "prove",
+        Status::Bounded => mode.name() == "bmc",
+        Status::Covered | Status::Unreached => mode.name() == "cover",
+        _ => true,
+    } {
+        return Err(protocol(format!("inconsistent {} status", mode.name())));
     }
     let stderr = check_exit(
         &out,
         matches!(status, Status::Proved | Status::Bounded | Status::Covered),
     )?;
-    let out_dir = design.absolute(text(&raw, "out_dir")?)?;
+    let out_dir = job.design.absolute(text(&raw, "out_dir")?)?;
+    if let Some(requested) = &job.out_dir
+        && job.design.absolute(requested)? != out_dir
+    {
+        return Err(protocol("formal output directory changed"));
+    }
     let native_replay = if status == Status::Failed {
         let native = &raw["native_replay"];
         Some(match text(native, "status")? {
-            "reproduced" => NativeReplay::Reproduced(Counterexample {
-                witness: out_dir.join(text(native, "counterexample")?),
-                stimulus: out_dir.join(text(native, "stimulus")?),
-                failure: serde_json::from_value(native["failure"].clone()).map_err(protocol)?,
-            }),
+            "reproduced" => {
+                if native["failure"].get("properties_sha256") != raw.get("properties_sha256") {
+                    return Err(protocol("native replay property set changed"));
+                }
+                NativeReplay::Reproduced(Counterexample {
+                    witness: out_dir.join(text(native, "counterexample")?),
+                    stimulus: out_dir.join(text(native, "stimulus")?),
+                    failure: serde_json::from_value(native["failure"].clone()).map_err(protocol)?,
+                })
+            }
             "unavailable" => NativeReplay::Unavailable(text(native, "message")?.to_owned()),
             other => return Err(protocol(format!("unexpected native replay status {other}"))),
         })

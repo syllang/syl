@@ -1,3 +1,4 @@
+use crate::{Error, Result};
 use serde::Serialize;
 use std::ops::Not;
 
@@ -116,9 +117,55 @@ impl Property {
         Self::new(Kind::Cover, name, expr)
     }
 
+    pub(super) fn cover_name(&self) -> Option<&str> {
+        matches!(self.kind, Kind::Cover).then_some(&self.name)
+    }
+
     /// Sample this property only when the enable is high.
     pub fn when(mut self, enable: Expr) -> Self {
         self.enable = Some(enable);
         self
+    }
+}
+
+// Bound recursion before serializing generated expressions. The compiler
+// handles semantic checks such as widths and which ports may be sampled.
+pub(super) fn document(properties: &[Property]) -> Result<Option<serde_json::Value>> {
+    if properties.is_empty() {
+        return Ok(None);
+    }
+    if properties.len() > 64 {
+        return Err(Error::Invalid("at most 64 properties are allowed".into()));
+    }
+    let mut nodes = 0;
+    for property in properties {
+        check_size(&property.expr, 1, &mut nodes)?;
+        if let Some(enable) = &property.enable {
+            check_size(enable, 1, &mut nodes)?;
+        }
+    }
+    Ok(Some(
+        serde_json::json!({"schema_version":1,"properties":properties}),
+    ))
+}
+
+fn check_size(expr: &Expr, depth: usize, nodes: &mut usize) -> Result<()> {
+    *nodes += 1;
+    if depth > 32 || *nodes > 1024 {
+        return Err(Error::Invalid(
+            "properties exceed 32 levels or 1024 expression nodes".into(),
+        ));
+    }
+    match &expr.0 {
+        Term::Bits(_) | Term::Port(_) => Ok(()),
+        Term::Not(child) | Term::Past(child) => check_size(child, depth + 1, nodes),
+        Term::Eq(pair)
+        | Term::Neq(pair)
+        | Term::And(pair)
+        | Term::Or(pair)
+        | Term::Implies(pair) => {
+            check_size(&pair[0], depth + 1, nodes)?;
+            check_size(&pair[1], depth + 1, nodes)
+        }
     }
 }
