@@ -140,6 +140,7 @@ impl SylcApp {
             Some(SylcCommand::Instance { options, files }) => {
                 (RunMode::Instance(options), files.inputs)
             }
+            Some(SylcCommand::Fix { options, files }) => (RunMode::Fix(options), files.inputs),
             Some(SylcCommand::Emit(args)) => (
                 RunMode::Emit(self.legacy.output.merge(args.output)?),
                 args.inputs,

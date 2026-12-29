@@ -11,6 +11,7 @@ use syl_session::instance::ResourceInputs;
 use syl_session::{AnalysisHost, AnalysisSnapshot, FsVfs, ProjectConfig, ProjectManifest, Vfs};
 use syl_span::{Diagnostic, SourceId};
 
+#[derive(Clone, Copy)]
 pub(crate) enum InputKind {
     Syl,
     Ip,
@@ -101,6 +102,22 @@ impl ResolvedProject {
         })
     }
 
+    pub(crate) fn analysis_host(&self) -> Result<AnalysisHost, Box<Diagnostic>> {
+        let mut host = AnalysisHost::with_config(self.config.clone());
+        if let Some(manifest) = &self.manifest {
+            host.load_manifest_opaque_summaries(manifest)
+                .map_err(project_error)?;
+        }
+        Ok(host)
+    }
+
+    pub(crate) fn search_roots(&self) -> impl Iterator<Item = &PathBuf> {
+        self.config
+            .std_roots()
+            .iter()
+            .chain(self.config.package_roots())
+    }
+
     /// Run the command only after both loading and semantic analysis succeed.
     /// Keep source locations for errors and warnings from any stage.
     pub(crate) fn with_analysis(
@@ -124,11 +141,7 @@ impl ResolvedProject {
         let resources = ResourceInputs::with_overrides(self.manifest.as_ref(), &self.cwd, entries)
             .map_err(instance::diagnostic)?;
         let inputs = self.require_inputs()?;
-        let mut host = AnalysisHost::with_config(self.config.clone());
-        if let Some(manifest) = &self.manifest {
-            host.load_manifest_opaque_summaries(manifest)
-                .map_err(project_error)?;
-        }
+        let mut host = self.analysis_host()?;
         let snapshot = host.load(inputs).map_err(project_error)?;
         report.diagnostics.extend_from_slice(snapshot.diagnostics());
         if !report.has_errors() {

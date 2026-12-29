@@ -83,6 +83,13 @@ pub(crate) enum SylcCommand {
         #[command(flatten)]
         files: CheckArgs,
     },
+    /// Preview a redundant output drive removal, or verify it without writing source files.
+    Fix {
+        #[command(flatten)]
+        options: crate::fix::Options,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
     /// Bind a SystemVerilog module to an extern cell using Verilator.
     ImportSv {
         #[command(flatten)]
@@ -308,6 +315,7 @@ pub(crate) enum RunMode {
     Formal(Box<formal::Command>),
     Check(crate::instance::CheckOptions),
     Instance(crate::instance::Export),
+    Fix(crate::fix::Options),
     Inspect(crate::inspect::Options),
     Emit(OutputArgs),
     Sim(Box<SimArgs>),
