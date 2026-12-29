@@ -700,6 +700,10 @@ mod format_test;
 
 #[path = "cli_test/memory_image_test.rs"]
 mod memory_image_test;
+
+#[path = "cli_test/models_test.rs"]
+mod models_test;
+
 #[path = "cli_test/workflow_test.rs"]
 mod workflow_test;
 

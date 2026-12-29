@@ -105,7 +105,7 @@ pub(crate) enum SylcCommand {
         files: CheckArgs,
     },
     /// Simulate a single trace or a deterministic batch.
-    Sim(SimArgs),
+    Sim(Box<SimArgs>),
     /// Build a dependency-ordered RTL bundle and document its top-level interface.
     Build {
         #[command(flatten)]
@@ -180,6 +180,8 @@ pub(crate) struct SimArgs {
     /// Reject X or Z on a top output after a stimulus step or automatic cycle.
     #[arg(long)]
     pub fail_on_x: bool,
+    #[command(flatten)]
+    pub models: crate::sim::ModelOptions,
     /// Simulation backend (default auto).
     #[arg(long,value_parser=["auto","cpu-ref","cpu-simd","cpu-jit","gpu-cuda"])]
     pub backend: Option<String>,

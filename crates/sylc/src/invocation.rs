@@ -105,7 +105,7 @@ impl SylcApp {
             ),
             Some(SylcCommand::Sim(args)) => {
                 let inputs = vec![args.input.clone()];
-                (RunMode::Sim(Box::new(args)), inputs)
+                (RunMode::Sim(args), inputs)
             }
             Some(SylcCommand::Check(args)) => (RunMode::Check, args.inputs),
             Some(SylcCommand::Emit(args)) => (
