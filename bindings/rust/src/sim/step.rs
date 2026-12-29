@@ -57,7 +57,7 @@ impl Step {
         self
     }
 
-    /// Set a physical top input before the clock edges.
+    /// Set a physical top input or its exact dotted path before the clock edges.
     pub fn drive(self, port: impl Into<String>, value: impl IntoBits) -> Self {
         self.add(port.into(), value, true)
     }
@@ -92,12 +92,27 @@ impl Step {
         self
     }
 
-    pub(super) fn request(self) -> Result<Value> {
+    pub(super) fn request(
+        mut self,
+        mut resolve: impl FnMut(&str) -> Result<Option<String>>,
+    ) -> Result<Value> {
         if let Some(error) = self.problem {
             return Err(error);
         }
         if !(1..=100_000).contains(&self.repeat) {
             return Err(Error::Invalid("repeat must be in 1..=100000".into()));
+        }
+        if self.drive.keys().any(|name| name.contains('.')) {
+            for (name, bits) in std::mem::take(&mut self.drive) {
+                let pin = if name.contains('.') {
+                    resolve(&name)?.unwrap_or(name)
+                } else {
+                    name
+                };
+                if self.drive.insert(pin.clone(), bits).is_some() {
+                    return Err(Error::Invalid(format!("duplicate drive for {pin}")));
+                }
+            }
         }
         Ok(json!({
             "op":"step", "drive":self.drive, "read":self.read,

@@ -78,7 +78,7 @@ active-low resets, two clocks, a saved instance and 257-bit words.
 | `Design::project(manifest, top)` | Resolve the manifest. Add `.resource("firmware.hex", path)` for a memory override. |
 | `dut.ports()` | Discover physical top port names, widths, directions, clocks and reset polarity. |
 | `dut.signals("buffered.")?` | List all matching internal paths. `dut.describe("buffered.head")?` resolves one signal with its concrete width and source location. |
-| `dut.poke("up_valid", true)?` | Drive a physical top input and settle. Internal signals are read-only. |
+| `dut.poke("up_valid", true)?` | Drive a top input and settle. Its exact dotted path (`up.valid`) also works. Internal signals are read-only. |
 | `dut.peek("buffered.head")?` | Read a settled signal. A first read settles once. Subsequent reads leave step and cycle counters unchanged. |
 | `dut.peek_many(["buffered.head", "buffered.tail"])?` | Read several signals in one request. Full and top-relative paths are accepted. |
 | `dut.memory("storage", 0)?` | Read one four-state word. For the first four entries of `SyncFifo` use `dut.read_memory("storage", 0, 4)?`. Memory reads work before the first step and never evaluate logic or advance time. Addresses are zero-based 32-bit word indices. |
@@ -88,6 +88,12 @@ active-low resets, two clocks, a saved instance and 257-bit words.
 | `dut.reset_cycles(0)?` | Assert and release the unique reset with two clock-free settles, even on a multi-clock design. For a named reset use `dut.reset_on("rst_n", Vec::<&str>::new(), 0)?`. Synchronous registers need a clock pulse to sample reset. |
 | `dut.expect("down_valid", true)?` | Perform a clock-free settle and compare the exact four-state value. A mismatch ends this session. |
 | `dut.wait_until(8, predicate)?` | Test the current state and wait for at most eight more pulses of the unique clock. Use `dut.wait_until_on(["dst_clk"], 8, predicate)?` to wait on a specific domain. A wait timeout leaves the simulator usable. |
+
+For `poke` and `Step::drive`, `up_payload` and `up.payload` select the same
+input on `CheckedSkid`. The first use of a dotted name checks the simulator's
+signal descriptions and caches the matching physical input. Using both
+spellings in one transaction is a duplicate drive. Physical names skip
+these metadata requests. Use physical names for clocks and formal ports.
 
 `Step::new()` starts with no clocks. A step applies all drives together,
 settles combinational logic, pulses any selected clocks as a group, and

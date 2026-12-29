@@ -1,3 +1,4 @@
+mod inputs;
 mod recording;
 mod response;
 mod step;
@@ -94,6 +95,7 @@ impl<'a> Simulator<'a> {
             steps: 0,
             recorder: None,
             messages: Messages::default(),
+            inputs: inputs::Inputs::default(),
         })
     }
 
@@ -122,6 +124,7 @@ pub struct Session {
     steps: u64,
     recorder: Option<Recorder>,
     messages: Messages,
+    inputs: inputs::Inputs,
 }
 
 fn clock_group(clocks: impl IntoIterator<Item = impl Into<String>>) -> Result<Vec<String>> {
@@ -185,13 +188,22 @@ impl Session {
 
     /// Resolve an exact top port, full path or top-relative path.
     pub fn describe(&mut self, path: &str) -> Result<Signal> {
-        let req = json!({"op":"describe","paths":[path]});
-        let Reply::Signals(mut signals, _) = self.exchange(&req, None)? else {
-            return Err(protocol("expected a signal description"));
-        };
-        signals
+        self.describe_many([path])?
             .pop()
             .ok_or_else(|| protocol("missing signal description"))
+    }
+
+    /// Resolve several names in request order without advancing the simulation.
+    pub fn describe_many(
+        &mut self,
+        paths: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Result<Vec<Signal>> {
+        let paths = paths.into_iter().map(Into::into).collect::<Vec<_>>();
+        let req = json!({"op":"describe","paths":paths});
+        let Reply::Signals(signals, _) = self.exchange(&req, None)? else {
+            return Err(protocol("expected signal descriptions"));
+        };
+        Ok(signals)
     }
 
     /// List signals by full or top-relative prefix. An empty prefix lists all signals.
@@ -211,12 +223,14 @@ impl Session {
         }
     }
 
-    /// Apply simultaneous drives, pulses, reads and checks in one exchange.
+    /// Apply simultaneous drives, pulses, reads and checks in one transaction.
+    /// Dotted input names are resolved with read-only metadata queries on first use.
     pub fn apply(&mut self, step: Step) -> Result<Sample> {
-        self.sample(&step.request()?)
+        let request = self.prepare(step)?;
+        self.sample(&request)
     }
 
-    /// Drive one physical input and settle without pulsing a clock.
+    /// Drive a physical input or its exact dotted path and settle without pulsing a clock.
     pub fn poke(&mut self, port: &str, value: impl IntoBits) -> Result<()> {
         self.apply(Step::new().drive(port, value)).map(|_| ())
     }
@@ -374,7 +388,7 @@ impl Session {
         limit: u32,
         condition: impl FnMut(&mut Self) -> Result<bool>,
     ) -> Result<u32> {
-        let pulse = Step::new().clocks(clock_group(clocks)?).request()?;
+        let pulse = self.prepare(Step::new().clocks(clock_group(clocks)?))?;
         self.wait(limit, condition, |dut| dut.sample(&pulse).map(|_| ()))
     }
 
