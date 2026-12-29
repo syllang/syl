@@ -2,12 +2,12 @@ use crate::{
     CompileError, EirError,
     eir::EirExpr,
     eir::build::VarInfo,
-    mir::MirTypeRef,
+    mir::{MirConstExpr, MirTypeRef},
     program::{ElabExpr, ElabExprNode},
     tir::TirType,
 };
 use std::collections::BTreeSet;
-use syl_sema::tir::TirGenericArg;
+use syl_sema::tir::{TirConstTerm, TirGenericArg};
 use syl_span::Span;
 
 use super::{EirBuilder, Env, NumberingValue};
@@ -650,6 +650,20 @@ where
                 Some(MirTypeRef::generic_type(
                     base,
                     vec![MirTypeRef::path_type(vec![width.label()], span)],
+                    span,
+                ))
+            }
+            TirType::Array { len, elem } => {
+                let len = match len {
+                    TirConstTerm::NatLiteral(n) => MirConstExpr::nat(*n, span),
+                    TirConstTerm::Named { name, .. } => {
+                        MirConstExpr::ident_expr(name.clone(), span)
+                    }
+                    _ => return None,
+                };
+                Some(MirTypeRef::array_type(
+                    len,
+                    self.tir_to_mir_type(elem, span)?,
                     span,
                 ))
             }
