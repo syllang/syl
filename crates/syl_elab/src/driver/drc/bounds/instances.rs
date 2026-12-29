@@ -54,7 +54,7 @@ impl<'a> Projection<'a> {
         let reads = facts.reads().iter().map(|read| {
             (
                 read.module(),
-                read.source_place(),
+                read.bounds_place(),
                 read.guard(),
                 read.origin(),
             )
