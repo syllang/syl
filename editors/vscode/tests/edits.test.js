@@ -30,6 +30,11 @@ async function fixture(t) {
   }
   const edit = {
     schema_version: 1, kind: 'remove_duplicate_output_drive', code: 'E_MIDDLE_DUPLICATE_HARDWARE_DRIVER',
+    requires: [
+      'unchanged_document_version', 'unchanged_source_and_workspace', 'single_error',
+      'adjacent_identical_output_drives', 'writable_unlinked_workspace_file',
+      'clean_recheck', 'passing_plan_observing_output'
+    ],
     document_version: 7, uri: pathToFileURL(file).toString(),
     source_sha256: sha256(source), edited_sha256: sha256(edited),
     expected_text: drive, new_text: '',
@@ -48,6 +53,7 @@ test('editor preview checks UTF-8 bytes, UTF-16 ranges, file URI and both SHA-25
   for (const replacement of [
     { uri: pathToFileURL(path.join(session.root, 'other.syl')).toString() },
     { source_sha256: sha256(edited) }, { edited_sha256: sha256(source) },
+    { requires: [] }, { requires: [...edit.requires, 'future_condition'] },
     { new_text: '// injected' }, { expected_text: drive.replace('\r', '') },
     { remove: { ...edit.remove, byte_start: source.lastIndexOf(drive) } },
     { remove: { ...edit.remove, range: { ...edit.remove.range, end: { line: 3, character: 5 } } } }

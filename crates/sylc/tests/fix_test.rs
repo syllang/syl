@@ -103,6 +103,11 @@ fn preview_and_verification_agree_with_capabilities_without_writing_files() {
         .find(|out| out["format"] == "json")
         .unwrap();
     assert_eq!(spec["writes_sources"], false);
+    assert_eq!(spec["verify_input"]["max_bytes"], 128 * 1024);
+    assert_eq!(
+        spec["plan_input"]["max_bytes"],
+        syl_sim::bench::MAX_PLAN_BYTES
+    );
     assert_eq!(fix["runtime_constraints"]["requires"]["--plan"], "--verify");
     let before = preview(root);
     assert_eq!(before, result(command(&root.join("src")).output().unwrap()));
@@ -117,6 +122,7 @@ fn preview_and_verification_agree_with_capabilities_without_writing_files() {
     }
     assert_eq!(edit["document_version"], 0);
     assert_eq!(edit["code"], "E_MIDDLE_DUPLICATE_HARDWARE_DRIVER");
+    assert_eq!(spec["supported_diagnostics"], json!([edit["code"]]));
     assert_eq!(edit["kind"], "remove_duplicate_output_drive");
     assert_eq!(
         edit["source_sha256"],
@@ -173,6 +179,18 @@ fn reject_wrong_behavior_unrelated_top_and_unobserved_output() {
         (PLAN.replace("\"y\":1", "\"y\":0"), "E_TEST_EXPECT"),
         (PLAN.replace("Top", "Other"), "E_FIX_UNVERIFIED"),
         (
+            json!({
+                "schema_version":1,"top":"Top",
+                "steps":[{"drive":{"x":"x"},"expect":{"y":"x"}}]
+            })
+            .to_string(),
+            "E_FIX_UNVERIFIED",
+        ),
+        (
+            json!({"schema_version":1,"top":"Top","steps":[{"drive":{"x":0}}]}).to_string(),
+            "E_TEST_PLAN",
+        ),
+        (
             PLAN.replace("\"y\":1", "\"q\":0")
                 .replace("\"y\":0", "\"q\":1"),
             "E_FIX_UNVERIFIED",
@@ -183,6 +201,23 @@ fn reject_wrong_behavior_unrelated_top_and_unobserved_output() {
         fails(root, VERIFY, code);
         assert_eq!(fs::read(root.join(TOP)).unwrap(), SOURCE.as_bytes());
     }
+}
+
+#[test]
+fn bare_directory_reports_round_trip_and_oversized_candidates_are_never_offered() {
+    let temp = project();
+    let root = temp.path();
+    fs::remove_file(root.join("syl.toml")).unwrap();
+    let output = command(root).arg(".").output().unwrap();
+    fs::write(root.join("edit.json"), &output.stdout).unwrap();
+    let before = result(output);
+    let after = result(command(root).args(VERIFY).arg(".").output().unwrap());
+    assert_eq!(after["candidate"], before["candidate"]);
+    assert_eq!(after["status"], "verified");
+    let oversized = SOURCE.replace("Top", &"a".repeat(128 * 1024));
+    fs::write(root.join(TOP), &oversized).unwrap();
+    fails(root, &["."], "E_FIX_UNAVAILABLE");
+    assert_eq!(fs::read(root.join(TOP)).unwrap(), oversized.as_bytes());
 }
 
 #[test]

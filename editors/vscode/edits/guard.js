@@ -7,6 +7,11 @@ const { fileURLToPath } = require('node:url')
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const changed = () => new Error('The Syl project changed. Save your sources and request a new preview.')
+const conditions = [
+  'unchanged_document_version', 'unchanged_source_and_workspace', 'single_error',
+  'adjacent_identical_output_drives', 'writable_unlinked_workspace_file',
+  'clean_recheck', 'passing_plan_observing_output'
+]
 
 async function readLocal(root, file, writable, limit) {
   const relative = path.relative(root, file)
@@ -46,6 +51,8 @@ async function checkedEdit(session) {
   const file = document.uri.fsPath
   if (edit.schema_version !== 1 || edit.kind !== 'remove_duplicate_output_drive' ||
       edit.code !== 'E_MIDDLE_DUPLICATE_HARDWARE_DRIVER' || edit.new_text !== '' ||
+      !Array.isArray(edit.requires) || edit.requires.length !== conditions.length ||
+      !conditions.every(condition => edit.requires.includes(condition)) ||
       typeof edit.uri !== 'string' || path.relative(file, fileURLToPath(edit.uri)) !== '' ||
       typeof edit.expected_text !== 'string' || !edit.expected_text.endsWith('\n')) {
     throw new Error('Unsupported Syl edit.')

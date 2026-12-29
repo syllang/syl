@@ -15,7 +15,7 @@ use syl_session::{AnalysisSnapshot, CancellationToken, DiagnosticEdit};
 use syl_span::Diagnostic;
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
-const MAX_CANDIDATE_BYTES: usize = 128 * 1024;
+pub(crate) const MAX_CANDIDATE_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, PartialEq, Eq, clap::Args)]
 pub(crate) struct Options {
@@ -73,6 +73,14 @@ pub(crate) fn run(
         "schema_version": 1, "status": "candidate",
         "candidate": edit, "verification": null,
     });
+    // Leave room for the newline. A report printed here must be usable as
+    // verification input, even for an exceptionally long module name.
+    if result.to_string().len() >= MAX_CANDIDATE_BYTES {
+        return Err(cli_error(
+            "E_FIX_UNAVAILABLE",
+            "the candidate exceeds the verification input limit",
+        ));
+    }
     if let Some((bytes, plan)) = verify {
         if !compare::matches(&result, &bytes) {
             return Err(stale());
