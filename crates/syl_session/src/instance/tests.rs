@@ -144,6 +144,25 @@ fn strict_json_keeps_named_fields_unique_maps_and_exact_naturals() {
         );
     }
     let mut value = serde_json::from_str::<serde_json::Value>(&json).unwrap();
+    for malformed in [json!(null), json!("ff"), json!(42)] {
+        let mut invalid = value.clone();
+        invalid["resources"] = json!([{
+            "source":"declaration", "path":"fw.hex", "declared":"fw.hex", "sha256":malformed
+        }]);
+        assert!(serde_json::from_value::<Instance>(invalid).is_err());
+    }
+    for malformed in [
+        "f".repeat(63),
+        "a".repeat(65),
+        "F".repeat(64),
+        "x".repeat(64),
+    ] {
+        value["inputs"][0]["sha256"] = json!(malformed);
+        assert!(serde_json::from_value::<Instance>(value.clone()).is_err());
+    }
+    value["inputs"][0] =
+        json!({"kind":"manifest","path":"syl.toml","module":null,"sha256":sha256(SOURCE)});
+    assert!(serde_json::from_value::<Instance>(value.clone()).is_err());
     value["inputs"][0] = json!(["source", "design.syl", "design", sha256(SOURCE)]);
     assert!(serde_json::from_value::<Instance>(value).is_err());
 }

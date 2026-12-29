@@ -27,9 +27,14 @@ pub struct InstanceInput {
     /// sources use their logical module paths, independent of installation.
     pub path: String,
     /// Canonical dotted module path when this input was analyzed as Syl.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::json::optional_string"
+    )]
     pub module: Option<String>,
     /// SHA-256 over the input bytes, or canonical JSON for the verified lock.
+    #[serde(deserialize_with = "super::json::digest")]
     pub sha256: String,
 }
 

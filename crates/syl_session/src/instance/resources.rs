@@ -17,7 +17,11 @@ pub struct InstanceResource {
     declared: String,
     source: ResourceSource,
     path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::json::optional_digest"
+    )]
     sha256: Option<String>,
 }
 

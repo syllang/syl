@@ -18,6 +18,27 @@ pub(super) fn version<'de, D: Deserializer<'de>>(de: D) -> Result<u32, D::Error>
     Ok(version)
 }
 
+pub(super) fn digest<'de, D: Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    let text = String::deserialize(de)?;
+    if text.len() != 64 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(D::Error::custom("expected a lowercase SHA-256 digest"));
+    }
+    Ok(text)
+}
+
+// The v1 schema permits omitted optional keys but rejects explicit nulls.
+pub(super) fn optional_digest<'de, D: Deserializer<'de>>(
+    de: D,
+) -> Result<Option<String>, D::Error> {
+    digest(de).map(Some)
+}
+
+pub(super) fn optional_string<'de, D: Deserializer<'de>>(
+    de: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(de).map(Some)
+}
+
 pub(super) fn record<'de, T: Deserialize<'de>, D: Deserializer<'de>>(de: D) -> Result<T, D::Error> {
     struct Named<T>(PhantomData<T>);
 
