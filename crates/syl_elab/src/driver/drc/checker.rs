@@ -2,7 +2,6 @@ use super::{
     activity::DriverSignalActivityChecker,
     bounds::DriverBoundsChecker,
     coverage::{DriverCompletenessChecker, DriverReadCompletenessChecker, SignalProofs},
-    guard::DriverGuardSet,
     loop_bounds::separated_by_loop,
     projection::PackedProjection,
     tristate::DriveConflict,
@@ -198,7 +197,6 @@ impl<'a> DriverDrcChecker<'a> {
         let previous = self.facts.drives()[..index].iter().find(|claim| {
             claim.module() == drive.module()
                 && claim.target_place().overlaps(drive.target_place())
-                && !DriverGuardSet::new(claim.guard(), drive.guard()).is_mutually_exclusive()
                 && !separated_by_loop(claim, drive)
                 && !PackedProjection::disjoint(claim, drive, self.facts.objects())
                 && DriveConflict::new(claim, drive).can_conflict()

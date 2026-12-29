@@ -157,7 +157,7 @@ fn large_banks_are_checked_at_the_written_boundaries() {
         &SHIFTED
             .replace("nat = 3", "nat = 100000000")
             .replace("else { q[i+2].y := not d[i] }", ""),
-        "out q[2].y is not driven",
+        "out q[3].y is not driven",
     );
 }
 

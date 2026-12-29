@@ -1,7 +1,9 @@
 //! Recover the declaration-relative dimensions of a packed place. A field
 //! lookup must match both ends of its slice. An array index must use exactly
 //! the declared stride. Width equality by itself does not identify a lane.
-use super::loop_bounds::DriverLoopGuard;
+mod conditions;
+
+use super::{guard::DriverGuardSet, loop_bounds::DriverLoopGuard};
 use crate::{
     driver::DriveFact,
     driver::place::{
@@ -10,6 +12,7 @@ use crate::{
     },
     eir::{EirExpr, EirGuard},
 };
+pub(super) use conditions::{Predicate, coverage_choice};
 use std::fmt::Write as _;
 use syl_hw::ObjectId;
 use syl_span::Span;
@@ -138,14 +141,27 @@ impl<'a> PackedProjection<'a> {
         right: &'a DriveFact,
         objects: &'a DriverObjectTable,
     ) -> bool {
+        let opposite = DriverGuardSet::new(left.guard(), right.guard()).opposite_position();
+        if opposite == Some(0) {
+            return true;
+        }
         let (Some(a), Some(b)) = (
             Self::resolve(left.target_place(), objects),
             Self::resolve(right.target_place(), objects),
         ) else {
-            return false;
+            return opposite.is_some();
         };
         if a.root != b.root {
             return false;
+        }
+        // Opposite branches of the same if are exclusive in one iteration.
+        // At a transposed or shifted destination, a different iteration can
+        // take the other branch and still address the same projected field.
+        if let Some(pos) = opposite
+            && !conditions::selects_lane(&a, left.guard(), pos, objects)
+            && !conditions::selects_lane(&b, right.guard(), pos, objects)
+        {
+            return true;
         }
         for (first, second) in a.steps.iter().zip(&b.steps) {
             match (first, second) {
@@ -170,7 +186,7 @@ impl<'a> PackedProjection<'a> {
                 _ => break,
             }
         }
-        false
+        conditions::exclusive(&a, left.guard(), &b, right.guard(), objects)
     }
 
     /// Report the narrower field when one writer assigns a whole element.

@@ -54,13 +54,15 @@ impl<'a> PackedCoverage<'a> {
             .filter_map(|drive| {
                 let projection = PackedProjection::resolve(drive.target_place(), objects)?;
                 projected |= !projection.steps.is_empty();
-                Claim::new(projection, drive.guard(), scope)
+                Claim::new(projection, drive.guard(), scope, objects)
             })
             .collect();
-        if !projected {
-            return Err(CoverageGap::default());
-        }
         let claims: Vec<_> = claims.iter().map(Claim::cursor).collect();
+        if !projected {
+            return covered(&claims, context)
+                .then_some(())
+                .ok_or_else(CoverageGap::default);
+        }
         let read = read.and_then(|place| PackedProjection::resolve(place, objects));
         let required = read.as_ref().map_or(&[][..], |read| read.steps.as_slice());
         Region {
@@ -113,7 +115,11 @@ impl Region<'_> {
                     active.remove(&id);
                 }
             }
-            let lanes: Vec<_> = active.iter().map(|&id| claims[id].advance()).collect();
+            let lanes: Vec<_> = active
+                .iter()
+                .filter(|&&id| claims[id].includes(index))
+                .map(|&id| claims[id].advance())
+                .collect();
             let mut name = self.name.clone();
             append_lane(&mut name, (!symbolic).then_some(index), indexed_view);
             let child = Self { name, ..*self };
@@ -192,7 +198,23 @@ impl Partition {
         for (id, claim) in claims.iter().enumerate() {
             let (start, end) = match claim.parts.first() {
                 None => (low, None),
-                Some(Part::Run { low: start, end }) => ((*start).max(low), *end),
+                Some(Part::Run {
+                    low: start,
+                    end,
+                    except,
+                }) => {
+                    // A point excluded by a guard splits a run into at most
+                    // two intervals, regardless of the symbolic array length.
+                    for &point in except {
+                        if point >= low && point <= high {
+                            events.entry(point).or_default();
+                            if point < high {
+                                events.entry(point + 1).or_default();
+                            }
+                        }
+                    }
+                    ((*start).max(low), *end)
+                }
                 _ => continue,
             };
             if start > high || end.is_some_and(|stop| stop <= start) {

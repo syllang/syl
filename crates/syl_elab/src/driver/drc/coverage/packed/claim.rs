@@ -2,18 +2,34 @@
 //! to at most one dimension. A missing end denotes the exact symbolic end of
 //! that dimension, never its default parameter value.
 use super::super::super::{
-    guard_coverage::GuardCoverage,
+    guard_coverage::{GuardCoverage, paths_cover},
     loop_bounds::DriverLoopGuard,
-    projection::{PackedProjection, ProjectionStep},
+    projection::{PackedProjection, Predicate, ProjectionStep, coverage_choice},
 };
-use crate::eir::{EirGuard, EirGuardFrame, EirGuardLabel};
+use crate::{
+    driver::place::DriverObjectTable,
+    eir::{EirGuard, EirGuardFrame, EirGuardLabel},
+};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy)]
 #[non_exhaustive]
 pub(super) enum Part<'a> {
     Field(&'a str),
-    Run { low: u64, end: Option<u64> },
+    Run {
+        low: u64,
+        end: Option<u64>,
+        except: Vec<u64>,
+    },
+}
+
+impl Part<'_> {
+    fn run(low: u64, end: Option<u64>) -> Self {
+        Self::Run {
+            low,
+            end,
+            except: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -28,6 +44,7 @@ pub(super) struct Claim<'a> {
     parts: Vec<Part<'a>>,
     guard: EirGuard,
     branches: Vec<(&'a EirGuardLabel, Vec<Axis>)>,
+    choices: Vec<(Predicate<'a>, bool)>,
 }
 
 impl<'a> Claim<'a> {
@@ -35,23 +52,20 @@ impl<'a> Claim<'a> {
         projection: PackedProjection<'a>,
         guard: &'a EirGuard,
         scope: &EirGuard,
+        objects: &'a DriverObjectTable,
     ) -> Option<Self> {
         let inner = guard.frames().strip_prefix(scope.frames())?;
         let mut axes = vec![None; inner.len()];
         let mut parts = Vec::with_capacity(projection.steps.len());
-        for step in projection.steps {
-            let part = match step {
+        for step in &projection.steps {
+            let part = match *step {
                 ProjectionStep::Field(field) => Part::Field(&field.name),
-                ProjectionStep::Bits { range, .. } => Part::Run {
-                    low: range.low(),
-                    end: Some(range.high().checked_add(1)?),
-                },
+                ProjectionStep::Bits { range, .. } => {
+                    Part::run(range.low(), Some(range.high().checked_add(1)?))
+                }
                 ProjectionStep::Lane { count, index, .. } => {
                     if let Some(i) = index.constant_index() {
-                        Part::Run {
-                            low: i,
-                            end: Some(i.checked_add(1)?),
-                        }
+                        Part::run(i, Some(i.checked_add(1)?))
                     } else {
                         let (name, _) = index.index_with_offset()?;
                         let (pos, bounds) = DriverLoopGuard::new(guard).named_loop(name)?;
@@ -72,7 +86,7 @@ impl<'a> Claim<'a> {
                         } else {
                             Some(bounds.end().value()?.checked_add(offset)?)
                         };
-                        Part::Run { low: offset, end }
+                        Part::run(offset, end)
                     }
                 }
             };
@@ -81,13 +95,35 @@ impl<'a> Claim<'a> {
         let mut residual = scope.frames().to_vec();
         let mut bindings = Vec::new();
         let mut branches = Vec::new();
-        for (frame, axis) in inner.iter().zip(axes) {
+        let mut choices = Vec::new();
+        for (index, (frame, axis)) in inner.iter().zip(axes).enumerate() {
             match frame {
                 EirGuardFrame::Loop { .. } => bindings.push(axis?),
                 EirGuardFrame::IfThen { label } | EirGuardFrame::IfElse { label } => {
-                    if !bindings.is_empty() {
-                        branches.push((label, bindings.clone()));
+                    let position = scope.frames().len() + index;
+                    let (test, positive) = coverage_choice(&projection, guard, position, objects)?;
+                    match test {
+                        Predicate::Lane { dimension, point } => {
+                            // A literal test selects a point (or its
+                            // complement) within this projected dimension.
+                            let Part::Run { low, end, except } = &mut parts[dimension] else {
+                                return None;
+                            };
+                            if positive {
+                                *low = (*low).max(point);
+                                let after = point.checked_add(1)?;
+                                *end = Some(end.map_or(after, |stop| stop.min(after)));
+                            } else {
+                                except.push(point);
+                            }
+                            continue;
+                        }
+                        Predicate::Source(_) if !bindings.is_empty() => {
+                            branches.push((label, bindings.clone()));
+                        }
+                        _ => {}
                     }
+                    choices.push((test, positive));
                     residual.push(frame.clone());
                 }
             }
@@ -96,6 +132,7 @@ impl<'a> Claim<'a> {
             parts,
             guard: EirGuard::from_frames(&residual),
             branches,
+            choices,
         })
     }
 
@@ -115,6 +152,10 @@ pub(super) struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
+    pub(super) fn includes(&self, index: u64) -> bool {
+        !matches!(self.parts.first(), Some(Part::Run{except,..}) if except.contains(&index))
+    }
+
     pub(super) fn advance(self) -> Self {
         // A whole-object assignment also drives every projected child.
         Self {
@@ -141,5 +182,13 @@ pub(super) fn covered(claims: &[Cursor<'_>], context: &EirGuard) -> bool {
         }
         guards.add(&cursor.claim.guard);
     }
-    guards.covers_under(context)
+    if guards.covers_under(context) {
+        return true;
+    }
+    let paths = claims
+        .iter()
+        .filter(|cursor| cursor.parts.is_empty() && !cursor.claim.choices.is_empty())
+        .map(|cursor| cursor.claim.choices.as_slice())
+        .collect();
+    paths_cover(paths, |(key, positive)| Some((key, *positive)))
 }

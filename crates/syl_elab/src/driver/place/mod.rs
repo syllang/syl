@@ -3,10 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use syl_hw::ObjectId;
 
 mod bounds;
+mod conditions;
 mod overlap;
 
 pub(crate) use bounds::layout::{DriverField, DriverLayout, LayoutKind};
 pub(crate) use bounds::{DriverBitRange, DriverBound, DriverStaticRange};
+pub(crate) use conditions::StaticTest;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
@@ -59,6 +61,7 @@ pub(crate) struct DriverObjectTable {
     memories: BTreeSet<ObjectId>,
     parameters: BTreeSet<(String, String)>,
     layouts: BTreeMap<ObjectId, (String, DriverLayout)>,
+    choices: BTreeMap<String, conditions::StaticChoices>,
     symbolic_arrays: BTreeMap<ObjectId, (DriverBound, DriverBound)>,
 }
 
@@ -70,6 +73,7 @@ impl DriverObjectTable {
             memories: BTreeSet::new(),
             parameters: BTreeSet::new(),
             layouts: BTreeMap::new(),
+            choices: BTreeMap::new(),
             symbolic_arrays: BTreeMap::new(),
         }
     }
