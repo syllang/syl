@@ -73,6 +73,7 @@ impl Span {
 pub struct SourceFile {
     id: SourceId,
     uri: String,
+    embedded_uri: Option<Box<str>>,
     text: String,
     line_starts: Vec<usize>,
 }
@@ -84,6 +85,7 @@ impl SourceFile {
         Self {
             id,
             uri: uri.into(),
+            embedded_uri: None,
             text,
             line_starts,
         }
@@ -93,8 +95,21 @@ impl SourceFile {
         self.id
     }
 
+    /// The live document identity, including its physical location for editors.
     pub fn uri(&self) -> &str {
         &self.uri
+    }
+
+    /// Identity for durable artifacts. Embedded sources live in a temporary
+    /// directory while the session runs and have a separate, stable URI.
+    pub fn artifact_uri(&self) -> &str {
+        self.embedded_uri.as_deref().unwrap_or(&self.uri)
+    }
+
+    /// Public embedded source that can travel with a durable artifact.
+    /// Ordinary files and editor overlays return `None` regardless of their URI.
+    pub fn embedded_text(&self) -> Option<&str> {
+        self.embedded_uri.as_ref().map(|_| self.text())
     }
 
     pub fn text(&self) -> &str {
@@ -241,6 +256,22 @@ impl SourceMap {
     pub fn add_file(&mut self, uri: impl Into<String>, text: impl Into<String>) -> SourceId {
         let id = SourceId::new(self.files.len());
         self.files.push(SourceFile::new(id, uri, text));
+        id
+    }
+
+    /// Register an immutable, distributable source bundled with the compiler.
+    /// The live URI is used for edits and diagnostics. The artifact URI must
+    /// identify these exact bytes across sessions, independently of extraction.
+    pub fn add_embedded_file(
+        &mut self,
+        uri: impl Into<String>,
+        artifact_uri: impl Into<String>,
+        text: &'static str,
+    ) -> SourceId {
+        let id = SourceId::new(self.files.len());
+        let mut file = SourceFile::new(id, uri, text);
+        file.embedded_uri = Some(artifact_uri.into().into_boxed_str());
+        self.files.push(file);
         id
     }
 

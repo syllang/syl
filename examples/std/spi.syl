@@ -1,0 +1,98 @@
+// Full-duplex, MSB first, eight bits per request. MODE = 2*CPOL + CPHA.
+// SCK toggles every HALF_PERIOD rising edges of clk. Budget the round trip
+// to the peripheral so MISO meets clk setup at the sample edge.
+//
+// Hold req_valid, tx_data and last until req_ready. Each response is held
+// until rsp_ready. Set last only on the final byte of a transaction. CS
+// stays low across all intervening stalls with SCK at its idle level.
+// A synchronous reset aborts the transaction and discards any response.
+enum SpiPhase {
+    Idle,
+    Transfer,
+    Hold,
+    Gap,
+}
+
+cell SpiController<MODE: nat = 0, HALF_PERIOD: nat = 6, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    req_valid: in Bit, req_ready: out Bit, tx_data: in UInt<8>, last: in Bit,
+    rsp_valid: out Bit, rsp_ready: in Bit, rx_data: out UInt<8>,
+    cs_n: out Bit, sck: out Bit, mosi: out Bit, miso: in Bit,
+) {
+    if MODE > 3 { compile_error("SpiController requires MODE in 0..3") }
+    if HALF_PERIOD < 1 || HALF_PERIOD > 65536 {
+        compile_error("SpiController requires 1 <= HALF_PERIOD <= 65536")
+    }
+    signal reload: UInt<32> := HALF_PERIOD - 1
+    signal launch: Bit
+    signal tick: Bit
+    signal leading: Bit
+    signal trailing: Bit
+    signal sample: Bit
+    signal complete: Bit
+    signal received: UInt<8>
+    reg position: UInt<3> reset(rst, 0)
+    reg final_byte: Bit reset(rst, 0)
+    reg phase: SpiPhase reset(rst, SpiPhase.Idle)
+    reg timer: UInt<16> reset(rst, 0)
+    reg pending: Bit reset(rst, 0)
+    reg selected: Bit reset(rst, 0)
+    reg alternate: Bit reset(rst, 0)
+    reg tx_shift: UInt<8> reset(rst, 0)
+    reg rx_shift: UInt<8> reset(rst, 0)
+    reg delayed: Bit reset(rst, 0)
+
+    signal available: Bit := (phase eq SpiPhase.Idle) and not pending and not rst
+    req_ready := available
+    launch := available and req_valid
+    tick := timer eq 0
+    leading := (phase eq SpiPhase.Transfer) and tick and not alternate
+    trailing := (phase eq SpiPhase.Transfer) and tick and alternate
+    complete := (phase eq SpiPhase.Hold) and tick
+
+    // Insert a half-period of setup, hold and (if deselecting) CS-high time.
+    next phase := select priority {
+        launch => SpiPhase.Transfer,
+        trailing and (position eq 7) => SpiPhase.Hold,
+        complete and final_byte => SpiPhase.Gap,
+        complete or ((phase eq SpiPhase.Gap) and tick) => SpiPhase.Idle,
+        default => phase,
+    }
+    next timer := select priority {
+        launch => reload[15:0],
+        phase eq SpiPhase.Idle => 0,
+        tick => reload[15:0],
+        default => timer - 1,
+    }
+    next final_byte := select priority { launch => last, default => final_byte, }
+    next selected := launch or (selected and not (complete and final_byte))
+    next pending := complete or (pending and not rsp_ready)
+    next alternate := leading or (alternate and not trailing)
+    next position := select priority { trailing => position + 1, default => position, }
+    next tx_shift := select priority {
+        launch => tx_data,
+        trailing => tx_shift + tx_shift,
+        default => tx_shift,
+    }
+    received[0] := miso
+    for i in 0..7 {
+        const j: nat = i + 1
+        received[j] := rx_shift[i]
+    }
+    next rx_shift := select priority { sample => received, default => rx_shift, }
+
+    next delayed := select priority { leading => tx_shift[7], default => delayed, }
+
+    if MODE >= 2 { sck := not alternate } else { sck := alternate }
+    if MODE % 2 == 0 {
+        sample := leading
+        mosi := tx_shift[7]
+    } else {
+        // CPHA=1 changes MOSI on the leading edge and samples on trailing.
+        sample := trailing
+        mosi := delayed
+    }
+    cs_n := not selected
+    rsp_valid := pending and not rst
+    rx_data := rx_shift
+}

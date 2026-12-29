@@ -45,13 +45,13 @@ bundle AluRsp<W: nat> {
 map decode_cmd<W: nat>(cmd: AluCmd<W>) -> Decoded<W> =
     match cmd.op {
         .Add => Decoded<W> {
-            add: 1,
+            add: not zero<Bit>(),
             a: cmd.a,
             b: cmd.b,
             last: cmd.last,
         },
         .Xor => Decoded<W> {
-            add: 0,
+            add: zero<Bit>(),
             a: cmd.a,
             b: cmd.b,
             last: cmd.last,

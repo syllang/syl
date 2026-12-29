@@ -18,6 +18,7 @@ pub struct BatchOptions<'a> {
     pub cache: CudaCache<'a>,
     pub state_mode: StateMode,
     pub strict_unique: bool,
+    /// Require four-state execution and reject unknown outputs or sampled assertions.
     pub fail_on_x: bool,
 }
 
@@ -240,8 +241,15 @@ fn simd(
     Ok(summary.into_inner().unwrap())
 }
 
-fn initial_sim(d: &SimDesign, mode: StateMode) -> Result<Simulator<'_>, RuntimeError> {
+fn initial_sim<'d>(d: &'d SimDesign, o: BatchOptions<'_>) -> Result<Simulator<'d>, RuntimeError> {
+    // Detection and replay must both retain X/Z even with the two-state default.
+    let mode = if o.fail_on_x {
+        StateMode::FourState
+    } else {
+        o.state_mode
+    };
     let mut sim = Simulator::with_mode(d, mode);
+    sim.fail_on_unknown_assertion = o.fail_on_x;
     for p in d
         .top_ports()
         .iter()
@@ -297,7 +305,7 @@ fn trajectory(
 fn reference(d: &SimDesign, o: BatchOptions, ports: &Ports) -> Result<Reduction, RuntimeError> {
     let mut result = Reduction::default();
     for lane in 0..o.batch {
-        let mut sim = initial_sim(d, o.state_mode)?;
+        let mut sim = initial_sim(d, o)?;
         sim.assertions = AssertionMode::Record(None);
         trajectory(&mut sim, o, ports, lane, |_| Ok(()))?;
         if let AssertionMode::Record(Some((cycle, assert_id))) = sim.assertions {
@@ -348,12 +356,12 @@ fn replay(
     {
         // Observing the undriven baseline must not commit a generated edge or
         // evaluate strict-unique checks outside the requested stimulus steps.
-        let mut initial = initial_sim(d, o.state_mode)?;
+        let mut initial = initial_sim(d, o)?;
         initial.settle_initial_pins()?;
         w.sample(time, &initial).map_err(io_error)?;
         time += 1;
     }
-    let mut sim = initial_sim(d, o.state_mode)?;
+    let mut sim = initial_sim(d, o)?;
     sim.assertions = AssertionMode::Replay {
         step: expected.cycle,
         id: expected.assert_id,

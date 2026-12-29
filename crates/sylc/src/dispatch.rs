@@ -1,0 +1,104 @@
+//! Each command chooses the least expensive project stage it needs.
+
+use crate::{
+    Report, build,
+    cli::{CliInvocation, RunMode},
+    csr, deps, emit, formal, import_sv, inspect, plan,
+    project::{ResolvedProject, missing_graph},
+    runner, sim, trace, workflow,
+};
+use std::path::Path;
+use syl_sim::SimDesign;
+use syl_span::Diagnostic;
+
+pub(crate) fn run(
+    invocation: CliInvocation,
+    cwd: &Path,
+    report: &mut Report,
+) -> Result<(), Box<Diagnostic>> {
+    let CliInvocation {
+        common,
+        mode,
+        inputs,
+    } = invocation;
+    let resolve = || ResolvedProject::resolve(&common, inputs, cwd);
+    match mode {
+        RunMode::Csr(args) => csr::run(&args, report, resolve()?.protected()),
+        // Explicit acquisition must also work when the lock is absent or stale.
+        RunMode::Deps(options) => deps::run(&options, common.manifest.as_deref(), cwd),
+        RunMode::Init(path) => workflow::init(&path),
+        RunMode::ImportSv(options) => {
+            let project = resolve()?;
+            import_sv::run(&options, &project.inputs, project.protected())
+        }
+        RunMode::Fmt(check) => {
+            let mut project = resolve()?;
+            // Only fmt defaults to the current directory without a manifest.
+            if project.inputs.is_empty() && project.manifest.is_none() {
+                project.inputs.push(cwd.to_owned());
+            }
+            workflow::format(&project, check)
+        }
+        RunMode::Trace(args) => match args.top.as_deref() {
+            Some(top) => resolve()?.with_analysis(report, |analysis, _| {
+                trace::linked(&args, top, &analysis.snapshot)
+            }),
+            None => trace::raw(&args, &common),
+        },
+        RunMode::Check => resolve()?.with_analysis(report, |_, _| Ok(())),
+        RunMode::Report(options) => build::report(&options),
+        RunMode::Build(options) => resolve()?.with_analysis(report, |analysis, _| {
+            build::run(&analysis.snapshot, &options, analysis.protected())
+        }),
+        RunMode::Synth(options) => resolve()?.with_analysis(report, |analysis, _| {
+            build::synthesize(&analysis.snapshot, &options, analysis.protected())
+        }),
+        RunMode::Inspect(options) => {
+            resolve()?.with_analysis(report, |analysis, _| inspect::run(&options, analysis))
+        }
+        RunMode::Emit(output) => {
+            resolve()?.with_analysis(report, |analysis, _| emit::run(analysis, output))
+        }
+        RunMode::Test(options) => resolve()?.with_analysis(report, |analysis, _| {
+            if let Some(path) = options.bench.plan.as_deref() {
+                return plan::run(analysis, &options, path);
+            }
+            let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
+            // A transitive import can bring in a dependency's private tests.
+            let dependency_sources = analysis.dependency_sources();
+            runner::run(
+                &options,
+                hwir.modules()
+                    .iter()
+                    .filter(|module| !module.is_extern())
+                    .filter(|module| {
+                        module
+                            .origin()
+                            .is_none_or(|origin| !dependency_sources.contains(&origin.source()))
+                    })
+                    .map(|module| module.name()),
+                |name| SimDesign::from_hwir(hwir, name, &Default::default()),
+            )
+        }),
+        RunMode::Formal(command) => {
+            resolve()?.with_analysis(report, |analysis, _| formal::run(analysis, &command))
+        }
+        RunMode::Sim(args) => resolve()?.with_analysis(report, |analysis, diagnostics| {
+            let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
+            let params = sim::parameters(&args.params)?;
+            let mut design =
+                SimDesign::from_hwir(hwir, &args.top, &params).map_err(sim::design_error)?;
+            let overlays = sim::apply_memory_overlays(&mut design, &args.mem_init)?;
+            sim::run(
+                &analysis.snapshot,
+                &design,
+                &args,
+                analysis
+                    .protected()
+                    .chain(args.stimulus.as_deref())
+                    .chain(overlays),
+                diagnostics,
+            )
+        }),
+    }
+}

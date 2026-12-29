@@ -2,12 +2,12 @@ use crate::{
     CompileError, EirError,
     eir::EirExpr,
     eir::build::VarInfo,
-    mir::MirTypeRef,
+    mir::{MirConstExpr, MirTypeRef},
     program::{ElabExpr, ElabExprNode},
     tir::TirType,
 };
 use std::collections::BTreeSet;
-use syl_sema::tir::TirGenericArg;
+use syl_sema::tir::{TirConstTerm, TirGenericArg};
 use syl_span::Span;
 
 use super::{EirBuilder, Env, NumberingValue};
@@ -58,6 +58,8 @@ where
             .map(|expr| self.elab_expr(expr, env))
             .unwrap_or_else(|| EirExpr::unsupported("uninitialized mutable local"));
         let numbering_value = Self::initial_software_local_numbering_value(binding.value);
+        env.software_declarations
+            .insert(binding.name.to_owned(), binding.span);
         env.insert_software_local_with_numbering(binding.name, code, ty, numbering_value);
         self.sync_software_local_fields(binding.name, binding.value, env);
         self.rebuild_software_root_binding(binding.name, env);
@@ -149,7 +151,7 @@ where
                 .and_then(|(root, _)| target.var(root))
                 .is_some_and(|var| var.software_local);
             if (visible.iter().any(|existing| existing == name) || root_visible)
-                && var.software_local
+                && source.outer_software_var(name, target).is_some()
             {
                 target.insert_software_local_with_numbering(
                     name.clone(),
@@ -172,8 +174,8 @@ where
             let Some(current) = target.var(&name).cloned() else {
                 continue;
             };
-            let then_var = then_env.var(&name);
-            let else_var = else_env.var(&name);
+            let then_var = then_env.outer_software_var(&name, target);
+            let else_var = else_env.outer_software_var(&name, target);
             let merged_numbering =
                 self.merge_software_local_branch_numbering(&current, then_var, else_var);
             let merged = self.symbolic_branch_merge_value(cond, &current, then_var, else_var);
@@ -192,34 +194,35 @@ where
             let Some(current) = target.var(&name).cloned() else {
                 continue;
             };
-            let merged =
-                self.symbolic_branch_merge_value(cond, &current, source.var(&name), Some(&current));
-            let merged_numbering = self.merge_software_local_branch_numbering(
-                &current,
-                source.var(&name),
-                Some(&current),
-            );
+            let updated = source.outer_software_var(&name, target);
+            let merged = self.symbolic_branch_merge_value(cond, &current, updated, Some(&current));
+            let merged_numbering =
+                self.merge_software_local_branch_numbering(&current, updated, Some(&current));
             target.insert_software_local_with_numbering(name, merged.0, merged.1, merged_numbering);
         }
         self.rebuild_visible_software_roots(target);
     }
 
-    pub(super) fn merge_visible_software_locals_after_loop(&self, source: &Env, target: &mut Env) {
-        for name in self.visible_software_local_names(target, &[source]) {
-            let Some(current) = target.var(&name) else {
-                continue;
-            };
-            let merged_numbering =
-                self.merge_software_local_loop_numbering(current, source.var(&name));
-            let merged = match source.var(&name) {
-                Some(updated) if updated.ty == current.ty && updated.code == current.code => {
-                    (updated.code.clone(), updated.ty.clone())
-                }
-                Some(_) => (self.unknown_software_local_expr(&name), current.ty.clone()),
-                None => (current.code.clone(), current.ty.clone()),
-            };
-            target.insert_software_local_with_numbering(name, merged.0, merged.1, merged_numbering);
+    // Generate iterations have independent scopes. Carrying mutable state
+    // between them would require a recurrence across an unknown trip count.
+    pub(super) fn check_symbolic_loop_mutations(
+        &self,
+        source: &Env,
+        outer: &Env,
+        span: Span,
+    ) -> Result<(), CompileError> {
+        for name in self.visible_software_local_names(outer, &[source]) {
+            if let (Some(current), Some(updated)) =
+                (outer.var(&name), source.outer_software_var(&name, outer))
+                && (updated.ty != current.ty || updated.code != current.code)
+            {
+                return Err(CompileError::lowering_at(
+                    EirError::SymbolicLoopMutation { name },
+                    span,
+                ));
+            }
         }
+        Ok(())
     }
 
     fn visible_software_local_names(&self, base: &Env, sources: &[&Env]) -> Vec<String> {
@@ -257,7 +260,7 @@ where
 
     fn initial_software_local_numbering_value_impl(expr: &ElabExpr) -> Option<NumberingValue> {
         match &expr.node {
-            ElabExprNode::Int(value) => Some(NumberingValue::Counter(*value)),
+            ElabExprNode::Int(value) => u64::try_from(*value).ok().map(NumberingValue::Counter),
             ElabExprNode::Group(inner) => Self::initial_software_local_numbering_value_impl(inner),
             _ => None,
         }
@@ -295,19 +298,6 @@ where
                 self.merge_numbering_values(then_var.numbering_value, else_var.numbering_value)
             }
             _ => current.numbering_value,
-        }
-    }
-
-    pub(super) fn merge_software_local_loop_numbering(
-        &self,
-        current: &VarInfo,
-        updated: Option<&VarInfo>,
-    ) -> Option<NumberingValue> {
-        match updated {
-            Some(updated) => {
-                self.merge_numbering_values(current.numbering_value, updated.numbering_value)
-            }
-            None => current.numbering_value,
         }
     }
 
@@ -509,7 +499,7 @@ where
 
     fn local_const_nat(expr: &ElabExpr, env: &Env) -> Option<u64> {
         match &expr.node {
-            ElabExprNode::Int(value) => Some(*value),
+            ElabExprNode::Int(value) => u64::try_from(*value).ok(),
             ElabExprNode::Ident(name) => {
                 let expr = &env.var(name)?.code;
                 Self::eval_local_nat_expr(expr, env)
@@ -526,7 +516,7 @@ where
                     crate::mir::MirBinaryOp::Mul => Some(lhs * rhs),
                     crate::mir::MirBinaryOp::Div if rhs != 0 => Some(lhs / rhs),
                     crate::mir::MirBinaryOp::Rem if rhs != 0 => Some(lhs % rhs),
-                    crate::mir::MirBinaryOp::Shl => Some(lhs << rhs),
+                    crate::mir::MirBinaryOp::Shl => lhs.checked_shl(rhs.try_into().ok()?),
                     _ => None,
                 }
             }
@@ -586,33 +576,6 @@ where
         }
     }
 
-    fn eval_local_nat_expr(expr: &EirExpr, env: &Env) -> Option<u64> {
-        match expr {
-            EirExpr::Int(value) => Some(*value),
-            EirExpr::Ident(name) => env.var(name).and_then(|var| {
-                if matches!(&var.code, EirExpr::Ident(inner) if inner == name) {
-                    None
-                } else {
-                    Self::eval_local_nat_expr(&var.code, env)
-                }
-            }),
-            EirExpr::Binary { op, left, right } => {
-                let lhs = Self::eval_local_nat_expr(left, env)?;
-                let rhs = Self::eval_local_nat_expr(right, env)?;
-                match op {
-                    crate::eir::EirBinaryOp::Add => Some(lhs + rhs),
-                    crate::eir::EirBinaryOp::Sub => Some(lhs.saturating_sub(rhs)),
-                    crate::eir::EirBinaryOp::Mul => Some(lhs * rhs),
-                    crate::eir::EirBinaryOp::Div if rhs != 0 => Some(lhs / rhs),
-                    crate::eir::EirBinaryOp::Rem if rhs != 0 => Some(lhs % rhs),
-                    crate::eir::EirBinaryOp::Shl => Some(lhs << rhs),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-
     fn field_root_name(expr: &ElabExpr) -> Option<&str> {
         match &expr.node {
             ElabExprNode::Ident(name) => Some(name),
@@ -657,7 +620,11 @@ where
         }
     }
 
-    pub(super) fn tir_to_mir_type(&self, ty: &TirType, span: Span) -> Option<MirTypeRef> {
+    pub(in crate::eir::build) fn tir_to_mir_type(
+        &self,
+        ty: &TirType,
+        span: Span,
+    ) -> Option<MirTypeRef> {
         match ty {
             TirType::Nat => Some(MirTypeRef::path_type(vec!["nat".to_string()], span)),
             TirType::Bool => Some(MirTypeRef::path_type(vec!["bool".to_string()], span)),
@@ -673,6 +640,20 @@ where
                 Some(MirTypeRef::generic_type(
                     base,
                     vec![MirTypeRef::path_type(vec![width.label()], span)],
+                    span,
+                ))
+            }
+            TirType::Array { len, elem } => {
+                let len = match len {
+                    TirConstTerm::NatLiteral(n) => MirConstExpr::nat(*n, span),
+                    TirConstTerm::Named { name, .. } => {
+                        MirConstExpr::ident_expr(name.clone(), span)
+                    }
+                    _ => return None,
+                };
+                Some(MirTypeRef::array_type(
+                    len,
+                    self.tir_to_mir_type(elem, span)?,
                     span,
                 ))
             }

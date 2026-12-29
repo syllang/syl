@@ -41,7 +41,7 @@ fn rejects_unresolved_drive_root() {
         Err(error) => panic!("test EIR should pass structural validation: {error}"),
     };
 
-    let errors = match DriverFactsCollector::new(&design).collect() {
+    let errors = match DriverFactsCollector::new(&design, &OpaqueSummaryTable::new()).collect() {
         Ok(_) => panic!("driver facts pass must reject unresolved drive roots"),
         Err(errors) => errors,
     };
@@ -87,7 +87,7 @@ fn next_drive_facts_keep_effect_summary_separate_from_target_name() {
         Err(error) => panic!("test EIR should assemble: {error}"),
     };
 
-    let facts = match DriverFactsCollector::new(&design).collect() {
+    let facts = match DriverFactsCollector::new(&design, &OpaqueSummaryTable::new()).collect() {
         Ok(facts) => facts,
         Err(errors) => panic!("facts pass should succeed: {errors:?}"),
     };

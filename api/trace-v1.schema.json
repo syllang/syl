@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl waveform report v1",
+  "description": "Settled VCD values or the first differing sample. Times and counts are decimal strings. The CLI exits unsuccessfully on a difference and on an incomplete comparison.",
+  "type": "object",
+  "required": ["kind", "schema_version", "top", "sources", "vcd", "at", "signals", "comparison", "mismatch"],
+  "properties": {
+    "kind": {"const": "syl.trace"},
+    "schema_version": {"const": 1},
+    "top": {"type": ["string", "null"], "description": "The selected Syl top, or null for raw VCD paths."},
+    "sources": {"type": "array", "items": {"$ref": "#/$defs/file"}},
+    "vcd": {"$ref": "#/$defs/recording"},
+    "at": {"$ref": "#/$defs/decimal", "description": "First recording tick used for the displayed values."},
+    "signals": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/signal"}},
+    "comparison": {"$ref": "#/$defs/comparison"},
+    "mismatch": {"$ref": "#/$defs/mismatch"}
+  },
+  "oneOf": [
+    {"properties": {"comparison": {"type": "null"}, "mismatch": {"type": "null"}}},
+    {"properties": {
+      "comparison": {
+        "type": "object",
+        "properties": {
+          "equal": {"const": true},
+          "coverage": {"type": "object", "properties": {"complete": {"const": true}}}
+        }
+      },
+      "mismatch": {"type": "null"}
+    }},
+    {"properties": {"comparison": {"type": "object", "properties": {"equal": {"const": false}}}, "mismatch": {"type": "object"}}}
+  ],
+  "$defs": {
+    "decimal": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
+    "optionalDecimal": {"type": ["string", "null"], "pattern": "^(0|[1-9][0-9]*)$"},
+    "bits": {"type": "string", "pattern": "^[01xz]+$"},
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "alignment": {"enum": ["tick", "fs", "rising_edge", "falling_edge"]},
+    "code": {"type": "string", "pattern": "^[!-~]+$"},
+    "index": {"type": "integer", "minimum": 0},
+    "file": {
+      "type": "object",
+      "required": ["uri", "sha256"],
+      "properties": {
+        "uri": {"type": "string"},
+        "sha256": {"$ref": "#/$defs/hash"},
+        "embedded_text": {"type": "string", "description": "Present only for bundled standard library sources."}
+      }
+    },
+    "position": {
+      "type": "object",
+      "required": ["line", "character"],
+      "properties": {"line": {"$ref": "#/$defs/index"}, "character": {"$ref": "#/$defs/index"}}
+    },
+    "range": {
+      "type": "object",
+      "description": "Half-open zero-based UTF-16 coordinates. Byte offsets on the containing object use UTF-8.",
+      "required": ["start", "end"],
+      "properties": {"start": {"$ref": "#/$defs/position"}, "end": {"$ref": "#/$defs/position"}}
+    },
+    "source": {
+      "type": ["object", "null"],
+      "required": ["uri", "byte_start", "byte_end", "range", "sha256"],
+      "properties": {
+        "uri": {"type": "string"},
+        "byte_start": {"$ref": "#/$defs/index"},
+        "byte_end": {"$ref": "#/$defs/index"},
+        "range": {"$ref": "#/$defs/range"},
+        "sha256": {"$ref": "#/$defs/hash"}
+      }
+    },
+    "rtl": {
+      "type": ["object", "null"],
+      "description": "Expected generated declaration. Verify the file hash before navigation. Stdout emission has null file and URI.",
+      "required": ["path", "file", "uri", "byte_start", "byte_end", "range", "sha256"],
+      "properties": {
+        "path": {"type": "string"},
+        "file": {"type": ["string", "null"]},
+        "uri": {"type": ["string", "null"]},
+        "byte_start": {"$ref": "#/$defs/index"},
+        "byte_end": {"$ref": "#/$defs/index"},
+        "range": {"$ref": "#/$defs/range"},
+        "sha256": {"$ref": "#/$defs/hash"}
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "description": "Verified means a native recording's source digest agrees with the current source set, top and parameter specialization. External and raw recordings are unverified.",
+      "required": ["status", "schema_version", "sha256"],
+      "oneOf": [
+        {"properties": {"status": {"const": "unverified"}, "schema_version": {"type": "null"}, "sha256": {"type": "null"}}},
+        {"properties": {"schema_version": {"type": "integer"}, "sha256": {"$ref": "#/$defs/hash"}}}
+      ],
+      "properties": {
+        "status": {"enum": ["verified", "unverified"]},
+        "schema_version": {"type": ["integer", "null"], "minimum": 1},
+        "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "recording": {
+      "type": "object",
+      "required": ["file", "provenance", "unmapped", "scope", "timescale_fs", "start", "end"],
+      "properties": {
+        "file": {"type": "string"},
+        "provenance": {"$ref": "#/$defs/provenance"},
+        "unmapped": {"$ref": "#/$defs/index", "description": "Scoped VCD declarations with no matching signal in the selected top."},
+        "scope": {"type": ["string", "null"]},
+        "timescale_fs": {"$ref": "#/$defs/optionalDecimal"},
+        "start": {"$ref": "#/$defs/decimal"},
+        "end": {"$ref": "#/$defs/decimal"}
+      }
+    },
+    "change": {
+      "type": "object",
+      "required": ["time", "value"],
+      "properties": {"time": {"$ref": "#/$defs/decimal"}, "value": {"$ref": "#/$defs/bits"}}
+    },
+    "compared": {
+      "type": "object",
+      "required": ["vcd_path", "code", "value"],
+      "properties": {"vcd_path": {"type": "string"}, "code": {"$ref": "#/$defs/code"}, "value": {"$ref": "#/$defs/bits"}}
+    },
+    "signal": {
+      "type": "object",
+      "required": ["path", "source", "rtl", "width", "vcd_path", "code", "range", "value"],
+      "properties": {
+        "path": {"type": "string", "description": "Exact --signal selection after removing the enclosing scope. With --top this is the Syl inspection ID."},
+        "source": {"$ref": "#/$defs/source"},
+        "rtl": {"$ref": "#/$defs/rtl"},
+        "width": {"type": "integer", "minimum": 1, "maximum": 1048576},
+        "vcd_path": {"type": "string", "description": "Full path in the first recording. Escape literal dots and backslashes with a backslash."},
+        "code": {"$ref": "#/$defs/code"},
+        "range": {"type": ["array", "null"], "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+        "value": {"type": ["string", "null"], "pattern": "^[01xz]+$", "description": "Most significant bit first. Null means no assignment was recorded at or before the sample."},
+        "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}, "description": "Initial assignment and subsequent settled changes through at, ordered by tick."},
+        "compared": {"$ref": "#/$defs/compared"}
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "required": ["complete", "left_edges", "right_edges", "warning"],
+      "oneOf": [
+        {"properties": {"complete": {"const": true}, "warning": {"type": "null"}}},
+        {"properties": {"complete": {"const": false}, "warning": {"type": "string", "minLength": 1}}}
+      ],
+      "properties": {
+        "complete": {"type": "boolean"},
+        "left_edges": {"$ref": "#/$defs/optionalDecimal"},
+        "right_edges": {"$ref": "#/$defs/optionalDecimal"},
+        "warning": {"type": ["string", "null"], "description": "An observed mismatch can precede an unmatched tail. Only complete recordings can pass."}
+      }
+    },
+    "comparison": {
+      "type": ["object", "null"],
+      "required": ["vcd", "at", "alignment", "clock", "samples", "coverage", "equal"],
+      "properties": {
+        "vcd": {"$ref": "#/$defs/recording"},
+        "at": {"$ref": "#/$defs/decimal"},
+        "alignment": {"$ref": "#/$defs/alignment"},
+        "clock": {"type": ["string", "null"]},
+        "samples": {"$ref": "#/$defs/decimal", "description": "Total paired samples, including those after a mismatch."},
+        "coverage": {"$ref": "#/$defs/coverage"},
+        "equal": {"type": "boolean"}
+      }
+    },
+    "sample": {
+      "type": "object",
+      "required": ["time", "left_tick", "right_tick", "left", "right"],
+      "properties": {
+        "time": {"$ref": "#/$defs/decimal", "description": "Aligned tick, femtoseconds or one-based edge ordinal."},
+        "left_tick": {"$ref": "#/$defs/decimal"},
+        "right_tick": {"$ref": "#/$defs/decimal"},
+        "left": {"$ref": "#/$defs/bits"},
+        "right": {"$ref": "#/$defs/bits"}
+      }
+    },
+    "mismatch": {
+      "type": ["object", "null"],
+      "required": ["path", "alignment", "time", "left_tick", "right_tick", "left", "right", "context"],
+      "properties": {
+        "path": {"type": "string"},
+        "alignment": {"$ref": "#/$defs/alignment"},
+        "time": {"$ref": "#/$defs/decimal"},
+        "left_tick": {"$ref": "#/$defs/decimal"},
+        "right_tick": {"$ref": "#/$defs/decimal"},
+        "left": {"$ref": "#/$defs/bits"},
+        "right": {"$ref": "#/$defs/bits"},
+        "context": {"type": "array", "minItems": 1, "maxItems": 129, "items": {"$ref": "#/$defs/sample"}}
+      }
+    }
+  }
+}

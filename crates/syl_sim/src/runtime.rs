@@ -80,8 +80,16 @@ pub enum StateMode {
 
 pub(crate) enum AssertionMode {
     Stop,
+    /// Plans count enabled checks and fail on indeterminate assertions.
+    Test {
+        checked: u64,
+        unknown: bool,
+    },
     Record(Option<(u64, AssertId)>),
-    Replay { step: u64, id: AssertId },
+    Replay {
+        step: u64,
+        id: AssertId,
+    },
 }
 
 type LogSink<'d> = Box<dyn FnMut(&str) + 'd>;
@@ -96,6 +104,9 @@ pub struct Simulator<'d> {
     models: BTreeMap<InstanceId, External>,
     pub(crate) assertions: AssertionMode,
     pub(crate) stimulus_step: Option<u64>,
+    /// Fail if an assertion's reset or enabled condition is unknown at its
+    /// sampling edge. Four-state simulation otherwise skips these checks.
+    pub fail_on_unknown_assertion: bool,
     pub strict_unique: bool,
     pub unique_violations: Vec<UniqueOverlapViolation>,
 }
@@ -179,7 +190,17 @@ impl<'d> Simulator<'d> {
                 memories: design
                     .memories
                     .iter()
-                    .map(|m| vec![initial(m.width); m.depth as usize])
+                    .map(|m| {
+                        let mut words = vec![initial(m.width); m.depth as usize];
+                        for (&i, v) in &m.initial {
+                            words[i as usize] = if mode == StateMode::FourState {
+                                v.clone()
+                            } else {
+                                v.clone().into_two_state()
+                            };
+                        }
+                        words
+                    })
                     .collect(),
                 inout_drives: design
                     .instances
@@ -207,6 +228,7 @@ impl<'d> Simulator<'d> {
             log_lines: Vec::new(),
             assertions: AssertionMode::Stop,
             stimulus_step: None,
+            fail_on_unknown_assertion: false,
             strict_unique: false,
             unique_violations: Vec::new(),
         }
@@ -259,6 +281,20 @@ impl<'d> Simulator<'d> {
     }
     pub fn read_named(&self, name: &str) -> Result<&Value> {
         Ok(self.read(self.port(name)?))
+    }
+    /// Load readmemh text into this trajectory. An invalid image leaves memory unchanged.
+    pub fn load_memory_hex(&mut self, mem_path: &str, content: &str) -> Result<()> {
+        let i = self
+            .design
+            .memory_index(mem_path)
+            .map_err(RuntimeError::Invalid)?;
+        let updates = self.design.memories[i]
+            .parse_hex(content)
+            .map_err(RuntimeError::Invalid)?;
+        for (addr, value) in updates {
+            self.trajectory.memories[i][addr as usize] = self.project(value);
+        }
+        Ok(())
     }
     pub fn memory(&self, id: MemId, address: u32) -> Option<&Value> {
         self.trajectory.memory(id, address)
@@ -613,11 +649,18 @@ impl<'d> Simulator<'d> {
                         .as_u64()
                         .filter(|a| *a < u64::from(m.depth))
                 {
-                    writes.push((
-                        index,
-                        addr as usize,
-                        self.eval(&p.data, m.width, site)?.resized(m.width),
-                    ));
+                    let mut data = self.eval(&p.data, m.width, site)?.resized(m.width);
+                    if let Some((mask, lanes)) = &p.mask {
+                        let mask = self.eval(mask, *lanes, site)?;
+                        let lane = m.width / lanes;
+                        let old = &self.trajectory.memories[index][addr as usize];
+                        for i in 0..*lanes {
+                            if mask.bit(i) != Logic::One {
+                                data.insert(i * lane, &old.slice(i * lane, lane));
+                            }
+                        }
+                    }
+                    writes.push((index, addr as usize, data));
                 }
             }
         }
@@ -631,10 +674,23 @@ impl<'d> Simulator<'d> {
             .enumerate()
             .filter(|(_, a)| rising.contains(&a.clock))
         {
-            if a.reset_mask
-                .is_none_or(|r| self.reset_level(r) == Logic::Zero)
-                && self.eval(&a.condition, 0, (&a.source).into())?.truth() == Logic::Zero
-            {
+            let mask = a.reset_mask.map_or(Logic::Zero, |r| self.reset_level(r));
+            if mask == Logic::One {
+                continue;
+            }
+            let value = if mask == Logic::Zero {
+                self.eval(&a.condition, 0, (&a.source).into())?.truth()
+            } else {
+                Logic::X
+            };
+            let indeterminate = matches!(value, Logic::X | Logic::Z);
+            if let AssertionMode::Test { checked, unknown } = &mut self.assertions {
+                *checked += 1;
+                *unknown = indeterminate;
+            } else if indeterminate && !self.fail_on_unknown_assertion {
+                continue;
+            }
+            if value != Logic::One {
                 let cycle = self.stimulus_step.unwrap_or_else(|| self.cycle() + 1);
                 let coordinate = (cycle, AssertId(id));
                 match &mut self.assertions {
@@ -656,7 +712,13 @@ impl<'d> Simulator<'d> {
                     path: a.source.path.clone(),
                     span: a.source.span(),
                     cycle,
-                    message: self.format_message(&a.message, (&a.source).into())?,
+                    message: if mask != Logic::Zero {
+                        "assertion reset is unknown".into()
+                    } else if indeterminate {
+                        "assertion condition is unknown".into()
+                    } else {
+                        self.format_message(&a.message, (&a.source).into())?
+                    },
                 }
                 .into());
             }

@@ -15,6 +15,8 @@
 
 - LSP hover, definition, completion, and document-symbol responses
 - published diagnostics with UTF-16 ranges derived from grouped query results
+- the `syl/inspect` extension, advertised by `experimental.sylInspect`, with
+  package-scoped hardware results and explicit top or instance choices
 - the `syl_lsp` stdio server runner
 
 ## Allowed Dependencies
@@ -24,7 +26,7 @@
 - `syl_span`
 - `tokio`
 - `tower-lsp`
-- `serde_json` (dynamic watcher registration options)
+- `serde` and `serde_json` (request and response types and dynamic watcher registration options)
 
 ## Forbidden Dependencies
 
@@ -57,6 +59,11 @@ Public items should exist only when an embedder or binary launcher must start or
 host the server. Request handlers, mapping helpers, and debounce internals stay
 private so the public surface remains a thin protocol adapter over
 `syl_session` and `syl_query`.
+
+For a custom transport, `SylLanguageServer::service(false)` returns the same
+service and client socket as the stdio runner, including `syl/inspect`. Pass
+`true` to disable implicit standard library discovery. A router built with
+`LspService::new(SylLanguageServer::new)` supports standard LSP methods only.
 
 Initialization discovers the nearest `syl.toml` above the primary workspace root,
 including search roots and trusted opaque summaries. Without a manifest, every

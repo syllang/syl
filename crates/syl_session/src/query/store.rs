@@ -10,7 +10,7 @@ use salsa::Setter;
 use syl_sema::OpaqueSummaryTable;
 
 use super::{FileSpec, ParsedFileOutput, RevisionInput, SourceFileInput, SylDatabase, parsed_file};
-use crate::ProjectError;
+use crate::{ProjectError, manifest::ImportScope};
 
 pub(crate) struct Generation {
     pub(crate) db: SylDatabase,
@@ -45,7 +45,8 @@ impl Generation {
         let mut generation = Self::new();
         let mut staging = PublishStaging::new(&mut generation);
         for spec in specs {
-            staging.stage(spec);
+            let input = staging.stage(spec);
+            staging.bind_imports(input, &spec.scope);
         }
         staging.finish(opaque);
         generation
@@ -110,6 +111,7 @@ impl<'a> PublishStaging<'a> {
                 spec.text.clone(),
                 spec.source_id,
                 spec.module_path.clone(),
+                spec.scope.clone(),
                 spec.version,
             );
             self.generation.inputs.insert(spec.uri.clone(), created);
@@ -127,6 +129,15 @@ impl<'a> PublishStaging<'a> {
     ) -> (SourceFileInput, Arc<ParsedFileOutput>) {
         let input = self.stage(spec);
         (input, Arc::clone(parsed_file(&self.generation.db, input)))
+    }
+
+    // Import roots are resolved after parsing. Compare the final bindings once
+    // so reloading an unchanged project leaves the semantic memo intact.
+    pub(crate) fn bind_imports(&mut self, input: SourceFileInput, scope: &ImportScope) {
+        if input.scope(&self.generation.db) != scope {
+            self.mark_changed();
+            input.set_scope(&mut self.generation.db).to(scope.clone());
+        }
     }
 
     fn finish(mut self, opaque: &OpaqueSummaryTable) {

@@ -1,0 +1,84 @@
+// IF and the IF/ID register. An empty ID slot can accept a response even
+// while EX or MEM waits. Redirects require a word-aligned target.
+// The instruction bus has at most one outstanding request.
+cell Rv32Fetch<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    advance: in Bit, redirect: in Bit, target: in UInt<32>, stop: in Bit,
+    i_valid: out Bit, i_addr: out UInt<32>, i_ready: in Bit,
+    i_rdata: in UInt<32>, i_fault: in Bit,
+    id_valid: out Bit, id_pc: out UInt<32>, id_insn: out UInt<32>, id_fault: out Bit,
+) {
+    reg pc: UInt<32> reset(rst, 0)
+    reg waiting: Bit reset(rst, 0)
+    reg discard: Bit reset(rst, 0)
+    reg resume_pc: UInt<32> reset(rst, 0)
+
+    reg full: Bit reset(rst, 0)
+    reg saved_pc: UInt<32> reset(rst, 0)
+    reg saved_insn: UInt<32> reset(rst, 0)
+    reg saved_fault: Bit reset(rst, 0)
+
+    signal flush: Bit := redirect or stop
+    signal issue: Bit := (advance or not full) and not flush
+    signal request: Bit := not rst and (waiting or issue)
+    signal accepted: Bit := request and i_ready
+    i_valid := request
+    i_addr := pc
+
+    // A flush cannot retract a stalled request. Hold its address, remember
+    // the restart PC and discard the eventual response, including any fault.
+    next waiting := request and not i_ready
+    next discard := waiting and not i_ready and (discard or flush)
+    next resume_pc := select priority { redirect => target, default => resume_pc, }
+    next pc := select priority {
+        waiting and not i_ready => pc,
+        redirect => target,
+        discard => resume_pc,
+        accepted => pc + 4,
+        default => pc,
+    }
+
+    signal fill: Bit := accepted and not discard and not flush
+    next full := fill or (full and not advance and not flush)
+    next saved_pc := select priority { fill => pc, default => saved_pc, }
+    next saved_insn := select priority {
+        fill and i_fault => 0,
+        fill => i_rdata,
+        default => saved_insn,
+    }
+    next saved_fault := select priority { fill => i_fault, default => saved_fault, }
+    id_valid := full
+    id_pc := saved_pc
+    id_insn := saved_insn
+    id_fault := saved_fault
+
+    assert(not waiting or not full, "stalled fetch has no free ID slot")
+    assert(not discard or waiting, "discard without an outstanding fetch")
+    assert((pc[1:0] eq 0) and (resume_pc[1:0] eq 0), "misaligned fetch address")
+    assert(not full or (saved_pc[1:0] eq 0), "misaligned ID instruction")
+}
+
+// Track initialized words instead of resetting every RAM bit. Bit zero is
+// never set. WB bypasses both reads, independent of RAM collision behavior.
+cell Rv32Registers<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    rs1: in UInt<5>, rs2: in UInt<5>, rd: in UInt<5>, data: in UInt<32>,
+    lhs: out UInt<32>, rhs: out UInt<32>,
+) {
+    mem words: [32] UInt<32>
+    reg written: UInt<32> reset(rst, 0)
+    signal write_en: Bit := (rd != 0) and not rst
+    mem_write(words, clk, write_en, rd, data)
+    signal one_hot: UInt<32> := UInt<32>(1) << rd
+    next written := select priority { write_en => written or one_hot, default => written, }
+    lhs := select priority {
+        write_en and (rs1 eq rd) => data,
+        written[rs1] => words[rs1],
+        default => 0,
+    }
+    rhs := select priority {
+        write_en and (rs2 eq rd) => data,
+        written[rs2] => words[rs2],
+        default => 0,
+    }
+}

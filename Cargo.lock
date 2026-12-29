@@ -1136,6 +1136,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1217,6 +1226,12 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "semver"
+version = "1.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"
@@ -1350,6 +1365,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "syl_csr"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "syl_span",
+ "syl_syntax",
+ "toml",
+]
+
+[[package]]
 name = "syl_elab"
 version = "0.1.0"
 dependencies = [
@@ -1358,6 +1383,7 @@ dependencies = [
  "syl_hw",
  "syl_sema",
  "syl_span",
+ "syl_sv_names",
  "syl_syntax",
 ]
 
@@ -1366,6 +1392,7 @@ name = "syl_emit"
 version = "0.1.0"
 dependencies = [
  "syl_hw",
+ "syl_sv_names",
  "thiserror",
 ]
 
@@ -1403,6 +1430,7 @@ name = "syl_lsp"
 version = "0.1.0"
 dependencies = [
  "same-file",
+ "serde",
  "serde_json",
  "syl_query",
  "syl_session",
@@ -1410,6 +1438,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower-lsp",
+ "tower-service",
 ]
 
 [[package]]
@@ -1448,8 +1477,10 @@ dependencies = [
  "derive_builder",
  "salsa",
  "salsa-macro-rules",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
  "syl_elab",
  "syl_hw",
  "syl_sema",
@@ -1473,6 +1504,7 @@ dependencies = [
  "fs2",
  "libc",
  "num-bigint",
+ "serde",
  "serde_json",
  "sha2",
  "smallvec",
@@ -1491,6 +1523,10 @@ name = "syl_span"
 version = "0.1.0"
 
 [[package]]
+name = "syl_sv_names"
+version = "0.1.0"
+
+[[package]]
 name = "syl_syntax"
 version = "0.1.0"
 dependencies = [
@@ -1498,6 +1534,7 @@ dependencies = [
  "strum",
  "strum_macros",
  "syl_span",
+ "syl_sv_names",
 ]
 
 [[package]]
@@ -1505,9 +1542,12 @@ name = "sylc"
 version = "0.1.0"
 dependencies = [
  "clap",
- "same-file",
+ "roxmltree",
+ "rustix",
  "serde",
  "serde_json",
+ "sha2",
+ "syl_csr",
  "syl_elab",
  "syl_emit",
  "syl_hw",
@@ -1516,7 +1556,11 @@ dependencies = [
  "syl_session",
  "syl_sim",
  "syl_span",
+ "syl_sv_names",
  "syl_syntax",
+ "tempfile",
+ "toml",
+ "url",
  "winapi-util",
 ]
 

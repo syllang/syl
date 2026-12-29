@@ -57,6 +57,7 @@ impl<'a> ConstMirBuilder<'a> {
             }
         }
         Ok(ConstMirProgram {
+            widths: self.ctx.widths(),
             functions,
             function_index,
             structs,

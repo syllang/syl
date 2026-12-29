@@ -160,6 +160,9 @@ fn execute_rows(
                     B::Mul => binary!(a, b, |x: u64, y| x.wrapping_mul(y) & mask),
                     B::Div => binary!(a, b, |x: u64, y| x.checked_div(y).unwrap_or(0)),
                     B::Rem => binary!(a, b, |x: u64, y| x.checked_rem(y).unwrap_or(0)),
+                    B::Shr => binary!(a, b, |x: u64, y: u64| x
+                        .checked_shr(y.min(64) as u32)
+                        .unwrap_or(0)),
                     B::Shl => binary!(a, b, |x: u64, y: u64| if y < 64 {
                         (x << y) & mask
                     } else {
@@ -195,6 +198,7 @@ fn execute_rows(
                 let signed = |v: u64| ((v << shift) as i64) >> shift;
                 let mask = super::mask(width);
                 match op {
+                    B::AShr => binary!(a, b, |x, y: u64| (signed(x) >> y.min(63)) as u64 & mask),
                     B::Lt => binary!(a, b, |x, y| u64::from(signed(x) < signed(y))),
                     B::LtEq => binary!(a, b, |x, y| u64::from(signed(x) <= signed(y))),
                     B::Gt => binary!(a, b, |x, y| u64::from(signed(x) > signed(y))),
@@ -334,6 +338,7 @@ fn scalar_binary(x: u64, y: u64, op: B, mask: u64) -> u64 {
         B::Mul => x.wrapping_mul(y) & mask,
         B::Div => x.checked_div(y).unwrap_or(0),
         B::Rem => x.checked_rem(y).unwrap_or(0),
+        B::Shr => x.checked_shr(y.min(64) as u32).unwrap_or(0),
         B::Shl => x.checked_shl((y.min(64)) as u32).unwrap_or(0) & mask,
         B::BitAnd => x & y,
         B::BitOr => x | y,
@@ -425,6 +430,7 @@ pub(super) fn scalar_words<P: std::ops::IndexMut<usize, Output = u64> + ?Sized>(
                 let signed = |v: u64| ((v << shift) as i64) >> shift;
                 let (x, y) = (signed(plane[a]), signed(plane[b]));
                 plane[dst] = match op {
+                    B::AShr => (x >> plane[b].min(63)) as u64 & super::mask(width),
                     B::Div if y != 0 => x.wrapping_div(y) as u64 & super::mask(width),
                     B::Rem if y != 0 => x.wrapping_rem(y) as u64 & super::mask(width),
                     B::Div | B::Rem => 0,

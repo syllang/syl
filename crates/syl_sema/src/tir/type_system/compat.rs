@@ -80,6 +80,26 @@ impl TypePhaseChecker {
         }
     }
 
+    /// A producer may feed a consumer, or a parent may forward its own
+    /// view. Every array dimension, interface and payload must still match.
+    pub(in crate::tir) fn compatible_view_arguments(
+        &self,
+        expected: &TirType,
+        actual: &TirType,
+    ) -> bool {
+        use TirType::{Array, View};
+        let same_shape = match (expected, actual) {
+            (Array { len: a, .. }, Array { len: b, .. }) => self.const_terms_compatible(a, b),
+            (View { .. }, View { .. }) => true,
+            _ => false,
+        };
+        same_shape
+            && matches!((expected.endpoint_element(), actual.endpoint_element()),
+                (View { base: a, .. }, View { base: b, .. })
+                if a.definition().is_some() && a.definition() == b.definition()
+                    && self.types_compatible_for_return(a, b, false))
+    }
+
     pub(in crate::tir) fn types_compatible_for_return(
         &self,
         expected: &TirType,
@@ -184,16 +204,24 @@ impl TypePhaseChecker {
             ..
         } = term
             && let Some(item) = self.hir.consts().get(def)
+            && self.active_widths.borrow_mut().insert(*def)
         {
+            // A layout queried by bits_of can depend on the constant currently being evaluated.
             let env = TirConstEnv::from_generics(*def, &[], self);
-            if let Some(n) = env.const_nat_value(&item.value, self) {
+            let value = env.const_nat_value(&item.value, self);
+            let boolean = value
+                .is_none()
+                .then(|| env.const_bool_value(&item.value, self))
+                .flatten();
+            self.active_widths.borrow_mut().remove(def);
+            if let Some(n) = value {
                 return TirConstTerm::NatLiteral(n);
             }
-            if let Some(b) = env.const_bool_value(&item.value, self) {
+            if let Some(b) = boolean {
                 return TirConstTerm::BoolLiteral(b);
             }
         }
-        term.clone()
+        term.map_operands(|term| self.evaluated_const_term(term))
     }
 
     pub(in crate::tir) fn check_branch_types<'a>(
@@ -261,24 +289,71 @@ impl TypePhaseChecker {
         let field_ty = self
             .hir
             .member_field_type(def, base.selected_view(), field)?;
-        let ty = self.type_from_mir_type_ref(def, &field_ty).ok()?;
-        let generics = self
-            .hir
-            .structs()
-            .get(&def)
-            .map(|item| &item.generics)
-            .or_else(|| self.hir.bundles().get(&def).map(|item| &item.generics))
-            .or_else(|| self.hir.interfaces().get(&def).map(|item| &item.generics))?;
+        let generics = self.signature_generics(def);
         let bindings = generics
             .iter()
             .zip(base.generic_args())
             .filter_map(|(generic, arg)| Some((generic.id?, arg.clone())))
             .collect();
-        Some(ty.substitute(&bindings))
+        self.instantiated_type(def, &field_ty, &bindings).ok()
+    }
+
+    pub(in crate::tir) fn instantiated_type(
+        &self,
+        def: DefId,
+        declared: &syl_hir::MirTypeRef,
+        bindings: &BTreeMap<LocalId, TirGenericArg>,
+    ) -> Result<TirType, CompileError> {
+        let mut result = self.decoded_type(def, declared)?.substitute(bindings);
+        if let TirType::Array { .. } = result {
+            // A computed dimension, unlike a bare generic, is not a single
+            // local id. Substitute on its original tree before comparing it.
+            let actuals = self
+                .signature_generics(def)
+                .iter()
+                .filter_map(|formal| {
+                    let TirGenericArg::Const(term) = bindings.get(&formal.id?)? else {
+                        return None;
+                    };
+                    let value = self.evaluated_const_term(term);
+                    let ty = syl_hir::MirTypeRef::path_type(vec![value.label()], formal.span);
+                    Some((formal.name.clone(), ty))
+                })
+                .collect();
+            let specialized = declared.subst(&actuals);
+            let mut source = &specialized;
+            let mut output = &mut result;
+            while let (Some((dimension, inner)), TirType::Array { len, elem }) =
+                (source.array(), output)
+            {
+                if matches!(len, TirConstTerm::Expr { .. }) {
+                    use crate::ir::mir::MirConstExprFacts;
+                    *len = dimension
+                        .eval_nat(&|_| None)
+                        .map(TirConstTerm::NatLiteral)
+                        .unwrap_or_else(|| TirConstTerm::Expr {
+                            label: dimension.fact_key(),
+                        });
+                }
+                source = inner;
+                output = elem;
+            }
+        }
+        self.check_dimensions(&result, declared.span())?;
+        Ok(result)
     }
 }
 
 impl TirType {
+    /// Interface arrays flatten to one vector per field. The direction of
+    /// each field follows its element view, while the layout keeps the count.
+    pub(crate) fn endpoint_element(&self) -> &Self {
+        match self {
+            Self::Array { elem, .. } if matches!(elem.as_ref(), Self::View { .. }) => elem,
+            _ => self,
+        }
+    }
+
     pub(in crate::tir) fn substitute(&self, bindings: &BTreeMap<LocalId, TirGenericArg>) -> Self {
         match self {
             Self::Named {
@@ -345,7 +420,48 @@ impl TirType {
 }
 
 impl TirConstTerm {
-    fn substitute(&self, bindings: &BTreeMap<LocalId, TirGenericArg>) -> Self {
+    // A symbolic default can mention several earlier defaults, each
+    // already specialized in the caller. Check their total work before
+    // cloning them into this expression. Bound arguments are visited once
+    // per occurrence, never substituted again.
+    pub(in crate::tir) fn check_expanded_size(
+        &self,
+        bindings: &BTreeMap<LocalId, TirGenericArg>,
+        span: syl_span::Span,
+    ) -> Result<(), CompileError> {
+        let limit = crate::ir::const_mir::STEP_LIMIT;
+        let mut pending = vec![(self, true)];
+        for _ in 0..limit {
+            let Some((term, unbound)) = pending.pop() else {
+                break;
+            };
+            match term {
+                Self::Binary { left, right, .. } => {
+                    pending.push((left, unbound));
+                    pending.push((right, unbound));
+                }
+                Self::Builtin { args, .. } => pending.extend(args.iter().map(|a| (a, unbound))),
+                _ if unbound => {
+                    let Some(TirGenericArg::Const(arg)) =
+                        term.local().and_then(|id| bindings.get(&id))
+                    else {
+                        continue;
+                    };
+                    pending.push((arg, false));
+                }
+                _ => {}
+            }
+        }
+        if !pending.is_empty() {
+            return Err(CompileError::lowering_at(
+                crate::ConstEvalError::StepLimitExceeded { limit },
+                span,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(in crate::tir) fn substitute(&self, bindings: &BTreeMap<LocalId, TirGenericArg>) -> Self {
         if let Self::Named {
             resolution: Some(TirConstResolution::Local(id)),
             ..
@@ -354,7 +470,7 @@ impl TirConstTerm {
         {
             return term.clone();
         }
-        self.clone()
+        self.map_operands(|term| term.substitute(bindings))
     }
 }
 

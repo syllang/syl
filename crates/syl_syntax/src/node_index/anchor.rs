@@ -102,9 +102,12 @@ pub(super) fn local_seed_path(path: &[String]) -> u64 {
     hasher.finish()
 }
 
-pub(super) fn local_seed_int(value: u64) -> u64 {
+pub(super) fn local_seed_int(value: u128) -> u64 {
     let mut hasher = StableHasher::new("int");
-    hasher.write_u64(value);
+    hasher.write_u64(value as u64);
+    if value > u128::from(u64::MAX) {
+        hasher.write_u64((value >> 64) as u64);
+    }
     hasher.finish()
 }
 

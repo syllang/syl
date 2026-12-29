@@ -120,6 +120,7 @@ pub(crate) struct CreateFact {
     object_id: ObjectId,
     kind: CreateKind,
     activity: EirSignalActivity,
+    guard: EirGuard,
     origin: EirOrigin,
 }
 
@@ -131,6 +132,7 @@ impl CreateFact {
         object_id: ObjectId,
         kind: CreateKind,
         activity: EirSignalActivity,
+        guard: EirGuard,
         origin: EirOrigin,
     ) -> Self {
         Self {
@@ -139,6 +141,7 @@ impl CreateFact {
             object_id,
             kind,
             activity,
+            guard,
             origin,
         }
     }
@@ -157,6 +160,10 @@ impl CreateFact {
 
     pub(crate) fn object_id(&self) -> ObjectId {
         self.object_id
+    }
+
+    pub(crate) fn guard(&self) -> &EirGuard {
+        &self.guard
     }
 
     pub(crate) fn activity(&self) -> EirSignalActivity {

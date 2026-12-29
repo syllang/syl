@@ -33,8 +33,17 @@ pub(crate) struct ViewSignalSpec<'a> {
     pub(crate) span: Span,
 }
 
+/// Values captured at a single call site before declaring its result.
+#[derive(Default)]
+#[non_exhaustive]
+pub(crate) struct BoundCall {
+    pub(crate) env: super::super::Env,
+    pub(crate) params: Vec<crate::eir::EirParamBind>,
+}
+
 #[non_exhaustive]
 pub(crate) struct InstanceEmitRequest<'a> {
+    pub(crate) binding: BoundCall,
     pub(crate) source_name: Option<&'a str>,
     pub(crate) inst_name: &'a str,
     pub(crate) callee: &'a ElabExpr,
@@ -46,6 +55,7 @@ pub(crate) struct InstanceEmitRequest<'a> {
 
 #[non_exhaustive]
 pub(crate) struct CellInlineRequest<'a> {
+    pub(crate) generic_env: &'a super::super::Env,
     pub(crate) source_name: Option<&'a str>,
     pub(crate) callable_def: DefId,
     pub(crate) inst_name: &'a str,

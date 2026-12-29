@@ -1,0 +1,28 @@
+// Keep a data bus and a tag on separate register paths sharing one valid
+// chain. Both paths take two advancing edges. Flush also clears stalled work.
+@pipeline(data, present, out_data, valid, 2, stall, flush)
+@pipeline(tag, present, out_tag, valid, 2, stall, flush)
+cell AlignedPipeline<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    data: in UInt<16>, tag: in UInt<4>, present: in Bit,
+    stall: in Bit, flush: in Bit,
+    out_data: out UInt<16>, out_tag: out UInt<4>, valid: out Bit,
+) {
+    reg data0: UInt<16> reset(rst, 0)
+    reg data1: UInt<16> reset(rst, 0)
+    reg tag0: UInt<4> reset(rst, 0)
+    reg tag1: UInt<4> reset(rst, 0)
+    reg v0: Bit reset(rst, 0)
+    reg v1: Bit reset(rst, 0)
+
+    next data0 := select priority { stall => data0, default => data }
+    next data1 := select priority { stall => data1, default => data0 }
+    next tag0 := select priority { stall => tag0, default => tag }
+    next tag1 := select priority { stall => tag1, default => tag0 }
+    next v0 := select priority { flush => 0, stall => v0, default => present }
+    next v1 := select priority { flush => 0, stall => v1, default => v0 }
+
+    out_data := data1
+    out_tag := tag1
+    valid := v1
+}

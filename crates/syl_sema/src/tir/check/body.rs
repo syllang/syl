@@ -1,7 +1,8 @@
 mod elab;
 mod format;
+mod iterations;
 
-use super::super::consts::{TirConstEnv, TirConstKind};
+use super::super::consts::TirConstEnv;
 use super::super::{
     BindingKind, BuiltinIntrinsic, BuiltinResolver, HardwareBlockMode, Phase, TirType,
     TypePhaseChecker,
@@ -13,17 +14,7 @@ use crate::{
     hir::{HirBlock, HirBodyExpr, HirExprNode, HirLocalKind, HirStmt},
 };
 use elab::{ElabAssignmentStmt, ElabForLoop, ElabVarStmt, HardwareCheckContext};
-use syl_hir::LocalId;
 use syl_span::Span;
-
-struct PlaceCollectionCheck<'a> {
-    id: Option<LocalId>,
-    binding_name: &'a str,
-    range: &'a HirBodyExpr,
-    body: &'a HirBlock,
-    span: Span,
-    env: &'a TirConstEnv,
-}
 
 impl TypePhaseChecker {
     pub(super) fn check_hardware_block(
@@ -36,6 +27,7 @@ impl TypePhaseChecker {
         let outer_names = env.visible.clone();
         let mut env = env.clone();
         self.checked_blocks += 1;
+        env.sync_mutable_scalars(self);
         for stmt in &body.stmts {
             // A block receives a copy of its parent's lexical bindings.
             match stmt {
@@ -142,11 +134,26 @@ impl TypePhaseChecker {
                         let inferred = self.infer_expr_type(self.current_owner()?, value);
                         self.record_decl_local_type(name, *id, *span, inferred)?;
                     }
+                    self.check_static_expansion(
+                        value,
+                        ty.as_ref().is_none_or(|t| t.path_name() == Some("nat")),
+                    )?;
                     self.check_const_initializer(value, errors)?;
                     if ty.is_some() {
                         self.check_local_value(*id, value, errors);
                     }
                     Self::record_recoverable(errors, self.record_phase(value, Phase::Const));
+                    // Preserve generic width identity instead of substituting a default.
+                    if let Some(id) = local_id
+                        && let syl_hir::HirExprNode::Call { callee, .. } = &value.node
+                        && self.expr_name(callee).as_deref() == Some("bits_of")
+                        && let syl_hir::HirExprNode::GenericApp { args, .. } = &callee.node
+                        && let [arg] = args.as_slice()
+                        && let Ok(ty) = self.type_from_mir_type_ref(self.current_owner()?, arg)
+                        && let Some(term) = self.packed_term(&ty)
+                    {
+                        self.local_widths.insert(id, term);
+                    }
                     if let Some(id) = local_id
                         && let Some(n) = env.const_nat_value(value, self)
                     {
@@ -155,6 +162,16 @@ impl TypePhaseChecker {
                         && let Some(b) = env.const_bool_value(value, self)
                     {
                         self.local_bools.insert(id, b);
+                    } else if let Some(id) = local_id
+                        && ty.as_ref().and_then(|t| t.path_name()) == Some("nat")
+                        && let Some(term) = crate::tir::type_system::TirConstTermResolver::new(
+                            self,
+                            self.current_owner()?,
+                        )
+                        .nat_argument(value)
+                    {
+                        term.check_expanded_size(&Default::default(), value.span())?;
+                        self.local_widths.insert(id, term);
                     }
                     if let Some(kind) = ty.as_ref().and_then(|ty| self.mir_type_kind(ty))
                         && let Some(local_id) = local_id
@@ -195,7 +212,7 @@ impl TypePhaseChecker {
                             self.record_decl_local_type(name, *id, *span, inferred)?;
                         }
                         Self::record_recoverable(errors, self.record_phase(value, Phase::Hardware));
-                        self.check_let_binding_expr(name, value, &env, errors)?;
+                        self.check_let_binding_expr(value, &env, mode, errors)?;
                         if ty.is_some() {
                             self.check_local_value(*id, value, errors);
                         }
@@ -207,6 +224,7 @@ impl TypePhaseChecker {
                     ty,
                     value,
                     span,
+                    ..
                 } => {
                     Self::record_recoverable(
                         errors,
@@ -225,7 +243,7 @@ impl TypePhaseChecker {
                     }
                     if let Some(value) = value {
                         Self::record_recoverable(errors, self.record_phase(value, Phase::Hardware));
-                        self.check_signal_initializer_expr(value, errors)?;
+                        self.check_signal_initializer_expr(value, mode, errors)?;
                         if ty.is_none() {
                             self.record_decl_local_type(
                                 name,
@@ -247,6 +265,7 @@ impl TypePhaseChecker {
                     ty,
                     reset,
                     span,
+                    ..
                 } => {
                     Self::record_recoverable(
                         errors,
@@ -343,6 +362,15 @@ impl TypePhaseChecker {
                 }
                 _ => {}
             }
+            if matches!(
+                stmt,
+                HirStmt::Var { .. }
+                    | HirStmt::Assign { .. }
+                    | HirStmt::ElabIf { .. }
+                    | HirStmt::ElabFor { .. }
+            ) {
+                env.sync_mutable_scalars(self);
+            }
         }
         if let Some(tail) = &body.tail {
             self.check_hardware_stmt_expr(tail, mode, errors, false)?;
@@ -353,14 +381,14 @@ impl TypePhaseChecker {
 
     fn check_let_binding_expr(
         &mut self,
-        _binding_name: &str,
         expr: &HirBodyExpr,
         env: &TirConstEnv,
+        mode: HardwareBlockMode,
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         match &expr.node {
             HirExprNode::Place { callee, args, .. } => {
-                self.check_hardware_place_expr(callee, args, errors)
+                self.check_hardware_place_expr(callee, args, mode, errors)
             }
             HirExprNode::For {
                 id,
@@ -368,68 +396,42 @@ impl TypePhaseChecker {
                 range,
                 body,
                 ..
-            } => self.check_place_collection_expr(
-                PlaceCollectionCheck {
-                    id: *id,
-                    binding_name: name,
+            } => {
+                if !matches!(
+                    body.tail.as_deref().map(|tail| &tail.node),
+                    Some(HirExprNode::Place { .. })
+                ) {
+                    errors.push(CompileError::lowering_at(
+                        EirError::UnsupportedHardwareValueExpression,
+                        expr.span(),
+                    ));
+                    return Ok(());
+                }
+                self.check_elab_for(
+                    ElabForLoop {
+                        id: *id,
+                        name,
+                        span: expr.span(),
+                    },
                     range,
                     body,
-                    span: expr.span(),
-                    env,
-                },
-                errors,
-            ),
+                    HardwareCheckContext { env, mode, errors },
+                )?;
+                Ok(())
+            }
             _ => self.check_hardware_value_expr(expr, errors),
         }
-    }
-
-    fn check_place_collection_expr(
-        &mut self,
-        request: PlaceCollectionCheck<'_>,
-        errors: &mut Vec<CompileError>,
-    ) -> Result<(), CompileError> {
-        Self::record_recoverable(errors, self.record_phase(request.range, Phase::Const));
-        let loop_id = Self::record_recoverable(
-            errors,
-            self.record_decl_local_binding(
-                request.binding_name,
-                request.id,
-                request.span,
-                BindingKind::Const,
-            ),
-        );
-        let loop_env = if let Some(loop_id) = loop_id {
-            request
-                .env
-                .with_local_binding(loop_id, TirConstKind::Nat, None)
-        } else {
-            request.env.clone()
-        };
-        let mut body = request.body.clone();
-        let tail = body.tail.take();
-        self.check_hardware_block(&body, &loop_env, HardwareBlockMode::Normal, errors)?;
-        match tail.as_deref().map(|expr| &expr.node) {
-            Some(HirExprNode::Place { callee, args, .. }) => {
-                self.check_hardware_place_expr(callee, args, errors)?;
-            }
-            Some(_) | None => {
-                errors.push(CompileError::lowering_at(
-                    EirError::UnsupportedHardwareValueExpression,
-                    request.span,
-                ));
-            }
-        }
-        Ok(())
     }
 
     fn check_signal_initializer_expr(
         &mut self,
         expr: &HirBodyExpr,
+        mode: HardwareBlockMode,
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         match &expr.node {
             HirExprNode::Place { callee, args, .. } => {
-                self.check_hardware_place_expr(callee, args, errors)
+                self.check_hardware_place_expr(callee, args, mode, errors)
             }
             _ => self.check_hardware_value_expr(expr, errors),
         }
@@ -458,7 +460,7 @@ impl TypePhaseChecker {
             return Ok(());
         }
         if let HirExprNode::Place { callee, args, .. } = &expr.node {
-            return self.check_hardware_place_expr(callee, args, errors);
+            return self.check_hardware_place_expr(callee, args, mode, errors);
         }
         if self.memory_builtin(expr).is_some() {
             return self.check_memory_call(expr, errors);

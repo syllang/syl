@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod batch_cpu;
+pub mod bench;
 mod constant;
 mod design;
 mod fast_cpu;
@@ -8,16 +9,18 @@ mod jit_cpu;
 pub use jit_cpu::{JitCpuSimulator, JitProgram};
 pub mod gpu_cuda;
 mod lower;
+mod memory;
 pub mod runtime;
 mod schedule;
 pub mod value;
 pub mod vcd;
 
 pub use design::{
-    AssertId, ClockDomain, CombAssign, CombId, DomainId, InstanceFamily, InstanceId,
-    MemCombReadPort, MemId, MemSyncReadPort, MemWritePort, ParamValue, RegId, ResetDomain, ResetId,
-    Selector, SignalId, SimAssert, SimDesign, SimError, SimExpr, SimExternInstance, SimInstance,
-    SimLog, SimMem, SimPort, SimReg, SimSignal, SimTarget, SourceLocation, TemplateId,
+    AssertId, ClockDomain, CombAssign, CombId, DomainId, GenerateScope, InstanceFamily, InstanceId,
+    MemCombReadPort, MemId, MemSyncReadPort, MemWritePort, ParamValue, PhysicalBinding,
+    PhysicalBindings, RegId, ResetDomain, ResetId, Selector, SignalId, SimAssert, SimDesign,
+    SimError, SimExpr, SimExternInstance, SimInstance, SimLog, SimMem, SimPort, SimReg, SimSignal,
+    SimTarget, SourceLocation, TemplateId,
 };
 pub use syl_hw::{HwBinaryOp, HwDirection, HwResetMode, HwResetPolarity, HwSelectMode, HwUnaryOp};
 

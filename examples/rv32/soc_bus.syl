@@ -1,0 +1,63 @@
+use examples.rv32.soc_mmio.Rv32Mmio
+
+// Hold valid and the request stable through the edge with ready asserted.
+// A synchronous memory read waits one cycle. A store commits exactly on the
+// handshake. Instruction and data reads may use the ROM simultaneously.
+cell Rv32Bus<CLKS_PER_BIT: nat = 16, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    i_valid: in Bit, i_addr: in UInt<32>,
+    i_ready: out Bit, i_rdata: out UInt<32>, i_fault: out Bit,
+    d_valid: in Bit, d_addr: in UInt<32>, d_wdata: in UInt<32>, d_wstrb: in UInt<4>,
+    d_ready: out Bit, d_rdata: out UInt<32>, d_fault: out Bit,
+    tx: out Bit, gpio: out UInt<8>, exit_valid: out Bit, exit_code: out UInt<32>,
+) {
+    // 0x0000..0x0fff boot ROM, 0x1000..0x1fff non-executable SRAM.
+    // SRAM is uninitialized and retains its contents across reset.
+    @mem_init_file("firmware.hex")
+    mem rom: [1024] UInt<32>
+    mem ram: [1024] UInt<32>
+    reg fetching: Bit reset(rst, 0)
+    signal fetch: Bit := i_valid and not rst
+    signal executable: Bit := (i_addr[31:12] eq 0) and (i_addr[1:0] eq 0)
+    signal fetch_word: UInt<32>
+    next fetching := fetch and not fetching
+    mem_read_sync(rom, clk, fetch and not fetching and executable, i_addr[11:2], fetch_word)
+    i_ready := fetching and not rst
+    i_fault := fetching and fetch and not executable
+    i_rdata := select priority { fetching and fetch and executable => fetch_word, default => 0, }
+
+    signal active: Bit := d_valid and not rst
+    signal reading: Bit := d_wstrb eq 0
+    signal in_rom: Bit := d_addr[31:12] eq 0
+    signal in_ram: Bit := d_addr[31:12] eq 1
+    signal memory: Bit := in_rom or in_ram
+    reg pending: Bit reset(rst, 0)
+    signal issue: Bit := active and memory and reading and not pending
+    signal rom_word: UInt<32>
+    signal ram_word: UInt<32>
+    next pending := issue
+    mem_read_sync(rom, clk, issue and in_rom, d_addr[11:2], rom_word)
+    mem_read_sync(ram, clk, issue and in_ram, d_addr[11:2], ram_word)
+    mem_write_masked(ram, clk, active and in_ram and not reading, d_wstrb, d_addr[11:2], d_wdata)
+
+    signal io_ready: Bit
+    signal io_fault: Bit
+    signal io_word: UInt<32>
+    place Rv32Mmio<CLKS_PER_BIT, D>(
+        clk: clk, rst: rst, valid: active and not memory,
+        addr: d_addr, wdata: d_wdata, wstrb: d_wstrb,
+        ready: io_ready, rdata: io_word, fault: io_fault,
+        tx: tx, gpio: gpio, exit_valid: exit_valid, exit_code: exit_code,
+    )
+
+    d_ready := select priority {
+        memory => (not reading or pending) and not rst,
+        default => io_ready,
+    }
+    d_fault := (active and in_rom and not reading) or io_fault
+    d_rdata := select priority {
+        active and pending and in_rom => rom_word,
+        active and pending and in_ram => ram_word,
+        default => io_word,
+    }
+}

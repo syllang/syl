@@ -134,6 +134,8 @@ fn rejects_wrong_local_operator_condition_and_range_types() {
 #[test]
 fn rejects_hardware_statements_expressions_and_calls() {
     use syl_syntax::{Expr, Item, Stmt};
+    assert_valid("fn invert(x: bool) -> bool { not x }");
+    assert_code("fn f() -> Bit { not 1 }", "E_MIDDLE_TYPE_MISMATCH");
     for kind in ["signal", "reg", "drive", "next"] {
         let mut ast = SourceParser::new("fn f() { var x: Bit = 0 }")
             .parse_file()
@@ -142,12 +144,14 @@ fn rejects_hardware_statements_expressions_and_calls() {
         let value = Expr::Int(1, span);
         let stmt = match kind {
             "signal" => Stmt::Signal {
+                attrs: vec![],
                 name: "s".into(),
                 ty: None,
                 value: Some(value),
                 span,
             },
             "reg" => Stmt::Reg {
+                attrs: vec![],
                 name: "r".into(),
                 ty: None,
                 reset: None,
@@ -184,7 +188,6 @@ fn rejects_hardware_statements_expressions_and_calls() {
     for source in [
         "map m(x: Bit) -> Bit = x\nfn f(x: Bit) -> Bit { m(x) }",
         "fn f(x: Bit) -> Bit { x and x }",
-        "fn f() -> Bit { not 1 }",
     ] {
         assert_code(source, "E_MIDDLE_INVALID_ELAB_EXPR");
     }

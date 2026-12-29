@@ -1,0 +1,5 @@
+[project]
+name = "axi-dma"
+
+[paths]
+workspace_roots = ["."]

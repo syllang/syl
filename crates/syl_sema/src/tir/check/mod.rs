@@ -7,6 +7,7 @@ mod hardware;
 mod initializer;
 mod memory;
 mod pattern;
+mod static_expansion;
 
 use super::consts::TirConstEnv;
 use super::enum_layout;
@@ -30,6 +31,17 @@ impl TypePhaseChecker {
     ) -> Result<(), CompileError> {
         self.record_def_binding(owner, BindingKind::Const);
         self.check_const_cycle(owner, item, errors);
+        if let syl_hir::HirExprNode::Int(n) = item.value.node
+            && n > u128::from(u64::MAX)
+        {
+            errors.push(CompileError::lowering_at(
+                crate::TirError::TypeMismatch {
+                    expected: "a 64-bit nat".into(),
+                    actual: n.to_string(),
+                },
+                item.value.span(),
+            ));
+        }
         if let Some(ty) = &item.ty
             && let Some(ty) =
                 Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, ty))
@@ -122,6 +134,7 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         let owner = self.current_owner()?;
+        let before = errors.len();
         self.check_generics(owner, &item.generics, errors)?;
         self.check_params(owner, &item.params, errors)?;
         self.check_cdc_attrs(
@@ -135,6 +148,9 @@ impl TypePhaseChecker {
         }
         let env = TirConstEnv::from_generics(owner, &item.generics, self);
         self.check_hardware_block(&item.body, &env, HardwareBlockMode::Normal, errors)?;
+        if errors.len() == before {
+            self.check_annotations(owner, item, errors);
+        }
         Ok(())
     }
 
@@ -182,6 +198,14 @@ impl TypePhaseChecker {
             {
                 if let Some(default) = &generic.default {
                     self.check_const_initializer(default, errors)?;
+                    // A specialized call checks only the defaults it actually uses.
+                    if self.pending_specializations.is_none() {
+                        let env = TirConstEnv::from_generics(owner, &[], self);
+                        Self::record_recoverable(
+                            errors,
+                            self.check_default_arithmetic(default, &env, ty == super::TirType::Nat),
+                        );
+                    }
                     let actual = self.infer_expr_type(owner, default);
                     if actual != ty {
                         errors.push(CompileError::lowering_at(
@@ -194,6 +218,11 @@ impl TypePhaseChecker {
                     }
                 }
                 self.record_binding_type(BindingRef::Local(id), ty);
+            }
+            if let Some(value) = &generic.default
+                && let Some(n) = self.nat_value(owner, value)
+            {
+                self.generic_defaults.insert(id, n);
             }
         }
         Ok(())

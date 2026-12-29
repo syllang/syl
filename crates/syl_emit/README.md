@@ -19,6 +19,7 @@ SystemVerilog text and the backend-local SV AST used for emission/debug dumps.
 ## Allowed Dependencies
 
 - `syl_hw`
+- `syl_sv_names`
 - `thiserror`
 
 ## Forbidden Dependencies

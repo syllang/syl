@@ -48,6 +48,37 @@ impl Parser {
     }
 
     fn parse_block_entry(&mut self, context: BlockContext) -> Result<BlockEntry, Vec<Diagnostic>> {
+        if self.check(&TokenKind::At) {
+            let (attrs, _) = self.parse_attrs_and_doc()?;
+            let mut stmt = match self.peek_kind() {
+                Some(TokenKind::KwSignal) => self.parse_signal_stmt()?,
+                Some(TokenKind::KwReg) => self.parse_reg_stmt()?,
+                Some(TokenKind::Ident(n)) if n == "mem" => self.parse_mem_stmt()?,
+                _ => {
+                    self.error(
+                        self.prev_span(),
+                        "expected signal, reg or mem declaration after attribute",
+                    );
+                    return Err(std::mem::take(&mut self.diagnostics));
+                }
+            };
+            let mem = matches!(stmt, Stmt::Mem { .. });
+            let mut has_file = false;
+            for a in &attrs {
+                if a.name == "mem_init_file" && mem && !has_file {
+                    has_file = true;
+                } else if a.name != "sv_attr" {
+                    self.error(a.span, "invalid or duplicate declaration attribute");
+                }
+            }
+            if let Stmt::Signal { attrs: dst, .. }
+            | Stmt::Reg { attrs: dst, .. }
+            | Stmt::Mem { attrs: dst, .. } = &mut stmt
+            {
+                *dst = attrs;
+            }
+            return Ok(BlockEntry::Stmt(Box::new(stmt)));
+        }
         if self.check(&TokenKind::KwLet) {
             return self
                 .parse_let_stmt()
@@ -133,7 +164,7 @@ impl Parser {
                 .map(|stmt| BlockEntry::Stmt(Box::new(stmt)));
         }
         let clocked_statement = context == BlockContext::Hardware
-            && matches!(&expr, Expr::Call {callee,..} if matches!(callee.as_ref(), Expr::Ident(name,_) if matches!(name.as_str(),"assert"|"log")));
+            && matches!(&expr, Expr::Call {callee,..} if matches!(callee.as_ref(), Expr::Ident(name,_) if matches!(name.as_str(),"assert"|"log"|"mem_write"|"mem_write_masked"|"mem_read_sync")));
         if self.consume(&TokenKind::Semi).is_some()
             || !self.check(&TokenKind::RBrace)
             || clocked_statement
@@ -268,6 +299,7 @@ impl Parser {
             });
         self.shadow_visible_mutable_local(&name);
         Ok(Stmt::Signal {
+            attrs: vec![],
             name,
             ty,
             value,
@@ -280,21 +312,28 @@ impl Parser {
         let name = self.expect_ident()?;
         self.expect(TokenKind::Colon)?;
         let ty = self.parse_type_expr()?;
-        if self.check(&TokenKind::Eq) || self.check(&TokenKind::ColonEq) {
-            let span = self.bump().unwrap().span;
-            self.error(
-                span,
-                "`mem` declarations cannot have an initializer; use `mem_write`",
-            );
-            let _ = self.parse_expr(0)?;
-            return Err(std::mem::take(&mut self.diagnostics));
-        }
+        let init = if self.consume(&TokenKind::Eq).is_some() {
+            self.expect(TokenKind::LBracket)?;
+            let mut words = Vec::new();
+            while !self.check(&TokenKind::RBracket) {
+                words.push(self.parse_expr(0)?);
+                if self.consume(&TokenKind::Comma).is_none() {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RBracket)?;
+            Some(words)
+        } else {
+            None
+        };
         let end = self
             .consume(&TokenKind::Semi)
             .map(|t| t.span)
             .unwrap_or(ty.span());
         self.shadow_visible_mutable_local(&name);
         Ok(Stmt::Mem {
+            attrs: vec![],
+            init,
             name,
             ty,
             span: start.join(end),
@@ -326,6 +365,7 @@ impl Parser {
             });
         self.shadow_visible_mutable_local(&name);
         Ok(Stmt::Reg {
+            attrs: vec![],
             name,
             ty,
             reset,

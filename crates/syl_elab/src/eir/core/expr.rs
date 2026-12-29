@@ -2,6 +2,7 @@
 #[non_exhaustive]
 pub(crate) struct EirBound {
     source: String,
+    pub(crate) default_value: Option<u64>,
     expr: Box<EirExpr>,
 }
 
@@ -9,6 +10,7 @@ impl EirBound {
     pub(crate) fn new(source: impl Into<String>, expr: EirExpr) -> Self {
         Self {
             source: source.into(),
+            default_value: None,
             expr: Box::new(expr),
         }
     }
@@ -103,6 +105,16 @@ pub(crate) enum EirExpr {
 }
 
 impl EirExpr {
+    // Widths resolve at elaboration. Hardware reads only track data operands.
+    // Keep the index of a part-select because it can be a runtime value.
+    pub(crate) fn call_data_args<'a>(name: &str, args: &'a [Self]) -> &'a [Self] {
+        match (name, args) {
+            ("$resize", [_, _]) => &args[1..],
+            ("$part_select", [_, _, _]) => &args[..2],
+            _ => args,
+        }
+    }
+
     pub(crate) fn ident(name: impl Into<String>) -> Self {
         Self::Ident(name.into())
     }
@@ -113,6 +125,27 @@ impl EirExpr {
 
     pub(crate) fn high_z() -> Self {
         Self::HighZ
+    }
+
+    /// Split wide hardware literals into self-sized limbs. A raw decimal
+    /// in a concatenation has a tool-dependent width in Verilog.
+    pub(crate) fn integer(n: u128) -> Self {
+        if let Ok(word) = u64::try_from(n) {
+            return Self::Int(word);
+        }
+        let limb = |width, data| {
+            Self::call(
+                "$resize",
+                vec![
+                    Self::Int(width),
+                    Self::unary(EirUnaryOp::Unsigned, Self::Int(data)),
+                ],
+            )
+        };
+        Self::Concat(vec![
+            limb(u64::from(64 - n.leading_zeros()), (n >> 64) as u64),
+            limb(64, n as u64),
+        ])
     }
 
     pub(crate) fn unary(op: EirUnaryOp, expr: EirExpr) -> Self {
@@ -335,6 +368,9 @@ impl EirSelectArm {
 pub(crate) enum EirUnaryOp {
     Neg,
     Not,
+    BitNot,
+    Signed,
+    Unsigned,
 }
 
 impl EirUnaryOp {
@@ -342,6 +378,9 @@ impl EirUnaryOp {
         match self {
             Self::Neg => "neg",
             Self::Not => "not",
+            Self::BitNot => "bit_not",
+            Self::Signed => "signed",
+            Self::Unsigned => "unsigned",
         }
     }
 }
@@ -363,6 +402,8 @@ pub(crate) enum EirBinaryOp {
     Div,
     Rem,
     Shl,
+    Shr,
+    AShr,
     BitAnd,
     BitOr,
     BitXor,
@@ -385,6 +426,8 @@ impl EirBinaryOp {
             Self::Div => "div",
             Self::Rem => "rem",
             Self::Shl => "shl",
+            Self::Shr => "shr",
+            Self::AShr => "ashr",
             Self::BitAnd => "bit_and",
             Self::BitOr => "bit_or",
             Self::BitXor => "bit_xor",

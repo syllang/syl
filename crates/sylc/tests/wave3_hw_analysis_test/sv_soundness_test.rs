@@ -319,3 +319,154 @@ fn constant_bitwise_results_reach_the_backend() {
     let sv = emit("cell Top()->y:UInt<4>{const K:nat=4 or 1 const N:nat=K xor 3 y:=N}");
     assert!(sv.contains("assign y = 6;"), "{sv}");
 }
+
+#[test]
+fn signed_decimal_operands_use_their_peers_width_in_cells_and_maps() {
+    let sv = emit(
+        r#"
+map below(x:SInt<8>) -> Bit = x <= -1
+cell Top(x:in SInt<8>, y:in SInt<80>, neg:out Bit, cmp:out Bit,
+         reverse:out Bit, wrapped:out Bit, wide:out Bit, quotient:out SInt<8>) {
+    neg := x < 0
+    cmp := below(x)
+    reverse := -1 eq x
+    wrapped := (x + 1) < 0
+    wide := y < -0x4_0000_0000_0000_0000
+    quotient := x / -2
+}
+"#,
+    );
+    assert!(sv.contains("$signed((8)'(0))"), "{sv}");
+    assert!(sv.contains("$signed((8)'(1))"), "{sv}");
+    assert!(sv.contains("-(80)'({"), "{sv}");
+    check_top_sv(&sv);
+}
+
+#[test]
+fn wide_integer_operands_keep_the_hardware_width() {
+    let sv = emit(
+        r#"
+map page(x:UInt<32>) -> UInt<32> = 0xffff_f000 and x
+cell Top(x:in UInt<32>, a:in UInt<33>, w:in UInt<128>, y:out UInt<32>, z:out UInt<32>, b:out Bit,
+         high:out Bit, mask:out UInt<32>) {
+    y:=x and 0xffff_f000
+    z:=page(x)
+    mask:=0xffff_f000
+    b:=a > 0x1_0000_0000
+    high:=w > 0x1_0000_0000_0000_0000
+}
+"#,
+    );
+    for part in [
+        "assign y = (x & (32)'(33'sd4294963200));",
+        "assign z = ((32)'(33'sd4294963200) & x);",
+        "assign mask = (32)'(33'sd4294963200);",
+        "assign b = (a > (33)'(34'sd4294967296));",
+        "assign high = (w > (128)'(",
+    ] {
+        assert!(sv.contains(part), "{part}\n{sv}");
+    }
+    check_top_sv(&sv);
+}
+
+#[test]
+fn packed_aggregate_literals_use_each_declared_field_width() {
+    let sv = emit(
+        r#"
+enum Kind: UInt<3> { Ok=0, Bad=1 }
+@layout(packed)
+bundle Fault<W:nat> { code: Kind, address: UInt<W>, }
+map make_fault<W:nat>(x:UInt<W>) -> Fault<W> =
+    Fault<W> { code: Kind.Bad, address: 0, }
+map fault_from_value<N:nat>(x: UInt<N>) -> Fault<N> = make_fault<N>(x)
+cell Top(x:in UInt<32>, fault:out Fault<32>, mapped:out Fault<32>) {
+    fault:=Fault<32> {code: Kind.Bad, address: 0, }
+    mapped:=fault_from_value<32>(x)
+}
+"#,
+    );
+    for target in ["fault", "mapped"] {
+        let expected = format!("assign {target} = {{(3)'(1), (32)'(0)}};");
+        assert!(sv.contains(&expected), "{expected}\n{sv}");
+    }
+    check_top_sv(&sv);
+}
+
+#[test]
+fn unselected_specializations_keep_their_generate_time_assertions() {
+    for branch in [
+        r#"inplace Guard<0>()"#,
+        r#"if true {compile_error("bad width")}"#,
+    ] {
+        let sv = emit(&format!(
+            r#"
+cell Guard<W:nat>() {{ if W == 0 {{ compile_error("bad width") }} }}
+cell Outer<ACTIVE:bool>() {{ if ACTIVE {{ {branch} }} }}
+cell Top() {{ place Outer<false>() }}
+"#
+        ));
+        let outer = sv
+            .split("module Outer")
+            .nth(1)
+            .unwrap()
+            .split("endmodule")
+            .next()
+            .unwrap();
+        assert!(
+            outer.contains("generate") && outer.contains(r#"$error("bad width")"#),
+            "{sv}"
+        );
+    }
+}
+
+#[test]
+fn mutable_generic_arguments_capture_the_value_at_each_call() {
+    let source = r#"
+cell Guard<I:nat, ACTIVE:bool>() -> value:Bit {
+    if ACTIVE && I == 0 {compile_error("zero")}
+    if I == 1 { value:=1 } else { value:=0 }
+}
+cell Wrapper<N:nat=2, E:bool=true>() -> y:Bit {
+    var active:bool=false
+    var width:nat=0
+    place Guard<width,active>()
+    width=N
+    if E { width=width-1 active=true }
+    let pass = place Guard<width,active>()
+    width=width+1
+    signal again:Bit := inplace Guard<width,active>()
+    signal width_0:Bit:=0
+    y:=pass and not again and not width_0
+}
+cell Top() -> y:Bit { let p=place Wrapper<2,true>() y:=p }
+"#;
+    let sv = emit(source);
+    for fragment in [
+        "localparam width =",
+        "localparam active =",
+        ".I(width)",
+        "wire width_0;",
+        "localparam width_1 =",
+        "(width_1 == 1)",
+    ] {
+        assert!(sv.contains(fragment), "{fragment}\n{sv}");
+    }
+    let dir = check_top_sv(&sv);
+    dir.write("top.syl", source);
+    dir.write("input.json", r#"[{"drive":{},"expect":{"y":1}}]"#);
+    success(
+        Command::new(env!("CARGO_BIN_EXE_sylc"))
+            .current_dir(&dir.0)
+            .args([
+                "sim",
+                "--no-std",
+                "--top",
+                "Top",
+                "--stimulus",
+                "input.json",
+                "top.syl",
+            ])
+            .output()
+            .unwrap(),
+    );
+}

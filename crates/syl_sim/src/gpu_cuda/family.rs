@@ -66,7 +66,7 @@ pub(super) fn functions(
         "family_mem_base",
         &lanes,
         |r| &r.memories,
-        |i| d.memories[..i].iter().map(|m| m.depth as usize).sum(),
+        |i| d.memories[..i].iter().map(|m| m.storage_words()).sum(),
     )?;
     out += &mapped_table("family_assert_id", &lanes, |r| &r.assertions, |i| i)?;
 

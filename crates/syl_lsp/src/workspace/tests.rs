@@ -1,3 +1,5 @@
+mod watchers_test;
+
 use super::*;
 use crate::{SylLanguageServer, protocol_tests::TestClient};
 use serde_json::json;
@@ -103,7 +105,14 @@ async fn malformed_manifest_initialization_records_error_and_fix_preserves_overl
     let (service, _socket) = LspService::new(SylLanguageServer::new);
     let server = service.inner();
     server.initialize(tree.params()).await.unwrap();
-    assert!(server.initialization_error.lock().await.is_some());
+    assert!(
+        server
+            .workspace
+            .lock()
+            .await
+            .configuration_error()
+            .is_some()
+    );
     assert_eq!(
         server.workspace.lock().await.error_uri(),
         Some(tree.uri("syl.toml"))
@@ -395,4 +404,207 @@ async fn wire_invalid_dotted_filename_does_not_change_import_definition() {
         tree.uri("a/b.syl").as_str(),
         "{response}"
     );
+}
+
+#[test]
+fn dependency_watches_include_parent_lock_and_escape_paths() {
+    let tree = Tree::new();
+    let path = tree.write(
+        "[app]/syl.toml",
+        "schema_version=1\n[dependencies]\nchips={path='../{chips}'}\n",
+    );
+    tree.write("[app]/src/main.syl", "cell Main() {}\n");
+    tree.write(
+        "{chips}/syl.toml",
+        "schema_version=1\n[project]\nname='chips'\nversion='1.0.0'\n[ip]\nfiles=['[a].sv']\n",
+    );
+    tree.write("{chips}/[a].sv", "");
+    ProjectManifest::update_lockfile(&path).unwrap();
+    let mut params = tree.params();
+    params.root_uri = Some(tree.uri("[app]/src"));
+    let mut workspace = WorkspaceState::new(&params);
+    workspace.configure_host(&mut AnalysisHost::new()).unwrap();
+    let registration = workspace.registration().register_options.unwrap();
+    let patterns: Vec<_> = registration["watchers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["globPattern"].as_str().unwrap())
+        .collect();
+    for path in [
+        "/[[]app[]]/syl.toml",
+        "/[[]app[]]/syl.lock",
+        "/[{]chips[}]/syl.toml",
+        "/[{]chips[}]/**/*.syl",
+        "/[{]chips[}]/[[]a[]].sv",
+    ] {
+        assert!(patterns.iter().any(|p| p.ends_with(path)), "{patterns:?}");
+    }
+}
+
+#[test]
+fn dependency_symbol_completion_uses_each_alias_and_frozen_sources_before_import() {
+    use syl_session::AnalysisSnapshot;
+    use syl_span::SourcePosition;
+    let tree = Tree::new();
+    let path = tree.write("syl.toml",
+        "schema_version=1\n[dependencies]\nalt={path='ip',package='device'}\nvendor={path='ip',package='device'}\n");
+    tree.write(
+        "ip/syl.toml",
+        "schema_version=1\n[project]\nname='device'\nversion='1.0.0'\nexports=['block']\n",
+    );
+    let original = "bundle Carry { c: Bit }\n";
+    let block = tree.write("ip/block.syl", original);
+    tree.write("ip/hidden.syl", "bundle Private { v: Bit }\n");
+    let uri = DocumentUri::from_file_path(&tree.write("main.syl", ""));
+    let imported = DocumentUri::from_file_path(&block);
+    ProjectManifest::update_lockfile(&path).unwrap();
+    let mut workspace = WorkspaceState::new(&tree.params());
+    let mut host = AnalysisHost::new();
+    workspace.configure_host(&mut host).unwrap();
+    let labels = |snapshot: &AnalysisSnapshot, column: usize| {
+        snapshot
+            .completion(&uri, SourcePosition::new(0, column))
+            .items
+            .into_iter()
+            .map(|item| item.label)
+            .collect::<Vec<_>>()
+    };
+    for (version, partial) in ["use alt.block.", "use vendor.block.", "use vendor.block.C"]
+        .into_iter()
+        .enumerate()
+    {
+        host.open_document(
+            uri.clone(),
+            partial.into(),
+            DocumentVersion::new(version as u64 + 1),
+        );
+        let snapshot = host.snapshot().unwrap();
+        if partial.ends_with('.') {
+            assert!(snapshot.file_by_uri(&imported).is_none());
+        }
+        tree.write("ip/block.syl", "bundle AfterSnapshot { c: Bit }\n");
+        assert_eq!(labels(&snapshot, partial.len()), ["Carry"]);
+        tree.write("ip/block.syl", original);
+    }
+    host.open_document(
+        uri.clone(),
+        "use vendor.block.Carry\n".into(),
+        DocumentVersion::new(4),
+    );
+    let loaded = host.snapshot().unwrap();
+    assert!(loaded.file_by_uri(&imported).is_some());
+    assert_eq!(labels(&loaded, 17), ["Carry"]);
+    host.open_document(
+        imported,
+        "bundle Unsaved { c: Bit }\n".into(),
+        DocumentVersion::new(1),
+    );
+    assert_eq!(labels(&host.snapshot().unwrap(), 17), ["Unsaved"]);
+    assert_eq!(labels(&loaded, 17), ["Carry"]);
+    host.open_document(
+        uri.clone(),
+        "use vendor.hidden.".into(),
+        DocumentVersion::new(5),
+    );
+    assert!(labels(&host.snapshot().unwrap(), 18).is_empty());
+}
+
+#[test]
+fn locked_dependencies_reload_offline_and_complete_only_visible_aliases() {
+    use syl_span::SourcePosition;
+    let tree = Tree::new();
+    let path = tree.write(
+        "syl.toml",
+        "schema_version=1\n[dependencies]\nfifo={path='vendor/queue', package='queue_ip'}\n",
+    );
+    tree.write("vendor/queue/syl.toml",
+        "schema_version=1\n[project]\nname='queue_ip'\nversion='1.0.0'\nexports=['core','extra']\n[ip]\nfiles=['rtl.sv']\n[dependencies]\nbits={path='../bits'}\n");
+    tree.write(
+        "vendor/queue/core.syl",
+        "use bits.wire.Flag\nuse private.Other\nbundle Packet { flag: Flag }\n",
+    );
+    tree.write("vendor/queue/extra.syl", "bundle Bonus { data: Bit }\n");
+    tree.write("vendor/queue/private.syl", "bundle Other { data: Bit }\n");
+    tree.write("vendor/queue/rtl.sv", "module Vendor; endmodule\n");
+    tree.write(
+        "vendor/bits/syl.toml",
+        "[project]\nname='bits'\nversion='2.0.0'\n",
+    );
+    tree.write("vendor/bits/wire.syl", "bundle Flag { data: Bit }\n");
+    let text = "use fifo.core.Packet\ncell Top(a: in Packet) {}\n";
+    let src = tree.write("top.syl", text);
+    let uri = DocumentUri::from_file_path(&src);
+    let mut workspace = WorkspaceState::new(&tree.params());
+    let mut host = AnalysisHost::new();
+    let missing = workspace.configure_host(&mut host).unwrap_err();
+    assert_eq!(missing.dependency_code(), Some("E_DEPENDENCY_LOCK"));
+    assert!(!tree.0.join("syl.lock").exists());
+    let registration = workspace.registration().register_options.unwrap();
+    assert!(
+        registration["watchers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["globPattern"] == "**/syl.lock")
+    );
+    ProjectManifest::update_lockfile(&path).unwrap();
+    let action =
+        workspace.classify_file_events(&[tree.event("syl.lock", FileChangeType::CREATED)], &host);
+    assert_eq!(action, WatchAction::ReloadManifest);
+    workspace.apply_watch_action(&mut host, action).unwrap();
+    host.open_document(uri.clone(), text.into(), DocumentVersion::new(4));
+    assert_eq!(host.roots(), [src]);
+    let snapshot = host.snapshot().unwrap();
+    assert!(
+        snapshot.diagnostics().is_empty(),
+        "{:?}",
+        snapshot.diagnostics()
+    );
+    let labels = |column| {
+        snapshot
+            .completion(&uri, SourcePosition::new(0, column))
+            .items
+            .into_iter()
+            .map(|i| i.label)
+            .collect::<Vec<_>>()
+    };
+    let roots = labels(4);
+    assert!(roots.contains(&"fifo".to_owned()), "{roots:?}");
+    assert!(!roots.contains(&"queue_ip".to_owned()), "{roots:?}");
+    assert!(!roots.contains(&"bits".to_owned()), "{roots:?}");
+    assert_eq!(labels(9), ["core", "extra"]);
+    assert_eq!(labels(14), ["Packet"]);
+    for line in [0, 1] {
+        let target = snapshot
+            .definition(&uri, SourcePosition::new(line, 16))
+            .unwrap();
+        assert_eq!(
+            target.uri,
+            DocumentUri::new(tree.uri("vendor/queue/core.syl").as_str())
+        );
+    }
+    for file in [
+        "vendor/bits/wire.syl",
+        "vendor/queue/rtl.sv",
+        "vendor/queue/syl.toml",
+    ] {
+        let old = fs::read_to_string(tree.0.join(file)).unwrap();
+        tree.write(file, &format!("{old}\n"));
+        let action =
+            workspace.classify_file_events(&[tree.event(file, FileChangeType::CHANGED)], &host);
+        assert_eq!(action, WatchAction::ReloadManifest, "{file}");
+        let changed = workspace.apply_watch_action(&mut host, action).unwrap_err();
+        assert_eq!(
+            changed.dependency_code(),
+            Some("E_DEPENDENCY_LOCK"),
+            "{changed}"
+        );
+        ProjectManifest::update_lockfile(&path).unwrap();
+        workspace
+            .apply_watch_action(&mut host, WatchAction::ReloadManifest)
+            .unwrap();
+        assert_eq!(host.overlay(&uri).unwrap().version().get(), 4);
+        assert!(host.snapshot().unwrap().diagnostics().is_empty());
+    }
 }

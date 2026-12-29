@@ -22,6 +22,9 @@ where
     pub(crate) map_ir: &'a MapIrProgram,
     pub(crate) program: &'a ElabProgram,
     pub(super) constant_error: RefCell<Option<CompileError>>,
+    // Expression lowering returns a value, so retain the first expanded
+    // out-of-bounds access until the enclosing callable has been built.
+    pub(super) bound_error: RefCell<Option<CompileError>>,
     /// Const item defs currently being inlined. A repeat is a language cycle.
     pub(super) const_cycle: RefCell<BTreeSet<DefId>>,
     /// Map defs currently being inlined. A repeat is a language cycle.
@@ -83,6 +86,7 @@ where
             map_ir,
             program,
             constant_error: RefCell::default(),
+            bound_error: RefCell::new(None),
             const_cycle: RefCell::new(BTreeSet::new()),
             map_cycle: RefCell::new(BTreeSet::new()),
         }
@@ -167,11 +171,14 @@ where
         }
         let params = self.generic_params(&env, &item.generics);
         let items = self.emit_body(&item.body, &mut env)?;
+        if let Some(e) = self.bound_error.take() {
+            return Err(e);
+        }
         Ok(EirModule::new(&item.name, params, ports, items)
             .with_cdc_crossings(item.cdc_crossings.clone())
             .with_doc(item.doc.clone())
             .with_canonical_path(self.canonical_path(owner, &item.name))
-            .with_origin(Some(env.origin(item.span))))
+            .with_origin(Some(env.origin(item.span).with_attrs(&item.attrs))))
     }
 
     fn build_extern(
@@ -217,7 +224,7 @@ where
             .with_cdc_crossings(item.cdc_crossings.clone())
             .with_doc(item.doc.clone())
             .with_canonical_path(self.canonical_path(owner, &item.name))
-            .with_origin(Some(env.origin(item.span))))
+            .with_origin(Some(env.origin(item.span).with_attrs(&item.attrs))))
     }
 
     pub(super) fn canonical_path(&self, owner: DefId, name: &str) -> Vec<String> {
@@ -239,11 +246,8 @@ where
                 continue;
             }
             let default_expr = param.default.as_ref().map(|e| {
-                let value = match self.elab_const_value(e, env) {
-                    Ok(crate::const_eval::ConstValue::Nat(n)) => crate::eir::EirExpr::Int(n),
-                    Ok(crate::const_eval::ConstValue::Bool(b)) => crate::eir::EirExpr::Bool(b),
-                    _ => self.elab_expr(e, env),
-                };
+                let natural = param.kind.as_ref().and_then(|k| k.path_name()) == Some("nat");
+                let value = self.parameter_default(e, env, natural);
                 (value, e.span())
             });
             let default = default_expr
@@ -282,6 +286,7 @@ where
                 Some("nat" | "bool" | "string" | "Str")
             )
         {
+            env.declare_static_name(&param.name);
             env.insert(
                 &param.name,
                 crate::eir::EirExpr::ident(&param.name),

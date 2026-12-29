@@ -267,8 +267,11 @@ impl<'a> HirNameResolver<'a> {
                 name,
                 value: None,
                 ..
-            }
-            | HirStmt::Mem { id, name, .. } => {
+            } => self.push_local_id(name, *id),
+            HirStmt::Mem { id, name, init, .. } => {
+                for e in init.iter().flatten() {
+                    self.resolve_expr(owner, e);
+                }
                 self.push_local_id(name, *id);
             }
             HirStmt::Reg {
@@ -303,7 +306,14 @@ impl<'a> HirNameResolver<'a> {
                     self.resolve_block(owner, block);
                 }
             }
-            HirStmt::ElabFor { id, name, body, .. } => {
+            HirStmt::ElabFor {
+                id,
+                name,
+                range,
+                body,
+                ..
+            } => {
+                self.resolve_expr(owner, range);
                 self.scopes.push();
                 self.push_local_id(name, *id);
                 self.resolve_block(owner, body);
@@ -620,12 +630,16 @@ impl<'a> BuiltinCallCallee<'a> {
             return None;
         };
         match name.as_str() {
-            "clog2" => Some(HirBuiltinIntrinsic::Clog2),
+            n if syl_hir::math::NatBuiltin::resolve(n).is_some()
+                || syl_hir::math::is_bit_builtin(n) =>
+            {
+                Some(HirBuiltinIntrinsic::Clog2)
+            }
             "z" => Some(HirBuiltinIntrinsic::Zero),
             "zero" => Some(HirBuiltinIntrinsic::Zero),
             "assert" => Some(HirBuiltinIntrinsic::Assert),
             "log" => Some(HirBuiltinIntrinsic::Log),
-            "mem_write" | "mem_read_sync" => Some(HirBuiltinIntrinsic::Memory),
+            "mem_write" | "mem_write_masked" | "mem_read_sync" => Some(HirBuiltinIntrinsic::Memory),
             "error" => Some(HirBuiltinIntrinsic::Error),
             _ => None,
         }

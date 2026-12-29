@@ -1,0 +1,11 @@
+use gen.ImportArray.ImportArray
+cell Top(
+  samples: in [4] SInt<8>,
+  result: out [4] SInt<8>,
+  a: in [2] UInt<8>,
+  b: out [2] UInt<8>,
+  c: in [2] SInt<32>,
+  d: out [2] SInt<32>,
+) {
+  let bind_ip = place ImportArray(samples:samples, result:result, a:a, b:b, c:c, d:d)
+}

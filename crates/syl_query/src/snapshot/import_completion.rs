@@ -1,7 +1,8 @@
 use crate::{CompletionItem, CompletionItemKind, CompletionResult};
 use std::collections::BTreeMap;
-use syl_session::{AnalysisFile, AnalysisSnapshot, DocumentUri};
+use syl_session::{AnalysisSnapshot, DocumentUri};
 use syl_span::Span;
+use syl_syntax::parser::SourceParser;
 use syl_syntax::{AstFile, CallableItem, ExternCellItem, Item};
 
 #[non_exhaustive]
@@ -25,8 +26,42 @@ impl<'a> ImportPathCompletion<'a> {
             return CompletionResult::default();
         };
         let mut candidates = BTreeMap::new();
-        for file in self.snapshot.files() {
-            ImportDefinitionCollector::new(file).collect_into(&mut candidates, &prefix);
+        let Some(importer) = self.snapshot.file_by_uri(self.uri) else {
+            return CompletionResult::default();
+        };
+        // Offer public module names even before a package has been parsed.
+        for module in importer.dependency_modules() {
+            ImportDefinition {
+                path: module.clone(),
+                kind: CompletionItemKind::Module,
+            }
+            .add_candidate(&mut candidates, &prefix);
+        }
+        if let Some((path, text)) = importer.dependency_source(&prefix.parent) {
+            // An incomplete use can precede import resolution. Only parse the
+            // requested, visible module and keep unsaved overlays authoritative.
+            let parsed;
+            let ast = match self
+                .snapshot
+                .files()
+                .iter()
+                .find(|f| f.path() == Some(path))
+            {
+                Some(file) => file.ast(),
+                None => {
+                    parsed = SourceParser::new(text).parse_file_partial();
+                    &parsed.file
+                }
+            };
+            ImportDefinitionCollector::new(ast, prefix.parent.clone())
+                .collect_into(&mut candidates, &prefix);
+        } else {
+            for file in self.snapshot.files() {
+                if let Some(package) = importer.import_path_for(file) {
+                    ImportDefinitionCollector::new(file.ast(), package)
+                        .collect_into(&mut candidates, &prefix);
+                }
+            }
         }
         CompletionResult {
             items: candidates
@@ -111,11 +146,8 @@ struct ImportDefinitionCollector<'a> {
 }
 
 impl<'a> ImportDefinitionCollector<'a> {
-    fn new(file: &'a AnalysisFile) -> Self {
-        Self {
-            file: file.ast(),
-            package: file.module_path().to_vec(),
-        }
+    fn new(file: &'a AstFile, package: Vec<String>) -> Self {
+        Self { file, package }
     }
 
     fn collect_into(

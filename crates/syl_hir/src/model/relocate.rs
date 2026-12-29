@@ -151,12 +151,17 @@ impl Relocate for MirPattern {
 impl Relocate for MirConstExprKind {
     fn relocate(&mut self, map: Mapper<'_>) {
         match self {
+            Self::Builtin { args, .. } => args.relocate(map),
             Self::Unary { expr, .. } => expr.relocate(map),
             Self::Binary { left, right, .. } => {
                 left.relocate(map);
                 right.relocate(map);
             }
-            Self::Ident(_) | Self::Bool(_) | Self::Nat(_) | Self::Unsupported => {}
+            Self::Ident(_)
+            | Self::BoundIdent(_)
+            | Self::Bool(_)
+            | Self::Nat(_)
+            | Self::Unsupported => {}
         }
     }
 }
@@ -171,6 +176,7 @@ impl Relocate for MirTypeKind {
                 base.relocate(map);
                 args.relocate(map);
             }
+            Self::NatExpr(expr) => expr.relocate(map),
             Self::ViewSelect { base, .. } => base.relocate(map),
             Self::Path(_) | Self::Unsupported => {}
         }
@@ -225,7 +231,15 @@ impl Relocate for HirStmt {
     fn relocate(&mut self, map: Mapper<'_>) {
         match self {
             Self::Error { span } => span.relocate(map),
-            Self::Mem { ty, span, .. } => {
+            Self::Mem {
+                ty,
+                span,
+                attrs,
+                init,
+                ..
+            } => {
+                attrs.relocate(map);
+                init.relocate(map);
                 ty.relocate(map);
                 span.relocate(map);
             }
@@ -241,17 +255,31 @@ impl Relocate for HirStmt {
             }
             | Self::Var {
                 ty, value, span, ..
-            }
-            | Self::Signal {
-                ty, value, span, ..
             } => {
                 ty.relocate(map);
                 value.relocate(map);
                 span.relocate(map);
             }
-            Self::Reg {
-                ty, reset, span, ..
+            Self::Signal {
+                ty,
+                value,
+                span,
+                attrs,
+                ..
             } => {
+                attrs.relocate(map);
+                ty.relocate(map);
+                value.relocate(map);
+                span.relocate(map);
+            }
+            Self::Reg {
+                ty,
+                reset,
+                span,
+                attrs,
+                ..
+            } => {
+                attrs.relocate(map);
                 ty.relocate(map);
                 reset.relocate(map);
                 span.relocate(map);

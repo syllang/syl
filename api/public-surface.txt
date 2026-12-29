@@ -1,5 +1,24 @@
+syl_csr|method|syl_csr::RegisterMap::c_header|fn(self: &Self) -> String
+syl_csr|method|syl_csr::RegisterMap::markdown|fn(self: &Self) -> String
+syl_csr|method|syl_csr::RegisterMap::name|fn(self: &Self) -> &str
+syl_csr|method|syl_csr::RegisterMap::parse_toml|fn(file: &SourceFile) -> Result<Self, Vec<Diagnostic>>
+syl_csr|method|syl_csr::RegisterMap::rust|fn(self: &Self) -> String
+syl_csr|method|syl_csr::RegisterMap::syl|fn(self: &Self) -> String
+syl_csr|struct|syl_csr::RegisterMap|public
 syl_elab|enum|syl_elab::metadata::model::HardwareCellSummaryBuilderError|public
 syl_elab|enum|syl_elab::metadata::model::HardwareCreateKind|public
+syl_elab|enum|syl_elab::specialization::ParamValue|public
+syl_elab|field|syl_elab::specialization::path::Generate::iteration|Option<(String, u64)>
+syl_elab|field|syl_elab::specialization::path::Generate::label|String
+syl_elab|field|syl_elab::specialization::path::SourceName::expansions|Vec<String>
+syl_elab|field|syl_elab::specialization::path::SourceName::name|String
+syl_elab|field|syl_elab::specialization::path::SourceName::path|String
+syl_elab|function|syl_elab::specialization::bindings|fn(module: &syl_hw::ParametricHwModule, overrides: &Bindings) -> std::result::Result<Bindings, String>
+syl_elab|function|syl_elab::specialization::constant::dimension|fn(source: &str, env: &super::Bindings) -> std::result::Result<u32, String>
+syl_elab|function|syl_elab::specialization::constant::eval|fn(expr: &syl_hw::HwExpr, env: &super::Bindings) -> std::result::Result<u64, String>
+syl_elab|function|syl_elab::specialization::constant::number|fn(source: &str, env: &super::Bindings) -> std::result::Result<u64, String>
+syl_elab|function|syl_elab::specialization::instance_parameters|fn(module: &syl_hw::ParametricHwModule, instance: &syl_hw::HwInstance, parent: &Bindings, path: &str) -> std::result::Result<Bindings, String>
+syl_elab|function|syl_elab::specialization::path::qualify_local_paths|fn(objects: impl IntoIterator<Item = (&mut String, &str, Option<usize>)>) -> Result<(), String>
 syl_elab|method|syl_elab::metadata::model::HardwareCellSummary::builder|fn(callable: impl Into<String>, instance: impl Into<String>, origin: HwOrigin) -> HardwareCellSummaryBuilder
 syl_elab|method|syl_elab::metadata::model::HardwareCellSummary::callable|fn(self: &Self) -> &str
 syl_elab|method|syl_elab::metadata::model::HardwareCellSummary::creates|fn(self: &Self) -> &[String]
@@ -26,6 +45,7 @@ syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::module|fn(self: &S
 syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::origin|fn(self: &Self) -> &HwOrigin
 syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::target_place|fn(self: &Self) -> &HwPlace
 syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::target|fn(self: &Self) -> &str
+syl_elab|method|syl_elab::metadata::model::HardwareMetadata::cdc_crossings|fn(self: &Self, canonical_path: &[String]) -> &[SummaryCdcCrossing]
 syl_elab|method|syl_elab::metadata::model::HardwareMetadata::cell_summaries|fn(self: &Self) -> &[HardwareCellSummary]
 syl_elab|method|syl_elab::metadata::model::HardwareMetadata::create_facts|fn(self: &Self) -> &[HardwareCreateFact]
 syl_elab|method|syl_elab::metadata::model::HardwareMetadata::debug_dump|fn(self: &Self) -> String
@@ -102,6 +122,8 @@ syl_elab|method|syl_elab::pipeline::output::MapIrStage::param_count|fn(self: &Se
 syl_elab|method|syl_elab::pipeline::output::MapIrStage::resolved_local_ref_count|fn(self: &Self) -> usize
 syl_elab|method|syl_elab::pipeline::output::MapIrStage::resolved_param_count|fn(self: &Self) -> usize
 syl_elab|method|syl_elab::pipeline::stage::ElabStage::build_raw_eir|fn(self: &Self, const_mir: &ConstMirStage, map_ir: &MapIrStage) -> Result<EirBuildStage, CompileError>
+syl_elab|method|syl_elab::specialization::path::SourceName::from_binding|fn(parent: &str, generates: &[Generate], binding: &str, origin: &HwOrigin) -> Self
+syl_elab|method|syl_elab::specialization::path::SourceName::from_physical|fn(parent: &str, generates: &[Generate], physical: &str, origin: &HwOrigin) -> Self
 syl_elab|struct|syl_elab::metadata::model::HardwareCellSummaryBuilder|public
 syl_elab|struct|syl_elab::metadata::model::HardwareCellSummary|public
 syl_elab|struct|syl_elab::metadata::model::HardwareCreateFact|public
@@ -119,6 +141,9 @@ syl_elab|struct|syl_elab::pipeline::output::EirValidationStage|public
 syl_elab|struct|syl_elab::pipeline::output::ElaborationOutput|public
 syl_elab|struct|syl_elab::pipeline::output::MapIrStage|public
 syl_elab|struct|syl_elab::pipeline::stage::ElabStage|public
+syl_elab|struct|syl_elab::specialization::path::Generate|public
+syl_elab|struct|syl_elab::specialization::path::SourceName|public
+syl_elab|type_alias|syl_elab::specialization::Bindings|std::collections::BTreeMap<String, ParamValue>
 syl_elab|use|CompileError|named|source=syl_sema::CompileError
 syl_elab|use|ConstMirStage|named|source=output::ConstMirStage
 syl_elab|use|ConstMirStage|named|source=pipeline::ConstMirStage
@@ -138,6 +163,7 @@ syl_elab|use|ElabStage|named|source=pipeline::ElabStage
 syl_elab|use|ElabStage|named|source=stage::ElabStage
 syl_elab|use|ElaborationOutput|named|source=output::ElaborationOutput
 syl_elab|use|ElaborationOutput|named|source=pipeline::ElaborationOutput
+syl_elab|use|Generate|named|source=path::Generate
 syl_elab|use|HardwareCellSummaryBuilder|named|source=metadata::HardwareCellSummaryBuilder
 syl_elab|use|HardwareCellSummaryBuilder|named|source=model::HardwareCellSummaryBuilder
 syl_elab|use|HardwareCellSummary|named|source=metadata::HardwareCellSummary
@@ -156,21 +182,32 @@ syl_elab|use|HardwareReadFact|named|source=metadata::HardwareReadFact
 syl_elab|use|HardwareReadFact|named|source=model::HardwareReadFact
 syl_elab|use|MapIrStage|named|source=output::MapIrStage
 syl_elab|use|MapIrStage|named|source=pipeline::MapIrStage
+syl_elab|use|SourceName|named|source=path::SourceName
+syl_elab|use|dimension|named|source=constant::dimension
+syl_elab|use|eval|named|source=constant::eval
+syl_elab|use|number|named|source=constant::number
+syl_elab|use|qualify_local_paths|named|source=path::qualify_local_paths
 syl_elab|variant|syl_elab::metadata::model::HardwareCellSummaryBuilderError::UninitializedField|(&str)
 syl_elab|variant|syl_elab::metadata::model::HardwareCellSummaryBuilderError::ValidationError|(::derive_builder::export::core::string::String)
 syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Memory|unit
 syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Signal|unit
 syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Storage|unit
+syl_elab|variant|syl_elab::specialization::ParamValue::Bool|(bool)
+syl_elab|variant|syl_elab::specialization::ParamValue::Nat|(u64)
 syl_emit|enum|syl_emit::CompileError|public
 syl_emit|enum|syl_emit::VerilogError|public
 syl_emit|field|syl_emit::files::EmitOptions::header_comment|bool
 syl_emit|field|syl_emit::files::EmitOptions::source_comments|bool
+syl_emit|function|syl_emit::symbols::generate_else_label|fn(label: &str) -> String
 syl_emit|method|syl_emit::CompileError::invalid_hwir|fn(report: syl_hw::HwValidationReport) -> Self
 syl_emit|method|syl_emit::CompileError::unsupported_hwir|fn(message: impl Into<String>) -> Self
 syl_emit|method|syl_emit::CompileError::verilog|fn(kind: VerilogError) -> Self
 syl_emit|method|syl_emit::SystemVerilogBackend::debug_dump|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<String, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::emit_files_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvBundle, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::emit_files|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<EmittedSvBundle, CompileError>
+syl_emit|method|syl_emit::SystemVerilogBackend::emit_mapped_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: Option<&str>, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvSource, CompileError>
+syl_emit|method|syl_emit::SystemVerilogBackend::emit_top_files_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: &str, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvBundle, CompileError>
+syl_emit|method|syl_emit::SystemVerilogBackend::emit_top_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: &str, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::emit_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::emit|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<String, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::new|fn() -> Self
@@ -183,23 +220,51 @@ syl_emit|method|syl_emit::files::EmittedSvBundle::files|fn(self: &Self) -> &[Emi
 syl_emit|method|syl_emit::files::EmittedSvFile::canonical_path|fn(self: &Self) -> &[String]
 syl_emit|method|syl_emit::files::EmittedSvFile::content|fn(self: &Self) -> &str
 syl_emit|method|syl_emit::files::EmittedSvFile::file_name|fn(self: &Self) -> &str
+syl_emit|method|syl_emit::files::EmittedSvFile::module_map|fn(self: &Self) -> &SvModuleMap
 syl_emit|method|syl_emit::files::EmittedSvFile::module_name|fn(self: &Self) -> &str
+syl_emit|method|syl_emit::files::EmittedSvFile::symbols|fn(self: &Self) -> &[SvSymbol]
 syl_emit|method|syl_emit::files::SourceLocation::file|fn(self: &Self) -> &str
 syl_emit|method|syl_emit::files::SourceLocation::line|fn(self: &Self) -> usize
 syl_emit|method|syl_emit::files::SourceLocation::new|fn(file: impl Into<String>, line: usize) -> Self
+syl_emit|method|syl_emit::symbols::EmittedSvSource::content|fn(self: &Self) -> &str
+syl_emit|method|syl_emit::symbols::EmittedSvSource::modules|fn(self: &Self) -> &[SvModuleMap]
+syl_emit|method|syl_emit::symbols::SvModuleMap::canonical_path|fn(self: &Self) -> &[String]
+syl_emit|method|syl_emit::symbols::SvModuleMap::module_name|fn(self: &Self) -> &str
+syl_emit|method|syl_emit::symbols::SvModuleMap::symbols|fn(self: &Self) -> &[SvSymbol]
+syl_emit|method|syl_emit::symbols::SvSymbol::depth|fn(self: &Self) -> Option<&str>
+syl_emit|method|syl_emit::symbols::SvSymbol::direction|fn(self: &Self) -> Option<&str>
+syl_emit|method|syl_emit::symbols::SvSymbol::end_byte|fn(self: &Self) -> usize
+syl_emit|method|syl_emit::symbols::SvSymbol::is_external_target|fn(self: &Self) -> bool
+syl_emit|method|syl_emit::symbols::SvSymbol::kind|fn(self: &Self) -> &str
+syl_emit|method|syl_emit::symbols::SvSymbol::name|fn(self: &Self) -> &str
+syl_emit|method|syl_emit::symbols::SvSymbol::origin|fn(self: &Self) -> Option<&HwOrigin>
+syl_emit|method|syl_emit::symbols::SvSymbol::scope|fn(self: &Self) -> &[String]
+syl_emit|method|syl_emit::symbols::SvSymbol::source_name|fn(self: &Self) -> Option<&str>
+syl_emit|method|syl_emit::symbols::SvSymbol::start_byte|fn(self: &Self) -> usize
+syl_emit|method|syl_emit::symbols::SvSymbol::target_canonical_path|fn(self: &Self) -> &[String]
+syl_emit|method|syl_emit::symbols::SvSymbol::target|fn(self: &Self) -> Option<&str>
+syl_emit|method|syl_emit::symbols::SvSymbol::width|fn(self: &Self) -> Option<&str>
 syl_emit|struct|syl_emit::SystemVerilogBackend|public
 syl_emit|struct|syl_emit::files::EmitOptions|public
 syl_emit|struct|syl_emit::files::EmittedSvBundle|public
 syl_emit|struct|syl_emit::files::EmittedSvFile|public
 syl_emit|struct|syl_emit::files::SourceLocation|public
+syl_emit|struct|syl_emit::symbols::EmittedSvSource|public
+syl_emit|struct|syl_emit::symbols::SvModuleMap|public
+syl_emit|struct|syl_emit::symbols::SvSymbol|public
 syl_emit|trait_method|syl_emit::files::SourceLocationLookup::lookup|fn(self: &Self, source_index: usize, byte_offset: usize) -> Option<SourceLocation>
 syl_emit|trait|syl_emit::files::SourceLocationLookup|public
 syl_emit|use|EmitOptions|named|source=files::EmitOptions
 syl_emit|use|EmittedSvBundle|named|source=files::EmittedSvBundle
 syl_emit|use|EmittedSvFile|named|source=files::EmittedSvFile
+syl_emit|use|EmittedSvSource|named|source=symbols::EmittedSvSource
 syl_emit|use|SourceLocationLookup|named|source=files::SourceLocationLookup
 syl_emit|use|SourceLocation|named|source=files::SourceLocation
+syl_emit|use|SvModuleMap|named|source=symbols::SvModuleMap
+syl_emit|use|SvSymbol|named|source=symbols::SvSymbol
+syl_emit|use|generate_else_label|named|source=symbols::generate_else_label
 syl_emit|variant|syl_emit::CompileError::InvalidHwir|{ report: syl_hw::HwValidationReport }
+syl_emit|variant|syl_emit::CompileError::Top|(syl_hw::HwSelectionError)
 syl_emit|variant|syl_emit::CompileError::UnsupportedHwir|{ message: String }
 syl_emit|variant|syl_emit::CompileError::Verilog|{ kind: VerilogError }
 syl_emit|variant|syl_emit::VerilogError::MismatchedDelimiter|{ open: char, open_line: usize, close: char, line: usize }
@@ -212,6 +277,7 @@ syl_emit|variant|syl_emit::VerilogError::UnmatchedEndGenerate|{ line: usize }
 syl_emit|variant|syl_emit::VerilogError::UnmatchedEndModule|{ line: usize }
 syl_emit|variant|syl_emit::VerilogError::UnmatchedEnd|{ line: usize }
 syl_emit|variant|syl_emit::VerilogError::UnsupportedFunctionCall|{ module: String, name: String }
+syl_hir|enum|syl_hir::math::NatBuiltin|public
 syl_hir|enum|syl_hir::model::HirDefKind|public
 syl_hir|enum|syl_hir::model::HirLocalKind|public
 syl_hir|enum|syl_hir::model::HirMemberKind|public
@@ -396,6 +462,7 @@ syl_hir|field|syl_hir::model::item::HirViewField::direction|HirViewDirection
 syl_hir|field|syl_hir::model::item::HirViewField::doc|Option<String>
 syl_hir|field|syl_hir::model::item::HirViewField::name|String
 syl_hir|field|syl_hir::model::item::HirViewField::span|syl_span::Span
+syl_hir|function|syl_hir::math::is_bit_builtin|fn(name: &str) -> bool
 syl_hir|method|syl_hir::ids::DefId::get|fn(self: Self) -> usize
 syl_hir|method|syl_hir::ids::DefId::new|fn(value: usize) -> Self
 syl_hir|method|syl_hir::ids::ExprId::get|fn(self: Self) -> usize
@@ -404,6 +471,9 @@ syl_hir|method|syl_hir::ids::LocalId::get|fn(self: Self) -> usize
 syl_hir|method|syl_hir::ids::LocalId::new|fn(value: usize) -> Self
 syl_hir|method|syl_hir::ids::PackageId::get|fn(self: Self) -> usize
 syl_hir|method|syl_hir::ids::PackageId::new|fn(value: usize) -> Self
+syl_hir|method|syl_hir::math::NatBuiltin::arity|fn(self: Self) -> usize
+syl_hir|method|syl_hir::math::NatBuiltin::evaluate|fn(self: Self, args: &[u64]) -> Option<u64>
+syl_hir|method|syl_hir::math::NatBuiltin::resolve|fn(name: &str) -> Option<Self>
 syl_hir|method|syl_hir::model::HirDef::new|fn(id: DefId, name: String, canonical_path: HirPath, kind: HirDefKind, span: Span) -> Self
 syl_hir|method|syl_hir::model::HirDesign::bundles_mut|fn(self: &mut Self) -> &mut BTreeMap<DefId, HirBundleItem>
 syl_hir|method|syl_hir::model::HirDesign::bundles|fn(self: &Self) -> &BTreeMap<DefId, HirBundleItem>
@@ -463,7 +533,7 @@ syl_hir|method|syl_hir::model::HirDesign::packages_mut|fn(self: &mut Self) -> &m
 syl_hir|method|syl_hir::model::HirDesign::packages|fn(self: &Self) -> &Vec<HirPackage>
 syl_hir|method|syl_hir::model::HirDesign::receiver_type|fn(self: &Self, base: &HirBodyExpr) -> Option<DefId>
 syl_hir|method|syl_hir::model::HirDesign::register_extension_method|fn(self: &mut Self, receiver: DefId, name: String, method: DefId)
-syl_hir|method|syl_hir::model::HirDesign::relocated|fn(self: &Self, map: &dyn Fn) -> Self
+syl_hir|method|syl_hir::model::HirDesign::relocated|fn(self: &Self, map: &dyn Fn(Span) -> Span) -> Self
 syl_hir|method|syl_hir::model::HirDesign::resolved_type_def_for_ref|fn(self: &Self, type_ref: &HirTypeRef) -> Option<DefId>
 syl_hir|method|syl_hir::model::HirDesign::semantic_summary_count|fn(self: &Self) -> usize
 syl_hir|method|syl_hir::model::HirDesign::source_def_ids|fn(self: &Self, source: syl_span::SourceId) -> Vec<DefId>
@@ -498,12 +568,17 @@ syl_hir|method|syl_hir::model::callable::HirCallable::result|fn(self: &Self) -> 
 syl_hir|method|syl_hir::model::enum_variant::HirEnumVariant::new|fn(enum_def: DefId, name: impl Into<String>, value: u64, span: Span) -> Self
 syl_hir|method|syl_hir::model::enum_variant::HirEnumVariantKey::new|fn(enum_def: DefId, name: impl Into<String>) -> Self
 syl_hir|method|syl_hir::model::item::HirSignatureParam::is_receiver|fn(self: &Self) -> bool
+syl_hir|method|syl_hir::model::type_ref::MirBinaryOp::eval_nat|fn(self: Self, a: u64, b: u64) -> Option<u64>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::binary_expr|fn(op: MirBinaryOp, left: MirConstExpr, right: MirConstExpr, span: Span) -> Self
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::binary|fn(self: &Self) -> Option<(MirBinaryOp, &MirConstExpr, &MirConstExpr)>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bool_value_expr|fn(value: bool, span: Span) -> Self
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bool_value|fn(self: &Self) -> Option<bool>
+syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bound_ident|fn(self: &Self) -> Option<&str>
+syl_hir|method|syl_hir::model::type_ref::MirConstExpr::builtin|fn(self: &Self) -> Option<(&str, &[Self])>
+syl_hir|method|syl_hir::model::type_ref::MirConstExpr::eval_nat|fn(self: &Self, resolve: &impl Fn(&str) -> Option<u64>) -> Option<u64>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::ident_expr|fn(name: String, span: Span) -> Self
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::ident|fn(self: &Self) -> Option<&str>
+syl_hir|method|syl_hir::model::type_ref::MirConstExpr::nat_builtin|fn(name: &str, args: Vec<Self>, span: Span) -> Option<Self>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::nat_value|fn(self: &Self) -> Option<u64>
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::nat|fn(value: u64, span: Span) -> Self
 syl_hir|method|syl_hir::model::type_ref::MirConstExpr::span|fn(self: &Self) -> Span
@@ -514,6 +589,9 @@ syl_hir|method|syl_hir::model::type_ref::MirTypeRef::array_type|fn(len: MirConst
 syl_hir|method|syl_hir::model::type_ref::MirTypeRef::array|fn(self: &Self) -> Option<(&MirConstExpr, &MirTypeRef)>
 syl_hir|method|syl_hir::model::type_ref::MirTypeRef::generic_base|fn(self: &Self) -> Option<&MirTypeRef>
 syl_hir|method|syl_hir::model::type_ref::MirTypeRef::generic_type|fn(base: MirTypeRef, args: Vec<MirTypeRef>, span: Span) -> Self
+syl_hir|method|syl_hir::model::type_ref::MirTypeRef::nat_argument|fn(expr: &crate::HirBodyExpr) -> Option<Self>
+syl_hir|method|syl_hir::model::type_ref::MirTypeRef::nat_expression|fn(value: MirConstExpr) -> Self
+syl_hir|method|syl_hir::model::type_ref::MirTypeRef::nat_expr|fn(self: &Self) -> Option<&MirConstExpr>
 syl_hir|method|syl_hir::model::type_ref::MirTypeRef::path_name|fn(self: &Self) -> Option<&str>
 syl_hir|method|syl_hir::model::type_ref::MirTypeRef::path_type|fn(path: Vec<String>, span: Span) -> Self
 syl_hir|method|syl_hir::model::type_ref::MirTypeRef::path|fn(self: &Self) -> Option<&[String]>
@@ -686,6 +764,11 @@ syl_hir|use|MirTypeRef|named|source=type_ref::MirTypeRef
 syl_hir|use|MirUnaryOp|named|source=model::MirUnaryOp
 syl_hir|use|MirUnaryOp|named|source=type_ref::MirUnaryOp
 syl_hir|use|PackageId|named|source=ids::PackageId
+syl_hir|variant|syl_hir::math::NatBuiltin::Clog2|unit
+syl_hir|variant|syl_hir::math::NatBuiltin::IsPow2|unit
+syl_hir|variant|syl_hir::math::NatBuiltin::Max|unit
+syl_hir|variant|syl_hir::math::NatBuiltin::Min|unit
+syl_hir|variant|syl_hir::math::NatBuiltin::Pow2|unit
 syl_hir|variant|syl_hir::model::HirDefKind::Bundle|unit
 syl_hir|variant|syl_hir::model::HirDefKind::Cell|unit
 syl_hir|variant|syl_hir::model::HirDefKind::Const|unit
@@ -721,7 +804,7 @@ syl_hir|variant|syl_hir::model::body::HirExprNode::GenericApp|{ callee: Box<HirE
 syl_hir|variant|syl_hir::model::body::HirExprNode::Group|(Box<HirExpr>)
 syl_hir|variant|syl_hir::model::body::HirExprNode::Ident|(String)
 syl_hir|variant|syl_hir::model::body::HirExprNode::Index|{ base: Box<HirExpr>, index: Box<HirExpr> }
-syl_hir|variant|syl_hir::model::body::HirExprNode::Int|(u64)
+syl_hir|variant|syl_hir::model::body::HirExprNode::Int|(u128)
 syl_hir|variant|syl_hir::model::body::HirExprNode::Match|{ expr: Box<HirExpr>, arms: Vec<HirMatchArm> }
 syl_hir|variant|syl_hir::model::body::HirExprNode::Place|{ callee: Box<HirExpr>, args: Vec<HirCallArg>, inplace: bool }
 syl_hir|variant|syl_hir::model::body::HirExprNode::Range|{ start: Box<HirExpr>, end: Box<HirExpr> }
@@ -737,11 +820,11 @@ syl_hir|variant|syl_hir::model::body::HirStmt::ElabIf|{ cond: HirExpr, then_bloc
 syl_hir|variant|syl_hir::model::body::HirStmt::Error|{ span: syl_span::Span }
 syl_hir|variant|syl_hir::model::body::HirStmt::Expr|(HirExpr)
 syl_hir|variant|syl_hir::model::body::HirStmt::Let|{ id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, value: Option<HirExpr>, span: syl_span::Span }
-syl_hir|variant|syl_hir::model::body::HirStmt::Mem|{ id: Option<crate::LocalId>, name: String, ty: super::MirTypeRef, span: syl_span::Span }
+syl_hir|variant|syl_hir::model::body::HirStmt::Mem|{ attrs: Vec<super::HirAttribute>, init: Option<Vec<HirExpr>>, id: Option<crate::LocalId>, name: String, ty: super::MirTypeRef, span: syl_span::Span }
 syl_hir|variant|syl_hir::model::body::HirStmt::Next|{ name: String, value: HirExpr, span: syl_span::Span }
-syl_hir|variant|syl_hir::model::body::HirStmt::Reg|{ id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, reset: Option<HirRegReset>, span: syl_span::Span }
+syl_hir|variant|syl_hir::model::body::HirStmt::Reg|{ attrs: Vec<super::HirAttribute>, id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, reset: Option<HirRegReset>, span: syl_span::Span }
 syl_hir|variant|syl_hir::model::body::HirStmt::Return|(Option<HirExpr>, syl_span::Span)
-syl_hir|variant|syl_hir::model::body::HirStmt::Signal|{ id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, value: Option<HirExpr>, span: syl_span::Span }
+syl_hir|variant|syl_hir::model::body::HirStmt::Signal|{ attrs: Vec<super::HirAttribute>, id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, value: Option<HirExpr>, span: syl_span::Span }
 syl_hir|variant|syl_hir::model::body::HirStmt::Var|{ id: Option<crate::LocalId>, name: String, ty: Option<super::MirTypeRef>, value: Option<HirExpr>, span: syl_span::Span }
 syl_hir|variant|syl_hir::model::body::HirStmt::While|{ cond: HirExpr, body: HirBlock, span: syl_span::Span }
 syl_hir|variant|syl_hir::model::callable::HirCallable::Cell|(super::HirCallableItem)
@@ -764,6 +847,7 @@ syl_hir|variant|syl_hir::model::reset::HirResetMode::Async|unit
 syl_hir|variant|syl_hir::model::reset::HirResetMode::Sync|unit
 syl_hir|variant|syl_hir::model::reset::HirResetPolarity::ActiveHigh|unit
 syl_hir|variant|syl_hir::model::reset::HirResetPolarity::ActiveLow|unit
+syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::AShr|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Add|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::AndAnd|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Assign|unit
@@ -781,6 +865,7 @@ syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::NotEq|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::OrOr|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Rem|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Shl|unit
+syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Shr|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Sub|unit
 syl_hir|variant|syl_hir::model::type_ref::MirBinaryOp::Unsupported|unit
 syl_hir|variant|syl_hir::model::type_ref::MirPattern::Bool|(bool, syl_span::Span)
@@ -813,6 +898,7 @@ syl_hw|enum|syl_hw::place::HwPlace|public
 syl_hw|enum|syl_hw::reset::HwPortDomain|public
 syl_hw|enum|syl_hw::reset::HwResetMode|public
 syl_hw|enum|syl_hw::reset::HwResetPolarity|public
+syl_hw|enum|syl_hw::selection::HwSelectionError|public
 syl_hw|enum|syl_hw::validate::diagnostic::HwBindingKind|public
 syl_hw|enum|syl_hw::validate::diagnostic::HwValidationDiagnostic|public
 syl_hw|field|syl_hw::ids::ObjectId::0|usize
@@ -858,7 +944,9 @@ syl_hw|method|syl_hw::design::HwOrigin::source_index|fn(self: &Self) -> usize
 syl_hw|method|syl_hw::design::HwOrigin::source|fn(self: &Self) -> SourceId
 syl_hw|method|syl_hw::design::HwOrigin::span_end|fn(self: &Self) -> usize
 syl_hw|method|syl_hw::design::HwOrigin::span_start|fn(self: &Self) -> usize
+syl_hw|method|syl_hw::design::HwOrigin::sv_attrs|fn(self: &Self) -> &[(String, Option<String>)]
 syl_hw|method|syl_hw::design::HwOrigin::with_source_field|fn(self: Self, field: Option<String>) -> Self
+syl_hw|method|syl_hw::design::HwOrigin::with_sv_attrs|fn(self: Self, attrs: Vec<(String, Option<String>)>) -> Self
 syl_hw|method|syl_hw::design::HwParam::default_expr|fn(self: &Self) -> Option<&HwExpr>
 syl_hw|method|syl_hw::design::HwParam::default|fn(self: &Self) -> &str
 syl_hw|method|syl_hw::design::HwParam::doc|fn(self: &Self) -> Option<&str>
@@ -892,12 +980,16 @@ syl_hw|method|syl_hw::expr::HwSelectArm::guard|fn(self: &Self) -> &HwExpr
 syl_hw|method|syl_hw::expr::HwSelectArm::new|fn(guard: HwExpr, value: HwExpr) -> Self
 syl_hw|method|syl_hw::expr::HwSelectArm::value|fn(self: &Self) -> &HwExpr
 syl_hw|method|syl_hw::expr::HwSelectMode::is_unique|fn(self: &Self) -> bool
-syl_hw|method|syl_hw::format::FormatPiece::try_map|fn(self: &Self, expression: impl FnOnce, width_fn: impl FnOnce) -> Result<FormatPiece<F, V>, Err>
+syl_hw|method|syl_hw::format::FormatPiece::try_map|fn(self: &Self, expression: impl FnOnce(&E) -> Result<F, Err>, width_fn: impl FnOnce(&W) -> Result<V, Err>) -> Result<FormatPiece<F, V>, Err>
 syl_hw|method|syl_hw::ids::ObjectId::get|fn(self: Self) -> usize
 syl_hw|method|syl_hw::ids::ObjectId::new|fn(value: usize) -> Self
 syl_hw|method|syl_hw::parametric::ParametricHwDesign::debug_dump|fn(self: &Self) -> String
+syl_hw|method|syl_hw::parametric::ParametricHwDesign::memory_init_files|fn(self: &Self) -> impl Iterator<Item = &str>
 syl_hw|method|syl_hw::parametric::ParametricHwDesign::modules|fn(self: &Self) -> &[ParametricHwModule]
 syl_hw|method|syl_hw::parametric::ParametricHwDesign::new|fn(modules: Vec<ParametricHwModule>) -> Self
+syl_hw|method|syl_hw::parametric::ParametricHwDesign::root_modules|fn(self: &Self) -> Result<Vec<&ParametricHwModule>, HwSelectionError>
+syl_hw|method|syl_hw::parametric::ParametricHwDesign::select_top_including_extern|fn(self: &Self, name: &str) -> Result<HwSelection<'_>, HwSelectionError>
+syl_hw|method|syl_hw::parametric::ParametricHwDesign::select_top|fn(self: &Self, name: &str) -> Result<HwSelection<'_>, HwSelectionError>
 syl_hw|method|syl_hw::parametric::ParametricHwItem::core|fn(item: HwItem, origin: HwOrigin) -> Self
 syl_hw|method|syl_hw::parametric::ParametricHwItem::origin|fn(self: &Self) -> &HwOrigin
 syl_hw|method|syl_hw::parametric::ParametricHwModule::canonical_path|fn(self: &Self) -> &[String]
@@ -915,6 +1007,14 @@ syl_hw|method|syl_hw::parametric::ParametricHwModule::with_extern|fn(self: Self,
 syl_hw|method|syl_hw::parametric::ParametricHwModule::with_origin|fn(self: Self, origin: Option<HwOrigin>) -> Self
 syl_hw|method|syl_hw::place::HwPlace::display|fn(self: &Self) -> String
 syl_hw|method|syl_hw::place::HwPlaceExpr::display|fn(self: &Self) -> String
+syl_hw|method|syl_hw::reset::HwPortDomain::is_clock|fn(self: &Self) -> bool
+syl_hw|method|syl_hw::reset::HwPortDomain::is_reset|fn(self: &Self) -> bool
+syl_hw|method|syl_hw::reset::HwPortDomain::name|fn(self: &Self) -> Option<&str>
+syl_hw|method|syl_hw::reset::HwPortDomain::reset|fn(self: &Self) -> Option<(HwResetMode, HwResetPolarity)>
+syl_hw|method|syl_hw::selection::HwSelection::memory_init_files|fn(self: &Self) -> &[&str]
+syl_hw|method|syl_hw::selection::HwSelection::modules|fn(self: &Self) -> &[&ParametricHwModule]
+syl_hw|method|syl_hw::selection::HwSelection::target|fn(self: &Self, instance: &HwInstance) -> Result<&ParametricHwModule, HwSelectionError>
+syl_hw|method|syl_hw::selection::HwSelection::top|fn(self: &Self) -> &ParametricHwModule
 syl_hw|method|syl_hw::validate::HwNormalizer::new|fn() -> Self
 syl_hw|method|syl_hw::validate::HwNormalizer::normalize|fn(self: &Self, design: &ParametricHwDesign) -> Result<NormalizedParametricHwDesign<'a>, HwValidationReport>
 syl_hw|method|syl_hw::validate::HwValidator::new|fn() -> Self
@@ -940,6 +1040,7 @@ syl_hw|struct|syl_hw::expr::HwSelectArm|public
 syl_hw|struct|syl_hw::ids::ObjectId|public
 syl_hw|struct|syl_hw::parametric::ParametricHwDesign|public
 syl_hw|struct|syl_hw::parametric::ParametricHwModule|public
+syl_hw|struct|syl_hw::selection::HwSelection|public
 syl_hw|struct|syl_hw::validate::HwNormalizer|public
 syl_hw|struct|syl_hw::validate::HwValidator|public
 syl_hw|struct|syl_hw::validate::NormalizedParametricHwDesign|public
@@ -972,6 +1073,8 @@ syl_hw|use|HwResetPolarity|named|source=reset::HwResetPolarity
 syl_hw|use|HwReset|named|source=design::HwReset
 syl_hw|use|HwSelectArm|named|source=expr::HwSelectArm
 syl_hw|use|HwSelectMode|named|source=expr::HwSelectMode
+syl_hw|use|HwSelectionError|named|source=selection::HwSelectionError
+syl_hw|use|HwSelection|named|source=selection::HwSelection
 syl_hw|use|HwUnaryOp|named|source=expr::HwUnaryOp
 syl_hw|use|HwValidationDiagnostic|named|source=diagnostic::HwValidationDiagnostic
 syl_hw|use|HwValidationDiagnostic|named|source=validate::HwValidationDiagnostic
@@ -996,14 +1099,15 @@ syl_hw|variant|syl_hw::design::HwItem::ContinuousDrive|{ lhs: crate::HwExpr, rhs
 syl_hw|variant|syl_hw::design::HwItem::ControlSignalDecl|{ width: String, name: String, domain: crate::HwPortDomain }
 syl_hw|variant|syl_hw::design::HwItem::InitialError|{ message: crate::HwExpr }
 syl_hw|variant|syl_hw::design::HwItem::Instance|(HwInstance)
-syl_hw|variant|syl_hw::design::HwItem::MemoryDecl|{ name: String, elem_width: String, depth: String }
+syl_hw|variant|syl_hw::design::HwItem::MemoryDecl|{ init: Vec<u128>, init_file: Option<String>, name: String, elem_width: String, depth: String }
 syl_hw|variant|syl_hw::design::HwItem::MemorySyncRead|{ clock: crate::HwExpr, memory: String, enable: crate::HwExpr, addr: crate::HwExpr, target: crate::HwExpr }
-syl_hw|variant|syl_hw::design::HwItem::MemoryWrite|{ clock: crate::HwExpr, memory: String, enable: crate::HwExpr, addr: crate::HwExpr, data: crate::HwExpr }
+syl_hw|variant|syl_hw::design::HwItem::MemoryWrite|{ mask: Option<(crate::HwExpr, String, String)>, clock: crate::HwExpr, memory: String, enable: crate::HwExpr, addr: crate::HwExpr, data: crate::HwExpr }
 syl_hw|variant|syl_hw::design::HwItem::SignalDecl|{ width: String, name: String }
 syl_hw|variant|syl_hw::design::HwItem::StaticFor|{ index: String, start: crate::HwExpr, end: crate::HwExpr, label: String, items: Vec<HwItem> }
 syl_hw|variant|syl_hw::design::HwItem::StaticIf|{ cond: crate::HwExpr, label: String, then_items: Vec<HwItem>, else_items: Vec<HwItem> }
 syl_hw|variant|syl_hw::design::HwItem::StaticParam|{ name: String, value: crate::HwExpr }
 syl_hw|variant|syl_hw::design::HwItem::StorageDecl|{ width: String, name: String }
+syl_hw|variant|syl_hw::expr::HwBinaryOp::AShr|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::Add|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::AndAnd|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::BitAnd|unit
@@ -1020,6 +1124,7 @@ syl_hw|variant|syl_hw::expr::HwBinaryOp::NotEq|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::OrOr|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::Rem|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::Shl|unit
+syl_hw|variant|syl_hw::expr::HwBinaryOp::Shr|unit
 syl_hw|variant|syl_hw::expr::HwBinaryOp::Sub|unit
 syl_hw|variant|syl_hw::expr::HwExpr::Binary|{ op: HwBinaryOp, left: Box<HwExpr>, right: Box<HwExpr> }
 syl_hw|variant|syl_hw::expr::HwExpr::Bool|(bool)
@@ -1038,8 +1143,11 @@ syl_hw|variant|syl_hw::expr::HwExpr::Unary|{ op: HwUnaryOp, expr: Box<HwExpr> }
 syl_hw|variant|syl_hw::expr::HwExpr::Zero|unit
 syl_hw|variant|syl_hw::expr::HwSelectMode::Priority|unit
 syl_hw|variant|syl_hw::expr::HwSelectMode::Unique|unit
+syl_hw|variant|syl_hw::expr::HwUnaryOp::BitNot|unit
 syl_hw|variant|syl_hw::expr::HwUnaryOp::Neg|unit
 syl_hw|variant|syl_hw::expr::HwUnaryOp::Not|unit
+syl_hw|variant|syl_hw::expr::HwUnaryOp::Signed|unit
+syl_hw|variant|syl_hw::expr::HwUnaryOp::Unsigned|unit
 syl_hw|variant|syl_hw::format::FormatPiece::Literal|(String)
 syl_hw|variant|syl_hw::format::FormatPiece::Value|{ expr: E, width: Option<W>, style: FormatStyle }
 syl_hw|variant|syl_hw::format::FormatStyle::Binary|{ prefix: bool, digits: u16 }
@@ -1071,6 +1179,12 @@ syl_hw|variant|syl_hw::reset::HwResetMode::Async|unit
 syl_hw|variant|syl_hw::reset::HwResetMode::Sync|unit
 syl_hw|variant|syl_hw::reset::HwResetPolarity::ActiveHigh|unit
 syl_hw|variant|syl_hw::reset::HwResetPolarity::ActiveLow|unit
+syl_hw|variant|syl_hw::selection::HwSelectionError::AmbiguousTop|{ name: String, paths: Vec<String> }
+syl_hw|variant|syl_hw::selection::HwSelectionError::DuplicateModule|{ name: String }
+syl_hw|variant|syl_hw::selection::HwSelectionError::ExternTop|{ name: String }
+syl_hw|variant|syl_hw::selection::HwSelectionError::MismatchedTarget|{ instance: String, target: String, path: String }
+syl_hw|variant|syl_hw::selection::HwSelectionError::UnknownTarget|{ instance: String, target: String }
+syl_hw|variant|syl_hw::selection::HwSelectionError::UnknownTop|{ name: String }
 syl_hw|variant|syl_hw::validate::diagnostic::HwBindingKind::GenerateIndex|unit
 syl_hw|variant|syl_hw::validate::diagnostic::HwBindingKind::GenerateLabel|unit
 syl_hw|variant|syl_hw::validate::diagnostic::HwBindingKind::Instance|unit
@@ -1091,6 +1205,7 @@ syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::UnknownInst
 syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::UnknownInstanceTarget|{ module: String, instance: String, target: String }
 syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::UnknownReference|{ module: String, name: String }
 syl_lsp|method|syl_lsp::SylLanguageServer::new|fn(client: Client) -> Self
+syl_lsp|method|syl_lsp::SylLanguageServer::service|fn(no_std: bool) -> (LspService<Self>, tower_lsp::ClientSocket)
 syl_lsp|method|syl_lsp::SylLspServerRunner::new|fn() -> Self
 syl_lsp|method|syl_lsp::SylLspServerRunner::serve|fn(self: &Self)
 syl_lsp|method|syl_lsp::SylLspServerRunner::stdio|fn() -> Self
@@ -1393,6 +1508,27 @@ syl_sema|field|syl_sema::contract::SymbolKey::discriminator|u32
 syl_sema|field|syl_sema::contract::SymbolKey::kind|SymbolKind
 syl_sema|field|syl_sema::contract::SymbolKey::module|Vec<String>
 syl_sema|field|syl_sema::contract::SymbolKey::name|String
+syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::enumeration|syl_hir::DefId
+syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::owner|syl_hir::DefId
+syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::recovery|Option<String>
+syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::register|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::reset|String
+syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::transitions|Vec<StateTransition>
+syl_sema|field|syl_sema::tir::checked::fsm::StateTransition::from|String
+syl_sema|field|syl_sema::tir::checked::fsm::StateTransition::span|syl_span::Span
+syl_sema|field|syl_sema::tir::checked::fsm::StateTransition::to|String
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::clock|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::flush|Option<syl_hir::LocalId>
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::owner|syl_hir::DefId
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::payload_in|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::payload_out|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::reset|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::stages|Vec<PipelineStage>
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::stall|Option<syl_hir::LocalId>
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::valid_in|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::valid_out|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::PipelineStage::payload|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::pipeline::PipelineStage::valid|syl_hir::LocalId
 syl_sema|field|syl_sema::tir::type_system::id::TypeId::0|usize
 syl_sema|function|syl_sema::contract::declaration_contracts|fn(module: &[String], text: &str, file: &syl_syntax::AstFile) -> Vec<DeclarationContract>
 syl_sema|function|syl_sema::contract::file_symbol_keys|fn(module: &[String], file: &syl_syntax::AstFile) -> Vec<SymbolKey>
@@ -1409,7 +1545,7 @@ syl_sema|method|syl_sema::contract::HardwareContract::new|fn(key: SymbolKey, has
 syl_sema|method|syl_sema::contract::SymbolKey::new|fn(module: Vec<String>, kind: SymbolKind, name: impl Into<String>, discriminator: u32) -> Self
 syl_sema|method|syl_sema::diagnostic::error::CapabilityError::code|fn(self: &Self) -> &str
 syl_sema|method|syl_sema::diagnostic::error::CompileError::diagnostic|fn(self: &Self) -> &Diagnostic
-syl_sema|method|syl_sema::diagnostic::error::CompileError::driver_error_with_related|fn(kind: impl Into<LoweringError>, span: Span, related: impl IntoIterator) -> Self
+syl_sema|method|syl_sema::diagnostic::error::CompileError::driver_error_with_related|fn(kind: impl Into<LoweringError>, span: Span, related: impl IntoIterator<Item = (Span, String)>) -> Self
 syl_sema|method|syl_sema::diagnostic::error::CompileError::driver_error|fn(kind: impl Into<LoweringError>, span: Span) -> Self
 syl_sema|method|syl_sema::diagnostic::error::CompileError::kind|fn(self: &Self) -> &LoweringError
 syl_sema|method|syl_sema::diagnostic::error::CompileError::lowering_at|fn(kind: impl Into<LoweringError>, span: Span) -> Self
@@ -1467,7 +1603,7 @@ syl_sema|method|syl_sema::facts::resolution::PackageSummary::id|fn(self: &Self) 
 syl_sema|method|syl_sema::facts::resolution::PackageSummary::package_id|fn(self: &Self) -> Option<PackageId>
 syl_sema|method|syl_sema::facts::resolution::PackageSummary::path|fn(self: &Self) -> &HirPath
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::definition_path|fn(self: &Self, def: DefId) -> Option<&DefinitionPath>
-syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::definitions|fn(self: &Self) -> impl Iterator
+syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::definitions|fn(self: &Self) -> impl Iterator<Item = &DefinitionPath>
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::definition|fn(self: &Self, def: DefId) -> Option<&DefinitionPath>
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::import_target|fn(self: &Self, id: ImportId) -> Option<DefId>
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::imports|fn(self: &Self) -> &[ImportEdge]
@@ -1478,7 +1614,7 @@ syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::package_imports|fn
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::package_modules|fn(self: &Self, package: PackageNodeId) -> &[DefId]
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::packages|fn(self: &Self) -> &[PackageSummary]
 syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::package|fn(self: &Self, id: PackageNodeId) -> Option<&PackageSummary>
-syl_sema|method|syl_sema::facts::resolution::ResolutionTable::entries|fn(self: &Self) -> impl Iterator + {"outlives": "'_"}
+syl_sema|method|syl_sema::facts::resolution::ResolutionTable::entries|fn(self: &Self) -> impl Iterator<Item = (HirFactId, SemanticResolution)> + {"outlives": "'_"}
 syl_sema|method|syl_sema::facts::resolution::ResolutionTable::get|fn(self: &Self, id: HirFactId) -> Option<SemanticResolution>
 syl_sema|method|syl_sema::facts::resolution::ResolutionTable::graph|fn(self: &Self) -> &ResolutionGraph
 syl_sema|method|syl_sema::facts::semantic_facts::SemanticFacts::capabilities|fn(self: &Self) -> &CapabilityTable
@@ -1506,6 +1642,7 @@ syl_sema|method|syl_sema::ir::const_mir::ConstExpr::call|fn(callee: DefId, args:
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::field|fn(base: ConstExpr, field: impl Into<String>, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::kind|fn(self: &Self) -> &ConstExprKind
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::local|fn(local: ConstLocalRef, span: Span) -> Self
+syl_sema|method|syl_sema::ir::const_mir::ConstExpr::math|fn(op: syl_hir::math::NatBuiltin, args: Vec<Self>, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::named_local|fn(name: impl Into<String>, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::nat|fn(value: u64, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::origin|fn(self: &Self) -> Option<ExprId>
@@ -1534,6 +1671,7 @@ syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::field_kind|fn(self: &S
 syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::function|fn(self: &Self, id: DefId) -> Option<&ConstFunction>
 syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::local_ref_count|fn(self: &Self) -> usize
 syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::node_count|fn(self: &Self) -> usize
+syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::packed_width|fn(self: &Self, owner: DefId, ty: &MirTypeRef) -> Option<u64>
 syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::resolved_local_ref_count|fn(self: &Self) -> usize
 syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::struct_def|fn(self: &Self, id: DefId) -> Option<&ConstStructDef>
 syl_sema|method|syl_sema::ir::const_mir::ConstMirProgram::struct_kind|fn(self: &Self, id: DefId) -> Option<ConstStructKind>
@@ -1637,9 +1775,9 @@ syl_sema|method|syl_sema::pipeline::input::SemanticSourceFile::ast|fn(self: &Sel
 syl_sema|method|syl_sema::pipeline::input::SemanticSourceFile::module_path|fn(self: &Self) -> &[String]
 syl_sema|method|syl_sema::pipeline::input::SemanticSourceFile::new|fn(module_path: Vec<String>, ast: &AstFile) -> Self
 syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::diagnostics|fn(self: &Self) -> &[Diagnostic]
-syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::relocated|fn(self: &Self, map: &dyn Fn) -> Self
+syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::relocated|fn(self: &Self, map: &dyn Fn(syl_span::Span) -> syl_span::Span) -> Self
 syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::stage|fn(self: &Self) -> &HirAnalysis
-syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::with_extra_diagnostics|fn(self: Self, extra: impl IntoIterator) -> Self
+syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::with_extra_diagnostics|fn(self: Self, extra: impl IntoIterator<Item = Diagnostic>) -> Self
 syl_sema|method|syl_sema::pipeline::output::SemanticOutput::diagnostics|fn(self: &Self) -> &[Diagnostic]
 syl_sema|method|syl_sema::pipeline::output::SemanticOutput::facts|fn(self: &Self) -> Option<&SemanticFacts>
 syl_sema|method|syl_sema::pipeline::output::SemanticOutput::opaque_summaries|fn(self: &Self) -> Option<&OpaqueSummaryTable>
@@ -1648,10 +1786,10 @@ syl_sema|method|syl_sema::pipeline::output::StageOutput::diagnostics|fn(self: &S
 syl_sema|method|syl_sema::pipeline::output::StageOutput::into_diagnostics|fn(self: Self) -> Vec<Diagnostic>
 syl_sema|method|syl_sema::pipeline::output::StageOutput::into_parts|fn(self: Self) -> (Option<T>, Vec<Diagnostic>)
 syl_sema|method|syl_sema::pipeline::output::StageOutput::into_stage|fn(self: Self) -> Option<T>
-syl_sema|method|syl_sema::pipeline::output::StageOutput::map_stage|fn(self: Self, map: impl FnOnce) -> StageOutput<U>
+syl_sema|method|syl_sema::pipeline::output::StageOutput::map_stage|fn(self: Self, map: impl FnOnce(T) -> U) -> StageOutput<U>
 syl_sema|method|syl_sema::pipeline::output::StageOutput::new|fn(stage: Option<T>, diagnostics: Vec<Diagnostic>) -> Self
 syl_sema|method|syl_sema::pipeline::output::StageOutput::partial_stage|fn(self: &Self) -> Option<&T>
-syl_sema|method|syl_sema::pipeline::output::StageOutput::relocated|fn(self: &Self, map: &dyn Fn) -> Self
+syl_sema|method|syl_sema::pipeline::output::StageOutput::relocated|fn(self: &Self, map: &dyn Fn(syl_span::Span) -> syl_span::Span) -> Self
 syl_sema|method|syl_sema::pipeline::output::StageOutput::stage|fn(self: &Self) -> Option<&T>
 syl_sema|method|syl_sema::pipeline::session::SemanticSession::check|fn(self: &Self) -> SemanticOutput
 syl_sema|method|syl_sema::pipeline::session::SemanticSession::diagnostics|fn(self: &Self) -> Vec<Diagnostic>
@@ -1781,9 +1919,10 @@ syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::merge_from
 syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::merged|fn(self: &Self, overlay: &Self) -> Self
 syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::new|fn() -> Self
 syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::register|fn(self: &mut Self, summary: OpaqueItemSummary)
-syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::summaries|fn(self: &Self) -> impl Iterator
+syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::summaries|fn(self: &Self) -> impl Iterator<Item = &OpaqueItemSummary>
 syl_sema|method|syl_sema::tir::builtin::BuiltinResolver::new|fn(hir: &HirDesign, owner: Option<DefId>) -> Self
 syl_sema|method|syl_sema::tir::builtin::BuiltinResolver::resolve_call_callee|fn(self: &Self, callee: &HirBodyExpr) -> Option<BuiltinIntrinsic>
+syl_sema|method|syl_sema::tir::checked::pipeline::CheckedPipeline::latency|fn(self: &Self) -> usize
 syl_sema|method|syl_sema::tir::checker::TypePhaseChecker::check_or_collect|fn(self: Self) -> Result<TirDesign, Vec<CompileError>>
 syl_sema|method|syl_sema::tir::checker::TypePhaseChecker::check_output|fn(self: Self) -> StageOutput<TirDesign>
 syl_sema|method|syl_sema::tir::checker::TypePhaseChecker::check|fn(self: Self) -> Result<TirDesign, CompileError>
@@ -1796,6 +1935,8 @@ syl_sema|method|syl_sema::tir::design::TirDesign::expr_phases|fn(self: &Self) ->
 syl_sema|method|syl_sema::tir::design::TirDesign::expr_types|fn(self: &Self) -> &BTreeMap<ExprId, TypeId>
 syl_sema|method|syl_sema::tir::design::TirDesign::hir|fn(self: &Self) -> &HirDesign
 syl_sema|method|syl_sema::tir::design::TirDesign::known_type_label|fn(self: &Self, id: ExprId) -> Option<String>
+syl_sema|method|syl_sema::tir::design::TirDesign::pipelines|fn(self: &Self) -> Result<Vec<CheckedPipeline>, CompileError>
+syl_sema|method|syl_sema::tir::design::TirDesign::state_machines|fn(self: &Self) -> Result<Vec<StateMachine>, CompileError>
 syl_sema|method|syl_sema::tir::design::TirDesign::type_count|fn(self: &Self) -> usize
 syl_sema|method|syl_sema::tir::design::TirDesign::type_table|fn(self: &Self) -> &TirTypeTable
 syl_sema|method|syl_sema::tir::type_system::TirType::definition|fn(self: &Self) -> Option<DefId>
@@ -1806,7 +1947,7 @@ syl_sema|method|syl_sema::tir::type_system::id::TypeId::get|fn(self: Self) -> us
 syl_sema|method|syl_sema::tir::type_system::id::TypeId::new|fn(value: usize) -> Self
 syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::get|fn(self: &Self, id: TypeId) -> Option<&TirType>
 syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::intern|fn(self: &mut Self, ty: TirType) -> TypeId
-syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::iter|fn(self: &Self) -> impl Iterator
+syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::iter|fn(self: &Self) -> impl Iterator<Item = (TypeId, &TirType)>
 syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::new|fn() -> Self
 syl_sema|struct|syl_sema::binding::actual_formal::ActualFormalBinder|public
 syl_sema|struct|syl_sema::contract::DeclarationContract|public
@@ -1885,6 +2026,10 @@ syl_sema|struct|syl_sema::summary::opaque::model::SummaryViewField|public
 syl_sema|struct|syl_sema::summary::opaque::model::SummaryView|public
 syl_sema|struct|syl_sema::summary::opaque::table::OpaqueSummaryTable|public
 syl_sema|struct|syl_sema::tir::builtin::BuiltinResolver|public
+syl_sema|struct|syl_sema::tir::checked::fsm::StateMachine|public
+syl_sema|struct|syl_sema::tir::checked::fsm::StateTransition|public
+syl_sema|struct|syl_sema::tir::checked::pipeline::CheckedPipeline|public
+syl_sema|struct|syl_sema::tir::checked::pipeline::PipelineStage|public
 syl_sema|struct|syl_sema::tir::checker::TypePhaseChecker|public
 syl_sema|struct|syl_sema::tir::design::TirDesign|public
 syl_sema|struct|syl_sema::tir::type_system::id::TypeId|public
@@ -1925,6 +2070,8 @@ syl_sema|use|CellSummaryStatus|named|source=cell::CellSummaryStatus
 syl_sema|use|CellSummaryStatus|named|source=summary::cell::CellSummaryStatus
 syl_sema|use|CellSummary|named|source=cell::CellSummary
 syl_sema|use|CellSummary|named|source=summary::cell::CellSummary
+syl_sema|use|CheckedPipeline|named|source=checked::CheckedPipeline
+syl_sema|use|CheckedPipeline|named|source=pipeline::CheckedPipeline
 syl_sema|use|CompileError|named|source=diagnostic::CompileError
 syl_sema|use|CompileError|named|source=error::CompileError
 syl_sema|use|CompletionItem|named|source=completion::CompletionItem
@@ -2011,6 +2158,8 @@ syl_sema|use|PackageNodeId|named|source=resolution::PackageNodeId
 syl_sema|use|PackageSummary|named|source=facts::PackageSummary
 syl_sema|use|PackageSummary|named|source=resolution::PackageSummary
 syl_sema|use|Phase|named|source=phase::Phase
+syl_sema|use|PipelineStage|named|source=checked::PipelineStage
+syl_sema|use|PipelineStage|named|source=pipeline::PipelineStage
 syl_sema|use|ProtocolFacts|named|source=facts::ProtocolFacts
 syl_sema|use|ProtocolFacts|named|source=protocol::ProtocolFacts
 syl_sema|use|ProtocolFieldDirection|named|source=facts::ProtocolFieldDirection
@@ -2039,6 +2188,10 @@ syl_sema|use|SemanticSourceFile|named|source=input::SemanticSourceFile
 syl_sema|use|SemanticSourceFile|named|source=pipeline::SemanticSourceFile
 syl_sema|use|StageOutput|named|source=output::StageOutput
 syl_sema|use|StageOutput|named|source=pipeline::StageOutput
+syl_sema|use|StateMachine|named|source=checked::StateMachine
+syl_sema|use|StateMachine|named|source=fsm::StateMachine
+syl_sema|use|StateTransition|named|source=checked::StateTransition
+syl_sema|use|StateTransition|named|source=fsm::StateTransition
 syl_sema|use|SummaryCapability|named|source=model::SummaryCapability
 syl_sema|use|SummaryCapability|named|source=opaque::SummaryCapability
 syl_sema|use|SummaryCapability|named|source=summary::opaque::SummaryCapability
@@ -2210,6 +2363,7 @@ syl_sema|variant|syl_sema::diagnostic::error::EirError::ResetConfigConflict|{ na
 syl_sema|variant|syl_sema::diagnostic::error::EirError::RuntimeErrorRequiresSingleMessage|unit
 syl_sema|variant|syl_sema::diagnostic::error::EirError::RuntimeErrorStatementOnly|unit
 syl_sema|variant|syl_sema::diagnostic::error::EirError::SignalRequiresType|unit
+syl_sema|variant|syl_sema::diagnostic::error::EirError::SymbolicLoopMutation|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::EirError::TooManyPositionalArguments|{ callable: String }
 syl_sema|variant|syl_sema::diagnostic::error::EirError::UnknownAggregateField|{ ty: String, field: String }
 syl_sema|variant|syl_sema::diagnostic::error::EirError::UnknownElaborationIdentifier|{ name: String }
@@ -2250,16 +2404,25 @@ syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateEnumDiscriminan
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ElaborationIfRequiresBool|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::EnumDiscriminantNotOneHot|{ enum_name: String, variant: String, value: u64 }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::EnumDiscriminantOutOfRange|{ enum_name: String, variant: String, value: u64, width: u64 }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmIllegalState|{ register: String, enumeration: String, role: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmMissingTransition|{ register: String, state: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmUnreachableState|{ register: String, state: String, reset: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmUnsupportedTransition|{ register: String, reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::HardwareStatementInFn|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ImmutableAssignment|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidCdcSyncAttribute|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidElaborationExpression|unit
+syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidFsm|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidMatch|{ reason: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidPipeline|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidResetQualifier|{ detail: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::LiteralOutOfRange|{ value: i128, ty: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::MatchRequiresArm|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingAggregateField|{ ty: String, field: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingReturnValue|{ name: String, expected: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::PipelineFlowMismatch|{ reason: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::PipelineLatencyMismatch|{ expected: usize, payload: usize, valid: usize }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::PipelineUnsupported|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::RecursiveBundle|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::RecursiveStruct|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::RequiresNatExpression|{ context: String }
@@ -2325,6 +2488,7 @@ syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Bool|(bool)
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Call|{ callee: syl_hir::DefId, args: Vec<ConstExpr> }
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Field|{ base: Box<ConstExpr>, field: String }
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Local|(ConstLocalRef)
+syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Math|{ op: syl_hir::math::NatBuiltin, args: Vec<ConstExpr> }
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Nat|(u64)
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Unary|{ op: syl_hir::MirUnaryOp, expr: Box<ConstExpr> }
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Unknown|(ConstKind)
@@ -2342,6 +2506,7 @@ syl_sema|variant|syl_sema::ir::const_mir::Terminator::Goto|(BlockId)
 syl_sema|variant|syl_sema::ir::const_mir::Terminator::Return|(Option<ConstExpr>)
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Aggregate|{ ty: MapTypeRef, fields: Vec<MapNamedExpr> }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Binary|{ op: MapBinaryOp, left: Box<MapExpr>, right: Box<MapExpr> }
+syl_sema|variant|syl_sema::ir::map_ir::MapExpr::BitCall|{ name: String, generic_args: Vec<MapGenericArg>, args: Vec<MapArg> }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Bool|(bool)
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::BuiltinHighZ|unit
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::BuiltinZero|unit
@@ -2349,11 +2514,12 @@ syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Call|{ callee: syl_hir::DefId, g
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Field|{ base: Box<MapExpr>, field: String }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Ident|(MapLocalRef)
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Index|{ base: Box<MapExpr>, index: Box<MapExpr> }
-syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Int|(u64)
+syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Int|(u128)
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Match|{ value: Box<MapExpr>, arms: Vec<MapMatchArm> }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Select|{ mode: MapSelectMode, arms: Vec<MapSelectArm> }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Str|(String)
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Unary|{ op: MapUnaryOp, expr: Box<MapExpr> }
+syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::AShr|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Add|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::AndAnd|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::BitAnd|unit
@@ -2370,6 +2536,7 @@ syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::NotEq|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::OrOr|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Rem|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Shl|unit
+syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Shr|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Sub|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Unsupported|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapPattern::Bool|(bool)
@@ -2509,7 +2676,9 @@ syl_sema|variant|syl_sema::tir::type_system::TirType::Unknown|unit
 syl_sema|variant|syl_sema::tir::type_system::TirType::View|{ base: Box<TirType>, view: String }
 syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstResolution::Def|(syl_hir::DefId)
 syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstResolution::Local|(syl_hir::LocalId)
+syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::Binary|{ op: syl_hir::MirBinaryOp, left: Box<Self>, right: Box<Self> }
 syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::BoolLiteral|(bool)
+syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::Builtin|{ name: String, args: Vec<Self> }
 syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::Expr|{ label: String }
 syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::Named|{ name: String, resolution: Option<TirConstResolution> }
 syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::NatLiteral|(u64)
@@ -2519,10 +2688,108 @@ syl_sema|variant|syl_sema::tir::type_system::reset::TirResetMode::Sync|unit
 syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveHigh|unit
 syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveLow|unit
 syl_session|assoc_const|syl_session::manifest::ProjectManifest::FILE_NAME|public
+syl_session|constant|syl_session::hardware::model::SCHEMA_VERSION|u32
 syl_session|constant|syl_session::manifest::MANIFEST_FILE_NAME|&str
+syl_session|constant|syl_session::manifest::dependencies::lock::LOCK_FILE_NAME|&str
 syl_session|enum|syl_session::config::ProjectConfigBuilderError|public
 syl_session|enum|syl_session::document::DocumentOrigin|public
 syl_session|enum|syl_session::error::ProjectError|public
+syl_session|enum|syl_session::hardware::HardwareError|public
+syl_session|enum|syl_session::hardware::model::CrossingEvidence|public
+syl_session|enum|syl_session::hardware::model::CrossingKind|public
+syl_session|enum|syl_session::hardware::model::Direction|public
+syl_session|enum|syl_session::hardware::model::EdgeKind|public
+syl_session|enum|syl_session::hardware::model::InstanceKind|public
+syl_session|enum|syl_session::hardware::model::LatencyReason|public
+syl_session|enum|syl_session::hardware::model::PathStop|public
+syl_session|enum|syl_session::hardware::model::ResetMode|public
+syl_session|enum|syl_session::hardware::model::ResetPolarity|public
+syl_session|enum|syl_session::hardware::model::Role|public
+syl_session|enum|syl_session::hardware::model::SignalKind|public
+syl_session|field|syl_session::hardware::InspectOptions::max_depth|usize
+syl_session|field|syl_session::hardware::InspectOptions::max_paths|usize
+syl_session|field|syl_session::hardware::InspectOptions::signal|Option<String>
+syl_session|field|syl_session::hardware::location::SourceLocation::byte_end|usize
+syl_session|field|syl_session::hardware::location::SourceLocation::byte_start|usize
+syl_session|field|syl_session::hardware::location::SourceLocation::range|syl_span::SourceRange
+syl_session|field|syl_session::hardware::location::SourceLocation::uri|String
+syl_session|field|syl_session::hardware::model::BitRange::dynamic|bool
+syl_session|field|syl_session::hardware::model::BitRange::high|u32
+syl_session|field|syl_session::hardware::model::BitRange::low|u32
+syl_session|field|syl_session::hardware::model::CombinationalPath::bits|Vec<BitRange>
+syl_session|field|syl_session::hardware::model::CombinationalPath::direction|Direction
+syl_session|field|syl_session::hardware::model::CombinationalPath::locations|Vec<Option<super::SourceLocation>>
+syl_session|field|syl_session::hardware::model::CombinationalPath::signals|Vec<String>
+syl_session|field|syl_session::hardware::model::CombinationalPath::stop|PathStop
+syl_session|field|syl_session::hardware::model::Crossing::destination_clock|String
+syl_session|field|syl_session::hardware::model::Crossing::evidence|CrossingEvidence
+syl_session|field|syl_session::hardware::model::Crossing::from|String
+syl_session|field|syl_session::hardware::model::Crossing::kind|CrossingKind
+syl_session|field|syl_session::hardware::model::Crossing::source_clock|Option<String>
+syl_session|field|syl_session::hardware::model::Crossing::source|Option<super::SourceLocation>
+syl_session|field|syl_session::hardware::model::Crossing::to|String
+syl_session|field|syl_session::hardware::model::Dependency::bits|BitRange
+syl_session|field|syl_session::hardware::model::Dependency::expansions|Vec<String>
+syl_session|field|syl_session::hardware::model::Dependency::kind|EdgeKind
+syl_session|field|syl_session::hardware::model::Dependency::related_bits|Option<BitRange>
+syl_session|field|syl_session::hardware::model::Dependency::role|Role
+syl_session|field|syl_session::hardware::model::Dependency::signal|Option<String>
+syl_session|field|syl_session::hardware::model::Dependency::source|Option<super::SourceLocation>
+syl_session|field|syl_session::hardware::model::Inspection::cdc_edges|Vec<Crossing>
+syl_session|field|syl_session::hardware::model::Inspection::hierarchy|Vec<Instance>
+syl_session|field|syl_session::hardware::model::Inspection::paths|Vec<CombinationalPath>
+syl_session|field|syl_session::hardware::model::Inspection::schema_version|u32
+syl_session|field|syl_session::hardware::model::Inspection::selected|Option<String>
+syl_session|field|syl_session::hardware::model::Inspection::signals|Vec<Signal>
+syl_session|field|syl_session::hardware::model::Inspection::top|String
+syl_session|field|syl_session::hardware::model::Inspection::truncated|bool
+syl_session|field|syl_session::hardware::model::Instance::canonical_path|Option<String>
+syl_session|field|syl_session::hardware::model::Instance::definition|Option<super::SourceLocation>
+syl_session|field|syl_session::hardware::model::Instance::id|String
+syl_session|field|syl_session::hardware::model::Instance::kind|InstanceKind
+syl_session|field|syl_session::hardware::model::Instance::module|String
+syl_session|field|syl_session::hardware::model::Instance::parameters|syl_elab::specialization::Bindings
+syl_session|field|syl_session::hardware::model::Instance::parent|Option<String>
+syl_session|field|syl_session::hardware::model::Instance::source|Option<super::SourceLocation>
+syl_session|field|syl_session::hardware::model::Latency::cycles|Option<u32>
+syl_session|field|syl_session::hardware::model::Latency::reason|Option<LatencyReason>
+syl_session|field|syl_session::hardware::model::Reset::mode|ResetMode
+syl_session|field|syl_session::hardware::model::Reset::polarity|ResetPolarity
+syl_session|field|syl_session::hardware::model::Reset::signal|String
+syl_session|field|syl_session::hardware::model::Signal::clocks|Vec<String>
+syl_session|field|syl_session::hardware::model::Signal::consumers|Vec<Dependency>
+syl_session|field|syl_session::hardware::model::Signal::depth|Option<u32>
+syl_session|field|syl_session::hardware::model::Signal::domain|Option<String>
+syl_session|field|syl_session::hardware::model::Signal::drivers|Vec<Dependency>
+syl_session|field|syl_session::hardware::model::Signal::id|String
+syl_session|field|syl_session::hardware::model::Signal::instance|String
+syl_session|field|syl_session::hardware::model::Signal::is_clock|bool
+syl_session|field|syl_session::hardware::model::Signal::kind|SignalKind
+syl_session|field|syl_session::hardware::model::Signal::latency|Latency
+syl_session|field|syl_session::hardware::model::Signal::name|String
+syl_session|field|syl_session::hardware::model::Signal::physical_name|String
+syl_session|field|syl_session::hardware::model::Signal::reset|Option<Reset>
+syl_session|field|syl_session::hardware::model::Signal::source|Option<super::SourceLocation>
+syl_session|field|syl_session::hardware::model::Signal::unknown_clock|bool
+syl_session|field|syl_session::hardware::model::Signal::width|u32
+syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::dependencies|std::collections::BTreeMap<String, String>
+syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::ip_files|std::collections::BTreeMap<String, String>
+syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::packages|Vec<LockedPackage>
+syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::schema_version|u32
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::dependencies|std::collections::BTreeMap<String, String>
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::exports|Vec<String>
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::files|std::collections::BTreeMap<String, String>
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::git|Option<String>
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::ip_files|std::collections::BTreeMap<String, String>
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::name|String
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::path|String
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::rev|Option<String>
+syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::version|String
+syl_session|field|syl_session::manifest::dependencies::source::GitDependency::destination|std::path::PathBuf
+syl_session|field|syl_session::manifest::dependencies::source::GitDependency::git|String
+syl_session|field|syl_session::manifest::dependencies::source::GitDependency::local_repository|Option<std::path::PathBuf>
+syl_session|field|syl_session::manifest::dependencies::source::GitDependency::package|String
+syl_session|field|syl_session::manifest::dependencies::source::GitDependency::rev|String
 syl_session|method|syl_session::cancel::CancellationToken::cancel|fn(self: &Self)
 syl_session|method|syl_session::cancel::CancellationToken::is_cancelled|fn(self: &Self) -> bool
 syl_session|method|syl_session::cancel::CancellationToken::new|fn() -> Self
@@ -2532,6 +2799,7 @@ syl_session|method|syl_session::config::ProjectConfig::package_roots|fn(self: &S
 syl_session|method|syl_session::config::ProjectConfig::std_roots|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::config::ProjectConfig::with_no_std|fn(self: Self, no_std: bool) -> Self
 syl_session|method|syl_session::config::ProjectConfig::with_package_root|fn(self: Self, root: PathBuf) -> Self
+syl_session|method|syl_session::config::ProjectConfig::with_search_roots|fn(self: Self, std_roots: Vec<PathBuf>, package_roots: Vec<PathBuf>) -> Self
 syl_session|method|syl_session::config::ProjectConfig::with_std_root|fn(self: Self, root: PathBuf) -> Self
 syl_session|method|syl_session::config::ProjectConfig::with_workspace_root|fn(self: Self, root: PathBuf) -> Self
 syl_session|method|syl_session::config::ProjectConfig::workspace_roots|fn(self: &Self) -> &[PathBuf]
@@ -2580,6 +2848,13 @@ syl_session|method|syl_session::document::SourceDocument::path|fn(self: &Self) -
 syl_session|method|syl_session::document::SourceDocument::text|fn(self: &Self) -> &str
 syl_session|method|syl_session::document::SourceDocument::uri|fn(self: &Self) -> &DocumentUri
 syl_session|method|syl_session::document::SourceDocument::version|fn(self: &Self) -> DocumentVersion
+syl_session|method|syl_session::error::ProjectError::dependency_code|fn(self: &Self) -> Option<&str>
+syl_session|method|syl_session::hardware::HardwareIndex::build|fn(snapshot: &AnalysisSnapshot, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
+syl_session|method|syl_session::hardware::HardwareIndex::for_uri|fn(snapshot: &AnalysisSnapshot, uri: &DocumentUri, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
+syl_session|method|syl_session::hardware::HardwareIndex::inspect|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<Inspection, HardwareError>
+syl_session|method|syl_session::hardware::HardwareIndex::signals_at|fn(self: &Self, uri: &DocumentUri, position: SourcePosition) -> Vec<&str>
+syl_session|method|syl_session::hardware::HardwareIndex::with_parameters|fn(snapshot: &AnalysisSnapshot, uri: Option<&DocumentUri>, top: Option<&str>, parameters: &Bindings, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
+syl_session|method|syl_session::hardware::location::SourceLocation::from_span|fn(map: &SourceMap, span: Span) -> Option<Self>
 syl_session|method|syl_session::host::AnalysisHost::apply_document_changes_at_version|fn(self: &mut Self, uri: &DocumentUri, changes: &[TextDocumentEdit], version: DocumentVersion) -> Result<DocumentVersion, ProjectError>
 syl_session|method|syl_session::host::AnalysisHost::apply_manifest|fn(self: &mut Self, manifest: &ProjectManifest) -> Result<(), ProjectError>
 syl_session|method|syl_session::host::AnalysisHost::clear_opaque_summaries|fn(self: &mut Self)
@@ -2611,13 +2886,19 @@ syl_session|method|syl_session::import_resolver::ImportResolver::new|fn(config: 
 syl_session|method|syl_session::import_resolver::ImportResolver::resolve_use|fn(self: &Self, parts: &[String], overlay_exists: F) -> Option<PathBuf>
 syl_session|method|syl_session::import_resolver::ImportResolver::vfs|fn(self: &Self) -> &V
 syl_session|method|syl_session::import_resolver::ImportResolver::with_vfs|fn(config: ProjectConfig, vfs: V) -> Self
+syl_session|method|syl_session::manifest::ProjectManifest::dependency_inputs|fn(self: &Self) -> &[PathBuf]
+syl_session|method|syl_session::manifest::ProjectManifest::dependency_lock|fn(self: &Self) -> &DependencyLock
+syl_session|method|syl_session::manifest::ProjectManifest::dependency_roots|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::manifest::ProjectManifest::discover_and_load_with_vfs|fn(start: &Path, vfs: &V) -> Result<Option<Self>, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::discover_and_load|fn(start: &Path) -> Result<Option<Self>, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::discover_with_vfs|fn(start: &Path, vfs: &V) -> Result<Option<PathBuf>, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::discover|fn(start: &Path) -> Result<Option<PathBuf>, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::edition|fn(self: &Self) -> Option<&str>
+syl_session|method|syl_session::manifest::ProjectManifest::fetch_dependencies|fn(path: &Path, fetch: impl Fn(&GitDependency) -> Result<(), ProjectError>) -> Result<Self, ProjectError>
+syl_session|method|syl_session::manifest::ProjectManifest::ip_files|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::manifest::ProjectManifest::load_opaque_summaries_with_vfs|fn(self: &Self, vfs: &V) -> Result<OpaqueSummaryTable, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::load_opaque_summaries|fn(self: &Self) -> Result<OpaqueSummaryTable, ProjectError>
+syl_session|method|syl_session::manifest::ProjectManifest::load_tracking_inputs|fn(path: &Path, track: impl FnOnce(&[PathBuf], &[PathBuf])) -> Result<Self, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::load_with_vfs|fn(path: &Path, vfs: &V) -> Result<Self, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::load|fn(path: &Path) -> Result<Self, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::manifest_path|fn(self: &Self) -> &Path
@@ -2627,6 +2908,8 @@ syl_session|method|syl_session::manifest::ProjectManifest::package_roots|fn(self
 syl_session|method|syl_session::manifest::ProjectManifest::root_dir|fn(self: &Self) -> &Path
 syl_session|method|syl_session::manifest::ProjectManifest::std_roots|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::manifest::ProjectManifest::to_project_config|fn(self: &Self) -> ProjectConfig
+syl_session|method|syl_session::manifest::ProjectManifest::update_lockfile_with|fn(path: &Path, fetch: impl Fn(&GitDependency) -> Result<(), ProjectError>) -> Result<Self, ProjectError>
+syl_session|method|syl_session::manifest::ProjectManifest::update_lockfile|fn(path: &Path) -> Result<Self, ProjectError>
 syl_session|method|syl_session::manifest::ProjectManifest::version|fn(self: &Self) -> Option<&str>
 syl_session|method|syl_session::manifest::ProjectManifest::workspace_roots|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::resolver::ProjectResolver::config|fn(self: &Self) -> &ProjectConfig
@@ -2639,6 +2922,9 @@ syl_session|method|syl_session::resolver::ProjectResolver::with_config|fn(config
 syl_session|method|syl_session::resolver::ProjectResolver::with_vfs|fn(config: ProjectConfig, vfs: V) -> Self
 syl_session|method|syl_session::snapshot::model::AnalysisFile::ast_node_index|fn(self: &Self) -> &AstNodeIndex
 syl_session|method|syl_session::snapshot::model::AnalysisFile::ast|fn(self: &Self) -> &AstFile
+syl_session|method|syl_session::snapshot::model::AnalysisFile::dependency_modules|fn(self: &Self) -> &[Vec<String>]
+syl_session|method|syl_session::snapshot::model::AnalysisFile::dependency_source|fn(self: &Self, module: &[String]) -> Option<(&Path, &str)>
+syl_session|method|syl_session::snapshot::model::AnalysisFile::import_path_for|fn(self: &Self, target: &Self) -> Option<Vec<String>>
 syl_session|method|syl_session::snapshot::model::AnalysisFile::module_path|fn(self: &Self) -> &[String]
 syl_session|method|syl_session::snapshot::model::AnalysisFile::origin|fn(self: &Self) -> &DocumentOrigin
 syl_session|method|syl_session::snapshot::model::AnalysisFile::path|fn(self: &Self) -> Option<&Path>
@@ -2719,9 +3005,24 @@ syl_session|struct|syl_session::database::AnalysisDatabase|public
 syl_session|struct|syl_session::database::revision::DatabaseRevision|public
 syl_session|struct|syl_session::document::DocumentVersion|public
 syl_session|struct|syl_session::document::SourceDocument|public
+syl_session|struct|syl_session::hardware::HardwareIndex|public
+syl_session|struct|syl_session::hardware::InspectOptions|public
+syl_session|struct|syl_session::hardware::location::SourceLocation|public
+syl_session|struct|syl_session::hardware::model::BitRange|public
+syl_session|struct|syl_session::hardware::model::CombinationalPath|public
+syl_session|struct|syl_session::hardware::model::Crossing|public
+syl_session|struct|syl_session::hardware::model::Dependency|public
+syl_session|struct|syl_session::hardware::model::Inspection|public
+syl_session|struct|syl_session::hardware::model::Instance|public
+syl_session|struct|syl_session::hardware::model::Latency|public
+syl_session|struct|syl_session::hardware::model::Reset|public
+syl_session|struct|syl_session::hardware::model::Signal|public
 syl_session|struct|syl_session::host::AnalysisHost|public
 syl_session|struct|syl_session::import_resolver::ImportResolver|public
 syl_session|struct|syl_session::manifest::ProjectManifest|public
+syl_session|struct|syl_session::manifest::dependencies::lock::DependencyLock|public
+syl_session|struct|syl_session::manifest::dependencies::lock::LockedPackage|public
+syl_session|struct|syl_session::manifest::dependencies::source::GitDependency|public
 syl_session|struct|syl_session::resolver::ProjectResolver|public
 syl_session|struct|syl_session::snapshot::model::AnalysisFile|public
 syl_session|struct|syl_session::snapshot::model::AnalysisSnapshot|public
@@ -2738,7 +3039,9 @@ syl_session|struct|syl_session::text_edit::TextDocumentEdit|public
 syl_session|struct|syl_session::uri::DocumentUri|public
 syl_session|struct|syl_session::vfs::FsVfs|public
 syl_session|trait_method|syl_session::vfs::Vfs::canonicalize|fn(self: &Self, path: &Path) -> Result<PathBuf, ProjectError>
+syl_session|trait_method|syl_session::vfs::Vfs::children|fn(self: &Self, path: &Path) -> Result<Option<Vec<PathBuf>>, ProjectError>
 syl_session|trait_method|syl_session::vfs::Vfs::exists|fn(self: &Self, path: &Path) -> bool
+syl_session|trait_method|syl_session::vfs::Vfs::read_bytes|fn(self: &Self, path: &Path) -> Result<Vec<u8>, ProjectError>
 syl_session|trait_method|syl_session::vfs::Vfs::read_to_string|fn(self: &Self, path: &Path) -> Result<String, ProjectError>
 syl_session|trait|syl_session::vfs::Vfs|public
 syl_session|use|AnalysisDatabase|named|source=database::AnalysisDatabase
@@ -2747,14 +3050,40 @@ syl_session|use|AnalysisFile|named|source=snapshot::AnalysisFile
 syl_session|use|AnalysisHost|named|source=host::AnalysisHost
 syl_session|use|AnalysisSnapshot|named|source=model::AnalysisSnapshot
 syl_session|use|AnalysisSnapshot|named|source=snapshot::AnalysisSnapshot
+syl_session|use|Bindings|named|source=syl_elab::specialization::Bindings
+syl_session|use|BitRange|named|source=model::BitRange
 syl_session|use|CancellationToken|named|source=cancel::CancellationToken
+syl_session|use|CombinationalPath|named|source=model::CombinationalPath
+syl_session|use|CrossingEvidence|named|source=model::CrossingEvidence
+syl_session|use|CrossingKind|named|source=model::CrossingKind
+syl_session|use|Crossing|named|source=model::Crossing
 syl_session|use|DatabaseRevision|named|source=database::DatabaseRevision
 syl_session|use|DatabaseRevision|named|source=revision::DatabaseRevision
+syl_session|use|DependencyLock|named|source=dependencies::DependencyLock
+syl_session|use|DependencyLock|named|source=lock::DependencyLock
+syl_session|use|DependencyLock|named|source=manifest::DependencyLock
+syl_session|use|Dependency|named|source=model::Dependency
+syl_session|use|Direction|named|source=model::Direction
 syl_session|use|DocumentOrigin|named|source=document::DocumentOrigin
 syl_session|use|DocumentUri|named|source=uri::DocumentUri
 syl_session|use|DocumentVersion|named|source=document::DocumentVersion
+syl_session|use|EdgeKind|named|source=model::EdgeKind
 syl_session|use|FsVfs|named|source=vfs::FsVfs
+syl_session|use|GitDependency|named|source=dependencies::GitDependency
+syl_session|use|GitDependency|named|source=manifest::GitDependency
+syl_session|use|GitDependency|named|source=source::GitDependency
 syl_session|use|ImportResolver|named|source=import_resolver::ImportResolver
+syl_session|use|Inspection|named|source=model::Inspection
+syl_session|use|InstanceKind|named|source=model::InstanceKind
+syl_session|use|Instance|named|source=model::Instance
+syl_session|use|LOCK_FILE_NAME|named|source=dependencies::LOCK_FILE_NAME
+syl_session|use|LOCK_FILE_NAME|named|source=lock::LOCK_FILE_NAME
+syl_session|use|LOCK_FILE_NAME|named|source=manifest::LOCK_FILE_NAME
+syl_session|use|LatencyReason|named|source=model::LatencyReason
+syl_session|use|Latency|named|source=model::Latency
+syl_session|use|LockedPackage|named|source=dependencies::LockedPackage
+syl_session|use|LockedPackage|named|source=lock::LockedPackage
+syl_session|use|LockedPackage|named|source=manifest::LockedPackage
 syl_session|use|MANIFEST_FILE_NAME|named|source=manifest::MANIFEST_FILE_NAME
 syl_session|use|PackageGraph|named|source=snapshot::PackageGraph
 syl_session|use|PackageGraph|named|source=workspace::PackageGraph
@@ -2762,6 +3091,8 @@ syl_session|use|PackageImport|named|source=snapshot::PackageImport
 syl_session|use|PackageImport|named|source=workspace::PackageImport
 syl_session|use|PackageStageDiagnostics|named|source=model::PackageStageDiagnostics
 syl_session|use|PackageStageDiagnostics|named|source=snapshot::PackageStageDiagnostics
+syl_session|use|ParamValue|named|source=syl_elab::specialization::ParamValue
+syl_session|use|PathStop|named|source=model::PathStop
 syl_session|use|ProjectConfigBuilder|named|source=config::ProjectConfigBuilder
 syl_session|use|ProjectConfig|named|source=config::ProjectConfig
 syl_session|use|ProjectError|named|source=error::ProjectError
@@ -2769,13 +3100,21 @@ syl_session|use|ProjectManifest|named|source=manifest::ProjectManifest
 syl_session|use|ProjectResolver|named|source=resolver::ProjectResolver
 syl_session|use|Project|named|source=model::Project
 syl_session|use|Project|named|source=snapshot::Project
+syl_session|use|ResetMode|named|source=model::ResetMode
+syl_session|use|ResetPolarity|named|source=model::ResetPolarity
+syl_session|use|Reset|named|source=model::Reset
 syl_session|use|ResolvedSnapshot|named|source=model::ResolvedSnapshot
 syl_session|use|ResolvedSnapshot|named|source=snapshot::ResolvedSnapshot
+syl_session|use|Role|named|source=model::Role
+syl_session|use|SCHEMA_VERSION|named|source=model::SCHEMA_VERSION
+syl_session|use|SignalKind|named|source=model::SignalKind
+syl_session|use|Signal|named|source=model::Signal
 syl_session|use|SourceDatabaseDocument|named|source=snapshot::SourceDatabaseDocument
 syl_session|use|SourceDatabaseDocument|named|source=workspace::SourceDatabaseDocument
 syl_session|use|SourceDatabase|named|source=snapshot::SourceDatabase
 syl_session|use|SourceDatabase|named|source=workspace::SourceDatabase
 syl_session|use|SourceDocument|named|source=document::SourceDocument
+syl_session|use|SourceLocation|named|source=location::SourceLocation
 syl_session|use|TextDocumentEdit|named|source=text_edit::TextDocumentEdit
 syl_session|use|Vfs|named|source=vfs::Vfs
 syl_session|use|WorkspacePackage|named|source=snapshot::WorkspacePackage
@@ -2788,6 +3127,11 @@ syl_session|variant|syl_session::document::DocumentOrigin::Disk|unit
 syl_session|variant|syl_session::document::DocumentOrigin::Overlay|unit
 syl_session|variant|syl_session::error::ProjectError::Cancelled|unit
 syl_session|variant|syl_session::error::ProjectError::Canonicalize|{ path: std::path::PathBuf, source: std::io::Error }
+syl_session|variant|syl_session::error::ProjectError::DependencyConflict|{ name: String, first: String, second: String }
+syl_session|variant|syl_session::error::ProjectError::DependencyCycle|{ chain: String }
+syl_session|variant|syl_session::error::ProjectError::DependencyFetch|{ package: String, message: String }
+syl_session|variant|syl_session::error::ProjectError::DependencyLock|{ path: std::path::PathBuf, message: String }
+syl_session|variant|syl_session::error::ProjectError::Dependency|{ path: std::path::PathBuf, message: String }
 syl_session|variant|syl_session::error::ProjectError::DocumentNotOpen|{ uri: String }
 syl_session|variant|syl_session::error::ProjectError::InvalidTextEdit|{ uri: String, message: String }
 syl_session|variant|syl_session::error::ProjectError::ManifestInvalid|{ path: std::path::PathBuf, message: String }
@@ -2798,11 +3142,84 @@ syl_session|variant|syl_session::error::ProjectError::ReadDirEntry|{ path: std::
 syl_session|variant|syl_session::error::ProjectError::ReadDir|{ path: std::path::PathBuf, source: std::io::Error }
 syl_session|variant|syl_session::error::ProjectError::Read|{ path: std::path::PathBuf, source: std::io::Error }
 syl_session|variant|syl_session::error::ProjectError::StaleDocumentVersion|{ uri: String, requested: u64, current: u64 }
+syl_session|variant|syl_session::hardware::HardwareError::AmbiguousTop|{ candidates: Vec<String> }
+syl_session|variant|syl_session::hardware::HardwareError::Cancelled|unit
+syl_session|variant|syl_session::hardware::HardwareError::InvalidDesign|(String)
+syl_session|variant|syl_session::hardware::HardwareError::InvalidLimit|{ name: &str, max: usize }
+syl_session|variant|syl_session::hardware::HardwareError::LimitExceeded|(&str)
+syl_session|variant|syl_session::hardware::HardwareError::Unavailable|unit
+syl_session|variant|syl_session::hardware::HardwareError::UnknownSignal|{ name: String }
+syl_session|variant|syl_session::hardware::HardwareError::UnknownTop|{ name: String }
+syl_session|variant|syl_session::hardware::model::CrossingEvidence::CheckedSource|unit
+syl_session|variant|syl_session::hardware::model::CrossingEvidence::Connection|unit
+syl_session|variant|syl_session::hardware::model::CrossingEvidence::TrustedExtern|unit
+syl_session|variant|syl_session::hardware::model::CrossingKind::AsyncFifo|unit
+syl_session|variant|syl_session::hardware::model::CrossingKind::Custom|unit
+syl_session|variant|syl_session::hardware::model::CrossingKind::Handshake|unit
+syl_session|variant|syl_session::hardware::model::CrossingKind::Sample|unit
+syl_session|variant|syl_session::hardware::model::CrossingKind::TwoFlopSync|unit
+syl_session|variant|syl_session::hardware::model::Direction::Downstream|unit
+syl_session|variant|syl_session::hardware::model::Direction::Upstream|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Assertion|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Connection|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Continuous|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Extern|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Inout|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Log|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::MemoryInit|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::MemoryRead|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::MemoryWrite|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Register|unit
+syl_session|variant|syl_session::hardware::model::InstanceKind::Extern|unit
+syl_session|variant|syl_session::hardware::model::InstanceKind::Inline|unit
+syl_session|variant|syl_session::hardware::model::InstanceKind::Module|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Bidirectional|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::ClockCrossing|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Constant|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Control|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::DynamicSelection|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Feedback|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Memory|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::MixedDepth|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Opaque|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Undriven|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Bidirectional|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Constant|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Cycle|unit
+syl_session|variant|syl_session::hardware::model::PathStop::DepthLimit|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Input|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Memory|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Observation|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Opaque|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Output|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Sequential|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Undriven|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Unused|unit
+syl_session|variant|syl_session::hardware::model::ResetMode::Async|unit
+syl_session|variant|syl_session::hardware::model::ResetMode::Sync|unit
+syl_session|variant|syl_session::hardware::model::ResetPolarity::ActiveHigh|unit
+syl_session|variant|syl_session::hardware::model::ResetPolarity::ActiveLow|unit
+syl_session|variant|syl_session::hardware::model::Role::Address|unit
+syl_session|variant|syl_session::hardware::model::Role::Clock|unit
+syl_session|variant|syl_session::hardware::model::Role::Condition|unit
+syl_session|variant|syl_session::hardware::model::Role::Data|unit
+syl_session|variant|syl_session::hardware::model::Role::Enable|unit
+syl_session|variant|syl_session::hardware::model::Role::Mask|unit
+syl_session|variant|syl_session::hardware::model::Role::Message|unit
+syl_session|variant|syl_session::hardware::model::Role::ResetValue|unit
+syl_session|variant|syl_session::hardware::model::Role::Reset|unit
+syl_session|variant|syl_session::hardware::model::SignalKind::Inout|unit
+syl_session|variant|syl_session::hardware::model::SignalKind::Input|unit
+syl_session|variant|syl_session::hardware::model::SignalKind::Memory|unit
+syl_session|variant|syl_session::hardware::model::SignalKind::Output|unit
+syl_session|variant|syl_session::hardware::model::SignalKind::Register|unit
+syl_session|variant|syl_session::hardware::model::SignalKind::Wire|unit
+syl_sim|constant|syl_sim::bench::MAX_PLAN_BYTES|usize
 syl_sim|enum|syl_sim::backend::CpuSimdMode|public
 syl_sim|enum|syl_sim::backend::GpuKernelMode|public
 syl_sim|enum|syl_sim::backend::ResolvedBackend|public
 syl_sim|enum|syl_sim::backend::SimBackendChoice|public
-syl_sim|enum|syl_sim::design::ParamValue|public
+syl_sim|enum|syl_sim::design::GenerateScope|public
 syl_sim|enum|syl_sim::design::Selector|public
 syl_sim|enum|syl_sim::design::SimError|public
 syl_sim|enum|syl_sim::design::SimExpr|public
@@ -2850,6 +3267,55 @@ syl_sim|field|syl_sim::batch_run::FailureCoordinate::batch|usize
 syl_sim|field|syl_sim::batch_run::FailureCoordinate::cycle|u64
 syl_sim|field|syl_sim::batch_run::SingleTraceResult::failure|Option<(u64, AssertId)>
 syl_sim|field|syl_sim::batch_run::SingleTraceResult::outputs|Vec<u64>
+syl_sim|field|syl_sim::bench::CoverageReport::hits|u64
+syl_sim|field|syl_sim::bench::CoverageReport::min_hits|u64
+syl_sim|field|syl_sim::bench::PlanError::field|String
+syl_sim|field|syl_sim::bench::PlanError::message|String
+syl_sim|field|syl_sim::bench::ReplayReport::attempts|usize
+syl_sim|field|syl_sim::bench::ReplayReport::budget_exhausted|bool
+syl_sim|field|syl_sim::bench::ReplayReport::cycle|Option<u64>
+syl_sim|field|syl_sim::bench::ReplayReport::kind|&str
+syl_sim|field|syl_sim::bench::ReplayReport::original_steps|usize
+syl_sim|field|syl_sim::bench::ReplayReport::steps|usize
+syl_sim|field|syl_sim::bench::RunOptions::capture|bool
+syl_sim|field|syl_sim::bench::RunOptions::minimize|bool
+syl_sim|field|syl_sim::bench::RunOptions::seed|Option<u64>
+syl_sim|field|syl_sim::bench::ScoreboardReport::expected|usize
+syl_sim|field|syl_sim::bench::ScoreboardReport::matched|usize
+syl_sim|field|syl_sim::bench::ScoreboardReport::observed|usize
+syl_sim|field|syl_sim::bench::StimulusStep::clocks|Vec<String>
+syl_sim|field|syl_sim::bench::StimulusStep::drive|std::collections::BTreeMap<String, String>
+syl_sim|field|syl_sim::bench::StimulusStep::expect|std::collections::BTreeMap<String, String>
+syl_sim|field|syl_sim::bench::TestFailure::code|&str
+syl_sim|field|syl_sim::bench::TestFailure::cycle|u64
+syl_sim|field|syl_sim::bench::TestFailure::expected|Option<String>
+syl_sim|field|syl_sim::bench::TestFailure::iteration|u64
+syl_sim|field|syl_sim::bench::TestFailure::message|String
+syl_sim|field|syl_sim::bench::TestFailure::observed|Option<String>
+syl_sim|field|syl_sim::bench::TestFailure::observer|Option<String>
+syl_sim|field|syl_sim::bench::TestFailure::path|Option<String>
+syl_sim|field|syl_sim::bench::TestFailure::phase|&str
+syl_sim|field|syl_sim::bench::TestFailure::span|Option<syl_span::Span>
+syl_sim|field|syl_sim::bench::TestFailure::step|usize
+syl_sim|field|syl_sim::bench::TestFailure::tick|u64
+syl_sim|field|syl_sim::bench::TestFailure::transaction|Option<usize>
+syl_sim|field|syl_sim::bench::TestReport::assertions|u64
+syl_sim|field|syl_sim::bench::TestReport::checks|u64
+syl_sim|field|syl_sim::bench::TestReport::coverage|std::collections::BTreeMap<String, CoverageReport>
+syl_sim|field|syl_sim::bench::TestReport::cycles|u64
+syl_sim|field|syl_sim::bench::TestReport::failure|Option<Box<TestFailure>>
+syl_sim|field|syl_sim::bench::TestReport::logs|Vec<String>
+syl_sim|field|syl_sim::bench::TestReport::monitors|std::collections::BTreeMap<String, u64>
+syl_sim|field|syl_sim::bench::TestReport::omitted_logs|u64
+syl_sim|field|syl_sim::bench::TestReport::params|std::collections::BTreeMap<String, crate::ParamValue>
+syl_sim|field|syl_sim::bench::TestReport::replay|Option<ReplayReport>
+syl_sim|field|syl_sim::bench::TestReport::schema_version|u32
+syl_sim|field|syl_sim::bench::TestReport::scoreboards|std::collections::BTreeMap<String, ScoreboardReport>
+syl_sim|field|syl_sim::bench::TestReport::seed|u64
+syl_sim|field|syl_sim::bench::TestReport::status|&str
+syl_sim|field|syl_sim::bench::TestReport::stimulus|Vec<StimulusStep>
+syl_sim|field|syl_sim::bench::TestReport::ticks|u64
+syl_sim|field|syl_sim::bench::TestReport::top|String
 syl_sim|field|syl_sim::design::AssertId::0|usize
 syl_sim|field|syl_sim::design::ClockDomain::name|Option<String>
 syl_sim|field|syl_sim::design::ClockDomain::signal|SignalId
@@ -2872,6 +3338,11 @@ syl_sim|field|syl_sim::design::MemWritePort::address|SimExpr
 syl_sim|field|syl_sim::design::MemWritePort::clock|DomainId
 syl_sim|field|syl_sim::design::MemWritePort::data|SimExpr
 syl_sim|field|syl_sim::design::MemWritePort::enable|SimExpr
+syl_sim|field|syl_sim::design::MemWritePort::mask|Option<(SimExpr, u32)>
+syl_sim|field|syl_sim::design::PhysicalBinding::name|String
+syl_sim|field|syl_sim::design::PhysicalBinding::scopes|Vec<GenerateScope>
+syl_sim|field|syl_sim::design::PhysicalBindings::instances|Vec<PhysicalBinding>
+syl_sim|field|syl_sim::design::PhysicalBindings::signals|Vec<PhysicalBinding>
 syl_sim|field|syl_sim::design::RegId::0|usize
 syl_sim|field|syl_sim::design::ResetDomain::mode|syl_hw::HwResetMode
 syl_sim|field|syl_sim::design::ResetDomain::name|Option<String>
@@ -2910,6 +3381,8 @@ syl_sim|field|syl_sim::design::SimLog::source|SourceLocation
 syl_sim|field|syl_sim::design::SimLog::trigger|SimExpr
 syl_sim|field|syl_sim::design::SimMem::comb_reads|Vec<MemCombReadPort>
 syl_sim|field|syl_sim::design::SimMem::depth|u32
+syl_sim|field|syl_sim::design::SimMem::init_file|Option<String>
+syl_sim|field|syl_sim::design::SimMem::initial|std::collections::BTreeMap<u32, crate::Value>
 syl_sim|field|syl_sim::design::SimMem::source|SourceLocation
 syl_sim|field|syl_sim::design::SimMem::sync_reads|Vec<MemSyncReadPort>
 syl_sim|field|syl_sim::design::SimMem::width|u32
@@ -2963,12 +3436,19 @@ syl_sim|field|syl_sim::runtime::AssertionFailure::cycle|u64
 syl_sim|field|syl_sim::runtime::AssertionFailure::message|String
 syl_sim|field|syl_sim::runtime::AssertionFailure::path|String
 syl_sim|field|syl_sim::runtime::AssertionFailure::span|syl_span::Span
+syl_sim|field|syl_sim::runtime::Simulator::fail_on_unknown_assertion|bool
 syl_sim|field|syl_sim::runtime::Simulator::log_lines|Vec<String>
 syl_sim|field|syl_sim::runtime::Simulator::strict_unique|bool
 syl_sim|field|syl_sim::runtime::Simulator::unique_violations|Vec<UniqueOverlapViolation>
 syl_sim|field|syl_sim::runtime::UniqueOverlapViolation::cycle|u64
 syl_sim|field|syl_sim::runtime::UniqueOverlapViolation::path|String
 syl_sim|field|syl_sim::runtime::UniqueOverlapViolation::span|syl_span::Span
+syl_sim|field|syl_sim::vcd::reader::VcdSignal::code|String
+syl_sim|field|syl_sim::vcd::reader::VcdSignal::id|VcdId
+syl_sim|field|syl_sim::vcd::reader::VcdSignal::range|Option<(i64, i64)>
+syl_sim|field|syl_sim::vcd::reader::VcdSignal::width|u32
+syl_sim|field|syl_sim::vcd::reader::VcdTick::time|u64
+syl_sim|field|syl_sim::vcd::reader::VcdTick::updates|std::collections::BTreeMap<VcdId, crate::Value>
 syl_sim|function|syl_sim::backend::select_backend|fn(d: &crate::SimDesign, r: &BackendRequest) -> Result<BackendSelection, String>
 syl_sim|function|syl_sim::backend::select_local_backend|fn(d: &crate::SimDesign, r: &BackendRequest, cache: crate::gpu_cuda::CudaCache<'_>) -> Result<LocalBackend<'d>, String>
 syl_sim|function|syl_sim::batch_run::batch_stimulus_word|fn(seed: u64, batch: usize, cycle: u64, port_word: u64, limb: u32) -> u64
@@ -2981,7 +3461,8 @@ syl_sim|function|syl_sim::gpu_cuda::cuda_availability|fn() -> CudaAvailability
 syl_sim|function|syl_sim::gpu_cuda::kernel::generate_cuda|fn(design: &crate::SimDesign, options: super::CodegenOptions) -> super::GeneratedCuda
 syl_sim|function|syl_sim::gpu_cuda::kernel::try_generate_cuda|fn(d: &crate::SimDesign, options: super::CodegenOptions) -> Result<super::GeneratedCuda, String>
 syl_sim|function|syl_sim::gpu_cuda::run_cuda|fn(design: &crate::SimDesign, codegen: CodegenOptions, options: RunnerOptions, executable: impl AsRef<std::path::Path>) -> Result<RunnerResult, String>
-syl_sim|method|syl_sim::backend::LocalBackend::run_with_replay|fn(self: &Self, seed: u64, threads: usize, open: impl FnOnce) -> Result<BatchResult, RuntimeError>
+syl_sim|function|syl_sim::vcd::write_source_digest|fn(out: &mut impl Write, version: u32, sha256: &str) -> io::Result<()>
+syl_sim|method|syl_sim::backend::LocalBackend::run_with_replay|fn(self: &Self, seed: u64, threads: usize, open: impl FnOnce() -> Result<Option<W>, RuntimeError>) -> Result<BatchResult, RuntimeError>
 syl_sim|method|syl_sim::backend::LocalBackend::run|fn(self: &Self, seed: u64, threads: usize) -> Result<BatchResult, RuntimeError>
 syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::batch_size|fn(self: &Self) -> usize
 syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::batch_stride|fn(self: &Self) -> usize
@@ -3003,15 +3484,22 @@ syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::slot_count|fn(self: &Self)
 syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::step_clocks|fn(self: &mut Self, events: &[ClockEvent]) -> Result<(), BatchFailure>
 syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::tick|fn(self: &mut Self, clock: &str) -> Result<(), BatchFailure>
 syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::with_mode|fn(design: &SimDesign, batch_size: usize, mode: StateMode) -> Self
+syl_sim|method|syl_sim::bench::TestBench::run_with_failure_vcd|fn(self: &Self, options: RunOptions, out: &mut dyn std::io::Write) -> Result<TestReport, PlanError>
+syl_sim|method|syl_sim::bench::TestBench::run|fn(self: &Self, options: RunOptions) -> Result<TestReport, PlanError>
+syl_sim|method|syl_sim::bench::TestPlan::compile|fn(self: &Self, design: &SimDesign) -> Result<TestBench<'d>, PlanError>
+syl_sim|method|syl_sim::bench::TestPlan::design|fn(self: &Self, hw: &syl_hw::ParametricHwDesign) -> Result<SimDesign, SimError>
+syl_sim|method|syl_sim::bench::TestPlan::parse|fn(bytes: &[u8]) -> Result<Self, PlanError>
 syl_sim|method|syl_sim::design::SimDesign::assertion|fn(self: &Self, id: AssertId) -> &SimAssert
+syl_sim|method|syl_sim::design::SimDesign::from_hwir_with_bindings|fn(hw: &syl_hw::ParametricHwDesign, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<(Self, PhysicalBindings), SimError>
 syl_sim|method|syl_sim::design::SimDesign::from_hwir|fn(hw: &syl_hw::ParametricHwDesign, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<Self, SimError>
 syl_sim|method|syl_sim::design::SimDesign::instance_families|fn(self: &Self) -> &[InstanceFamily]
+syl_sim|method|syl_sim::design::SimDesign::load_memory_hex|fn(self: &mut Self, path: &str, content: &str) -> Result<(), SimError>
 syl_sim|method|syl_sim::design::SimDesign::lower|fn(output: &ElaborationOutput, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<Self, SimError>
 syl_sim|method|syl_sim::design::SimDesign::register|fn(self: &Self, id: RegId) -> &SimReg
 syl_sim|method|syl_sim::design::SimDesign::signal|fn(self: &Self, id: SignalId) -> &SimSignal
 syl_sim|method|syl_sim::design::SimDesign::top_ports|fn(self: &Self) -> &[SimPort]
 syl_sim|method|syl_sim::design::SourceLocation::span|fn(self: &Self) -> Span
-syl_sim|method|syl_sim::fast_cpu::FastBatchCpuSimulator::for_each_tile|fn(self: &mut Self, threads: usize, run: impl Fn + Sync)
+syl_sim|method|syl_sim::fast_cpu::FastBatchCpuSimulator::for_each_tile|fn(self: &mut Self, threads: usize, run: impl Fn(usize, &mut FastTile) + Sync)
 syl_sim|method|syl_sim::fast_cpu::FastBatchCpuSimulator::new|fn(program: &FastProgram, batch: usize, tile_size: usize) -> Self
 syl_sim|method|syl_sim::fast_cpu::FastProgram::new|fn(design: &SimDesign) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::fast_cpu::FastTile::eval_comb|fn(self: &mut Self, program: &FastProgram)
@@ -3031,13 +3519,14 @@ syl_sim|method|syl_sim::runtime::Simulator::design|fn(self: &Self) -> &SimDesign
 syl_sim|method|syl_sim::runtime::Simulator::drive_named|fn(self: &mut Self, name: &str, value: Value) -> std::result::Result<(), RuntimeError>
 syl_sim|method|syl_sim::runtime::Simulator::drive|fn(self: &mut Self, id: SignalId, value: Value) -> std::result::Result<(), RuntimeError>
 syl_sim|method|syl_sim::runtime::Simulator::eval_comb|fn(self: &mut Self) -> std::result::Result<(), RuntimeError>
+syl_sim|method|syl_sim::runtime::Simulator::load_memory_hex|fn(self: &mut Self, mem_path: &str, content: &str) -> std::result::Result<(), RuntimeError>
 syl_sim|method|syl_sim::runtime::Simulator::memory|fn(self: &Self, id: MemId, address: u32) -> Option<&Value>
 syl_sim|method|syl_sim::runtime::Simulator::new|fn(design: &SimDesign) -> Self
 syl_sim|method|syl_sim::runtime::Simulator::port|fn(self: &Self, name: &str) -> std::result::Result<SignalId, RuntimeError>
 syl_sim|method|syl_sim::runtime::Simulator::read_named|fn(self: &Self, name: &str) -> std::result::Result<&Value, RuntimeError>
 syl_sim|method|syl_sim::runtime::Simulator::read|fn(self: &Self, id: SignalId) -> &Value
 syl_sim|method|syl_sim::runtime::Simulator::register_extern|fn(self: &mut Self, id: InstanceId, model: impl ExternModel + {"outlives": "'static"}) -> std::result::Result<(), RuntimeError>
-syl_sim|method|syl_sim::runtime::Simulator::set_log_sink|fn(self: &mut Self, sink: impl FnMut + {"outlives": "'d"})
+syl_sim|method|syl_sim::runtime::Simulator::set_log_sink|fn(self: &mut Self, sink: impl FnMut(&str) + {"outlives": "'d"})
 syl_sim|method|syl_sim::runtime::Simulator::step_clocks|fn(self: &mut Self, events: &[ClockEvent]) -> std::result::Result<(), RuntimeError>
 syl_sim|method|syl_sim::runtime::Simulator::tick|fn(self: &mut Self, clock: &str) -> std::result::Result<(), RuntimeError>
 syl_sim|method|syl_sim::runtime::Simulator::with_mode|fn(design: &SimDesign, mode: StateMode) -> Self
@@ -3060,10 +3549,22 @@ syl_sim|method|syl_sim::value::Value::width|fn(self: &Self) -> u32
 syl_sim|method|syl_sim::value::Value::x|fn(width: u32) -> Self
 syl_sim|method|syl_sim::value::Value::zero|fn(width: u32) -> Self
 syl_sim|method|syl_sim::value::Value::z|fn(width: u32) -> Self
-syl_sim|method|syl_sim::vcd::VcdWriter::filtered|fn(out: W, design: &SimDesign, include: impl FnMut) -> io::Result<Self>
+syl_sim|method|syl_sim::vcd::VcdWriter::filtered|fn(out: W, design: &SimDesign, include: impl FnMut(SignalId, &str) -> bool) -> io::Result<Self>
 syl_sim|method|syl_sim::vcd::VcdWriter::finish|fn(self: Self) -> io::Result<W>
 syl_sim|method|syl_sim::vcd::VcdWriter::new|fn(out: W, design: &SimDesign) -> io::Result<Self>
 syl_sim|method|syl_sim::vcd::VcdWriter::sample|fn(self: &mut Self, time: u64, sim: &Simulator<'_>) -> io::Result<()>
+syl_sim|method|syl_sim::vcd::reader::VcdIndex::changes|fn(self: &Self, path: &str) -> Option<&[(u64, Value)]>
+syl_sim|method|syl_sim::vcd::reader::VcdIndex::range|fn(self: &Self) -> Option<(u64, u64)>
+syl_sim|method|syl_sim::vcd::reader::VcdIndex::signals|fn(self: &Self) -> &BTreeMap<String, VcdSignal>
+syl_sim|method|syl_sim::vcd::reader::VcdIndex::timescale_fs|fn(self: &Self) -> Option<u64>
+syl_sim|method|syl_sim::vcd::reader::VcdIndex::value_at|fn(self: &Self, path: &str, tick: u64) -> Option<&Value>
+syl_sim|method|syl_sim::vcd::reader::VcdReader::index|fn(self: Self, include: impl FnMut(&str, &VcdSignal) -> bool) -> io::Result<VcdIndex>
+syl_sim|method|syl_sim::vcd::reader::VcdReader::new|fn(input: R) -> io::Result<Self>
+syl_sim|method|syl_sim::vcd::reader::VcdReader::select|fn(self: Self, include: impl FnMut(&str, &VcdSignal) -> bool) -> VcdStream<R>
+syl_sim|method|syl_sim::vcd::reader::VcdReader::signals|fn(self: &Self) -> &BTreeMap<String, VcdSignal>
+syl_sim|method|syl_sim::vcd::reader::VcdReader::source_digest|fn(self: &Self) -> Option<(u32, &str)>
+syl_sim|method|syl_sim::vcd::reader::VcdReader::timescale_fs|fn(self: &Self) -> Option<u64>
+syl_sim|method|syl_sim::vcd::reader::VcdStream::next_tick|fn(self: &mut Self) -> io::Result<Option<VcdTick>>
 syl_sim|struct|syl_sim::backend::BackendRequest|public
 syl_sim|struct|syl_sim::backend::BackendSelection|public
 syl_sim|struct|syl_sim::backend::LocalBackend|public
@@ -3073,6 +3574,16 @@ syl_sim|struct|syl_sim::batch_run::BatchOptions|public
 syl_sim|struct|syl_sim::batch_run::BatchResult|public
 syl_sim|struct|syl_sim::batch_run::FailureCoordinate|public
 syl_sim|struct|syl_sim::batch_run::SingleTraceResult|public
+syl_sim|struct|syl_sim::bench::CoverageReport|public
+syl_sim|struct|syl_sim::bench::PlanError|public
+syl_sim|struct|syl_sim::bench::ReplayReport|public
+syl_sim|struct|syl_sim::bench::RunOptions|public
+syl_sim|struct|syl_sim::bench::ScoreboardReport|public
+syl_sim|struct|syl_sim::bench::StimulusStep|public
+syl_sim|struct|syl_sim::bench::TestBench|public
+syl_sim|struct|syl_sim::bench::TestFailure|public
+syl_sim|struct|syl_sim::bench::TestPlan|public
+syl_sim|struct|syl_sim::bench::TestReport|public
 syl_sim|struct|syl_sim::design::AssertId|public
 syl_sim|struct|syl_sim::design::ClockDomain|public
 syl_sim|struct|syl_sim::design::CombAssign|public
@@ -3084,6 +3595,8 @@ syl_sim|struct|syl_sim::design::MemCombReadPort|public
 syl_sim|struct|syl_sim::design::MemId|public
 syl_sim|struct|syl_sim::design::MemSyncReadPort|public
 syl_sim|struct|syl_sim::design::MemWritePort|public
+syl_sim|struct|syl_sim::design::PhysicalBindings|public
+syl_sim|struct|syl_sim::design::PhysicalBinding|public
 syl_sim|struct|syl_sim::design::RegId|public
 syl_sim|struct|syl_sim::design::ResetDomain|public
 syl_sim|struct|syl_sim::design::ResetId|public
@@ -3115,6 +3628,12 @@ syl_sim|struct|syl_sim::runtime::Simulator|public
 syl_sim|struct|syl_sim::runtime::UniqueOverlapViolation|public
 syl_sim|struct|syl_sim::value::Value|public
 syl_sim|struct|syl_sim::vcd::VcdWriter|public
+syl_sim|struct|syl_sim::vcd::reader::VcdId|public
+syl_sim|struct|syl_sim::vcd::reader::VcdIndex|public
+syl_sim|struct|syl_sim::vcd::reader::VcdReader|public
+syl_sim|struct|syl_sim::vcd::reader::VcdSignal|public
+syl_sim|struct|syl_sim::vcd::reader::VcdStream|public
+syl_sim|struct|syl_sim::vcd::reader::VcdTick|public
 syl_sim|trait_method|syl_sim::runtime::ExternModel::eval|fn(self: &mut Self, inputs: &BTreeMap<String, Value>) -> std::result::Result<BTreeMap<String, Value>, String>
 syl_sim|trait|syl_sim::runtime::ExternModel|public
 syl_sim|use|AssertId|named|source=design::AssertId
@@ -3139,6 +3658,7 @@ syl_sim|use|FastFamilyProgram|named|source=family::FastFamilyProgram
 syl_sim|use|FastFamilyProgram|named|source=fast_cpu::FastFamilyProgram
 syl_sim|use|FastProgram|named|source=fast_cpu::FastProgram
 syl_sim|use|FastTile|named|source=fast_cpu::FastTile
+syl_sim|use|GenerateScope|named|source=design::GenerateScope
 syl_sim|use|GpuKernelMode|named|source=backend::GpuKernelMode
 syl_sim|use|HwBinaryOp|named|source=syl_hw::HwBinaryOp
 syl_sim|use|HwDirection|named|source=syl_hw::HwDirection
@@ -3157,6 +3677,9 @@ syl_sim|use|MemId|named|source=design::MemId
 syl_sim|use|MemSyncReadPort|named|source=design::MemSyncReadPort
 syl_sim|use|MemWritePort|named|source=design::MemWritePort
 syl_sim|use|ParamValue|named|source=design::ParamValue
+syl_sim|use|ParamValue|named|source=syl_elab::specialization::ParamValue
+syl_sim|use|PhysicalBindings|named|source=design::PhysicalBindings
+syl_sim|use|PhysicalBinding|named|source=design::PhysicalBinding
 syl_sim|use|RegId|named|source=design::RegId
 syl_sim|use|ResetDomain|named|source=design::ResetDomain
 syl_sim|use|ResetId|named|source=design::ResetId
@@ -3184,6 +3707,12 @@ syl_sim|use|StateMode|named|source=runtime::StateMode
 syl_sim|use|TemplateId|named|source=design::TemplateId
 syl_sim|use|UniqueOverlapViolation|named|source=runtime::UniqueOverlapViolation
 syl_sim|use|Value|named|source=value::Value
+syl_sim|use|VcdId|named|source=reader::VcdId
+syl_sim|use|VcdIndex|named|source=reader::VcdIndex
+syl_sim|use|VcdReader|named|source=reader::VcdReader
+syl_sim|use|VcdSignal|named|source=reader::VcdSignal
+syl_sim|use|VcdStream|named|source=reader::VcdStream
+syl_sim|use|VcdTick|named|source=reader::VcdTick
 syl_sim|use|VcdWriter|named|source=vcd::VcdWriter
 syl_sim|use|batch_stimulus_word|named|source=batch_run::batch_stimulus_word
 syl_sim|use|generate_cuda|named|source=kernel::generate_cuda
@@ -3208,8 +3737,8 @@ syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuJit|unit
 syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuRef|unit
 syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuSimd|unit
 syl_sim|variant|syl_sim::backend::SimBackendChoice::GpuCuda|unit
-syl_sim|variant|syl_sim::design::ParamValue::Bool|(bool)
-syl_sim|variant|syl_sim::design::ParamValue::Nat|(u64)
+syl_sim|variant|syl_sim::design::GenerateScope::Conditional|{ label: String, then_branch: bool }
+syl_sim|variant|syl_sim::design::GenerateScope::Iteration|{ label: String, variable: String, index: u64 }
 syl_sim|variant|syl_sim::design::Selector::Index|{ index: Box<SimExpr>, width: u32 }
 syl_sim|variant|syl_sim::design::Selector::Slice|{ high: u32, low: u32 }
 syl_sim|variant|syl_sim::design::SimError::CombinationalCycle|{ chain: Vec<String>, span: syl_span::Span, members: Vec<String> }
@@ -3222,8 +3751,10 @@ syl_sim|variant|syl_sim::design::SimExpr::HighZ|unit
 syl_sim|variant|syl_sim::design::SimExpr::Int|(u64)
 syl_sim|variant|syl_sim::design::SimExpr::MemoryRead|{ memory: MemId, port: usize }
 syl_sim|variant|syl_sim::design::SimExpr::Mux|{ cond: Box<SimExpr>, then_value: Box<SimExpr>, else_value: Box<SimExpr> }
+syl_sim|variant|syl_sim::design::SimExpr::PartSelect|{ value: Box<SimExpr>, base: Box<SimExpr>, width: u32 }
 syl_sim|variant|syl_sim::design::SimExpr::Project|{ value: Box<SimExpr>, selector: Selector }
 syl_sim|variant|syl_sim::design::SimExpr::Read|(SimTarget)
+syl_sim|variant|syl_sim::design::SimExpr::Resize|{ width: u32, expr: Box<SimExpr> }
 syl_sim|variant|syl_sim::design::SimExpr::Select|{ mode: syl_hw::HwSelectMode, arms: Vec<(SimExpr, SimExpr)>, default: Box<SimExpr> }
 syl_sim|variant|syl_sim::design::SimExpr::Unary|{ op: syl_hw::HwUnaryOp, expr: Box<SimExpr> }
 syl_sim|variant|syl_sim::design::SimExpr::Zero|unit
@@ -3269,7 +3800,9 @@ syl_span|method|syl_span::Diagnostic::with_related|fn(self: Self, related: Diagn
 syl_span|method|syl_span::Diagnostic::with_severity|fn(self: Self, severity: DiagnosticSeverity) -> Self
 syl_span|method|syl_span::Diagnostic::with_source|fn(self: Self, source: impl Into<String>) -> Self
 syl_span|method|syl_span::DiagnosticRelatedInfo::new|fn(span: Span, message: impl Into<String>) -> Self
+syl_span|method|syl_span::SourceFile::artifact_uri|fn(self: &Self) -> &str
 syl_span|method|syl_span::SourceFile::byte_offset_for_utf16_position|fn(self: &Self, position: SourcePosition) -> usize
+syl_span|method|syl_span::SourceFile::embedded_text|fn(self: &Self) -> Option<&str>
 syl_span|method|syl_span::SourceFile::id|fn(self: &Self) -> SourceId
 syl_span|method|syl_span::SourceFile::new|fn(id: SourceId, uri: impl Into<String>, text: impl Into<String>) -> Self
 syl_span|method|syl_span::SourceFile::text|fn(self: &Self) -> &str
@@ -3278,6 +3811,7 @@ syl_span|method|syl_span::SourceFile::utf16_range|fn(self: &Self, span: Span) ->
 syl_span|method|syl_span::SourceId::get|fn(self: Self) -> usize
 syl_span|method|syl_span::SourceId::is_unknown|fn(self: Self) -> bool
 syl_span|method|syl_span::SourceId::new|fn(value: usize) -> Self
+syl_span|method|syl_span::SourceMap::add_embedded_file|fn(self: &mut Self, uri: impl Into<String>, artifact_uri: impl Into<String>, text: &str) -> SourceId
 syl_span|method|syl_span::SourceMap::add_file|fn(self: &mut Self, uri: impl Into<String>, text: impl Into<String>) -> SourceId
 syl_span|method|syl_span::SourceMap::files|fn(self: &Self) -> &[SourceFile]
 syl_span|method|syl_span::SourceMap::file|fn(self: &Self, id: SourceId) -> Option<&SourceFile>
@@ -3300,6 +3834,8 @@ syl_span|variant|syl_span::DiagnosticSeverity::Error|unit
 syl_span|variant|syl_span::DiagnosticSeverity::Hint|unit
 syl_span|variant|syl_span::DiagnosticSeverity::Information|unit
 syl_span|variant|syl_span::DiagnosticSeverity::Warning|unit
+syl_sv_names|function|syl_sv_names::is_reserved|fn(name: &str) -> bool
+syl_sv_names|function|syl_sv_names::is_simple_identifier|fn(name: &str) -> bool
 syl_syntax|enum|syl_syntax::ast::BinaryOp|public
 syl_syntax|enum|syl_syntax::ast::BundleItemBuilderError|public
 syl_syntax|enum|syl_syntax::ast::CallableItemBuilderError|public
@@ -3569,7 +4105,7 @@ syl_syntax|method|syl_syntax::parser::SourceParser::parse_expr|fn(self: &Self) -
 syl_syntax|method|syl_syntax::parser::SourceParser::parse_file_partial|fn(self: &Self) -> ParseOutput
 syl_syntax|method|syl_syntax::parser::SourceParser::parse_file_with_lossless|fn(self: &Self) -> (ParseOutput, LosslessSyntaxFile)
 syl_syntax|method|syl_syntax::parser::SourceParser::parse_file|fn(self: &Self) -> Result<AstFile, Vec<Diagnostic>>
-syl_syntax|method|syl_syntax::parser::format::FormatPart::map|fn(self: &Self, f: impl FnOnce) -> FormatPart<U>
+syl_syntax|method|syl_syntax::parser::format::FormatPart::map|fn(self: &Self, f: impl FnOnce(&T) -> U) -> FormatPart<U>
 syl_syntax|method|syl_syntax::parser::output::ParseOutput::into_result|fn(self: Self) -> Result<AstFile, Vec<Diagnostic>>
 syl_syntax|method|syl_syntax::parser::output::ParseOutput::new|fn(file: AstFile, diagnostics: Vec<Diagnostic>) -> Self
 syl_syntax|method|syl_syntax::parser::output::ParseOutput::node_index|fn(self: &Self) -> &crate::AstNodeIndex
@@ -3698,6 +4234,7 @@ syl_syntax|use|ViewDecl|named|source=ast::ViewDecl
 syl_syntax|use|ViewDirection|named|source=ast::ViewDirection
 syl_syntax|use|ViewField|named|source=ast::ViewField
 syl_syntax|use|format_source|named|source=format::format_source
+syl_syntax|variant|syl_syntax::ast::BinaryOp::AShr|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::Add|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::AndAnd|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::AndWord|unit
@@ -3714,6 +4251,7 @@ syl_syntax|variant|syl_syntax::ast::BinaryOp::OrOr|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::OrWord|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::Rem|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::Shl|unit
+syl_syntax|variant|syl_syntax::ast::BinaryOp::Shr|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::Sub|unit
 syl_syntax|variant|syl_syntax::ast::BinaryOp::XorWord|unit
 syl_syntax|variant|syl_syntax::ast::BundleItemBuilderError::UninitializedField|(&str)
@@ -3738,7 +4276,7 @@ syl_syntax|variant|syl_syntax::ast::Expr::GenericApp|{ callee: Box<Expr>, args: 
 syl_syntax|variant|syl_syntax::ast::Expr::Group|(Box<Expr>, syl_span::Span)
 syl_syntax|variant|syl_syntax::ast::Expr::Ident|(String, syl_span::Span)
 syl_syntax|variant|syl_syntax::ast::Expr::Index|{ base: Box<Expr>, index: Box<Expr>, span: syl_span::Span }
-syl_syntax|variant|syl_syntax::ast::Expr::Int|(u64, syl_span::Span)
+syl_syntax|variant|syl_syntax::ast::Expr::Int|(u128, syl_span::Span)
 syl_syntax|variant|syl_syntax::ast::Expr::Match|{ expr: Box<Expr>, arms: Vec<MatchArm>, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Expr::Place|{ callee: Box<Expr>, args: Vec<CallArg>, inplace: bool, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Expr::Range|{ start: Box<Expr>, end: Box<Expr>, span: syl_span::Span }
@@ -3785,11 +4323,11 @@ syl_syntax|variant|syl_syntax::ast::Stmt::ElabIf|{ cond: Expr, then_block: Block
 syl_syntax|variant|syl_syntax::ast::Stmt::Error|{ span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Stmt::Expr|(Expr)
 syl_syntax|variant|syl_syntax::ast::Stmt::Let|{ name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: syl_span::Span }
-syl_syntax|variant|syl_syntax::ast::Stmt::Mem|{ name: String, ty: TypeExpr, span: syl_span::Span }
+syl_syntax|variant|syl_syntax::ast::Stmt::Mem|{ attrs: Vec<Attribute>, init: Option<Vec<Expr>>, name: String, ty: TypeExpr, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Stmt::Next|{ name: String, value: Expr, span: syl_span::Span }
-syl_syntax|variant|syl_syntax::ast::Stmt::Reg|{ name: String, ty: Option<TypeExpr>, reset: Option<RegReset>, span: syl_span::Span }
+syl_syntax|variant|syl_syntax::ast::Stmt::Reg|{ attrs: Vec<Attribute>, name: String, ty: Option<TypeExpr>, reset: Option<RegReset>, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Stmt::Return|(Option<Expr>, syl_span::Span)
-syl_syntax|variant|syl_syntax::ast::Stmt::Signal|{ name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: syl_span::Span }
+syl_syntax|variant|syl_syntax::ast::Stmt::Signal|{ attrs: Vec<Attribute>, name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Stmt::Var|{ name: String, ty: Option<TypeExpr>, value: Option<Expr>, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::Stmt::While|{ cond: Expr, body: Block, span: syl_span::Span }
 syl_syntax|variant|syl_syntax::ast::StructItemBuilderError::UninitializedField|(&str)
@@ -3937,7 +4475,7 @@ syl_syntax|variant|syl_syntax::token::TokenKind::Eq|unit
 syl_syntax|variant|syl_syntax::token::TokenKind::GtEq|unit
 syl_syntax|variant|syl_syntax::token::TokenKind::Gt|unit
 syl_syntax|variant|syl_syntax::token::TokenKind::Ident|(String)
-syl_syntax|variant|syl_syntax::token::TokenKind::Int|(u64)
+syl_syntax|variant|syl_syntax::token::TokenKind::Int|(u128)
 syl_syntax|variant|syl_syntax::token::TokenKind::KwAnd|unit
 syl_syntax|variant|syl_syntax::token::TokenKind::KwBundle|unit
 syl_syntax|variant|syl_syntax::token::TokenKind::KwCell|unit

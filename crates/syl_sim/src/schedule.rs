@@ -167,8 +167,13 @@ pub(crate) fn collect<'a>(
             collect(value, design, reads);
             indices(std::slice::from_ref(selector), design, reads);
         }
-        SimExpr::Unary { expr, .. } => collect(expr, design, reads),
-        SimExpr::Binary { left, right, .. } => {
+        SimExpr::Resize { expr, .. } | SimExpr::Unary { expr, .. } => collect(expr, design, reads),
+        SimExpr::PartSelect {
+            value: left,
+            base: right,
+            ..
+        }
+        | SimExpr::Binary { left, right, .. } => {
             collect(left, design, reads);
             collect(right, design, reads);
         }

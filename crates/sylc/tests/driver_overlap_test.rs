@@ -179,7 +179,7 @@ cell Bad<N: nat>(y: out Bit) {
         )
         .expect_err("a symbolic loop drive must not prove scalar output coverage");
 
-    assert!(err.contains("for range end requires nat expression"));
+    assert!(err.contains("out y is not driven"));
 }
 
 #[test]
@@ -604,9 +604,9 @@ cell Bad(y: out [2] [2] UInt<4>) {
 }
 "#,
         )
-        .expect_err("unsupported deep parent and child projections must be rejected");
+        .expect_err("a bit in an already driven element must conflict with its parent");
 
-    assert!(err.contains("outside the bounds"));
+    assert!(err.contains("duplicate hardware driver"), "{err}");
 }
 
 #[test]

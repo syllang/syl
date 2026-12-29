@@ -7,6 +7,7 @@
 ## Inputs
 
 - CLI arguments and filesystem paths
+- versioned TOML register maps for `syl_csr`
 - workspace roots resolved from the current process environment
 - `syl.toml` project manifests and optional trusted opaque summary files
 - diagnostics and HW IR obtained through `syl_session` and `syl_emit`
@@ -14,12 +15,13 @@
 ## Outputs
 
 - process exit status
+- generated Syl peripherals, C headers, Rust constants and Markdown register references
 - human-readable or versioned JSON diagnostics on stderr
 - emitted SystemVerilog on stdout or a user-selected output path
 
 ## Allowed Dependencies
 
-- normal dependencies: `syl_session`, `syl_sim`, `syl_emit`, `syl_span`, `syl_syntax`
+- normal dependencies: `syl_csr`, `syl_session`, `syl_sim`, `syl_emit`, `syl_span`, `syl_sv_names`, `syl_syntax`
 - CLI parsing and serialization: `clap`, `serde`, `serde_json`
 - test-only white-box dependencies: `syl_elab`, `syl_hw`, `syl_sema`
 
@@ -89,7 +91,7 @@ Each JSON array entry drives a simultaneous group of inputs, settles asynchronou
 ]
 ```
 
-Automatic runs initialize inputs to zero, assert top resets according to polarity on the first cycle and pulse all top clocks together. `--cycles` includes the reset cycle and defaults to one. A repeated `--param K=V` binds a natural number or boolean. `--strict-unique` fails on overlapping true guards. `--fail-on-x` fails when a top output contains X or Z at the end of a step. The command prints the cycle count and final output bits.
+Automatic runs initialize inputs to zero, assert top resets according to polarity on the first cycle and pulse all top clocks together. `--cycles` includes the reset cycle and defaults to one. A repeated `--param K=V` binds a natural number or boolean. `--strict-unique` fails on overlapping true guards. `--fail-on-x` rejects X or Z on top outputs at the end of each step and on assertion resets or enabled conditions at each sampling edge. An asserted reset masks the check. The command prints the cycle count and final output bits.
 
 ### Deterministic batch simulation
 

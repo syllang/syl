@@ -66,11 +66,14 @@ impl TypePhaseChecker {
         Ok(())
     }
 
-    pub(super) fn check_array_length(
+    pub(in crate::tir) fn check_array_length(
         &self,
         owner: DefId,
         len: &syl_hir::MirConstExpr,
     ) -> Result<(), CompileError> {
+        if len.builtin().is_some() {
+            return self.check_length(owner, len);
+        }
         if let Some(name) = len.ident() {
             return self.check_kind(
                 owner,
@@ -118,6 +121,7 @@ impl TypePhaseChecker {
             .as_ref()
             .and_then(MirTypeRef::path_name)
             .unwrap_or("type");
+        Self::check_dimension_expansion(arg)?;
         self.check_kind(owner, arg, expected)?;
         if matches!(expected, "nat" | "bool" | "string" | "Str") {
             Ok(TirGenericArg::Const(
@@ -137,12 +141,25 @@ impl TypePhaseChecker {
         expected: &str,
     ) -> Result<(), CompileError> {
         let name = arg.path_name();
-        let actual = if let Some(kind) = name.and_then(|n| self.generic_kind(owner, n)) {
+        let actual = if arg
+            .type_name()
+            .is_some_and(|n| n == "bits_of" || syl_hir::math::NatBuiltin::resolve(n).is_some())
+            && arg.args().is_some()
+        {
+            if arg.type_name() != Some("bits_of") {
+                for a in arg.args().unwrap_or_default() {
+                    self.check_kind(owner, a, "nat")?;
+                }
+            }
+            "nat"
+        } else if let Some(kind) = name.and_then(|n| self.generic_kind(owner, n)) {
             kind
         } else if let Some(name) = name {
             let term = TirConstTermResolver::new(self, owner).resolve_mir_type_ref(arg);
             let value = match term {
-                TirConstTerm::NatLiteral(_) => Some(TirType::Nat),
+                TirConstTerm::NatLiteral(_)
+                | TirConstTerm::Binary { .. }
+                | TirConstTerm::Builtin { .. } => Some(TirType::Nat),
                 TirConstTerm::BoolLiteral(_) => Some(TirType::Bool),
                 TirConstTerm::Named {
                     resolution: Some(TirConstResolution::Def(def)),
@@ -156,7 +173,10 @@ impl TypePhaseChecker {
                 } if self.hir.local(id).is_some_and(|l| {
                     matches!(
                         l.kind,
-                        HirLocalKind::Const | HirLocalKind::Loop | HirLocalKind::Var
+                        HirLocalKind::Generic
+                            | HirLocalKind::Const
+                            | HirLocalKind::Loop
+                            | HirLocalKind::Var
                     )
                 }) =>
                 {

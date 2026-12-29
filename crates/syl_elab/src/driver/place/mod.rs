@@ -1,4 +1,4 @@
-use crate::eir::{EirBinaryOp, EirBound, EirExpr, EirPlace, EirUnaryOp};
+use crate::eir::{EirBinaryOp, EirBound, EirExpr, EirGuard, EirPlace, EirUnaryOp};
 use std::collections::BTreeMap;
 use syl_hw::ObjectId;
 
@@ -53,26 +53,16 @@ impl DriverObject {
 
 #[non_exhaustive]
 pub(crate) struct DriverObjectTable {
-    objects: BTreeMap<(String, String), ObjectId>,
-    widths: BTreeMap<ObjectId, DriverBound>,
+    objects: BTreeMap<(String, String), Vec<(EirGuard, ObjectId)>>,
+    bounds: Vec<(String, DriverBound)>,
 }
 
 impl DriverObjectTable {
     pub(crate) fn new() -> Self {
         Self {
             objects: BTreeMap::new(),
-            widths: BTreeMap::new(),
+            bounds: Vec::new(),
         }
-    }
-
-    pub(crate) fn intern(&mut self, module: &str, name: &str) -> ObjectId {
-        let key = (module.to_string(), name.to_string());
-        if let Some(id) = self.objects.get(&key) {
-            return *id;
-        }
-        let id = ObjectId::new(self.objects.len());
-        self.objects.insert(key, id);
-        id
     }
 
     pub(crate) fn intern_with_bound(
@@ -80,39 +70,67 @@ impl DriverObjectTable {
         module: &str,
         name: &str,
         width: &EirBound,
+        scope: &EirGuard,
     ) -> ObjectId {
-        let id = self.intern(module, name);
-        self.widths.insert(id, DriverBound::from_eir_bound(width));
+        let declarations = self
+            .objects
+            .entry((module.to_string(), name.to_string()))
+            .or_default();
+        if let Some((_, id)) = declarations.iter().find(|(guard, _)| guard == scope) {
+            return *id;
+        }
+        let id = ObjectId::new(self.bounds.len());
+        self.bounds
+            .push((module.to_owned(), DriverBound::from_eir_bound(width)));
+        declarations.push((scope.clone(), id));
         id
     }
 
     pub(crate) fn width(&self, id: ObjectId) -> Option<&DriverBound> {
-        self.widths.get(&id)
+        self.bounds.get(id.get()).map(|(_, width)| width)
     }
 
-    pub(crate) fn object_id(&self, module: &str, name: &str) -> Option<ObjectId> {
-        self.objects
-            .get(&(module.to_string(), name.to_string()))
-            .copied()
+    pub(crate) fn sibling_width(
+        &self,
+        root: ObjectId,
+        name: &str,
+        scope: &EirGuard,
+    ) -> Option<u64> {
+        // The index can be declared below the array being indexed.
+        let (module, _) = self.bounds.get(root.get())?;
+        self.width(self.object_id(module, name, scope)?)?.value()
     }
 
-    fn object(&self, module: &str, name: &str) -> Option<DriverObject> {
+    pub(crate) fn object_id(&self, module: &str, name: &str, scope: &EirGuard) -> Option<ObjectId> {
+        // Generate blocks may reuse physical names, including at different
+        // widths. Resolve the closest enclosing declaration for each access.
         self.objects
-            .get(&(module.to_string(), name.to_string()))
-            .copied()
-            .map(|id| DriverObject::new(id, name))
+            .get(&(module.to_string(), name.to_string()))?
+            .iter()
+            .filter(|(guard, _)| scope.frames().starts_with(guard.frames()))
+            .max_by_key(|(guard, _)| guard.frames().len())
+            .map(|(_, id)| *id)
     }
 }
 
 #[non_exhaustive]
 pub(crate) struct DriverPlaceResolver<'module, 'objects> {
     module: &'module str,
+    scope: &'module EirGuard,
     objects: &'objects DriverObjectTable,
 }
 
 impl<'module, 'objects> DriverPlaceResolver<'module, 'objects> {
-    pub(crate) fn new(module: &'module str, objects: &'objects DriverObjectTable) -> Self {
-        Self { module, objects }
+    pub(crate) fn new(
+        module: &'module str,
+        scope: &'module EirGuard,
+        objects: &'objects DriverObjectTable,
+    ) -> Self {
+        Self {
+            module,
+            scope,
+            objects,
+        }
     }
 
     pub(crate) fn resolve_place(&self, place: &EirPlace) -> Result<DriverPlace, DriverPlaceError> {
@@ -138,8 +156,8 @@ impl<'module, 'objects> DriverPlaceResolver<'module, 'objects> {
 
     fn ident_place(&self, name: &str) -> Result<DriverPlace, DriverPlaceError> {
         self.objects
-            .object(self.module, name)
-            .map(DriverPlace::Object)
+            .object_id(self.module, name, self.scope)
+            .map(|id| DriverPlace::Object(DriverObject::new(id, name)))
             .ok_or_else(|| DriverPlaceError::UnknownObject {
                 module: self.module.to_string(),
                 name: name.to_string(),

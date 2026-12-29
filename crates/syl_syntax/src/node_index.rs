@@ -130,7 +130,7 @@ impl<'a> AstNodeIndexBuilder<'a> {
         kind: AstNodeKind,
         span: Span,
         parent: Option<NodeHandle>,
-        value: u64,
+        value: u128,
     ) -> NodeHandle {
         self.push_seed(kind, span, parent, local_seed_int(value))
     }

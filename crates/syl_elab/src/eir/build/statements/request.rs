@@ -26,7 +26,6 @@ pub(crate) struct RegEmit<'a> {
     pub(crate) ty: Option<MirTypeRef>,
     pub(crate) reset: Option<&'a ElabRegReset>,
     pub(crate) span: Span,
-    pub(crate) body: &'a ElabBlock,
 }
 
 #[non_exhaustive]

@@ -5,15 +5,28 @@ use crate::CompileError;
 #[non_exhaustive]
 pub(crate) struct EirValidator<'a> {
     modules: &'a [EirModule],
+    parameter_default: bool,
 }
 
 impl<'a> EirValidator<'a> {
     pub(crate) fn new(modules: &'a [EirModule]) -> Self {
-        Self { modules }
+        Self {
+            modules,
+            parameter_default: false,
+        }
     }
 
     pub(crate) fn validate(&self) -> Result<(), CompileError> {
+        let defaults = Self {
+            parameter_default: true,
+            ..*self
+        };
         for module in self.modules {
+            for param in module.params() {
+                if let Some((expr, span)) = &param.default_expr {
+                    defaults.check_expr(expr, &EirOrigin::new(*span, Vec::new()))?;
+                }
+            }
             for port in module.ports() {
                 self.check_expr(port.width_bound().expr(), port.origin())?;
             }
@@ -41,6 +54,7 @@ impl<'a> EirValidator<'a> {
                 self.check_expr(depth.expr(), origin)
             }
             EirItem::MemoryWrite {
+                mask,
                 clock,
                 enable,
                 addr,
@@ -49,6 +63,9 @@ impl<'a> EirValidator<'a> {
                 origin,
                 ..
             } => {
+                if let Some((mask, _, _)) = mask {
+                    self.check_expr(mask, origin)?;
+                }
                 for expr in [clock, enable, addr, data] {
                     self.check_expr(expr, origin)?;
                 }
@@ -239,6 +256,14 @@ impl<'a> EirValidator<'a> {
             EirExpr::Index { value, index } => {
                 self.check_expr(value, origin)?;
                 self.check_expr(index, origin)
+            }
+            // Syl functions are evaluated at elaboration time. A surviving
+            // call would emit an undeclared function in the module header.
+            EirExpr::Call { name, .. } if self.parameter_default && !name.starts_with('$') => {
+                Err(CompileError::lowering_at(
+                    crate::EirError::InvalidElaborationExpression,
+                    origin.span(),
+                ))
             }
             EirExpr::Call { args, .. } => self.check_exprs(args, origin),
             EirExpr::Ident(_)

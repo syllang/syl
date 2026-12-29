@@ -1,0 +1,19 @@
+use std.bus.SimpleBus
+use TimerCsr.TimerCsr
+
+cell Peripheral<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    bus: in SimpleBus<8, 32>.slave,
+    busy: in Bit, count: in UInt<32>, events: in UInt<3>,
+    enabled: out Bit, divider: out UInt<12>, reload: out Bit, irq: out Bit,
+) {
+    signal flags: UInt<3>
+    let registers = place TimerCsr<D>(
+        clk: clk, rst: rst, bus: bus,
+        rw_control_enable: enabled, rw_control_divider: divider,
+        pulse_control_reload: reload,
+        ro_status_busy: busy, set_status_events: events,
+        w1c_status_events: flags, ro_count_value: count,
+    )
+    irq := not (flags eq 0)
+}

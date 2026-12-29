@@ -1,9 +1,12 @@
+mod dimensions;
+
 use crate::{
     eir::{EirBinaryOp, EirBound, EirExpr},
     map_ir::{MapBinaryOp, MapConstExpr, MapTypeRef, MapUnaryOp},
-    mir::{MirBinaryOp, MirConstExpr, MirConstExprFacts, MirTypeRef, MirUnaryOp},
+    mir::{MirBinaryOp, MirConstExpr, MirTypeRef, MirUnaryOp},
     program::{
         ElabBundleItem, ElabConstItem, ElabDefKind, ElabEnumItem, ElabInterfaceItem, ElabProgram,
+        ElabSignatureGenericParam,
     },
 };
 use std::collections::HashMap;
@@ -94,6 +97,8 @@ impl MapTypeLowerer {
                 MapBinaryOp::Div => MirBinaryOp::Div,
                 MapBinaryOp::Rem => MirBinaryOp::Rem,
                 MapBinaryOp::Shl => MirBinaryOp::Shl,
+                MapBinaryOp::Shr => MirBinaryOp::Shr,
+                MapBinaryOp::AShr => MirBinaryOp::AShr,
                 MapBinaryOp::BitAnd => MirBinaryOp::BitAnd,
                 MapBinaryOp::BitOr => MirBinaryOp::BitOr,
                 MapBinaryOp::BitXor => MirBinaryOp::BitXor,
@@ -127,25 +132,28 @@ where
         ty.args()?.first()
     }
 
-    pub(super) fn subst_bundle_field_type(
+    pub(super) fn subst_field_type(
         &self,
         owner: Option<DefId>,
-        bundle_ty: &MirTypeRef,
+        aggregate: &MirTypeRef,
         field_ty: &MirTypeRef,
     ) -> MirTypeRef {
-        let Some(args) = self.type_args(bundle_ty) else {
+        let Some(def) = self.type_def_id(owner, aggregate) else {
             return field_ty.clone();
         };
-        let Some(bundle) = self.bundle_for_type(owner, bundle_ty) else {
-            return field_ty.clone();
+        // Field declarations resolve in the aggregate's module. Resolve
+        // nominal types and constants before substituting caller arguments.
+        let field = self.canonicalize_declared_type(def, field_ty);
+        let Some(args) = aggregate.args() else {
+            return field;
         };
-        let mut replacements = HashMap::new();
-        for (idx, generic) in bundle.generics.iter().enumerate() {
-            if let Some(arg) = args.get(idx) {
-                replacements.insert(generic.name.clone(), arg.clone());
-            }
-        }
-        self.subst_type_vars(field_ty, &replacements)
+        let replacements = ElabTypeDefinitionResolver::new(self.program)
+            .generics(def)
+            .iter()
+            .zip(args)
+            .map(|(param, arg)| (param.name.clone(), arg.clone()))
+            .collect();
+        self.subst_type_vars(&field, &replacements)
     }
 
     pub(super) fn width(&self, owner: Option<DefId>, ty: &MirTypeRef) -> String {
@@ -155,7 +163,7 @@ where
         if let Some((len, elem)) = ty.array() {
             return format!(
                 "({})*({})",
-                self.array_len_key(owner, len),
+                self.length_bound(owner, len).source(),
                 self.width(owner, elem)
             );
         }
@@ -169,25 +177,49 @@ where
     }
 
     pub(super) fn width_bound(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirBound {
-        EirBound::new(self.width(owner, ty), self.width_expr(owner, ty))
+        let mut bound = EirBound::new(self.width(owner, ty), self.width_expr(owner, ty));
+        // Keep the parametric expression for simulation and RTL. Only DRC
+        // uses this fallback for non-affine dimensions with known defaults.
+        if let Some((len, _)) = ty.array()
+            && len.builtin().is_some()
+            && let Some(owner) = owner
+            && let Some(cell) = self.program.callable_by_def(owner)
+        {
+            let mut env = Env::with_owner(owner);
+            for p in cell.generics() {
+                if let (Some(e), Some(t)) = (&p.default, &p.kind)
+                    && let Some(n) = Self::eval_local_nat_expr(&self.elab_expr(e, &env), &env)
+                {
+                    env.insert(&p.name, EirExpr::Int(n), t.clone());
+                }
+            }
+            bound.default_value = Self::eval_local_nat_expr(bound.expr(), &env);
+        }
+        bound
     }
 
     pub(super) fn width_expr(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
+        self.width_expr_inner(owner, ty, false)
+    }
+
+    // Local array bounds may remain opaque to the driver checker. A layout
+    // used as a parameter must carry its arithmetic into the caller.
+    fn width_expr_inner(&self, owner: Option<DefId>, ty: &MirTypeRef, parameter: bool) -> EirExpr {
         if let Some(path) = ty.path() {
-            return self.path_width_expr(owner, ty, path);
+            return self.path_width_expr(owner, ty, path, parameter);
         }
         if let Some((len, elem)) = ty.array() {
             return EirExpr::binary(
                 EirBinaryOp::Mul,
-                self.const_expr_value(owner, len),
-                self.width_expr(owner, elem),
+                self.dimension_bound(owner, len, parameter).expr().clone(),
+                self.width_expr_inner(owner, elem, parameter),
             );
         }
         if ty.view_select().is_some() {
             return EirExpr::Int(1);
         }
         if ty.args().is_some() {
-            return self.generic_width_expr(owner, ty);
+            return self.generic_width_expr(owner, ty, parameter);
         }
         EirExpr::Int(1)
     }
@@ -199,7 +231,7 @@ where
         let parts: Vec<String> = bundle
             .fields
             .iter()
-            .map(|field| self.width(owner, &self.subst_bundle_field_type(owner, ty, &field.ty)))
+            .map(|field| self.width(owner, &self.subst_field_type(owner, ty, &field.ty)))
             .collect();
         if parts.is_empty() {
             "1".to_string()
@@ -208,7 +240,7 @@ where
         }
     }
 
-    pub(super) fn bundle_width_expr(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
+    fn bundle_width_expr(&self, owner: Option<DefId>, ty: &MirTypeRef, parameter: bool) -> EirExpr {
         let Some(bundle) = self.bundle_for_type(owner, ty) else {
             return EirExpr::Int(1);
         };
@@ -216,14 +248,62 @@ where
         let Some(first) = fields.next() else {
             return EirExpr::Int(1);
         };
-        let first_ty = self.subst_bundle_field_type(owner, ty, &first.ty);
-        fields.fold(self.width_expr(owner, &first_ty), |sum, field| {
-            let field_ty = self.subst_bundle_field_type(owner, ty, &field.ty);
-            EirExpr::binary(EirBinaryOp::Add, sum, self.width_expr(owner, &field_ty))
-        })
+        let first_ty = self.subst_field_type(owner, ty, &first.ty);
+        fields.fold(
+            self.width_expr_inner(owner, &first_ty, parameter),
+            |sum, field| {
+                let field_ty = self.subst_field_type(owner, ty, &field.ty);
+                EirExpr::binary(
+                    EirBinaryOp::Add,
+                    sum,
+                    self.width_expr_inner(owner, &field_ty, parameter),
+                )
+            },
+        )
+    }
+
+    fn math_source(op: syl_hir::math::NatBuiltin, a: &[String]) -> String {
+        match (op, a) {
+            (syl_hir::math::NatBuiltin::Clog2, [n]) => format!("$clog2({n})"),
+            (syl_hir::math::NatBuiltin::Pow2, [n]) => format!("(1 << ({n}))"),
+            (syl_hir::math::NatBuiltin::Min | syl_hir::math::NatBuiltin::Max, [a, b]) => {
+                let cmp = if op == syl_hir::math::NatBuiltin::Min {
+                    "<"
+                } else {
+                    ">"
+                };
+                format!("(({a}) {cmp} ({b}) ? ({a}) : ({b}))")
+            }
+            _ => "0".into(),
+        }
     }
 
     pub(super) fn type_value(&self, owner: Option<DefId>, ty: &MirTypeRef) -> String {
+        if let Some(expr) = ty.nat_expr() {
+            return self.dimension_bound(owner, expr, true).source().to_owned();
+        }
+        if let Some(args) = ty.args() {
+            if ty.type_name() == Some("bits_of")
+                && let [arg] = args
+            {
+                return self.width(owner, arg);
+            }
+            if let Some(op) = ty.type_name().and_then(syl_hir::math::NatBuiltin::resolve) {
+                let a = args
+                    .iter()
+                    .map(|a| self.type_value(owner, a))
+                    .collect::<Vec<_>>();
+                if let Ok(ns) = a
+                    .iter()
+                    .map(|s| s.parse::<u64>())
+                    .collect::<Result<Vec<_>, _>>()
+                    && let Some(n) = op.evaluate(&ns)
+                {
+                    return n.to_string();
+                }
+                return Self::math_source(op, &a);
+            }
+        }
         if ty.path().is_none() {
             return self.width(owner, ty);
         }
@@ -237,6 +317,24 @@ where
     }
 
     pub(super) fn type_value_expr(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
+        if let Some(expr) = ty.nat_expr() {
+            return self.dimension_bound(owner, expr, true).expr().clone();
+        }
+        if let Some(args) = ty.args() {
+            if ty.type_name() == Some("bits_of")
+                && let [arg] = args
+            {
+                return self.width_expr_inner(owner, arg, true);
+            }
+            if let Some(op) = ty.type_name().and_then(syl_hir::math::NatBuiltin::resolve) {
+                return self.math_expr(
+                    op,
+                    args.iter()
+                        .map(|a| self.type_value_expr(owner, a))
+                        .collect(),
+                );
+            }
+        }
         let Some(name) = ty.path_name() else {
             return self.width_expr(owner, ty);
         };
@@ -296,16 +394,12 @@ where
         ty: &MirTypeRef,
     ) -> MirTypeRef {
         owner
-            .map(|owner| self.canonicalize_type_for_owner(owner, ty))
+            .map(|owner| self.canonicalize_type_for_owner(owner, ty, true))
             .unwrap_or_else(|| ty.clone())
     }
 
     pub(super) fn type_name(&self, ty: &MirTypeRef) -> Option<String> {
         ty.type_name().map(str::to_string)
-    }
-
-    pub(super) fn type_args<'b>(&self, ty: &'b MirTypeRef) -> Option<&'b [MirTypeRef]> {
-        ty.args()
     }
 
     pub(super) fn subst_type_vars(
@@ -318,14 +412,6 @@ where
 
     pub(super) fn type_arg_value(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
         self.type_value_expr(owner, ty)
-    }
-
-    pub(super) fn array_len_key(&self, owner: Option<DefId>, len: &MirConstExpr) -> String {
-        self.array_len_expr(owner, len).fact_key()
-    }
-
-    pub(super) fn array_len_expr(&self, owner: Option<DefId>, len: &MirConstExpr) -> EirExpr {
-        self.const_expr_value(owner, len)
     }
 
     fn path_width(&self, owner: Option<DefId>, ty: &MirTypeRef, path: &[String]) -> String {
@@ -345,7 +431,13 @@ where
         }
     }
 
-    fn path_width_expr(&self, owner: Option<DefId>, ty: &MirTypeRef, path: &[String]) -> EirExpr {
+    fn path_width_expr(
+        &self,
+        owner: Option<DefId>,
+        ty: &MirTypeRef,
+        path: &[String],
+        parameter: bool,
+    ) -> EirExpr {
         match path.last().map(String::as_str) {
             Some("Bit" | "bool" | "Clock" | "Reset") => EirExpr::Int(1),
             Some("nat") => EirExpr::Int(32),
@@ -353,7 +445,7 @@ where
                 if let Some(enm) = self.enum_for_type(owner, ty) {
                     self.enum_width_expr(owner, enm)
                 } else if self.bundle_for_type(owner, ty).is_some() {
-                    self.bundle_width_expr(owner, ty)
+                    self.bundle_width_expr(owner, ty, parameter)
                 } else {
                     EirExpr::ident(format!("{name}_WIDTH"))
                 }
@@ -374,7 +466,12 @@ where
         self.bundle_width(owner, ty)
     }
 
-    fn generic_width_expr(&self, owner: Option<DefId>, ty: &MirTypeRef) -> EirExpr {
+    fn generic_width_expr(
+        &self,
+        owner: Option<DefId>,
+        ty: &MirTypeRef,
+        parameter: bool,
+    ) -> EirExpr {
         let is_int = matches!(ty.type_name(), Some("UInt" | "Bits" | "SInt"));
         if is_int {
             return ty
@@ -383,23 +480,7 @@ where
                 .map(|arg| self.type_value_expr(owner, arg))
                 .unwrap_or(EirExpr::Int(1));
         }
-        self.bundle_width_expr(owner, ty)
-    }
-
-    fn const_expr_value(&self, owner: Option<DefId>, expr: &MirConstExpr) -> EirExpr {
-        if let Some(value) = expr.nat_value() {
-            return EirExpr::Int(value);
-        }
-        if let Some(value) = expr.bool_value() {
-            return EirExpr::Bool(value);
-        }
-        if let Some(name) = expr.ident() {
-            return self.type_value_expr(
-                owner,
-                &MirTypeRef::path_type(vec![name.into()], expr.span()),
-            );
-        }
-        EirExpr::ident(expr.fact_key())
+        self.bundle_width_expr(owner, ty, parameter)
     }
 
     pub(super) fn type_def_id(&self, owner: Option<DefId>, ty: &MirTypeRef) -> Option<DefId> {
@@ -456,20 +537,25 @@ where
             })
     }
 
-    fn canonicalize_type_for_owner(&self, owner: DefId, ty: &MirTypeRef) -> MirTypeRef {
+    // A declaration still needs unqualified formal parameters for substitution.
+    pub(super) fn canonicalize_declared_type(&self, owner: DefId, ty: &MirTypeRef) -> MirTypeRef {
+        self.canonicalize_type_for_owner(owner, ty, false)
+    }
+
+    fn canonicalize_type_for_owner(&self, owner: DefId, ty: &MirTypeRef, bind: bool) -> MirTypeRef {
         if let Some(path) = ty.path() {
-            return self.canonicalize_path_type(owner, ty, path);
+            return self.canonicalize_path_type(owner, ty, path, bind);
         }
         if let Some((len, elem)) = ty.array() {
             return MirTypeRef::array_type(
                 len.clone(),
-                self.canonicalize_type_for_owner(owner, elem),
+                self.canonicalize_type_for_owner(owner, elem, bind),
                 ty.span(),
             );
         }
         if let Some((base, view)) = ty.view_select() {
             return MirTypeRef::view_select_type(
-                self.canonicalize_type_for_owner(owner, base),
+                self.canonicalize_type_for_owner(owner, base, bind),
                 view.to_string(),
                 ty.span(),
             );
@@ -479,10 +565,10 @@ where
                 .args()
                 .unwrap_or_default()
                 .iter()
-                .map(|arg| self.canonicalize_type_for_owner(owner, arg))
+                .map(|arg| self.canonicalize_type_for_owner(owner, arg, bind))
                 .collect();
             return MirTypeRef::generic_type(
-                self.canonicalize_type_for_owner(owner, base),
+                self.canonicalize_type_for_owner(owner, base, bind),
                 args,
                 ty.span(),
             );
@@ -490,18 +576,41 @@ where
         ty.clone()
     }
 
-    fn canonicalize_path_type(&self, owner: DefId, ty: &MirTypeRef, path: &[String]) -> MirTypeRef {
-        let def = if path.len() == 1 {
-            self.program.resolve_def_id(owner, &path[0])
-        } else {
-            self.program.canonical_def_id(path)
-        };
+    fn canonicalize_path_type(
+        &self,
+        owner: DefId,
+        ty: &MirTypeRef,
+        path: &[String],
+        bind: bool,
+    ) -> MirTypeRef {
+        // An open type argument can cross another cell's lexical scope
+        // through inplace. Keep its owner so it stays a width parameter even
+        // if that cell sees a definition with the same unqualified name.
+        if bind
+            && let [name] = path
+            && self.program.callable_by_def(owner).is_some_and(|cell| {
+                cell.generics()
+                    .iter()
+                    .any(|g| g.kind.is_none() && g.name == *name)
+            })
+            && let Some(parent) = self.program.canonical_path(owner)
+        {
+            let mut qualified = parent.segments().to_vec();
+            qualified.push(name.clone());
+            return MirTypeRef::path_type(qualified, ty.span());
+        }
+        let def = ElabTypeDefinitionResolver::new(self.program).path_def_id(owner, path);
         let Some(def) = def else {
             return ty.clone();
         };
         if !matches!(
             self.program.def_kind(def),
-            Some(ElabDefKind::Enum | ElabDefKind::Bundle | ElabDefKind::Interface)
+            Some(
+                ElabDefKind::Enum
+                    | ElabDefKind::Bundle
+                    | ElabDefKind::Interface
+                    | ElabDefKind::Const
+            )
         ) {
             return ty.clone();
         }
@@ -566,8 +675,25 @@ impl<'a> ElabTypeDefinitionResolver<'a> {
         None
     }
 
+    fn generics(&self, owner: DefId) -> &[ElabSignatureGenericParam] {
+        if let Some(cell) = self.program.callable_by_def(owner) {
+            cell.generics()
+        } else if let Some(bundle) = self.program.bundle_by_def(owner) {
+            &bundle.generics
+        } else if let Some(interface) = self.program.interface_by_def(owner) {
+            &interface.generics
+        } else {
+            &[]
+        }
+    }
+
     fn path_def_id(&self, owner: DefId, path: &[String]) -> Option<DefId> {
         if path.len() == 1 {
+            // Keep the same lexical precedence as TIR. A type parameter T
+            // hides any visible bundle or enum with the same name.
+            if self.generics(owner).iter().any(|g| g.name == path[0]) {
+                return None;
+            }
             return self.program.resolve_def_id(owner, &path[0]);
         }
         self.program.canonical_def_id(path)

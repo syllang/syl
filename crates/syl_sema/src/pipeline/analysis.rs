@@ -112,16 +112,18 @@ impl HirAnalysis {
         if let Some(definition) = self.expression_definition_at(span) {
             return Some(definition);
         }
+        // A field, port or enclosing definition spans its type annotation.
+        // Prefer the narrower reference when the cursor is inside that type.
+        if let Some(definition) = self.type_definition_at(span) {
+            return Some(definition);
+        }
         if let Some(definition) = self.member_definition_at(span) {
             return Some(definition);
         }
         if let Some(definition) = self.member_decl_definition_at(span) {
             return Some(definition);
         }
-        if let Some(definition) = self.def_decl_definition_at(span) {
-            return Some(definition);
-        }
-        self.type_definition_at(span)
+        self.def_decl_definition_at(span)
     }
 
     pub fn hover_at(&self, span: Span) -> Option<HoverInfo> {

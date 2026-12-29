@@ -22,7 +22,7 @@ pub fn try_generate_cuda(d: &SimDesign, options: CodegenOptions) -> Result<Gener
             b
         })
         .collect::<Vec<_>>();
-    let memory_words = d.memories.iter().map(|m| m.depth as usize).sum();
+    let memory_words = d.memories.iter().map(|m| m.storage_words()).sum();
     let selected = options
         .family_index
         .map(|i| d.instance_families().get(i).ok_or("unknown family index"))
@@ -39,6 +39,15 @@ pub fn try_generate_cuda(d: &SimDesign, options: CodegenOptions) -> Result<Gener
         d.assertions.len().max(1)
     );
     source.push_str(include_str!("device.cuh"));
+    source.push_str("__device__ void load_image(Frame f){\n");
+    let mut offset = 0usize;
+    for mem in &d.memories {
+        for (addr, n) in mem.initial_words() {
+            writeln!(source, "f.mem[{}ull*f.batch+f.b]={n}ull;", offset + addr).unwrap();
+        }
+        offset += mem.storage_words();
+    }
+    source.push_str("}\n");
     let mut drive = String::new();
     let mut outputs = Vec::new();
     let mut port_end = 0u64;
@@ -76,8 +85,8 @@ pub fn try_generate_cuda(d: &SimDesign, options: CodegenOptions) -> Result<Gener
     {
         return Err("clock must be a top port".into());
     }
-    if d.memories.iter().any(|m| m.width > 64) {
-        return Err("memory word exceeds 64 bits".into());
+    if d.memories.iter().any(|m| m.width > 128) {
+        return Err("memory word exceeds 128 bits".into());
     }
     writeln!(
         source,

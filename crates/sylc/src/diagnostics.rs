@@ -4,6 +4,19 @@ use std::{fmt::Write, path::Path};
 use syl_session::{DocumentUri, ProjectError};
 use syl_span::{Diagnostic, DiagnosticSeverity, SourceFile, SourceMap, Span};
 
+#[derive(Default)]
+pub(crate) struct Report {
+    pub(crate) source_map: SourceMap,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+}
+impl Report {
+    pub(crate) fn has_errors(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|d| d.severity == DiagnosticSeverity::Error)
+    }
+}
+
 pub(crate) struct DiagnosticRenderer<'a> {
     sources: &'a SourceMap,
     display_base: &'a Path,
@@ -51,8 +64,9 @@ impl<'a> DiagnosticRenderer<'a> {
     }
 
     fn display_path(&self, file: &SourceFile) -> String {
-        DocumentUri::new(file.uri()).to_file_path().map_or_else(
-            || file.uri().to_string(),
+        let uri = file.artifact_uri();
+        DocumentUri::new(uri).to_file_path().map_or_else(
+            || uri.to_string(),
             |path| {
                 path.strip_prefix(self.display_base)
                     .unwrap_or(&path)
@@ -67,7 +81,7 @@ impl<'a> DiagnosticRenderer<'a> {
         let range = SourceRange::new(file.text(), span);
         Some(JsonLocation {
             file: self.display_path(file),
-            uri: file.uri().into(),
+            uri: file.artifact_uri().into(),
             byte_start: span.start,
             byte_end: span.end,
             start_line: range.start_line + 1,
@@ -251,13 +265,25 @@ impl<'a> SourceRange<'a> {
     }
 }
 
+pub(crate) fn cli_error(code: &str, message: impl Into<String>) -> Box<Diagnostic> {
+    Box::new(
+        Diagnostic::new(Span::default(), message)
+            .with_code(code)
+            .with_source("sylc"),
+    )
+}
+
+pub(crate) fn project_error_io(err: std::io::Error) -> Box<Diagnostic> {
+    cli_error("E_IO", err.to_string())
+}
+
 pub(crate) fn project_error(error: ProjectError) -> Box<Diagnostic> {
     let code = match &error {
         ProjectError::ManifestParse { .. } => "E_MANIFEST_PARSE",
         ProjectError::ManifestInvalid { .. } => "E_MANIFEST_INVALID",
         ProjectError::OpaqueSummaryParse { .. } => "E_OPAQUE_SUMMARY_PARSE",
         ProjectError::OpaqueSummaryInvalid { .. } => "E_OPAQUE_SUMMARY_INVALID",
-        _ => "E_PROJECT",
+        _ => error.dependency_code().unwrap_or("E_PROJECT"),
     };
     Box::new(
         Diagnostic::new(Span::default(), error.to_string())

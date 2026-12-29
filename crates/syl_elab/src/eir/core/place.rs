@@ -25,6 +25,37 @@ pub(crate) enum EirPlace {
 pub(crate) struct EirPlaceError;
 
 impl EirPlace {
+    pub(crate) fn root_name(&self) -> &str {
+        let mut place = self;
+        loop {
+            match place {
+                Self::Ident(name) => return name,
+                Self::Slice { base, .. }
+                | Self::IndexedPartSelect { base, .. }
+                | Self::Index { base, .. } => place = base,
+            }
+        }
+    }
+
+    /// Memory objects are tracked by word width. The first index selects an
+    /// unpacked address, while subsequent projections still select packed bits.
+    /// Address dependencies are collected separately from the full expression.
+    pub(crate) fn remove_memory_address(&mut self) {
+        let mut place = self;
+        loop {
+            match place {
+                Self::Index { base, .. } if matches!(**base, Self::Ident(_)) => {
+                    *place = (**base).clone();
+                    return;
+                }
+                Self::Ident(_) => return,
+                Self::Slice { base, .. }
+                | Self::IndexedPartSelect { base, .. }
+                | Self::Index { base, .. } => place = base,
+            }
+        }
+    }
+
     pub(crate) fn to_expr(&self) -> EirExpr {
         match self {
             Self::Ident(name) => EirExpr::Ident(name.clone()),

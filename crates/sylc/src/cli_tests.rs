@@ -156,7 +156,7 @@ fn repeated_root_recovery_respects_equals_values_and_end_of_options() {
 #[cfg(unix)]
 #[test]
 fn repeated_roots_preserve_non_utf8_paths() {
-    use std::os::unix::ffi::OsStringExt;
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
     let path = OsString::from_vec(b"--std-root=\xff".to_vec());
     let app = SylcApp::try_parse_from([
         OsString::from("sylc"),
@@ -180,6 +180,7 @@ fn multi_file_options_require_emission_and_consistent_destinations() {
         vec!["--out-dir", "dir"],
         vec!["--filelist", "list"],
         vec!["--source-comments"],
+        vec!["--source-map", "map.json"],
     ] {
         for before in [true, false] {
             let mut args = vec!["sylc"];
@@ -197,7 +198,127 @@ fn multi_file_options_require_emission_and_consistent_destinations() {
         vec!["sylc", "--out", "one", "emit", "--out-dir", "many"],
         vec!["sylc", "emit", "--out", "one", "--out-dir", "many"],
         vec!["sylc", "--filelist", "list"],
+        vec![
+            "sylc",
+            "--source-map",
+            "a.json",
+            "emit",
+            "--source-map",
+            "b.json",
+        ],
     ] {
         assert!(parse(&args).is_err(), "{args:?}");
+    }
+}
+
+#[test]
+fn command_names_can_be_values_on_both_sides_of_emit() {
+    let invocation = parse(&[
+        "sylc",
+        "--manifest",
+        "init",
+        "--out-dir",
+        "check",
+        "--std-root",
+        "new",
+        "--package-root",
+        "test",
+        "emit",
+        "--filelist",
+        "fmt",
+        "--std-root=sim",
+        "--package-root",
+        "emit",
+        "--source-comments",
+        "--",
+        "check",
+        "--std-root=literal",
+    ])
+    .unwrap();
+    assert_eq!(invocation.common.manifest, Some("init".into()));
+    assert_eq!(
+        invocation.common.std_roots,
+        [PathBuf::from("new"), PathBuf::from("sim")]
+    );
+    assert_eq!(
+        invocation.common.package_roots,
+        [PathBuf::from("test"), PathBuf::from("emit")]
+    );
+    assert_eq!(
+        invocation.inputs,
+        [PathBuf::from("check"), PathBuf::from("--std-root=literal")]
+    );
+    assert_eq!(
+        invocation.mode,
+        RunMode::Emit(OutputArgs {
+            out_dir: Some("check".into()),
+            filelist: Some("fmt".into()),
+            source_comments: true,
+            ..Default::default()
+        })
+    );
+}
+
+#[test]
+fn workflow_subcommands_cannot_discard_legacy_inputs_or_outputs() {
+    for command in [
+        &["init"][..],
+        &["new", "demo"],
+        &["fmt"],
+        &["test"],
+        &["sim", "top.syl", "--top", "Top"],
+    ] {
+        for legacy in [
+            &["input.syl"][..],
+            &["--out", "out.sv"],
+            &["--source-comments"],
+        ] {
+            let mut args = vec!["sylc"];
+            args.extend_from_slice(legacy);
+            args.extend_from_slice(command);
+            let message = parse(&args).unwrap_err();
+            assert!(
+                message.starts_with("unexpected emit arguments before "),
+                "{args:?}: {message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn option_values_cannot_swallow_a_flag_or_an_end_of_options_marker() {
+    for args in [
+        vec!["sylc", "--out", "--no-std", "top.syl"],
+        vec!["sylc", "emit", "--out-dir", "--", "top.syl"],
+        vec!["sylc", "--manifest", "--std-root=src", "check"],
+        vec!["sylc", "--std-root", "--", "top.syl"],
+    ] {
+        assert!(SylcApp::try_parse_from(&args).is_err(), "{args:?}");
+    }
+    let invocation = parse(&["sylc", "--out", "-", "top.syl"]).unwrap();
+    assert_eq!(
+        invocation.mode,
+        RunMode::Emit(OutputArgs {
+            out_path: Some("-".into()),
+            ..Default::default()
+        })
+    );
+}
+
+#[test]
+fn top_selection_is_explicit_and_confined_to_emit_arguments() {
+    for mode in ["emit", "check", "sim", "test"] {
+        let invocation = parse(&["sylc", "--top", mode, "emit", "file.syl"]).unwrap();
+        assert!(
+            matches!(invocation.mode, RunMode::Emit(args) if args.top.as_deref() == Some(mode))
+        );
+    }
+    for args in [
+        vec!["sylc", "--top", "A", "emit", "--top", "B", "file.syl"],
+        vec!["sylc", "--top", "A", "check", "file.syl"],
+        vec!["sylc", "check", "--top", "A", "file.syl"],
+        vec!["sylc", "--top", "A", "sim", "file.syl", "--top", "B"],
+    ] {
+        assert!(parse(&args).is_err(), "accepted {args:?}");
     }
 }

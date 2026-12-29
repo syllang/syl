@@ -20,6 +20,48 @@ fn accepts(source: &str) {
 const MISMATCH: &str = "E_MIDDLE_TYPE_MISMATCH";
 
 #[test]
+fn generic_defaults_reject_division_and_remainder_by_known_zero() {
+    const INVALID: &str = "E_MIDDLE_INVALID_CONST_BINARY";
+    let source = "cell G<N:nat=1/0,W:nat=2%0>(){}";
+    let spans = diagnostics(source)
+        .into_iter()
+        .filter(|d| d.code.as_deref() == Some(INVALID))
+        .map(|d| d.span.start)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        spans,
+        [source.find('0').unwrap(), source.rfind('0').unwrap()]
+    );
+    for source in [
+        "cell G<W:nat=pow2(7)/0>(x:in UInt<W>)->y:UInt<W>{y:=x}",
+        "cell G<W:nat=9 % (2 - 2)>(){}",
+        "cell G<W:nat=max(1,pow2(7)/(4-4))>(){}",
+        "const ZERO:nat=0 cell G<W:nat=10 / ZERO>(){}",
+        "fn f()->nat{0} cell G<W:nat=pow2(7)/f()>(){}",
+        "cell G<N:nat,W:nat=N/0>(){}",
+        "cell G<N:nat=0,W:nat=16/N>(){}",
+        "cell G<N:nat,W:nat=16/N>(){} cell Top(){place G<0>()}",
+        "cell G<N:nat=0,W:nat=match N{0=>16/N,_=>1,}>(){}",
+        "cell G<W:nat=select priority{1=>16/0,default=>1,}>(){}",
+        "cell G<W:nat=select priority{(false || ((1/0) eq 0))=>16,default=>1,}>(){}",
+    ] {
+        rejects(source, INVALID);
+    }
+    for source in [
+        "cell G<N:nat,W:nat=16/N>(){}",
+        "cell G<N:nat,W:nat=16/N>(){} cell Top(){place G<4>()}",
+        "cell G<N:nat,W:nat=16/N>(){} cell Top(){place G<0,8>()}",
+        "cell G<N:nat,W:nat=16/N>(){} cell Top<X:nat>(){place G<0,X>()}",
+        "cell G<N:nat=0,W:nat=select priority{N eq 0=>1,default=>16/N,}>(){}",
+        "cell G<N:nat=0,W:nat=match N{0=>1,_=>16/N,}>(){}",
+        "cell G<W:nat=select priority{(true || ((1/0) eq 0))=>16,default=>1,}>(){}",
+        "cell G<W:nat=select priority{(false && ((1%0) eq 0))=>16,default=>1,}>(){}",
+    ] {
+        accepts(source);
+    }
+}
+
+#[test]
 fn drivers_registers_and_callers_require_identical_types() {
     for (a, b) in [
         ("UInt<4>", "UInt<8>"),
@@ -353,4 +395,214 @@ fn dependent_defaults_resolve_in_the_instantiated_scope() {
 fn reset_input_is_not_bit_data_for_a_release_register() {
     rejects("@cdc_sync(r,o,c) cell Bridge<D:Domain>(c:in Clock<D>,r:in Reset<D,Async,ActiveHigh>)->o:Reset<D>{
         reg s1:Bit reset(r,1) reg s2:Bit reset(r,1) next s1:=0 next s2:=r o:=s2 }",MISMATCH);
+}
+
+#[test]
+fn computed_interface_dimensions_do_not_specialize_to_generic_defaults() {
+    let cell = "interface Pins<N:nat>{lanes:[N / 8] Bit view sink{in lanes}}
+    cell Capture<W:nat=32>(clk:in Clock,rst:in Reset,en:in Bit,up:in Pins<W>.sink)->held:[W / 8] Bit {
+        reg data:[W / 8] Bit reset(rst,zero<[W / 8] Bit>())
+        next data:=select priority{en=>up.lanes,default=>data,}
+        held:=data
+    }";
+    accepts(cell);
+    accepts(&cell.replace("W:nat=32", "W:nat=64"));
+    accepts(
+        &cell
+            .replace("Pins<W>", "Pins<64>")
+            .replace("[W / 8]", "[8]"),
+    );
+    rejects(
+        &cell
+            .replace("Pins<W>", "Pins<64>")
+            .replace("[W / 8]", "[4]"),
+        MISMATCH,
+    );
+    rejects(&cell.replace("[W / 8]", "[W / 4]"), MISMATCH);
+}
+
+#[test]
+fn computed_array_lengths_follow_cell_and_map_arguments_and_results() {
+    let pass = "cell Pass<N:nat>(x:in [N / 8] Bit)->y:[N / 8] Bit { y:=x }
+    cell Top(x:in [4] Bit)->y:[4] Bit { let result=place Pass<32>(x:x) y:=result }";
+    accepts(pass);
+    rejects(&pass.replace("Pass<32>", "Pass<16>"), MISMATCH);
+    rejects(&pass.replace("y:[4]", "y:[8]"), MISMATCH);
+    accepts(
+        "map echo<N:nat>(x:[N / 8] Bit)->[N / 8] Bit = x
+        cell Top<W:nat=32>(x:in [W / 8] Bit)->y:[W / 8] Bit { y:=echo<W>(x) }",
+    );
+    accepts(
+        "interface Bus<N:nat>{lanes:[N / 8] Bit view sink{in lanes}}
+        cell Read<N:nat>(bus:in Bus<N>.sink)->y:[N / 8] Bit { y:=bus.lanes }
+        cell Top(bus:in Bus<32>.sink)->y:[4] Bit { let r=place Read<32>(bus:bus) y:=r }",
+    );
+}
+
+#[test]
+fn calls_in_static_branches_only_check_the_selected_specialization() {
+    for op in ["place", "inplace"] {
+        for call in [
+            format!("{op} Guard<0>()"),
+            format!("let x={op} Guard<0>()"),
+            format!("signal x:Bit:={op} Guard<0>()"),
+        ] {
+            let decl = format!(
+                r#"
+cell Guard<W:nat>() -> bit:Bit {{
+    if W == 0 {{ compile_error("zero width") }}
+    bit:=1
+}}
+cell Outer<ACTIVE:bool=true>() {{
+    if !ACTIVE {{ }} else {{ if true {{ {call} }} }}
+}}
+"#
+            );
+            accepts(&decl);
+            accepts(&format!("{decl} cell Top(){{place Outer<false>()}}"));
+            rejects(
+                &format!("{decl} cell Top(){{place Outer()}}"),
+                "E_MIDDLE_COMPILE_ERROR",
+            );
+        }
+    }
+}
+
+#[test]
+fn recursive_specializations_check_the_base_case_and_report_the_call_chain() {
+    let decl = r#"
+cell Down<N:nat, FAIL:bool=false>() {
+    if N > 1 {
+        const REST:nat = N - 1
+        place Down<REST,FAIL>()
+        place Down<REST,FAIL>()
+    } else {
+        if FAIL { compile_error("base case failed") }
+    }
+}
+cell Pair<N:nat, FAIL:bool>() {
+    place Down<N>()
+    place Down<N,FAIL>()
+}
+"#;
+    accepts(&format!("{decl} cell Top(){{place Pair<128,false>()}}"));
+    let src = format!("{decl} cell Top(){{place Pair<128,true>()}}");
+    let ds = diagnostics(&src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    let failure = &ds[0];
+    assert_eq!(failure.code.as_deref(), Some("E_MIDDLE_COMPILE_ERROR"));
+    assert!(failure.message.contains("base case failed"));
+    let calls: Vec<_> = failure
+        .related
+        .iter()
+        .map(|site| &src[site.span.start..site.span.end])
+        .collect();
+    assert_eq!(calls, ["Pair<128,true>", "Down<N,FAIL>", "Down<REST,FAIL>"]);
+}
+
+#[test]
+fn unbounded_specializations_report_the_existing_const_evaluation_limit() {
+    for source in [
+        "cell Grow<N:nat>() { const NEXT:nat=N+1 place Grow<NEXT>() } cell Top(){place Grow<1>()}",
+        "cell Grow<T>() { place Grow<[2]T>() } cell Top(){place Grow<Bit>()}",
+    ] {
+        rejects(source, "E_MIDDLE_CONST_STEP_LIMIT");
+    }
+}
+
+#[test]
+fn symbolic_guards_can_have_a_decisive_right_operand() {
+    for (expr, selected) in [
+        ("B || true", true),
+        ("B && false", false),
+        ("B && true", false),
+        ("B || false", false),
+    ] {
+        let src = format!(
+            r#"cell Conditional<B:bool>() {{
+                if {expr} {{ compile_error("always") }}
+            }}"#,
+        );
+        if selected {
+            rejects(&src, "E_MIDDLE_COMPILE_ERROR");
+        } else {
+            accepts(&src);
+        }
+    }
+    rejects(
+        r#"cell S<B:bool>(){if B && false {} else {compile_error("always")}}"#,
+        "E_MIDDLE_COMPILE_ERROR",
+    );
+}
+
+#[test]
+fn static_loop_guards_check_only_the_iterations_that_exist() {
+    for body in [
+        r#"for i in 0..N { if i == 2 { compile_error("lane two") } }"#,
+        "for i in 0..N { place Guard<i>() }",
+        "for i in 0..N { const K:nat=i let bit=inplace Guard<K>() }",
+        "for i in 0..N { if i == 2 { place Guard() } }",
+        "for i in 0..N { for j in i..N { if j == 2 { place Guard<j>() } } }",
+        "let a=for i in 0..N { place Guard<i>() }",
+        r#"var total:nat=0 for i in 0..N { total=total+1 }
+           if total == 3 { compile_error("lane two") }"#,
+    ] {
+        let decl = format!(
+            r#"cell Guard<I:nat=2>() -> value:Bit {{
+                if I == 2 {{ compile_error("lane two") }}
+                value:=1
+            }}
+            cell Outer<N:nat>() {{ {body} }}"#,
+        );
+        accepts(&decl);
+        for n in [0, 2] {
+            accepts(&format!("{decl} cell Top() {{ place Outer<{n}>() }}"));
+        }
+        let source = format!("{decl} cell Top() {{ place Outer<3>() }}");
+        let errors = diagnostics(&source);
+        assert_eq!(errors.len(), 1, "{source} {errors:?}");
+        assert_eq!(errors[0].code.as_deref(), Some("E_MIDDLE_COMPILE_ERROR"));
+        assert!(errors[0].message.contains("lane two"));
+    }
+    accepts("cell Plain(){} cell Big(){for k in 0..20000 {place Plain()}}");
+    accepts(
+        r#"cell Wide(x:in [20000]Bit)->y:[20000]Bit{
+        for i in 0..20000 { y[i]:=x[i] }
+    }"#,
+    );
+    rejects(
+        r#"cell Bounded(){for i in 0..10001 {if i == 20000 {compile_error("never")}}}"#,
+        "E_MIDDLE_CONST_STEP_LIMIT",
+    );
+}
+
+#[test]
+fn concrete_call_arguments_follow_mutable_scalar_assignments_and_joins() {
+    for op in ["place", "inplace"] {
+        let decl = format!(
+            r#"cell Guard<I:nat, ACTIVE:bool>() {{
+                if ACTIVE && I == 0 {{compile_error("zero")}}
+            }}
+            cell Wrapper<N:nat, E:bool>() {{
+                var active:bool=false
+                var width:nat=0
+                {op} Guard<width,active>()
+                width=N
+                if E {{ width=width-1 active=true }}
+                {op} Guard<width,active>()
+            }}"#,
+        );
+        accepts(&decl);
+        for args in ["1,false", "2,true"] {
+            accepts(&format!("{decl} cell Top(){{place Wrapper<{args}>()}}"));
+        }
+        let source = format!("{decl} cell Top(){{place Wrapper<1,true>()}}");
+        let ds = diagnostics(&source);
+        assert_eq!(ds.len(), 1, "{source} {ds:?}");
+        assert_eq!(ds[0].code.as_deref(), Some("E_MIDDLE_COMPILE_ERROR"));
+        assert_eq!(
+            ds[0].related.last().unwrap().span.start,
+            source.rfind("Guard<").unwrap()
+        );
+    }
 }

@@ -1,6 +1,7 @@
 use derive_builder::Builder;
+use std::collections::BTreeMap;
 use syl_hw::{HwGuard, HwOrigin, HwPlace, ObjectId};
-use syl_sema::OpaqueSummaryTable;
+use syl_sema::{OpaqueSummaryTable, SummaryCdcCrossing};
 
 /// Metadata collected during elaboration about hardware drivers,
 /// reads, creates, and cell summaries.
@@ -13,6 +14,7 @@ pub struct HardwareMetadata {
     read_facts: Vec<HardwareReadFact>,
     create_facts: Vec<HardwareCreateFact>,
     cell_summaries: Vec<HardwareCellSummary>,
+    cdc_crossings: BTreeMap<Vec<String>, Vec<SummaryCdcCrossing>>,
     opaque_summaries: OpaqueSummaryTable,
 }
 
@@ -29,8 +31,17 @@ impl HardwareMetadata {
             read_facts,
             create_facts,
             cell_summaries,
+            cdc_crossings: BTreeMap::new(),
             opaque_summaries,
         }
+    }
+
+    pub(super) fn with_cdc_crossings(
+        mut self,
+        crossings: BTreeMap<Vec<String>, Vec<SummaryCdcCrossing>>,
+    ) -> Self {
+        self.cdc_crossings = crossings;
+        self
     }
 
     /// Returns a summary string for debugging.
@@ -63,6 +74,15 @@ impl HardwareMetadata {
     /// Returns all cell summaries collected during elaboration.
     pub fn cell_summaries(&self) -> &[HardwareCellSummary] {
         &self.cell_summaries
+    }
+
+    /// CDC contracts used by design checking, keyed by the module's canonical
+    /// Syl path. Defined cells undergo structural checks. External contracts
+    /// describe trusted behavior whose implementation is outside this design.
+    pub fn cdc_crossings(&self, canonical_path: &[String]) -> &[SummaryCdcCrossing] {
+        self.cdc_crossings
+            .get(canonical_path)
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Returns the opaque summary table for external cell definitions.

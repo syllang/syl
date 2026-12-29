@@ -1,14 +1,14 @@
 use crate::{
     CompileError, ConstEvalError,
     const_mir::ConstExpr,
-    eir::{EirBinaryOp, EirExpr, EirParamBind, EirUnaryOp},
+    eir::{EirBinaryOp, EirExpr, EirUnaryOp},
     map_ir::MapGenericArg,
     program::{
         ElabCallArg, ElabCallable, ElabDefKind, ElabExpr, ElabExprNode, ElabResolution,
         ElabSignatureResultBinding,
     },
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use syl_hir::DefId;
 use syl_sema::ir::const_mir::{ConstExprKind, ConstStmt, Terminator};
 
@@ -91,12 +91,158 @@ where
         let Some(name) = self.elab_expr_name(callee) else {
             return EirExpr::unsupported("call callee is not a name");
         };
+        if syl_hir::math::is_bit_builtin(&name) {
+            let ty = match &callee.node {
+                ElabExprNode::GenericApp { args, .. } => {
+                    args.first().map(|t| t.subst(&env.type_replacements))
+                }
+                _ => None,
+            };
+            let mut values = args
+                .iter()
+                .map(|a| self.elab_expr(&a.value, env))
+                .collect::<Vec<_>>();
+            if matches!(name.as_str(), "mem_read_comb" | "$part_select") && args.len() >= 2 {
+                let base = &args[0].value;
+                let limit = if name == "mem_read_comb" {
+                    self.memory_depth(&values[0], env)
+                } else {
+                    let ty = self.operand_type(base, env);
+                    self.size_part_source(&mut values[0], env, || ty.clone());
+                    ty.and_then(|t| Self::eval_local_nat_expr(&self.width_expr(env.owner, &t), env))
+                };
+                let size = values
+                    .get(2)
+                    .map_or(Some(1), |w| Self::eval_local_nat_expr(w, env));
+                self.check_expanded_bound(limit.zip(size), &values[1], args[1].value.span(), env);
+            }
+            return self.bit_builtin(
+                (&name, ty.as_ref()),
+                values,
+                args.first()
+                    .is_some_and(|a| self.is_signed_value(&a.value, env)),
+                env,
+            );
+        }
+        if let Some(op) = syl_hir::math::NatBuiltin::resolve(&name) {
+            let inputs = args
+                .iter()
+                .map(|a| self.elab_expr(&a.value, env))
+                .collect::<Vec<_>>();
+            return self.math_expr(op, inputs);
+        }
         EirExpr::call(
             name,
             args.iter()
                 .map(|arg| self.elab_expr(&arg.value, env))
                 .collect(),
         )
+    }
+
+    pub(in crate::eir::build) fn math_expr(
+        &self,
+        op: syl_hir::math::NatBuiltin,
+        args: Vec<EirExpr>,
+    ) -> EirExpr {
+        use syl_hir::math::NatBuiltin::*;
+        if let Some(values) = args
+            .iter()
+            .map(|a| {
+                if let EirExpr::Int(n) = a {
+                    Some(*n)
+                } else {
+                    None
+                }
+            })
+            .collect::<Option<Vec<_>>>()
+            && let Some(n) = op.evaluate(&values)
+        {
+            return if op == IsPow2 {
+                EirExpr::Bool(n != 0)
+            } else {
+                EirExpr::Int(n)
+            };
+        }
+        match (op, args.as_slice()) {
+            (Clog2, [_]) => EirExpr::call("$clog2", args),
+            (Pow2, [a]) => EirExpr::binary(EirBinaryOp::Shl, EirExpr::Int(1), a.clone()),
+            (Min | Max, [a, b]) => EirExpr::mux(
+                EirExpr::binary(
+                    if op == Min {
+                        EirBinaryOp::Lt
+                    } else {
+                        EirBinaryOp::Gt
+                    },
+                    a.clone(),
+                    b.clone(),
+                ),
+                a.clone(),
+                b.clone(),
+            ),
+            (IsPow2, [a]) => EirExpr::binary(
+                EirBinaryOp::AndAnd,
+                EirExpr::binary(EirBinaryOp::NotEq, a.clone(), EirExpr::Int(0)),
+                EirExpr::binary(
+                    EirBinaryOp::Eq,
+                    EirExpr::binary(
+                        EirBinaryOp::BitAnd,
+                        a.clone(),
+                        EirExpr::binary(EirBinaryOp::Sub, a.clone(), EirExpr::Int(1)),
+                    ),
+                    EirExpr::Int(0),
+                ),
+            ),
+            _ => EirExpr::unsupported("invalid mathematical intrinsic"),
+        }
+    }
+
+    pub(in crate::eir::build) fn bit_builtin(
+        &self,
+        (name, ty): (&str, Option<&crate::mir::MirTypeRef>),
+        args: Vec<EirExpr>,
+        signed: bool,
+        env: &Env,
+    ) -> EirExpr {
+        use EirUnaryOp::{Signed, Unsigned};
+        if name == "bits_of"
+            && let Some(t) = ty
+        {
+            let width = self.width_expr(env.owner, t);
+            return Self::eval_local_nat_expr(&width, env)
+                .map(EirExpr::Int)
+                .unwrap_or(width);
+        }
+        let Some(x) = args.first().cloned() else {
+            return EirExpr::unsupported("missing bit operand");
+        };
+        match name {
+            "$part_select" => EirExpr::call(name, args),
+            "mem_read_comb" if args.len() == 2 => EirExpr::index(x, args[1].clone()),
+            "as_sint" => EirExpr::unary(Signed, x),
+            "as_uint" | "as_bits" | "pack" => EirExpr::unary(Unsigned, x),
+            "unpack" => x,
+            _ => {
+                let Some(ty) = ty else {
+                    return EirExpr::unsupported("missing conversion width");
+                };
+                let width = self.type_value_expr(env.owner, ty);
+                let extend = name == "sext"
+                    || (name == "resize" && signed)
+                    || (name == "SInt"
+                        && (signed
+                            || matches!(
+                                x,
+                                EirExpr::Unary {
+                                    op: EirUnaryOp::Neg,
+                                    ..
+                                }
+                            )));
+                let x = EirExpr::unary(if extend { Signed } else { Unsigned }, x);
+                let result = EirExpr::call("$resize", vec![width, x]);
+                let signed = name == "SInt" || signed && !matches!(name, "UInt" | "Bits");
+                EirExpr::unary(if signed { Signed } else { Unsigned }, result)
+            }
+        }
     }
 
     fn symbolic_const_value(
@@ -141,6 +287,14 @@ where
                         .into_scalar()?,
                 )))
             }
+            ConstExprKind::Math { op, args } => Some(SymbolicConstValue::Scalar(
+                self.math_expr(
+                    *op,
+                    args.iter()
+                        .map(|arg| self.symbolic_const_value(arg, env, locals)?.into_scalar())
+                        .collect::<Option<_>>()?,
+                ),
+            )),
             ConstExprKind::Call { callee, args } => {
                 self.symbolic_const_call(*callee, args, env, locals)
             }
@@ -237,7 +391,10 @@ where
         }
     }
 
-    fn symbolic_binary_op(&self, op: crate::mir::MirBinaryOp) -> Option<EirBinaryOp> {
+    pub(in crate::eir::build) fn symbolic_binary_op(
+        &self,
+        op: crate::mir::MirBinaryOp,
+    ) -> Option<EirBinaryOp> {
         match op {
             crate::mir::MirBinaryOp::OrOr => Some(EirBinaryOp::OrOr),
             crate::mir::MirBinaryOp::AndAnd => Some(EirBinaryOp::AndAnd),
@@ -253,6 +410,8 @@ where
             crate::mir::MirBinaryOp::Div => Some(EirBinaryOp::Div),
             crate::mir::MirBinaryOp::Rem => Some(EirBinaryOp::Rem),
             crate::mir::MirBinaryOp::Shl => Some(EirBinaryOp::Shl),
+            crate::mir::MirBinaryOp::Shr => Some(EirBinaryOp::Shr),
+            crate::mir::MirBinaryOp::AShr => Some(EirBinaryOp::AShr),
             crate::mir::MirBinaryOp::BitAnd => Some(EirBinaryOp::BitAnd),
             crate::mir::MirBinaryOp::BitOr => Some(EirBinaryOp::BitOr),
             crate::mir::MirBinaryOp::BitXor => Some(EirBinaryOp::BitXor),
@@ -289,68 +448,6 @@ where
         }
     }
 
-    pub(in crate::eir::build) fn generic_actuals_for_elab(
-        &self,
-        def: DefId,
-        callee: &ElabExpr,
-        env: &Env,
-    ) -> Vec<EirParamBind> {
-        let ElabExprNode::GenericApp { args, .. } = &callee.node else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        if let Some(callable) = self.program.callable_by_def(def) {
-            for (idx, generic) in callable.generics().iter().enumerate() {
-                if self.is_domain_param(generic) {
-                    continue;
-                }
-                if let Some(arg) = args.get(idx) {
-                    let owner = env.owner.or(Some(def));
-                    if generic.kind.is_none() {
-                        let arg = self
-                            .canonicalize_callsite_type(owner, &arg.subst(&env.type_replacements));
-                        out.push(EirParamBind::new(
-                            format!("{}_WIDTH", generic.name),
-                            self.width(owner, &arg),
-                        ));
-                    } else {
-                        let arg = self
-                            .canonicalize_callsite_type(owner, &arg.subst(&env.type_replacements));
-                        out.push(EirParamBind::new(
-                            &generic.name,
-                            self.type_value_in_env(owner, &arg, env),
-                        ));
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    fn type_value_in_env(
-        &self,
-        owner: Option<DefId>,
-        ty: &crate::mir::MirTypeRef,
-        env: &Env,
-    ) -> String {
-        if let Some(name) = ty.path_name()
-            && let Some(var) = env.var(name)
-            && !var.software_local
-            && let Some(value) = self.const_value_for_var(name, var, env)
-        {
-            return match value {
-                crate::const_eval::ConstValue::Nat(value) => value.to_string(),
-                crate::const_eval::ConstValue::Bool(value) => value.to_string(),
-                crate::const_eval::ConstValue::Unknown(_) => name.to_string(),
-                _ => name.to_string(),
-            };
-        }
-        if let Some(EirExpr::Str(text)) = ty.path_name().and_then(|n| env.var(n)).map(|v| &v.code) {
-            return format!("{text:?}");
-        }
-        self.type_value(owner, ty)
-    }
-
     pub(in crate::eir::build) fn callable_result_for(
         &self,
         def: DefId,
@@ -358,93 +455,14 @@ where
         self.program.callable_by_def(def)?.result()
     }
 
-    pub(in crate::eir::build) fn callable_params_for_elab(
+    pub(in crate::eir::build) fn bound_result_type(
         &self,
-        def: DefId,
-        callable: &str,
-        callee: &ElabExpr,
-    ) -> Result<Vec<(String, crate::mir::MirTypeRef)>, CompileError> {
-        let Some(callable_ref) = self.program.callable_by_def(def) else {
-            return Err(CompileError::lowering_at(
-                ConstEvalError::UnknownElaborationIdentifier {
-                    name: callable.to_string(),
-                },
-                callee.span(),
-            ));
-        };
-        Ok(callable_ref
-            .params()
-            .iter()
-            .map(|param| {
-                let ty = param.ty.clone();
-                (
-                    param.name.clone(),
-                    self.specialize_type_for_elab(&ty, def, callee),
-                )
-            })
-            .collect())
-    }
-
-    pub(in crate::eir::build) fn callable_result_type_from_elab(
-        &self,
-        callee: &ElabExpr,
         env: &Env,
     ) -> Option<crate::mir::MirTypeRef> {
-        let def = self.callee_def_from_elab(callee, env)?;
-        self.callable_result_type_for_elab_def(def, callee)
-            .map(|ty| ty.subst(&env.type_replacements))
-    }
-
-    pub(in crate::eir::build) fn callable_result_type_for_elab_def(
-        &self,
-        def: DefId,
-        callee: &ElabExpr,
-    ) -> Option<crate::mir::MirTypeRef> {
+        let def = env.owner?;
         let result = self.callable_result_for(def)?;
-        Some(self.specialize_type_for_elab(&result.ty, def, callee))
-    }
-
-    pub(in crate::eir::build) fn specialize_type_for_elab(
-        &self,
-        ty: &crate::mir::MirTypeRef,
-        def: DefId,
-        callee: &ElabExpr,
-    ) -> crate::mir::MirTypeRef {
-        let args = match &callee.node {
-            ElabExprNode::GenericApp { args, .. } => args.as_slice(),
-            _ => &[],
-        };
-        let Some(callable) = self.program.callable_by_def(def) else {
-            return ty.clone();
-        };
-        let mut replacements = HashMap::new();
-        let mut bound = Env::with_owner(def);
-        for (idx, generic) in callable.generics().iter().enumerate() {
-            let actual = if let Some(arg) = args.get(idx) {
-                arg.clone()
-            } else if let Some(default) = &generic.default {
-                let text = match self.elab_const_value(default, &bound) {
-                    Ok(crate::const_eval::ConstValue::Nat(n)) => n.to_string(),
-                    Ok(crate::const_eval::ConstValue::Bool(b)) => b.to_string(),
-                    _ => match self.elab_expr(default, &bound) {
-                        EirExpr::Ident(name) => name,
-                        _ => continue,
-                    },
-                };
-                crate::mir::MirTypeRef::path_type(vec![text], default.span())
-            } else {
-                continue;
-            };
-            if let Some(kind) = &generic.kind {
-                bound.insert(
-                    &generic.name,
-                    self.type_arg_value(None, &actual),
-                    kind.clone(),
-                );
-            }
-            replacements.insert(generic.name.clone(), actual);
-        }
-        self.subst_type_vars(ty, &replacements)
+        let declared = self.canonicalize_declared_type(def, &result.ty);
+        Some(declared.subst(&env.type_replacements))
     }
 
     pub(in crate::eir::build) fn callable_from_elab<'b>(
@@ -501,12 +519,15 @@ where
         let (receiver, method_name) = self.method_callee(callee)?;
         let receiver_ty = self.receiver_type(owner, receiver)?;
         let receiver_def = receiver_ty.definition()?;
+        let visible = self.program.resolve_def_id(owner, method_name)?;
         let method = self
             .program
             .extension_methods_for(receiver_def, method_name)
             .iter()
             .copied()
-            .find(|method| self.program.def_kind(*method) == Some(ElabDefKind::Map))?;
+            .find(|method| {
+                *method == visible && self.program.def_kind(*method) == Some(ElabDefKind::Map)
+            })?;
         let mut call_args = vec![ElabCallArg {
             format: None,
             name: None,

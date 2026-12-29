@@ -30,7 +30,11 @@ impl DriverBound {
     pub(crate) fn from_eir_bound(bound: &EirBound) -> Self {
         match DriverBoundFormula::from_eir_expr(bound.expr()) {
             Some(formula) => Self::from_formula(bound.source(), formula),
-            None => Self::from_parts(bound.source().to_string(), None),
+            None => Self {
+                source: bound.source().into(),
+                formula: None,
+                value: bound.default_value,
+            },
         }
     }
 
@@ -223,8 +227,10 @@ impl DriverStaticRange {
     }
 
     pub(crate) fn from_indexed_part(index: &DriverExpr, width: &DriverBound) -> Option<Self> {
-        let index = index.as_int()?;
-        let width = width.value()?;
+        Self::element_at(index.as_int()?, width.value()?)
+    }
+
+    pub(crate) fn element_at(index: u64, width: u64) -> Option<Self> {
         if width == 0 {
             return None;
         }
@@ -274,7 +280,10 @@ impl DriverBoundFormula {
             EirExpr::Zero => Some(Self::zero()),
             EirExpr::Unary { op, expr } => match op {
                 EirUnaryOp::Neg => Self::zero().subtract(&Self::from_eir_expr(expr)?),
-                EirUnaryOp::Not => None,
+                EirUnaryOp::Not
+                | EirUnaryOp::Signed
+                | EirUnaryOp::Unsigned
+                | EirUnaryOp::BitNot => None,
             },
             EirExpr::Binary { op, left, right } => {
                 let left = Self::from_eir_expr(left)?;
@@ -294,6 +303,8 @@ impl DriverBoundFormula {
                     | EirBinaryOp::Div
                     | EirBinaryOp::Rem
                     | EirBinaryOp::Shl
+                    | EirBinaryOp::Shr
+                    | EirBinaryOp::AShr
                     | EirBinaryOp::BitAnd
                     | EirBinaryOp::BitOr
                     | EirBinaryOp::BitXor => None,

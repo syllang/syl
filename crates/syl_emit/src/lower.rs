@@ -1,33 +1,32 @@
 use super::{CompileError, sv_ir::*};
 use syl_hw::{
     HwBinaryOp, HwConnection, HwDirection, HwExpr, HwInstance, HwItem, HwParam, HwParamBind,
-    HwPort, HwReset, HwSelectArm, HwSelectMode, HwUnaryOp, ParametricHwDesign, ParametricHwItem,
-    ParametricHwModule,
+    HwPort, HwReset, HwSelectArm, HwSelectMode, HwUnaryOp, ParametricHwItem, ParametricHwModule,
 };
 
 #[non_exhaustive]
 pub(super) struct SvEmitter<'a> {
-    hwir: &'a ParametricHwDesign,
     source_comments: bool,
     lookup: Option<&'a dyn crate::SourceLocationLookup>,
 }
 
 impl<'a> SvEmitter<'a> {
     pub(super) fn new(
-        hwir: &'a ParametricHwDesign,
         source_comments: bool,
         lookup: Option<&'a dyn crate::SourceLocationLookup>,
     ) -> Self {
         Self {
-            hwir,
             source_comments,
             lookup,
         }
     }
 
-    pub(super) fn lower(&self) -> Result<SvDesign, CompileError> {
+    pub(super) fn lower<'m>(
+        &self,
+        input: impl Iterator<Item = &'m ParametricHwModule>,
+    ) -> Result<SvDesign, CompileError> {
         let mut modules = Vec::new();
-        for module in self.hwir.modules().iter().filter(|m| !m.is_extern()) {
+        for module in input.filter(|m| !m.is_extern()) {
             modules.push(self.lower_module(module)?);
         }
         Ok(SvDesign::new(modules))
@@ -58,7 +57,12 @@ impl<'a> SvEmitter<'a> {
         }
         comments.extend(module.doc().map(str::to_owned));
         let doc = (!comments.is_empty()).then(|| comments.join("\n"));
-        Ok(SvModule::new(module.name(), params, ports, items).with_doc(doc))
+        let mut sv = SvModule::new(module.name(), params, ports, items).with_doc(doc);
+        sv.canonical_path = module.canonical_path().to_vec();
+        if let Some(origin) = module.origin() {
+            sv.attrs = origin.sv_attrs().to_vec();
+        }
+        Ok(sv)
     }
 
     fn lower_param(&self, param: &HwParam) -> Result<SvParam, CompileError> {
@@ -137,21 +141,30 @@ impl<'a> SvEmitter<'a> {
     fn lower_core_item(&self, item: &HwItem) -> Result<SvItem, CompileError> {
         match item {
             HwItem::MemoryDecl {
+                init,
+                init_file,
                 name,
                 elem_width,
                 depth,
             } => Ok(SvItem::MemoryDecl {
+                init: init.clone(),
+                init_file: init_file.clone(),
                 name: name.clone(),
                 elem_width: elem_width.clone(),
                 depth: depth.clone(),
             }),
             HwItem::MemoryWrite {
+                mask,
                 clock,
                 memory,
                 enable,
                 addr,
                 data,
             } => Ok(SvItem::MemoryWrite {
+                mask: mask
+                    .as_ref()
+                    .map(|(m, n, w)| self.lower_expr(m).map(|m| (m, n.clone(), w.clone())))
+                    .transpose()?,
                 clock: self.lower_expr(clock)?,
                 memory: memory.clone(),
                 enable: self.lower_expr(enable)?,
@@ -278,6 +291,9 @@ impl<'a> SvEmitter<'a> {
                     out.push(SvItem::Source(comment.clone()));
                 }
                 last = Some(comment);
+            }
+            if !item.origin().sv_attrs().is_empty() {
+                out.push(SvItem::Attributes(item.origin().sv_attrs().to_vec()));
             }
             out.push(lowered);
         }
@@ -470,6 +486,9 @@ impl<'a> SvEmitter<'a> {
         match op {
             HwUnaryOp::Neg => Ok(SvUnaryOp::Neg),
             HwUnaryOp::Not => Ok(SvUnaryOp::Not),
+            HwUnaryOp::BitNot => Ok(SvUnaryOp::BitNot),
+            HwUnaryOp::Signed => Ok(SvUnaryOp::Signed),
+            HwUnaryOp::Unsigned => Ok(SvUnaryOp::Unsigned),
             _ => Err(CompileError::unsupported_hwir("unknown unary operator")),
         }
     }
@@ -490,6 +509,8 @@ impl<'a> SvEmitter<'a> {
             HwBinaryOp::Div => Ok(SvBinaryOp::Div),
             HwBinaryOp::Rem => Ok(SvBinaryOp::Rem),
             HwBinaryOp::Shl => Ok(SvBinaryOp::Shl),
+            HwBinaryOp::Shr => Ok(SvBinaryOp::Shr),
+            HwBinaryOp::AShr => Ok(SvBinaryOp::AShr),
             HwBinaryOp::BitAnd => Ok(SvBinaryOp::BitAnd),
             HwBinaryOp::BitOr => Ok(SvBinaryOp::BitOr),
             HwBinaryOp::BitXor => Ok(SvBinaryOp::BitXor),

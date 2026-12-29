@@ -1,0 +1,48 @@
+use std.uart.UartTx
+
+// Full byte addresses. Reads return one aligned word with wstrb=0.
+// TX and GPIO accept a low byte or full word. EXIT accepts a single
+// full-word write per boot. Unsupported accesses complete with a fault.
+cell Rv32Mmio<CLKS_PER_BIT: nat = 16, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    valid: in Bit, addr: in UInt<32>, wdata: in UInt<32>, wstrb: in UInt<4>,
+    ready: out Bit, rdata: out UInt<32>, fault: out Bit,
+    tx: out Bit, gpio: out UInt<8>, exit_valid: out Bit, exit_code: out UInt<32>,
+) {
+    reg ticks: UInt<32> reset(rst, 0)
+    reg pins: UInt<8> reset(rst, 0)
+    reg done: Bit reset(rst, 0)
+    reg code: UInt<32> reset(rst, 0)
+
+    signal reading: Bit := wstrb eq 0
+    signal write_low: Bit := (wstrb eq 1) or (wstrb eq 15)
+    signal put_byte: Bit := (addr eq 0x1000_0000) and write_low
+    signal get_ready: Bit := (addr eq 0x1000_0004) and reading
+    signal set_pins: Bit := (addr eq 0x1000_0008) and write_low
+    signal get_pins: Bit := (addr eq 0x1000_0008) and reading
+    signal get_time: Bit := (addr eq 0x1000_000c) and reading
+    signal finish: Bit := (addr eq 0x1000_0010) and (wstrb eq 15) and not done
+    signal active: Bit := valid and not rst
+    signal allowed: Bit := put_byte or get_ready or set_pins or get_pins or get_time or finish
+    signal uart_ready: Bit
+    place UartTx<CLKS_PER_BIT, D>(
+        clk: clk, rst: rst, start: active and put_byte, data: wdata[7:0],
+        ready: uart_ready, tx: tx,
+    )
+
+    ready := (not put_byte or uart_ready) and not rst
+    fault := active and not allowed
+    rdata := select priority {
+        active and get_ready and uart_ready => 1,
+        active and get_pins => zext<32>(pins),
+        active and get_time => ticks,
+        default => 0,
+    }
+    next ticks := ticks + 1
+    next pins := select priority { active and set_pins => wdata[7:0], default => pins, }
+    next done := done or (active and finish)
+    next code := select priority { active and finish => wdata, default => code, }
+    gpio := pins
+    exit_valid := done
+    exit_code := code
+}

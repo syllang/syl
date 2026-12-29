@@ -42,7 +42,7 @@ impl Builder<'_> {
     ) -> Result<View> {
         let a = self.word(a)?;
         let b = self.word(b)?;
-        let dst = self.alloc(if matches!(op, B::Div | B::Rem) {
+        let dst = self.alloc(if matches!(op, B::Div | B::Rem | B::AShr) {
             width
         } else {
             1

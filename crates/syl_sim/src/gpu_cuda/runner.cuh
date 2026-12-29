@@ -15,6 +15,8 @@ __global__ void syl_sim_kernel(Word *state, Word *mem, Word *failure,
   if (b >= batch)
     return;
   Frame f{state, mem, failure, b, batch, seed};
+  if (first == 1 && lane == 0) load_image(f);
+  barrier();
   for (unsigned step = 0; step < count; ++step) {
     unsigned cycle = first + step;
     if (lane == 0) {

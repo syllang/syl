@@ -58,9 +58,18 @@ impl Frame<'_, '_> {
             B::BitAnd => self.b.ins().band(x, y),
             B::BitOr => self.b.ins().bor(x, y),
             B::BitXor => self.b.ins().bxor(x, y),
-            B::Shl => {
+            B::AShr => {
+                let max = self.imm(63);
+                let n = self.b.ins().umin(y, max);
+                self.b.ins().sshr(x, n)
+            }
+            B::Shr | B::Shl => {
                 let fits = self.b.ins().icmp_imm(C::UnsignedLessThan, y, 64);
-                let v = self.b.ins().ishl(x, y);
+                let v = if op == B::Shr {
+                    self.b.ins().ushr(x, y)
+                } else {
+                    self.b.ins().ishl(x, y)
+                };
                 let zero = self.imm(0);
                 self.b.ins().select(fits, v, zero)
             }
@@ -180,7 +189,14 @@ impl Frame<'_, '_> {
                         let v = self.b.ins().ishl_imm(v, n);
                         self.b.ins().sshr_imm(v, n)
                     };
-                    let (x, y) = (extend(a), extend(b));
+                    let (x, y) = (
+                        extend(a),
+                        if op == B::AShr {
+                            self.read(b)
+                        } else {
+                            extend(b)
+                        },
+                    );
                     let v = self.binary(op, x, y, true);
                     self.b.ins().band_imm(v, (u64::MAX >> (64 - width)) as i64)
                 }

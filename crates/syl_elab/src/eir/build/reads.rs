@@ -4,7 +4,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-use super::{EirBuilder, Env};
+use super::{EirBuilder, Env, env::CapturedRoot};
 
 impl<'a, C> EirBuilder<'a, C>
 where
@@ -174,7 +174,7 @@ where
         env: &Env,
         reads: &mut BTreeMap<String, EirExpr>,
     ) {
-        if EirPlace::try_from(expr).is_ok() {
+        if let Ok(mut place) = EirPlace::try_from(expr) {
             let mut root = expr;
             while let EirExpr::Index { value, .. }
             | EirExpr::Slice { value, .. }
@@ -182,16 +182,28 @@ where
             {
                 root = value;
             }
-            if env.vars.values().any(|v| {
-                &v.code == root
-                    && (v.software_local || self.const_elaborator.kind_for_type(&v.ty).is_some())
-            }) {
+            let captured = match root {
+                EirExpr::Ident(name) => env.captured_roots.get(name),
+                _ => None,
+            };
+            if matches!(captured, Some(CapturedRoot::Static))
+                || env.vars.values().any(|v| {
+                    &v.code == root
+                        && (v.software_local
+                            || self.const_elaborator.kind_for_type(&v.ty).is_some())
+                })
+            {
                 return;
             }
-            // Let bindings inline their value. Recognize the expanded memory
-            // root so unpacked reads never use packed-vector bounds checks.
-            let read = if env.vars.values().any(|v| v.is_memory && &v.code == root) {
-                root
+            // Keep packed projections after selecting an unpacked word, just
+            // as for a direct instance connection.
+            let projected;
+            let read = if matches!(captured, Some(CapturedRoot::Memory))
+                || env.vars.values().any(|v| v.is_memory && &v.code == root)
+            {
+                place.remove_memory_address();
+                projected = place.to_expr();
+                &projected
             } else {
                 expr
             };
@@ -237,8 +249,8 @@ where
                 self.collect_eir_value_read_places(value, env, reads);
                 self.collect_eir_value_read_places(index, env, reads);
             }
-            EirExpr::Call { args, .. } => {
-                for arg in args {
+            EirExpr::Call { name, args } => {
+                for arg in EirExpr::call_data_args(name, args) {
                     self.collect_eir_value_read_places(arg, env, reads);
                 }
             }

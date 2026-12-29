@@ -99,6 +99,12 @@ impl<'a> DriverLoopBounds<'a> {
         }
     }
 
+    pub(super) fn upper_bound(&self, name: &str) -> Option<u64> {
+        if self.loop_index != name || !self.starts_at_zero() {
+            return None;
+        }
+        self.end.value()?.checked_sub(1)
+    }
     pub(super) fn index_matches(&self, index: &DriverExpr) -> bool {
         self.starts_at_zero() && matches!(index, DriverExpr::Ident(name) if name == self.loop_index)
     }

@@ -23,13 +23,15 @@ impl SvDesign {
 
     #[cfg(test)]
     pub(super) fn emit_text(&self) -> String {
-        printer::text(&self.modules, true)
+        printer::text(&self.modules, true, None)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub(super) struct SvModule {
+    pub(super) attrs: Vec<(String, Option<String>)>,
+    pub(super) canonical_path: Vec<String>,
     pub(super) doc: Option<String>,
     pub(super) name: String,
     pub(super) params: Vec<SvParam>,
@@ -45,9 +47,11 @@ impl SvModule {
         items: Vec<SvItem>,
     ) -> Self {
         Self {
+            canonical_path: Vec::new(),
             doc: None,
             name: name.into(),
             params,
+            attrs: vec![],
             ports,
             items,
         }
@@ -152,6 +156,7 @@ pub(super) enum SvWireKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub(super) enum SvItem {
+    Attributes(Vec<(String, Option<String>)>),
     Source(String),
     LocalParam {
         name: String,
@@ -199,11 +204,14 @@ pub(super) enum SvItem {
         message: SvExpr,
     },
     MemoryDecl {
+        init: Vec<u128>,
+        init_file: Option<String>,
         name: String,
         elem_width: String,
         depth: String,
     },
     MemoryWrite {
+        mask: Option<(SvExpr, String, String)>,
         clock: SvExpr,
         memory: String,
         enable: SvExpr,
@@ -301,12 +309,18 @@ impl SvSelectArm {
 pub(super) enum SvUnaryOp {
     Neg,
     Not,
+    BitNot,
+    Signed,
+    Unsigned,
 }
 impl From<SvUnaryOp> for &'static str {
     fn from(value: SvUnaryOp) -> Self {
         match value {
             SvUnaryOp::Neg => "-",
-            SvUnaryOp::Not => "~",
+            SvUnaryOp::Not => "!",
+            SvUnaryOp::BitNot => "~",
+            SvUnaryOp::Signed => "$signed",
+            SvUnaryOp::Unsigned => "$unsigned",
         }
     }
 }
@@ -328,6 +342,8 @@ pub(super) enum SvBinaryOp {
     Div,
     Rem,
     Shl,
+    Shr,
+    AShr,
     BitAnd,
     BitOr,
     BitXor,
@@ -349,6 +365,8 @@ impl From<SvBinaryOp> for &'static str {
             SvBinaryOp::Div => "/",
             SvBinaryOp::Rem => "%",
             SvBinaryOp::Shl => "<<",
+            SvBinaryOp::Shr => ">>",
+            SvBinaryOp::AShr => ">>>",
             SvBinaryOp::BitAnd => "&",
             SvBinaryOp::BitOr => "|",
             SvBinaryOp::BitXor => "^",

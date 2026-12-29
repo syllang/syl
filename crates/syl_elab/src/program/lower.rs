@@ -145,6 +145,15 @@ where
             extension_methods: hir.extension_methods().clone(),
             expr_types,
             local_types,
+            map_return_types: hir
+                .maps()
+                .keys()
+                .filter_map(|id| {
+                    self.input
+                        .binding_type(BindingRef::Def(*id))
+                        .map(|ty| (*id, ty))
+                })
+                .collect(),
             local_kinds: hir
                 .locals()
                 .iter()

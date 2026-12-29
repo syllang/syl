@@ -1,0 +1,70 @@
+use std.stream.Stream
+
+@layout(packed)
+bundle DmaBeat {
+    pixels: [4] UInt<8>,
+    keep: UInt<4>,
+    last: Bit,
+}
+
+@layout(packed)
+bundle DmaProducts {
+    lanes: [4] UInt<16>,
+    bias: SInt<8>,
+    keep: UInt<4>,
+    last: Bit,
+}
+
+// Unsigned Q1.7 gain with nearest rounding (ties up), then add the signed
+// offset. 255*255+64 fits in 16 bits, and the biased result in 11 signed.
+cell AdjustPixel(product: in UInt<16>, bias: in SInt<8>, pixel: out UInt<8>) {
+    signal rounded: UInt<16> := product + 64
+    signal scaled: SInt<11> := as_sint(zext<11>(rounded[15:7]))
+    signal adjusted: SInt<11> := scaled + sext<11>(bias)
+    pixel := select priority {
+        adjusted < SInt<11>(0) => 0,
+        adjusted > SInt<11>(255) => 255,
+        default => as_uint(truncate<8>(adjusted)),
+    }
+}
+
+// Two elastic stages. Accept one four-pixel word per cycle when unstalled.
+// Capture gain and bias with the input beat. Keep and last travel with data.
+cell AdjustPixels<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, gain: in UInt<8>, bias: in SInt<8>,
+    up: in Stream<DmaBeat>.sink,
+) -> down: Stream<DmaBeat>.source {
+    reg products: DmaProducts reset(rst, zero<DmaProducts>())
+    reg result: DmaBeat reset(rst, zero<DmaBeat>())
+    reg products_valid: Bit reset(rst, 0)
+    reg result_valid: Bit reset(rst, 0)
+    signal move: Bit := not result_valid or down.ready
+    signal accept: Bit := not products_valid or move
+    up.ready := accept and not rst
+    down.valid := result_valid and not rst
+    down.payload := result
+
+    signal lanes: [4] UInt<16>
+    for i in 0..4 {
+        lanes[i] := zext<16>(up.payload.pixels[i]) * zext<16>(gain)
+    }
+    next products_valid := select priority { accept => up.valid, default => products_valid, }
+    next products := select priority {
+        accept and up.valid => DmaProducts {
+            lanes: lanes, bias: bias, keep: up.payload.keep, last: up.payload.last,
+        },
+        default => products,
+    }
+
+    signal pixels: [4] UInt<8>
+    let adjusted = for i in 0..4 {
+        place AdjustPixel(product: products.lanes[i], bias: products.bias, pixel: pixels[i])
+    }
+    next result_valid := select priority { move => products_valid, default => result_valid, }
+    next result := select priority {
+        move and products_valid => DmaBeat {
+            pixels: pixels, keep: products.keep, last: products.last,
+        },
+        default => result,
+    }
+}

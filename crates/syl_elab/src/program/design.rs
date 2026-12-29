@@ -20,6 +20,7 @@ pub(crate) struct ElabProgram {
     pub(crate) extension_methods: HirExtensionMethodIndex,
     pub(crate) expr_types: BTreeMap<(DefId, ExprId), TirType>,
     pub(crate) local_types: BTreeMap<LocalId, TirType>,
+    pub(crate) map_return_types: BTreeMap<DefId, TirType>,
     pub(crate) local_kinds: BTreeMap<LocalId, ElabLocalKind>,
     pub(crate) consts: BTreeMap<DefId, ElabConstItem>,
     pub(crate) enums: BTreeMap<DefId, ElabEnumItem>,

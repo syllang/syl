@@ -1,7 +1,15 @@
 mod batch;
-use crate::{cli::SimArgs, cli_error};
-use serde::Deserialize;
+mod json;
+mod models;
+mod stimulus;
+use crate::{
+    cli::SimArgs,
+    cli_error,
+    output::{Destination, OutputError, write_stdout_line},
+};
+pub(crate) use models::ModelOptions;
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     fs::{self, File},
     io::BufWriter,
@@ -34,6 +42,23 @@ fn runtime(e: RuntimeError) -> Box<Diagnostic> {
         _ => error(e),
     }
 }
+/// Apply the overlays in command-line order, retaining every image as a protected input.
+pub(super) fn apply_memory_overlays<'a>(
+    design: &mut SimDesign,
+    overlays: &'a [String],
+) -> Result<Vec<&'a Path>> {
+    let mut images = Vec::with_capacity(overlays.len());
+    for spec in overlays {
+        let (path, file) = spec
+            .split_once('=')
+            .ok_or_else(|| error(format!("expected --mem-init MEMORY=FILE, got {spec}")))?;
+        let hex =
+            fs::read_to_string(file).map_err(|e| error(format!("cannot read {file}: {e}")))?;
+        design.load_memory_hex(path, &hex).map_err(design_error)?;
+        images.push(Path::new(file));
+    }
+    Ok(images)
+}
 pub(super) fn parameters(args: &[String]) -> Result<BTreeMap<String, ParamValue>> {
     let mut out = BTreeMap::new();
     for p in args {
@@ -54,50 +79,46 @@ pub(super) fn parameters(args: &[String]) -> Result<BTreeMap<String, ParamValue>
     }
     Ok(out)
 }
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Literal {
-    UInt(u64),
-    Bool(bool),
-    Bits(String),
-}
-impl Literal {
-    fn value(&self, width: u32) -> Result<Value> {
-        Ok(match self {
-            Self::UInt(n) => Value::from_u64(width, *n),
-            Self::Bool(b) => Value::from_u64(width, u64::from(*b)),
-            Self::Bits(s) => s.parse::<Value>().map_err(error)?.resized(width),
-        })
-    }
-}
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct Step {
-    drive: BTreeMap<String, Literal>,
-    clocks: Vec<String>,
-    expect: BTreeMap<String, Literal>,
-}
-
 struct Waves {
+    models: models::Models,
     writer: Option<VcdWriter<BufWriter<File>>>,
     time: u64,
 }
 impl Waves {
-    fn sample(&mut self, sim: &Simulator) -> Result<()> {
+    fn drive(&mut self, sim: &mut Simulator, id: SignalId, value: Value) -> Result<()> {
+        sim.drive(id, value).map_err(runtime)?;
+        self.models.driven(id, sim.read(id));
+        Ok(())
+    }
+    fn sample(&mut self, sim: &Simulator, step: u64, phase: &'static str) -> Result<()> {
         if let Some(w) = &mut self.writer {
             w.sample(self.time, sim).map_err(error)?;
+        }
+        let sample = models::Sample {
+            step,
+            phase,
+            cycle: sim.cycle(),
+            time: self.time,
+        };
+        if let Err(failure) = self.models.compare(sim, sample) {
+            // Preserve the first differing sample for waveform inspection.
+            if let Some(writer) = self.writer.take() {
+                writer.finish().map_err(error)?;
+            }
+            return Err(failure);
         }
         self.time += 1;
         Ok(())
     }
-    fn pulse(&mut self, sim: &mut Simulator, clocks: &[DomainId]) -> Result<()> {
+    fn pulse(&mut self, sim: &mut Simulator, clocks: &[DomainId], step: u64) -> Result<()> {
         sim.eval_comb().map_err(runtime)?;
-        self.sample(sim)?;
+        self.sample(sim, step, "drive")?;
         if !clocks.is_empty() {
-            for edge in [ClockEvent::Rising, ClockEvent::Falling] {
+            let edges = [ClockEvent::Rising, ClockEvent::Falling];
+            for (phase, edge) in ["rising", "falling"].into_iter().zip(edges) {
                 let group = clocks.iter().copied().map(edge).collect::<Vec<_>>();
                 sim.step_clocks(&group).map_err(runtime)?;
-                self.sample(sim)?;
+                self.sample(sim, step, phase)?;
             }
         }
         Ok(())
@@ -105,37 +126,46 @@ impl Waves {
 }
 
 pub(super) fn run<'a>(
+    snapshot: &syl_session::AnalysisSnapshot,
     design: &SimDesign,
     args: &SimArgs,
     protected: impl Iterator<Item = &'a Path>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<()> {
-    let protected: Vec<_> = protected.collect();
-    if batch::run(design, args, &protected)? {
+    let bindings = models::Bindings::resolve(design, &args.models)?;
+    let mut protected: Vec<_> = protected.collect();
+    protected.extend(bindings.paths());
+    if batch::run(snapshot, design, args, &protected, diagnostics)? {
         return Ok(());
     }
+    // The simulator's log callback cannot return an error. Keep the first
+    // failed write and surface it immediately after the current pulse.
+    let log_error = Cell::new(None);
     let mut sim = Simulator::new(design);
-    sim.set_log_sink(|line| println!("{line}"));
+    sim.fail_on_unknown_assertion = args.fail_on_x;
+    sim.set_log_sink(|line| {
+        log_error.set(log_error.take().or_else(|| write_stdout_line(line).err()));
+    });
     sim.strict_unique = args.strict_unique;
     let steps = args
         .stimulus
-        .as_ref()
-        .map(|path| {
-            let bytes = fs::read(path).map_err(|e| error(format!("{}: {e}", path.display())))?;
-            serde_json::from_slice::<Vec<Step>>(&bytes)
-                .map_err(|e| error(format!("{}: {e}", path.display())))
-        })
+        .as_deref()
+        .map(|path| stimulus::load(path, &sim))
         .transpose()?;
-    let mut waves = Waves {
-        time: 0,
-        writer: args
-            .vcd
-            .as_ref()
-            .map(|path| {
-                let f = wave_file(path, &protected)?;
-                VcdWriter::new(BufWriter::new(f), design).map_err(error)
-            })
-            .transpose()?,
+    let destination = args
+        .vcd
+        .as_deref()
+        .map(|path| wave_destination(path, &protected))
+        .transpose()?;
+    let mut check_logs = |result: Result<()>| {
+        if let Some(error) = log_error.take() {
+            if result.is_ok() {
+                return Err(error);
+            }
+            // Retain both diagnostics when a model or assertion also failed.
+            diagnostics.push(*error);
+        }
+        result
     };
     let top_input = |id| {
         design
@@ -164,6 +194,20 @@ pub(super) fn run<'a>(
             "automatic stepping requires a top clock input; use --stimulus to drive the derived clock inputs",
         ));
     }
+    let models = bindings.launch(&mut sim)?;
+    let writer = destination
+        .map(|destination| {
+            let f = destination.open().map_err(error)?;
+            let output = crate::trace::with_provenance(BufWriter::new(f), snapshot, design)
+                .map_err(error)?;
+            VcdWriter::new(output, design).map_err(error)
+        })
+        .transpose()?;
+    let mut waves = Waves {
+        writer,
+        time: 0,
+        models,
+    };
     let check = |sim: &Simulator| -> Result<()> {
         if args.fail_on_x
             && let Some(p) = design
@@ -185,29 +229,18 @@ pub(super) fn run<'a>(
     };
     if let Some(steps) = steps {
         if steps.is_empty() {
-            sim.eval_comb().map_err(runtime)?;
-            waves.sample(&sim)?;
+            check_logs(waves.pulse(&mut sim, &[], 0))?;
             check(&sim)?
         }
         for (i, step) in steps.into_iter().enumerate() {
-            for (name, literal) in step.drive {
-                let id = sim.port(&name).map_err(runtime)?;
-                if sim.clock(&name).is_ok() {
-                    return Err(error(format!("step {i}: use clocks to pulse {name}")));
-                }
-                sim.drive(id, literal.value(design.signal(id).width)?)
-                    .map_err(runtime)?;
+            for port in step.drive {
+                waves.drive(&mut sim, port.signal, port.value)?;
             }
-            let clocks = step
-                .clocks
-                .iter()
-                .map(|n| sim.clock(n))
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(runtime)?;
-            waves.pulse(&mut sim, &clocks)?;
-            for (name, literal) in step.expect {
-                let id = sim.port(&name).map_err(runtime)?;
-                let expected = literal.value(design.signal(id).width)?;
+            check_logs(waves.pulse(&mut sim, &step.clocks, i as u64))?;
+            for port in step.expect {
+                let id = port.signal;
+                let name = port.name;
+                let expected = port.value.resized(design.signal(id).width);
                 if sim.read(id) != &expected {
                     return Err(located(
                         design.signal(id).source.span(),
@@ -227,27 +260,29 @@ pub(super) fn run<'a>(
             .iter()
             .filter(|p| p.direction != HwDirection::Out)
         {
-            sim.drive(p.signal, Value::zero(design.signal(p.signal).width))
-                .map_err(runtime)?;
+            waves.drive(
+                &mut sim,
+                p.signal,
+                Value::zero(design.signal(p.signal).width),
+            )?;
         }
         for i in 0..args.cycles {
             for r in design.resets.iter().filter(|r| top_input(r.signal)) {
                 let high = (i == 0) == (r.polarity == HwResetPolarity::ActiveHigh);
-                sim.drive(r.signal, Value::from_u64(1, high.into()))
-                    .map_err(runtime)?;
+                waves.drive(&mut sim, r.signal, Value::from_u64(1, high.into()))?;
             }
-            waves.pulse(&mut sim, &clocks)?;
+            check_logs(waves.pulse(&mut sim, &clocks, i))?;
             check(&sim)?;
         }
         if args.cycles == 0 {
-            sim.eval_comb().map_err(runtime)?;
-            waves.sample(&sim)?;
+            check_logs(waves.pulse(&mut sim, &[], 0))?;
             check(&sim)?
         }
     }
     if let Some(writer) = waves.writer {
         writer.finish().map_err(error)?;
     }
+    waves.models.finish(design)?;
     for warning in &sim.unique_violations {
         diagnostics.push(
             Diagnostic::new(warning.span, warning.to_string())
@@ -256,46 +291,27 @@ pub(super) fn run<'a>(
                 .with_source("sylc"),
         );
     }
-    println!("{} cycles={}", args.top, sim.cycle());
+    if args.models.reference_model.is_some() {
+        write_stdout_line(format_args!("reference samples={}", waves.time))?;
+    }
+    write_stdout_line(format_args!("{} cycles={}", args.top, sim.cycle()))?;
     for p in design
         .top_ports()
         .iter()
         .filter(|p| p.direction != HwDirection::In)
     {
-        println!("{}={}", p.name, sim.read(p.signal))
+        write_stdout_line(format_args!("{}={}", p.name, sim.read(p.signal)))?;
     }
     Ok(())
 }
 
-fn wave_file(path: &Path, protected: &[&Path]) -> Result<File> {
-    // Compare the identity of the open destination before truncating it.
-    // This includes hard links and keeps writes tied to the checked handle.
-    let file = File::options()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
-        .map_err(error)?;
-    let destination =
-        same_file::Handle::from_file(file.try_clone().map_err(error)?).map_err(error)?;
-    ensure_safe_destination(path, &destination, protected)?;
-    file.set_len(0).map_err(error)?;
-    Ok(file)
-}
-
-fn ensure_safe_destination(
-    path: &Path,
-    destination: &same_file::Handle,
-    protected: &[&Path],
-) -> Result<()> {
-    for input in protected {
-        if same_file::Handle::from_path(input).map_err(error)? == *destination {
-            return Err(error(format!(
-                "VCD destination {} refers to input {}",
-                path.display(),
-                input.display()
-            )));
-        }
-    }
-    Ok(())
+fn wave_destination(path: &Path, protected: &[&Path]) -> Result<Destination> {
+    Destination::plan(path, protected.iter().copied()).map_err(|err| match err {
+        OutputError::Input(input) => error(format!(
+            "VCD destination {} refers to input {}",
+            path.display(),
+            input.display()
+        )),
+        _ => error(err),
+    })
 }

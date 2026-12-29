@@ -16,6 +16,8 @@ mod eval;
 mod lower;
 mod metrics;
 
+pub(crate) const STEP_LIMIT: usize = 10_000;
+
 pub use eval::{ConstEvalEnv, ConstEvaluator};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -194,6 +196,10 @@ trait ConstTypeOracle {
 }
 
 pub(crate) trait ConstMirLoweringContext {
+    fn widths(&self) -> Option<crate::tir::PackedWidthResolver> {
+        None
+    }
+
     fn hir(&self) -> &HirDesign;
 
     fn is_const_owner(&self, owner: DefId) -> bool;
@@ -221,6 +227,7 @@ pub(crate) trait ConstMirLoweringContext {
 
 #[non_exhaustive]
 pub struct ConstMirProgram {
+    widths: Option<crate::tir::PackedWidthResolver>,
     functions: Vec<ConstFunction>,
     function_index: BTreeMap<DefId, usize>,
     structs: BTreeMap<DefId, ConstStructDef>,
@@ -228,6 +235,11 @@ pub struct ConstMirProgram {
 }
 
 impl ConstMirProgram {
+    /// Layout of a concrete hardware type used by the bits_of intrinsic.
+    pub fn packed_width(&self, owner: DefId, ty: &MirTypeRef) -> Option<u64> {
+        self.widths.as_ref()?.width(owner, ty)
+    }
+
     pub fn evaluator(&self) -> ConstEvaluator<'_> {
         ConstEvaluator::new(self)
     }
@@ -288,6 +300,10 @@ impl ConstTypeOracle for ConstMirProgram {
 }
 
 impl ConstMirLoweringContext for TirDesign {
+    fn widths(&self) -> Option<crate::tir::PackedWidthResolver> {
+        Some(self.width_resolver())
+    }
+
     fn hir(&self) -> &HirDesign {
         TirDesign::hir(self)
     }
@@ -604,6 +620,9 @@ impl ConstExpr {
         )
     }
 
+    pub fn math(op: syl_hir::math::NatBuiltin, args: Vec<Self>, span: Span) -> Self {
+        Self::new(ConstExprKind::Math { op, args }, span)
+    }
     pub fn call(callee: DefId, args: Vec<ConstExpr>, span: Span) -> Self {
         Self::new(ConstExprKind::Call { callee, args }, span)
     }
@@ -653,6 +672,10 @@ pub enum ConstExprKind {
         op: MirBinaryOp,
         left: Box<ConstExpr>,
         right: Box<ConstExpr>,
+    },
+    Math {
+        op: syl_hir::math::NatBuiltin,
+        args: Vec<ConstExpr>,
     },
     Call {
         callee: DefId,

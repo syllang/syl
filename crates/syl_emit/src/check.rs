@@ -27,7 +27,7 @@ impl<'a> SvBackendValidator<'a> {
 
     fn check_item(&self, module: &SvModule, item: &SvItem) -> Result<(), CompileError> {
         match item {
-            SvItem::MemoryDecl { .. } => Ok(()),
+            SvItem::Attributes(_) | SvItem::MemoryDecl { .. } => Ok(()),
             SvItem::MemoryWrite {
                 clock,
                 enable,
@@ -42,6 +42,13 @@ impl<'a> SvBackendValidator<'a> {
                 target: data,
                 ..
             } => {
+                if let SvItem::MemoryWrite {
+                    mask: Some((mask, _, _)),
+                    ..
+                } = item
+                {
+                    Self::check_expr(&module.name, mask)?;
+                }
                 for expr in [clock, enable, addr, data] {
                     Self::check_expr(&module.name, expr)?;
                 }
@@ -337,7 +344,9 @@ impl SvSourceValidator {
         let mut out = Vec::new();
         let mut current = String::new();
         for ch in line.chars() {
-            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' {
+            // Preserve the escape prefix so a reference to \end does not
+            // close a procedural block.
+            if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '$' | '\\') {
                 current.push(ch);
             } else if !current.is_empty() {
                 out.push(current);

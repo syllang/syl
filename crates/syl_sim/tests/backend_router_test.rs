@@ -177,7 +177,7 @@ fn incompatible_ir_preserves_reference_fallback_and_explicit_errors() {
     for choice in [SimBackendChoice::GpuCuda, SimBackendChoice::CpuSimd] {
         assert!(select_backend(&d, &BackendRequest { choice, ..r }).is_err());
     }
-    // Variable shifts are supported by FastProgram and rejected by CUDA.
+    // Variable shifts are supported by FastProgram and CUDA.
     let d = SimDesign::lower(
         &support::compile(&[(
             "shift",
@@ -187,7 +187,10 @@ fn incompatible_ir_preserves_reference_fallback_and_explicit_errors() {
         &Default::default(),
     )
     .unwrap();
-    assert_eq!(select_backend(&d, &r).unwrap().backend, CpuSimd);
+    assert_eq!(
+        select_backend(&d, &r).unwrap().backend,
+        GpuCuda(BatchPerThread)
+    );
     assert!(
         select_backend(
             &d,
@@ -196,6 +199,6 @@ fn incompatible_ir_preserves_reference_fallback_and_explicit_errors() {
                 ..r
             }
         )
-        .is_err()
+        .is_ok()
     );
 }

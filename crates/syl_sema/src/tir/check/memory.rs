@@ -1,8 +1,54 @@
-use super::super::{BuiltinIntrinsic, BuiltinResolver, TirType, TypePhaseChecker};
+use super::super::{BuiltinIntrinsic, BuiltinResolver, Phase, TirType, TypePhaseChecker};
 use crate::{CompileError, EirError, TirError, hir::view::HirDesignViewExt};
 use syl_hir::{HirBodyExpr, HirExprNode, HirLocalKind, HirStmt, resolution::HirResolution};
 
 impl TypePhaseChecker {
+    pub(in crate::tir) fn is_memory_reference(&self, mut expr: &HirBodyExpr) -> bool {
+        while let HirExprNode::Group(inner) = &expr.node {
+            expr = inner;
+        }
+        matches!(expr.node, HirExprNode::Ident(_))
+            && self.root_has_kind(expr, |kind| matches!(kind, HirLocalKind::Mem))
+    }
+
+    // A memory is an unpacked declaration. Only an address operation or a
+    // memory intrinsic can consume that declaration without first reading it.
+    pub(super) fn check_memory_operand(
+        &mut self,
+        mut expr: &HirBodyExpr,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        if !self.is_memory_reference(expr) {
+            return self.check_hardware_value_expr(expr, errors);
+        }
+        loop {
+            Self::record_recoverable(errors, self.record_phase(expr, Phase::Hardware));
+            let HirExprNode::Group(inner) = &expr.node else {
+                return Ok(());
+            };
+            expr = inner;
+        }
+    }
+
+    pub(super) fn check_memory_value(
+        &self,
+        expr: &HirBodyExpr,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        if let HirExprNode::Ident(name) = &expr.node
+            && self.is_memory_reference(expr)
+        {
+            errors.push(CompileError::lowering_at(
+                TirError::TypeMismatch {
+                    expected: format!("an indexed memory word such as {name}[i]"),
+                    actual: format!("unpacked memory {name}"),
+                },
+                expr.span(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn memory_builtin(&self, expr: &HirBodyExpr) -> Option<BuiltinIntrinsic> {
         let HirExprNode::Call { callee, .. } = &expr.node else {
             return None;
@@ -22,7 +68,15 @@ impl TypePhaseChecker {
         stmt: &HirStmt,
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
-        let HirStmt::Mem { id, name, ty, span } = stmt else {
+        let HirStmt::Mem {
+            id,
+            name,
+            ty,
+            span,
+            attrs,
+            init,
+        } = stmt
+        else {
             return Ok(());
         };
         self.record_decl_local_binding(name, *id, *span, super::BindingKind::Local)?;
@@ -33,6 +87,58 @@ impl TypePhaseChecker {
                 *span,
             ));
         }
+        if let Some(words) = init
+            && let TirType::Array { len, elem } = &ty
+        {
+            if self.term_value(len) != Some(words.len() as u64)
+                || words.is_empty()
+                || attrs.iter().any(|a| a.name == "mem_init_file")
+            {
+                errors.push(CompileError::lowering_at(
+                    TirError::TypeMismatch {
+                        expected: format!("a single initializer of {len} words"),
+                        actual: format!("{} words", words.len()),
+                    },
+                    *span,
+                ));
+            }
+            for e in words {
+                let (magnitude, negative) = match (&**elem, &e.node) {
+                    (
+                        TirType::SInt { .. },
+                        HirExprNode::Unary {
+                            op: syl_syntax::UnaryOp::Neg,
+                            expr,
+                        },
+                    ) => (expr.as_ref(), true),
+                    _ => (e, false),
+                };
+                let n = match &magnitude.node {
+                    HirExprNode::Int(n) => Some(*n),
+                    _ => self
+                        .nat_value(self.current_owner()?, magnitude)
+                        .map(u128::from),
+                };
+                let valid = n.is_some_and(|n| {
+                    self.packed_width(elem).is_none_or(|w| {
+                        if negative {
+                            (1..=128).contains(&w) && n <= (1u128 << (w - 1))
+                        } else {
+                            w >= 128 || n < (1u128 << w)
+                        }
+                    })
+                });
+                if !valid {
+                    errors.push(CompileError::lowering_at(
+                        TirError::TypeMismatch {
+                            expected: format!("constant word fitting {}", elem.label()),
+                            actual: self.infer_expr_type(self.current_owner()?, e).label(),
+                        },
+                        e.span(),
+                    ));
+                }
+            }
+        }
         self.record_decl_local_type(name, *id, *span, ty)?;
         Ok(())
     }
@@ -42,13 +148,20 @@ impl TypePhaseChecker {
         expr: &HirBodyExpr,
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
-        let HirExprNode::Call { args, .. } = &expr.node else {
+        let HirExprNode::Call { args, callee } = &expr.node else {
             return Ok(());
         };
-        if args.len() != 5 || args.iter().any(|a| a.name.is_some()) {
+        let masked = self.expr_name(callee).as_deref() == Some("mem_write_masked");
+        let addr = if masked { 4 } else { 3 };
+        if args.len() != addr + 2 || args.iter().any(|a| a.name.is_some()) {
             errors.push(CompileError::lowering_at(
                 TirError::TypeMismatch {
-                    expected: "five positional memory arguments".into(),
+                    expected: if masked {
+                        "six positional memory arguments"
+                    } else {
+                        "five positional memory arguments"
+                    }
+                    .into(),
                     actual: format!("{} arguments", args.len()),
                 },
                 expr.span(),
@@ -56,7 +169,7 @@ impl TypePhaseChecker {
             return Ok(());
         }
         let mem = &args[0].value;
-        if !self.root_has_kind(mem, |k| matches!(k, HirLocalKind::Mem)) {
+        if !self.is_memory_reference(mem) {
             errors.push(CompileError::lowering_at(
                 EirError::MemoryTargetMustBeMem {
                     name: self.expr_name(mem).unwrap_or_else(|| "<expression>".into()),
@@ -69,7 +182,8 @@ impl TypePhaseChecker {
             self.memory_builtin(expr),
             Some(BuiltinIntrinsic::MemReadSync)
         );
-        for arg in args.iter().take(if read { 4 } else { 5 }) {
+        self.check_memory_operand(mem, errors)?;
+        for arg in args.iter().take(if read { 4 } else { args.len() }).skip(1) {
             self.check_hardware_value_expr(&arg.value, errors)?;
         }
         for (i, valid, expected) in [
@@ -88,9 +202,9 @@ impl TypePhaseChecker {
                 "Bit",
             ),
             (
-                3,
+                addr,
                 matches!(
-                    self.infer_expr_type(owner, &args[3].value),
+                    self.infer_expr_type(owner, &args[addr].value),
                     TirType::UInt { .. } | TirType::Bits { .. } | TirType::Nat
                 ),
                 "unsigned address",
@@ -106,8 +220,35 @@ impl TypePhaseChecker {
                 ));
             }
         }
-        if let TirType::Array { elem, .. } = self.infer_expr_type(owner, mem) {
-            let target = &args[4].value;
+        if let TirType::Array { elem, len } = self.infer_expr_type(owner, mem) {
+            Self::record_recoverable(errors, self.check_address(owner, &len, &args[addr].value));
+            if masked {
+                let mask = self.infer_expr_type(owner, &args[3].value);
+                let lanes = self.packed_width(&mask);
+                let valid = matches!(mask, TirType::UInt { .. } | TirType::Bits { .. })
+                    && lanes.is_some_and(|n| {
+                        n > 0
+                            && match elem.as_ref() {
+                                TirType::Array { len, .. } => self.term_value(len) == Some(n),
+                                TirType::Bits { .. }
+                                | TirType::UInt { .. }
+                                | TirType::SInt { .. } => {
+                                    self.packed_width(&elem).is_none_or(|w| w > 0 && w % n == 0)
+                                }
+                                _ => false,
+                            }
+                    });
+                if !valid {
+                    errors.push(CompileError::lowering_at(
+                        TirError::TypeMismatch {
+                            expected: "Bits or UInt mask with one bit per equal lane".into(),
+                            actual: mask.label(),
+                        },
+                        args[3].span(),
+                    ));
+                }
+            }
+            let target = &args[addr + 1].value;
             let actual = self.infer_expr_type(owner, target);
             if !read {
                 Self::record_recoverable(errors, self.check_hardware_type(&elem, target));
@@ -127,7 +268,7 @@ impl TypePhaseChecker {
         Ok(())
     }
 
-    pub(super) fn root_has_kind(
+    pub(in crate::tir) fn root_has_kind(
         &self,
         expr: &HirBodyExpr,
         predicate: impl Fn(HirLocalKind) -> bool,

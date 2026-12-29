@@ -1,0 +1,181 @@
+//! Keep the legacy `sylc [OUTPUT] FILES...` form compatible with subcommands.
+//! Only this module reconciles arguments on both sides of a command name.
+
+use crate::cli::{CliInvocation, OutputArgs, RunMode, SylcApp, SylcCommand};
+use crate::formal::args as formal;
+use clap::{Command, CommandFactory, FromArgMatches, Parser};
+use std::ffi::OsString;
+
+impl OutputArgs {
+    fn merge(self, other: Self) -> Result<Self, String> {
+        fn unique<T>(a: Option<T>, b: Option<T>, flag: &str) -> Result<Option<T>, String> {
+            if a.is_some() && b.is_some() {
+                return Err(format!("{flag} was specified more than once"));
+            }
+            Ok(a.or(b))
+        }
+        Ok(Self {
+            top: unique(self.top, other.top, "--top")?,
+            out_path: unique(self.out_path, other.out_path, "--out")?,
+            out_dir: unique(self.out_dir, other.out_dir, "--out-dir")?,
+            filelist: unique(self.filelist, other.filelist, "--filelist")?,
+            source_map: unique(self.source_map, other.source_map, "--source-map")?,
+            source_comments: self.source_comments || other.source_comments,
+        })
+    }
+    fn validate(&self) -> Result<(), String> {
+        if self.out_path.is_some() && self.out_dir.is_some() {
+            return Err("--out and --out-dir are mutually exclusive".into());
+        }
+        if self.filelist.is_some() && self.out_dir.is_none() {
+            return Err("--filelist requires --out-dir".into());
+        }
+        Ok(())
+    }
+}
+
+impl SylcApp {
+    pub(crate) fn parse() -> Self {
+        Self::try_parse_from(std::env::args_os()).unwrap_or_else(|error| error.exit())
+    }
+
+    pub(crate) fn try_parse_from<I, T>(args: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<OsString>,
+    {
+        let mut command = Self::command();
+        let args = explicit_option_values(&command, args.into_iter().map(Into::into));
+        let mut matches = command.try_get_matches_from_mut(&args)?;
+        let mut app =
+            Self::from_arg_matches_mut(&mut matches).map_err(|error| error.format(&mut command))?;
+
+        // Clap propagates the deepest global value back to its parents, replacing
+        // earlier occurrences even for Append. Only if roots were lost, replay
+        // the validated options together so clap retains their order and OS paths.
+        let roots: Vec<_> = args
+            .iter()
+            .skip(1)
+            .take_while(|arg| *arg != "--")
+            .filter(|arg| {
+                arg.as_encoded_bytes().starts_with(b"--std-root=")
+                    || arg.as_encoded_bytes().starts_with(b"--package-root=")
+            })
+            .collect();
+        if roots.len() > app.common.std_roots.len() + app.common.package_roots.len() {
+            let roots = <Self as Parser>::try_parse_from(args.first().into_iter().chain(roots))?;
+            app.common.std_roots = roots.common.std_roots;
+            app.common.package_roots = roots.common.package_roots;
+        }
+        Ok(app)
+    }
+
+    pub(crate) fn into_invocation(self) -> Result<CliInvocation, String> {
+        self.validate_legacy_arguments()?;
+        let (mode, inputs) = match self.command {
+            Some(SylcCommand::Csr(args)) => {
+                let inputs = vec![args.map.clone()];
+                (RunMode::Csr(args), inputs)
+            }
+            Some(SylcCommand::Deps(options)) => (RunMode::Deps(options), Vec::new()),
+            Some(SylcCommand::Init { path } | SylcCommand::New { path }) => {
+                (RunMode::Init(path), Vec::new())
+            }
+            Some(SylcCommand::ImportSv { options, inputs }) => (RunMode::ImportSv(options), inputs),
+            Some(SylcCommand::Fmt { check, files }) => (RunMode::Fmt(check), files.inputs),
+            Some(SylcCommand::Inspect { options, files }) => {
+                (RunMode::Inspect(options), files.inputs)
+            }
+            Some(SylcCommand::Test { options, files }) => (RunMode::Test(options), files.inputs),
+            Some(SylcCommand::Build { options, files }) => (RunMode::Build(options), files.inputs),
+            Some(SylcCommand::Synth { options, files }) => (RunMode::Synth(options), files.inputs),
+            Some(SylcCommand::Report(options)) => (RunMode::Report(options), Vec::new()),
+            Some(SylcCommand::Trace { options, files }) => {
+                if options.top.is_none() && !files.inputs.is_empty() {
+                    return Err("trace source inputs require --top".into());
+                }
+                (RunMode::Trace(Box::new(options)), files.inputs)
+            }
+            Some(SylcCommand::Prove { options, files }) => (
+                RunMode::Formal(Box::new(formal::Command::Prove(options))),
+                files.inputs,
+            ),
+            Some(SylcCommand::Cover { options, files }) => (
+                RunMode::Formal(Box::new(formal::Command::Cover(options))),
+                files.inputs,
+            ),
+            Some(SylcCommand::Replay { options, files }) => (
+                RunMode::Formal(Box::new(formal::Command::Replay(options))),
+                files.inputs,
+            ),
+            Some(SylcCommand::Sim(args)) => {
+                let inputs = vec![args.input.clone()];
+                (RunMode::Sim(args), inputs)
+            }
+            Some(SylcCommand::Check(args)) => (RunMode::Check, args.inputs),
+            Some(SylcCommand::Emit(args)) => (
+                RunMode::Emit(self.legacy.output.merge(args.output)?),
+                args.inputs,
+            ),
+            None => (RunMode::Emit(self.legacy.output), self.legacy.inputs),
+        };
+        if let RunMode::Emit(output) = &mode {
+            output.validate()?;
+        }
+        Ok(CliInvocation {
+            common: self.common,
+            mode,
+            inputs,
+        })
+    }
+
+    // New commands must never silently discard a legacy input or output.
+    fn validate_legacy_arguments(&self) -> Result<(), String> {
+        let Some(command) = &self.command else {
+            return Ok(());
+        };
+        let has_inputs = !self.legacy.inputs.is_empty();
+        let has_output = self.legacy.output != OutputArgs::default();
+        if !has_inputs && !has_output {
+            return Ok(());
+        }
+        let message = match command {
+            SylcCommand::Emit(_) if !has_inputs => return Ok(()),
+            SylcCommand::Emit(_) => "unexpected positional arguments before `emit`",
+            SylcCommand::Check(_) if has_output => "output options are only valid for `emit`",
+            SylcCommand::Check(_) => "unexpected positional arguments before `check`",
+            SylcCommand::Sim(_) => "unexpected emit arguments before sim",
+            _ => "unexpected emit arguments before subcommand",
+        };
+        Err(message.into())
+    }
+}
+
+fn explicit_option_values(
+    command: &Command,
+    args: impl Iterator<Item = OsString>,
+) -> Vec<OsString> {
+    let mut args = args.peekable();
+    let mut normalized: Vec<_> = args.next().into_iter().collect();
+    while let Some(mut arg) = args.next() {
+        if arg == "--" {
+            normalized.push(arg);
+            normalized.extend(args);
+            break;
+        }
+        if let Some(name) = arg.to_str().and_then(|arg| arg.strip_prefix("--"))
+            && command
+                .get_arguments()
+                .any(|option| option.get_long() == Some(name) && option.get_action().takes_values())
+            && let Some(value) =
+                args.next_if(|value| !value.as_encoded_bytes().starts_with(b"-") || value == "-")
+        {
+            // Subcommand precedence must not turn an option value such as
+            // `--manifest check` into a command. Missing values stay clap errors.
+            arg.push("=");
+            arg.push(value);
+        }
+        normalized.push(arg);
+    }
+    normalized
+}

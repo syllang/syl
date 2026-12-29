@@ -42,18 +42,27 @@ fn architecture_std_sources_enter_ordinary_session_pipeline() {
         .collect::<Vec<_>>();
     for expected in [
         "std.arbiter",
+        "std.axi",
         "std.bus",
         "std.assert",
         "std.bundle",
         "std.cdc",
+        "std.contract",
+        "std.contract.arbiter",
+        "std.contract.axi",
+        "std.contract.fifo",
+        "std.contract.pipeline",
         "std.fifo",
+        "std.i2c",
         "std.logic",
         "std.mem",
         "std.pipeline",
         "std.pulse",
         "std.skid",
+        "std.spi",
         "std.stage",
         "std.stream",
+        "std.uart",
         "std.vendor",
     ] {
         assert!(

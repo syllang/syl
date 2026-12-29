@@ -83,6 +83,24 @@ cell Top(x: in Bit, y: out Bit) {
 }
 
 #[test]
+fn go_to_definition_prefers_a_type_annotation_over_the_enclosing_declaration() {
+    let source = "bundle Payload { data: Bit }\nbundle Frame { body: Payload }\ncell Top(frame: in Frame) {}\n";
+    let id = SourceId::new(42);
+    let files = [SourceParser::new_in(source, id).parse_file().unwrap()];
+    let hir = MiddleCompiler::new().session(&files).resolve_hir().unwrap();
+    for (needle, expected) in [
+        ("Payload }", "Payload"),
+        ("Frame)", "Frame"),
+        ("body:", "body"),
+        ("Top(", "Top"),
+    ] {
+        let at = source.find(needle).unwrap();
+        let location = hir.definition_at(Span::new_in(id, at, at + 1)).unwrap();
+        assert_eq!(location.name(), expected, "{needle}");
+    }
+}
+
+#[test]
 fn hir_preserves_module_item_and_field_docs() {
     let source = r#"
 //! Module docs.

@@ -68,7 +68,7 @@ fn tristate_drivers_with_opposite_enables_do_not_conflict() {
         ],
     );
     let design = validated_design(vec![module]).expect("test EIR should assemble");
-    let facts = crate::driver::DriverFactsCollector::new(&design)
+    let facts = crate::driver::DriverFactsCollector::new(&design, &OpaqueSummaryTable::new())
         .collect()
         .expect("facts pass should succeed");
 
@@ -98,7 +98,7 @@ fn tristate_drivers_with_overlapping_enables_conflict() {
         ],
     );
     let design = validated_design(vec![module]).expect("test EIR should assemble");
-    let facts = crate::driver::DriverFactsCollector::new(&design)
+    let facts = crate::driver::DriverFactsCollector::new(&design, &OpaqueSummaryTable::new())
         .collect()
         .expect("facts pass should succeed");
     let errors =
@@ -160,7 +160,9 @@ fn duplicate_driver_keeps_expansion_call_stack_in_related_spans() {
         Ok(design) => design,
         Err(error) => panic!("test EIR should assemble: {error}"),
     };
-    let facts = match crate::driver::DriverFactsCollector::new(&design).collect() {
+    let facts = match crate::driver::DriverFactsCollector::new(&design, &OpaqueSummaryTable::new())
+        .collect()
+    {
         Ok(facts) => facts,
         Err(errors) => panic!("facts pass should succeed: {errors:?}"),
     };
@@ -217,7 +219,7 @@ fn continuous_drive_to_storage_is_rejected_defensively() {
         ],
     );
     let design = validated_design(vec![module]).expect("test EIR should assemble");
-    let facts = crate::driver::DriverFactsCollector::new(&design)
+    let facts = crate::driver::DriverFactsCollector::new(&design, &OpaqueSummaryTable::new())
         .collect()
         .expect("facts pass should succeed");
     let errors =

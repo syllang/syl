@@ -151,7 +151,12 @@ impl<'files> HirResolver<'files> {
             HirStmt::Next { value, .. } => {
                 self.index_expr(owner, value);
             }
-            HirStmt::Mem { ty, .. } => self.index_mir_type(owner, ty),
+            HirStmt::Mem { ty, init, .. } => {
+                self.index_mir_type(owner, ty);
+                for e in init.iter_mut().flatten() {
+                    self.index_expr(owner, e)
+                }
+            }
             HirStmt::Reg { ty, reset, .. } => {
                 self.index_optional_type(owner, ty);
                 if let Some(reset) = reset {

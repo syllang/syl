@@ -6,7 +6,9 @@ use std::{
 };
 
 use support::MiddleCompiler;
+use syl_elab::HardwareCompiler;
 use syl_hw::{HwItem, ParametricHwItem};
+use syl_session::{AnalysisHost, CancellationToken, DocumentUri, DocumentVersion, ProjectError};
 use syl_span::SourceId;
 use syl_syntax::SourceParser;
 
@@ -102,6 +104,18 @@ fn architecture_elaboration_pipeline_passes_stay_explicit() {
         "EirFactsPass must not re-run validation"
     );
 
+    let compose_pass = section_between(
+        &stage_runner,
+        "impl EirComposePass",
+        "#[non_exhaustive]\nstruct DriverFactsPass",
+    );
+    for pass in [facts_pass, compose_pass] {
+        assert!(
+            pass.contains("&EirValidationStage") && !pass.contains("&EirBuildStage"),
+            "EIR facts and composition must consume the validated design"
+        );
+    }
+
     let facts = normalize_whitespace(&read_rust_tree(
         &workspace.join("crates/syl_elab/src/driver/facts"),
     ));
@@ -120,6 +134,87 @@ fn architecture_elaboration_pipeline_passes_stay_explicit() {
         drc.contains("facts.drives()"),
         "driver DRC must consume collected driver facts rather than builder side effects"
     );
+}
+
+#[test]
+fn architecture_elaboration_design_passes_have_a_single_call_site() {
+    let mut paths = Vec::new();
+    walk_rust_files(
+        &workspace_root().join("crates/syl_elab/src/pipeline"),
+        &mut paths,
+    );
+    let sources: Vec<_> = paths
+        .iter()
+        .filter(|path| !path.file_stem().unwrap().to_string_lossy().contains("test"))
+        .map(|path| (path, read_text(path)))
+        .collect();
+
+    for pass in [
+        "EirFactsPass",
+        "EirComposePass",
+        "DriverFactsPass",
+        "DrcPass",
+        "HardwareMetadataPass",
+        "HwLoweringPass",
+    ] {
+        let call = format!("{pass}::run(");
+        let owners: Vec<_> = sources
+            .iter()
+            .flat_map(|(path, text)| text.match_indices(&call).map(|_| *path))
+            .collect();
+        assert_eq!(
+            owners.len(),
+            1,
+            "direct, inspected, and module builds must share {pass}, found calls in {owners:?}"
+        );
+    }
+}
+
+#[test]
+fn architecture_elaboration_cancelled_snapshot_retry_matches_direct_diagnostics() {
+    let uri = DocumentUri::new("untitled:syl/driver_conflicts");
+    let mut host = AnalysisHost::new();
+    host.open_document(
+        uri.clone(),
+        "cell Top(y: out Bit, z: out Bit) {\n y := 0\n y := 1\n z := 0\n z := 1\n}\n".to_string(),
+        DocumentVersion::new(1),
+    );
+    let failed = host.snapshot().unwrap();
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    assert!(matches!(
+        failed.elaboration_diagnostics_with_token(&cancelled),
+        Err(ProjectError::Cancelled)
+    ));
+
+    let compiler = HardwareCompiler::new();
+    let expected = compiler.diagnostics(failed.tir_analysis().unwrap());
+    assert_eq!(expected.len(), 2);
+    let retry = CancellationToken::new();
+    assert_eq!(
+        failed.elaboration_diagnostics_with_token(&retry).unwrap(),
+        expected
+    );
+    assert!(failed.hwir().is_none());
+
+    host.update_document(
+        &uri,
+        "cell Top(y: out Bit, z: out Bit) {\n y := 0\n z := 1\n}\n".into(),
+    )
+    .unwrap();
+    let repaired = host.snapshot().unwrap();
+    assert!(
+        repaired
+            .elaboration_diagnostics_with_token(&retry)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(repaired.hwir().is_some());
+    assert_eq!(
+        failed.elaboration_diagnostics_with_token(&retry).unwrap(),
+        expected
+    );
+    assert!(failed.hwir().is_none());
 }
 
 #[test]

@@ -4,6 +4,7 @@ mod diagnostics;
 mod drc;
 mod editor_adapter;
 mod editor_handlers;
+mod hardware;
 mod mapping;
 mod sync;
 mod workspace;
@@ -38,16 +39,19 @@ use workspace::WorkspaceState;
 pub struct SylLanguageServer {
     client: Client,
     no_std: bool,
+    hardware_requests: bool,
     host: Arc<Mutex<AnalysisHost>>,
     diagnostics: Arc<Mutex<LspDiagnosticState>>,
     workspace: Arc<Mutex<WorkspaceState>>,
-    initialization_error: Arc<Mutex<Option<ProjectError>>>,
     drc_scheduler: Arc<BackgroundDrcScheduler>,
     cancellation_registry: Arc<CancellationRegistry>,
     adapter: LspAdapter,
 }
 
 impl SylLanguageServer {
+    /// Constructs the backend for a standard tower-lsp router.
+    ///
+    /// Use [`Self::service`] to also register and advertise Syl-specific requests.
     pub fn new(client: Client) -> Self {
         Self::configured(client, false)
     }
@@ -57,14 +61,29 @@ impl SylLanguageServer {
         Self {
             client,
             no_std,
+            hardware_requests: false,
             host: Arc::new(Mutex::new(AnalysisHost::with_config(config))),
             diagnostics: Arc::new(Mutex::new(LspDiagnosticState::new())),
             workspace: Arc::new(Mutex::new(WorkspaceState::default())),
-            initialization_error: Arc::new(Mutex::new(None)),
             drc_scheduler: Arc::new(BackgroundDrcScheduler::new()),
             cancellation_registry: Arc::new(CancellationRegistry::new()),
             adapter: LspAdapter::new(),
         }
+    }
+
+    /// Builds the service and client socket used by the stdio runner.
+    ///
+    /// Pass the socket to [`tower_lsp::Server::new`] with your own transport.
+    /// The service advertises `experimental.sylInspect` and handles `syl/inspect`.
+    /// Set `no_std` to `true` to disable implicit standard library discovery.
+    pub fn service(no_std: bool) -> (LspService<Self>, tower_lsp::ClientSocket) {
+        LspService::build(|client| {
+            let mut server = Self::configured(client, no_std);
+            server.hardware_requests = true;
+            server
+        })
+        .custom_method(hardware::METHOD, Self::inspect)
+        .finish()
     }
 
     async fn analysis_snapshot_with_token(
@@ -85,7 +104,7 @@ impl SylLanguageServer {
             .next_generation(&self.cancellation_registry)
     }
 
-    async fn publish_project_error(&self, uri: Url, error: ProjectError, generation: u64) {
+    async fn publish_project_error(&self, uri: Url, error: &ProjectError, generation: u64) {
         let publication = LspDiagnosticPublication::project_error(uri, error);
         let mut state = self.diagnostics.lock().await;
         if !self.drc_scheduler.is_current(generation) {
@@ -106,14 +125,16 @@ impl LanguageServer for SylLanguageServer {
     async fn initialize(&self, params: InitializeParams) -> LspResult<InitializeResult> {
         let mut workspace = WorkspaceState::new(&params);
         workspace.no_std = self.no_std;
-        let error = workspace.configure_host(&mut *self.host.lock().await).err();
+        // Configuration errors are retained and published after initialized,
+        // when the client can receive notifications and watch for a repair.
+        let _ = workspace.configure_host(&mut *self.host.lock().await);
         *self.workspace.lock().await = workspace;
-        *self.initialization_error.lock().await = error;
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
                     TextDocumentSyncKind::INCREMENTAL,
                 )),
+                experimental: self.hardware_requests.then(hardware::capabilities),
                 hover_provider: Some(tower_lsp::lsp_types::HoverProviderCapability::Simple(true)),
                 definition_provider: Some(OneOf::Left(true)),
                 document_symbol_provider: Some(OneOf::Left(true)),
@@ -155,13 +176,16 @@ impl LanguageServer for SylLanguageServer {
 
     async fn initialized(&self, _params: tower_lsp::lsp_types::InitializedParams) {
         self.register_file_watchers().await;
-        let fallback_uri = self.workspace.lock().await.error_uri();
-        let generation = self.next_diagnostics_generation();
-        if let (Some(uri), Some(error)) = (
-            fallback_uri.clone(),
-            self.initialization_error.lock().await.take(),
-        ) {
-            self.publish_project_error(uri, error, generation).await;
+        let (fallback_uri, error, generation) = {
+            let workspace = self.workspace.lock().await;
+            (
+                workspace.error_uri(),
+                workspace.configuration_error().cloned(),
+                self.next_diagnostics_generation(),
+            )
+        };
+        if let (Some(uri), Some(error)) = (fallback_uri.clone(), error) {
+            self.publish_project_error(uri, &error, generation).await;
             return;
         }
         self.schedule_publish(fallback_uri, Duration::ZERO, generation);
@@ -175,8 +199,8 @@ impl LanguageServer for SylLanguageServer {
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
         let uri = params.text_document.uri;
         let version = ClientDocumentVersion::new(params.text_document.version).into_project();
-        let generation = self.next_diagnostics_generation();
         let mut host = self.host.lock().await;
+        let generation = self.next_diagnostics_generation();
         host.open_document(
             DocumentUri::new(uri.to_string()),
             params.text_document.text,
@@ -210,7 +234,7 @@ impl LanguageServer for SylLanguageServer {
         match result {
             Ok(_) => {}
             Err(error) => {
-                self.publish_project_error(uri, error, generation).await;
+                self.publish_project_error(uri, &error, generation).await;
                 return;
             }
         }
@@ -219,8 +243,8 @@ impl LanguageServer for SylLanguageServer {
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri;
-        let generation = self.next_diagnostics_generation();
         let mut host = self.host.lock().await;
+        let generation = self.next_diagnostics_generation();
         host.close_document(&DocumentUri::new(uri.to_string()));
         self.drc_scheduler.inputs_changed();
         drop(host);
@@ -423,8 +447,7 @@ impl SylLspServerRunner {
     async fn serve_stdio(&self) {
         let stdin = tokio::io::stdin();
         let stdout = tokio::io::stdout();
-        let (service, socket) =
-            LspService::new(|client| SylLanguageServer::configured(client, self.no_std));
+        let (service, socket) = SylLanguageServer::service(self.no_std);
         Server::new(stdin, stdout, socket).serve(service).await;
     }
 }

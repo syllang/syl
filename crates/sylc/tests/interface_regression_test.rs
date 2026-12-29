@@ -52,6 +52,46 @@ impl TestCompiler {
 }
 
 #[test]
+fn producer_arrays_bind_to_matching_consumer_views() {
+    let source = r#"
+interface Lane<T> {
+    data: T
+    ready: Bit
+    view source { out data in ready }
+    view sink { in data out ready }
+}
+cell Producer(x: in [2] UInt<4>, r: out [2] Bit) -> lanes: [2] Lane<UInt<4>>.source {
+    lanes.data := x
+    r := lanes.ready
+}
+cell Consumer(lanes: in [2] Lane<UInt<4>>.sink, en: in [2] Bit) -> y: [2] UInt<4> {
+    y := lanes.data
+    lanes.ready := en
+}
+cell Top(x: in [2] UInt<4>, en: in [2] Bit, r: out [2] Bit) -> y: [2] UInt<4> {
+    let streams = place Producer(x:x, r:r)
+    let result = place Consumer(lanes:streams, en:en)
+    y := result
+}
+"#;
+    let compiler = TestCompiler::new();
+    let sv = compiler.compile(source).expect("source feeds sink");
+    assert!(sv.contains("streams_data"), "{sv}");
+    assert!(sv.contains("streams_ready"), "{sv}");
+    for incompatible in [
+        "[3] Lane<UInt<4>>.sink",
+        "[2] Lane<UInt<5>>.sink",
+        "Lane<UInt<4>>.sink",
+    ] {
+        let source = source.replace("[2] Lane<UInt<4>>.sink", incompatible);
+        let message = compiler
+            .compile(&source)
+            .expect_err("incompatible endpoint");
+        assert!(message.contains("type mismatch"), "{message}");
+    }
+}
+
+#[test]
 fn flattens_array_view_connections() {
     let verilog = TestCompiler::new()
         .compile(
@@ -177,7 +217,7 @@ cell Top<W: nat>(
         )
         .expect("nested generic map calls must lower through middle Map IR before SV emission");
 
-    assert!(verilog.contains("{value, 0}"));
+    assert!(verilog.contains("{value, (W)'(0)}"));
     assert!(!verilog.contains("high_from_value"));
     assert!(!verilog.contains("make_pair"));
 }
@@ -329,4 +369,215 @@ cell Top<W: nat>(y: out Bit) {
 
     assert!(verilog.contains("localparam IDX_W = $clog2(W);"));
     assert!(!verilog.contains("IDX_W = clog2(W);"));
+}
+
+#[test]
+fn imported_bundle_fields_resolve_in_the_declaring_package() {
+    let lib = r#"
+enum Code: UInt<3> { Ok = 0, Err = 1 }
+@layout(packed) bundle Fault { code: Code, address: UInt<32>, }
+"#;
+    for shadow in ["", "enum Code: UInt<7> { Other = 0 }"] {
+        let top = format!("use types.Fault\n{shadow}\ncell Top(x:in Fault) -> y:Fault {{ y:=x }}");
+        let sv = TestCompiler::new()
+            .compile_sources_with_paths(&[(vec!["types".into()], lib), (vec!["top".into()], &top)])
+            .expect("a field type is private to its bundle's declaration");
+        assert!(sv.contains("input [(3 + 32)-1:0] x"), "{sv}");
+        assert!(sv.contains("output [(3 + 32)-1:0] y"), "{sv}");
+        assert!(!sv.contains("Code_WIDTH"), "{sv}");
+    }
+}
+
+#[test]
+fn returned_interface_uses_the_callees_type_without_a_caller_import() {
+    let types = r#"
+// The formal T must shadow this nominal type.
+enum T: UInt<4> { Other = 0 }
+interface Link<T> {
+    value: T
+    ready: Bit
+    view source { out value in ready }
+    view sink { in value out ready }
+}
+"#;
+    let lib = r#"
+use types.Link
+cell Send(x: in UInt<8>, r: out Bit) -> stream: Link<UInt<8>>.source {
+    stream.value := x
+    r := stream.ready
+}
+cell Receive(stream: in Link<UInt<8>>.sink, en: in Bit) -> y: UInt<8> {
+    y := stream.value
+    stream.ready := en
+}
+"#;
+    let top = r#"
+use lib.Send
+use lib.Receive
+cell Top(x: in UInt<8>, en: in Bit, r: out Bit) -> y: UInt<8> {
+    let path = place Send(x:x, r:r)
+    let result = place Receive(stream:path, en:en)
+    y := result
+}
+"#;
+    let sv = TestCompiler::new()
+        .compile_sources_with_paths(&[
+            (vec!["types".into()], types),
+            (vec!["lib".into()], lib),
+            (vec!["top".into()], top),
+        ])
+        .expect("the caller only needs to import the cells");
+    assert!(sv.contains("wire [7:0] path_value;"), "{sv}");
+    assert!(sv.contains("wire path_ready;"), "{sv}");
+}
+
+#[test]
+fn packed_widths_follow_type_origins_through_imports_and_inplace() {
+    let sv = TestCompiler::new()
+        .compile_sources_with_paths(&[
+            (
+                vec!["types".into()],
+                r#"
+                const WIDTH:nat = 8
+                bundle Inner { flag:Bit, data:UInt<WIDTH> }
+                enum Mode:Bits<3> { Idle, Busy, Done }
+                bundle Packet { mode:Mode, payload:Inner }
+                interface Channel<T> { data:Packet view tap { in data } }
+            "#,
+            ),
+            (
+                vec!["relay".into()],
+                r#"
+                bundle U { other: Bit }
+                cell Echo<T>(x:in T) -> y:T {
+                    signal temp:T := x
+                    y := temp
+                }
+                cell Relay<U>(x:in U) -> y:U {
+                    let result = inplace Echo<U>(x:x)
+                    y := result
+                }
+            "#,
+            ),
+            (
+                vec!["top".into()],
+                r#"
+                use types.Packet
+                use types.Channel
+                use relay.Relay
+                const WIDTH:nat = 2
+                bundle Inner { wrong:Bit }
+                cell Top(p:in Channel<Bit>.tap) -> y:Packet {
+                    let q = place Relay<Packet>(x:p.data)
+                    let r = inplace Relay<Packet>(x:q)
+                    y := r
+                }
+            "#,
+            ),
+        ])
+        .unwrap();
+    let (_, relay) = sv.split_once("module Relay").unwrap();
+    let (relay, top) = relay.split_once("module Top").unwrap();
+    assert!(relay.contains("[(U_WIDTH)-1:0] result_temp"), "{sv}");
+    for name in ["p_data", "y", "q", "r", "r_result", "r_result_temp"] {
+        assert!(top.contains(&format!("[(3 + 1 + 8)-1:0] {name}")), "{sv}");
+    }
+    assert!(top.contains(".U_WIDTH(3 + 1 + 8)"), "{sv}");
+    assert!(!top.contains("T_WIDTH"), "{sv}");
+}
+
+#[test]
+fn grouped_and_inline_view_arguments_keep_the_selected_array_lane() {
+    let sv = TestCompiler::new()
+        .compile(
+            r#"
+interface Lane<T> {
+    data: T
+    valid: Bit
+    view read { in data in valid }
+}
+cell Read(s:in Lane<UInt<9>>.read, y: out UInt<9>, v:out Bit) {
+    y := s.data
+    v := s.valid
+}
+cell Relay(l:in Lane<UInt<9>>.read, y:out UInt<9>, v:out Bit) {
+    place Read(s:l, y:y, v:v)
+}
+cell Top(bus:in [3] Lane<UInt<9>>.read, a:out UInt<9>, b:out UInt<9>, c:out UInt<9>, av:out Bit, bv:out Bit, cv:out Bit) {
+    place Read(s:(bus[0]), y:a, v:av)
+    inplace Read(s:(bus)[1], y:b, v:bv)
+    inplace Relay(l:((bus)[2]), y:c, v:cv)
+}
+"#,
+        )
+        .expect("grouped, inlined, and forwarded view lanes must flatten identically");
+    let top = sv.split("module Top").nth(1).expect("top module");
+    for i in 0..3 {
+        assert!(top.contains(&format!("bus_data[{i}*(9) +: (9)]")), "{sv}");
+        assert!(top.contains(&format!("bus_valid[{i}]")), "{sv}");
+    }
+}
+
+#[test]
+fn map_calls_preserve_checked_receiver_and_argument_binding_order() {
+    let sv = TestCompiler::new()
+        .compile(
+            r#"
+interface Lane<T> {
+    data: T
+    valid: Bit
+    view read { in data in valid }
+}
+map valid<T>(this s: Lane<T>.read) -> Bit = s.valid
+map forwarded<T>(this s: Lane<T>.read) -> Bit = s.valid()
+map first(a: Bit, b: Bit) -> Bit = a
+map nested(x: Bit, y: Bit) -> Bit = first(b: y, x)
+cell Relay(s: in Lane<Bit>.read, y: out Bit) { y := s.forwarded() }
+cell Top(bus: in [2] Lane<Bit>.read, x: in Bit, y: in Bit, a:out Bit, b:out Bit, c:out Bit, d:out Bit) {
+    inplace Relay(s:bus[0], y:a)
+    b := bus[1].valid()
+    c := first(b:y, x)
+    d := nested(y:y, x)
+}
+"#,
+        )
+        .expect("nested receiver calls must keep their exact argument wires");
+    let top = sv.split("module Top").nth(1).expect("top module");
+    for expected in ["a = bus_valid[0]", "b = bus_valid[1]", "c = x", "d = x"] {
+        assert!(top.contains(expected), "{sv}");
+    }
+}
+
+#[test]
+fn lowering_uses_the_visible_extension_method_for_the_checked_view() {
+    let sv = TestCompiler::new()
+        .compile_sources_with_paths(&[
+            (
+                vec!["bus".into()],
+                r#"
+                interface Lane<T> {
+                    data:T ready:Bit
+                    view sink { in data out ready }
+                    view read { in data in ready }
+                }
+                "#,
+            ),
+            (
+                vec!["hidden".into()],
+                "use bus.Lane\nmap probe(this s:Lane<Bit>.read) -> Bit = s.ready",
+            ),
+            (
+                vec!["app".into()],
+                r#"
+                use bus.Lane
+                map probe(this s:Lane<Bit>.sink) -> Bit = s.data
+                cell Top(s:in Lane<Bit>.sink, y:out Bit) {
+                    s.ready := 1
+                    y := s.probe()
+                }
+                "#,
+            ),
+        ])
+        .expect("hidden same-named method cannot replace the checked method");
+    assert!(sv.contains("assign y = s_data;"), "{sv}");
 }

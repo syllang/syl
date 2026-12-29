@@ -5,6 +5,8 @@ pub use files::{
 };
 mod lower;
 mod sv_ir;
+mod symbols;
+pub use symbols::{EmittedSvSource, SvModuleMap, SvSymbol, generate_else_label};
 mod temporaries;
 
 use syl_hw::{HwNormalizer, ParametricHwDesign};
@@ -14,6 +16,8 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum CompileError {
+    #[error(transparent)]
+    Top(#[from] syl_hw::HwSelectionError),
     #[error("invalid HWIR for backend consumption: {report}")]
     InvalidHwir { report: syl_hw::HwValidationReport },
     #[error("verilog backend error: {kind}")]
@@ -119,7 +123,7 @@ impl SystemVerilogBackend {
 
     /// Emits a debug dump of the generated SV module structure.
     pub fn debug_dump(&self, hwir: &ParametricHwDesign) -> Result<String, CompileError> {
-        let design = self.compile_sv_design(hwir, false, None)?;
+        let design = Self::compile_sv_design(hwir, None, false, None)?;
         Ok(design.debug_dump())
     }
 
@@ -135,23 +139,52 @@ impl SystemVerilogBackend {
         options: &EmitOptions,
         lookup: Option<&dyn SourceLocationLookup>,
     ) -> Result<String, CompileError> {
-        let design = self.compile_sv_design(hwir, options.source_comments, lookup)?;
-        let text = sv_ir::printer::text(&design.modules, options.header_comment);
+        Self::emit_text(hwir, None, options, lookup, None)
+    }
+
+    /// Emit one non-external top and its dependencies, in dependency order.
+    /// External instances require separate RTL implementations.
+    pub fn emit_top_with_options(
+        &self,
+        hwir: &ParametricHwDesign,
+        top: &str,
+        options: &EmitOptions,
+        lookup: Option<&dyn SourceLocationLookup>,
+    ) -> Result<String, CompileError> {
+        Self::emit_text(hwir, Some(top), options, lookup, None)
+    }
+
+    fn emit_text(
+        hwir: &ParametricHwDesign,
+        top: Option<&str>,
+        options: &EmitOptions,
+        lookup: Option<&dyn SourceLocationLookup>,
+        recorder: Option<&mut symbols::Recorder>,
+    ) -> Result<String, CompileError> {
+        let design = Self::compile_sv_design(hwir, top, options.source_comments, lookup)?;
+        let text = sv_ir::printer::text(&design.modules, options.header_comment, recorder);
         check::SvBackendValidator::new(&design).validate()?;
         check::SvSourceValidator::new().validate(&text)?;
         Ok(text)
     }
 
     fn compile_sv_design(
-        &self,
         hwir: &ParametricHwDesign,
+        top: Option<&str>,
         source_comments: bool,
         lookup: Option<&dyn SourceLocationLookup>,
     ) -> Result<sv_ir::SvDesign, CompileError> {
         let normalized = HwNormalizer::new()
             .normalize(hwir)
             .map_err(CompileError::invalid_hwir)?;
-        lower::SvEmitter::new(normalized.design(), source_comments, lookup).lower()
+        let emitter = lower::SvEmitter::new(source_comments, lookup);
+        match top {
+            Some(name) => {
+                let selection = normalized.design().select_top(name)?;
+                emitter.lower(selection.modules().iter().copied())
+            }
+            None => emitter.lower(normalized.modules().iter()),
+        }
     }
 }
 

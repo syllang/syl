@@ -64,6 +64,6 @@ bundle Pair {
         ])
         .expect("EIR map/bundle lowering must resolve bundle fields through the map owner");
 
-    assert!(verilog.contains("assign pair = {x, 0};"));
+    assert!(verilog.contains("assign pair = {x, (1)'(0)};"));
     assert!(verilog.contains("assign y = pair["));
 }

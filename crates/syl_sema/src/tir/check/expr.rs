@@ -1,4 +1,4 @@
-use super::super::{BuiltinIntrinsic, BuiltinResolver, Phase, TypePhaseChecker};
+use super::super::{BuiltinIntrinsic, BuiltinResolver, HardwareBlockMode, Phase, TypePhaseChecker};
 use crate::{
     CompileError, EirError, TirError,
     hir::resolve::HirResolution,
@@ -31,14 +31,20 @@ impl TypePhaseChecker {
                 Self::record_recoverable(errors, self.check_hardware_unary_op(*op, expr.span()));
                 self.check_map_expr(expr, errors)
             }
-            HirExprNode::Group(expr)
-            | HirExprNode::GenericApp { callee: expr, .. }
-            | HirExprNode::Field { base: expr, .. } => self.check_map_expr(expr, errors),
+            HirExprNode::Group(expr) | HirExprNode::GenericApp { callee: expr, .. } => {
+                self.check_map_expr(expr, errors)
+            }
+            HirExprNode::Field { base, .. } => {
+                self.check_map_expr(base, errors)?;
+                self.check_field_projection(expr, errors)
+            }
             HirExprNode::Index { base, index } => {
+                self.check_array_index(base, index, errors)?;
                 self.check_map_expr(base, errors)?;
                 if let HirExprNode::Range { start, end } = &index.node {
                     self.check_map_expr(start, errors)?;
-                    self.check_map_expr(end, errors)
+                    self.check_map_expr(end, errors)?;
+                    self.check_slice_bounds(base, (start, end), index.span(), errors)
                 } else {
                     self.check_map_expr(index, errors)
                 }
@@ -100,6 +106,98 @@ impl TypePhaseChecker {
         }
     }
 
+    fn check_field_projection(
+        &self,
+        expr: &HirBodyExpr,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        use crate::tir::TirType;
+        let HirExprNode::Field { base, field } = &expr.node else {
+            return Ok(());
+        };
+        let ty = self.infer_expr_type(self.current_owner()?, base);
+        // View membership and direction are checked by the capability pass.
+        // A packed value has no implied flattened name for a missing field.
+        if matches!(
+            ty.endpoint_element(),
+            TirType::Unknown | TirType::View { .. }
+        ) || self.hir.enum_variant_expr(expr).is_some()
+        {
+            return Ok(());
+        }
+        if self.field_type_for(&ty, field).is_none() {
+            errors.push(CompileError::lowering_at(
+                TirError::UnknownAggregateField {
+                    ty: ty.label(),
+                    field: field.clone(),
+                },
+                expr.span(),
+            ));
+        } else if matches!(ty, TirType::Array { .. })
+            && ty.definition().and_then(|id| self.hir.def_kind(id)) == Some(HirDefKind::Bundle)
+        {
+            // Bundle arrays interleave the fields of successive elements.
+            // A single part-select would silently access only the first one.
+            let name = self.expr_name(base).unwrap_or_else(|| "items".into());
+            errors.push(CompileError::lowering_at(
+                TirError::TypeMismatch {
+                    expected: format!("an indexed bundle, for example {name}[i].{field}"),
+                    actual: ty.label(),
+                },
+                expr.span(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_array_index(
+        &self,
+        base: &HirBodyExpr,
+        index: &HirBodyExpr,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        use super::super::TirType as T;
+        let owner = self.current_owner()?;
+        if matches!(self.infer_expr_type(owner, base), T::Array { .. })
+            && !self.root_has_kind(base, |k| matches!(k, syl_hir::HirLocalKind::Mem))
+        {
+            let ty = self.infer_expr_type(owner, index);
+            if !matches!(ty, T::UInt { .. } | T::Bit | T::Nat | T::Unknown) {
+                errors.push(CompileError::lowering_at(
+                    TirError::TypeMismatch {
+                        expected: "unsigned array index (UInt, Bit or nat)".into(),
+                        actual: ty.label(),
+                    },
+                    index.span(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_slice_bounds(
+        &self,
+        base: &HirBodyExpr,
+        (start, end): (&HirBodyExpr, &HirBodyExpr),
+        span: Span,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        let owner = self.current_owner()?;
+        let width = self.packed_width(&self.infer_expr_type(owner, base));
+        if !matches!((self.nat_value(owner,start),self.nat_value(owner,end)), (Some(h),Some(l)) if h >= l && h < u64::from(u32::MAX) && width.is_none_or(|n|h<n))
+        {
+            errors.push(CompileError::lowering_at(
+                EirError::InvalidFormat {
+                    message:
+                        "slice bounds must be descending nonnegative constants within the operand"
+                            .into(),
+                },
+                span,
+            ));
+        }
+        Ok(())
+    }
+
     pub(in crate::tir) fn check_hardware_value_expr(
         &mut self,
         expr: &HirBodyExpr,
@@ -107,7 +205,8 @@ impl TypePhaseChecker {
     ) -> Result<(), CompileError> {
         Self::record_recoverable(errors, self.record_phase(expr, Phase::Hardware));
         match &expr.node {
-            HirExprNode::Ident(_) | HirExprNode::Int(_) | HirExprNode::Str(_) => Ok(()),
+            HirExprNode::Ident(_) => self.check_memory_value(expr, errors),
+            HirExprNode::Int(_) | HirExprNode::Str(_) => Ok(()),
             HirExprNode::Bool(_) => {
                 errors.push(CompileError::lowering_at(
                     TirError::BoolInHardwareValue,
@@ -123,23 +222,17 @@ impl TypePhaseChecker {
             HirExprNode::GenericApp { callee, .. } => {
                 self.check_hardware_value_expr(callee, errors)
             }
-            HirExprNode::Field { base, .. } => self.check_hardware_value_expr(base, errors),
-            HirExprNode::Index { base, index } => {
+            HirExprNode::Field { base, .. } => {
                 self.check_hardware_value_expr(base, errors)?;
+                self.check_field_projection(expr, errors)
+            }
+            HirExprNode::Index { base, index } => {
+                self.check_array_index(base, index, errors)?;
                 if let HirExprNode::Range { start, end } = &index.node {
-                    if !matches!((&start.node,&end.node), (HirExprNode::Int(h), HirExprNode::Int(l)) if h >= l && *h < u32::MAX as u64)
-                    {
-                        errors.push(CompileError::lowering_at(
-                            EirError::InvalidFormat {
-                                message:
-                                    "slice bounds must be descending nonnegative integer literals"
-                                        .into(),
-                            },
-                            index.span(),
-                        ));
-                    }
-                    Ok(())
+                    self.check_hardware_value_expr(base, errors)?;
+                    self.check_slice_bounds(base, (start, end), index.span(), errors)
                 } else {
+                    self.check_memory_operand(base, errors)?;
                     self.check_hardware_value_expr(index, errors)
                 }
             }
@@ -217,6 +310,16 @@ impl TypePhaseChecker {
         args: &[HirCallArg],
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
+        if let Some(result) = self.bit_call(self.current_owner()?, callee, args) {
+            Self::record_recoverable(errors, result);
+            if self.expr_name(callee).as_deref() == Some("mem_read_comb")
+                && let Some((mem, rest)) = args.split_first()
+            {
+                self.check_memory_operand(&mem.value, errors)?;
+                return self.check_generator_args(rest, errors);
+            }
+            return self.check_generator_args(args, errors);
+        }
         if let Some(name) = self.hardware_generator_name(callee) {
             errors.push(CompileError::lowering_at(
                 EirError::HardwareGeneratorCallInExpression { name },
@@ -231,7 +334,7 @@ impl TypePhaseChecker {
             .flatten()
                 && self.hir.def_kind(call.method) == Some(HirDefKind::Map)
             {
-                return Ok(());
+                return self.check_hardware_value_expr(call.receiver, errors);
             }
             let Some(name) = self.expr_name(callee) else {
                 errors.push(CompileError::lowering_at(
@@ -289,10 +392,11 @@ impl TypePhaseChecker {
         &mut self,
         callee: &HirBodyExpr,
         args: &[HirCallArg],
+        mode: HardwareBlockMode,
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.check_generator_args(args, errors)?;
-        Self::record_recoverable(errors, self.check_call_types(callee, args));
+        Self::record_recoverable(errors, self.check_call_types_in(callee, args, mode));
         if self.hardware_generator_name(callee).is_some() {
             Self::record_recoverable(errors, self.record_phase(callee, Phase::Hardware));
             return Ok(());
@@ -306,12 +410,29 @@ impl TypePhaseChecker {
         args: &[HirCallArg],
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
+        if let Some(result) = self.bit_call(self.current_owner()?, callee, args) {
+            Self::record_recoverable(errors, result);
+            return self.check_generator_args(args, errors);
+        }
         if let Some(name) = self.hardware_generator_name(callee) {
             errors.push(CompileError::lowering_at(
                 EirError::HardwareGeneratorCallInMap { name },
                 callee.span(),
             ));
         } else {
+            if let Some(call) = Self::record_recoverable(
+                errors,
+                self.checked_extension_method_call(self.current_owner()?, callee),
+            )
+            .flatten()
+                && self.hir.def_kind(call.method) == Some(HirDefKind::Map)
+            {
+                self.check_map_expr(call.receiver, errors)?;
+                for arg in args {
+                    self.check_map_expr(&arg.value, errors)?;
+                }
+                return Ok(());
+            }
             let Some(name) = self.expr_name(callee) else {
                 errors.push(CompileError::lowering_at(
                     TirError::InvalidElaborationExpression,
@@ -324,18 +445,6 @@ impl TypePhaseChecker {
             };
             let builtin =
                 BuiltinResolver::new(&self.hir, self.current_owner).resolve_call_callee(callee);
-            if let Some(call) = Self::record_recoverable(
-                errors,
-                self.checked_extension_method_call(self.current_owner()?, callee),
-            )
-            .flatten()
-                && self.hir.def_kind(call.method) == Some(HirDefKind::Map)
-            {
-                for arg in args {
-                    self.check_map_expr(&arg.value, errors)?;
-                }
-                return Ok(());
-            }
             if !matches!(
                 builtin,
                 Some(BuiltinIntrinsic::HighZ | BuiltinIntrinsic::Zero)
@@ -394,10 +503,18 @@ impl TypePhaseChecker {
         Self::record_recoverable(errors, self.record_phase(expr, Phase::Hardware));
         match &expr.node {
             HirExprNode::Ident(_) => Ok(()),
-            HirExprNode::Field { base, .. } => self.check_place_expr(base, errors),
-            HirExprNode::Index { base, index } => {
+            HirExprNode::Field { base, .. } => {
                 self.check_place_expr(base, errors)?;
-                self.check_hardware_value_expr(index, errors)
+                self.check_field_projection(expr, errors)
+            }
+            HirExprNode::Index { base, index } => {
+                self.check_array_index(base, index, errors)?;
+                self.check_place_expr(base, errors)?;
+                if let HirExprNode::Range { start, end } = &index.node {
+                    self.check_slice_bounds(base, (start, end), index.span(), errors)
+                } else {
+                    self.check_hardware_value_expr(index, errors)
+                }
             }
             HirExprNode::Group(expr) => self.check_place_expr(expr, errors),
             _ => {
@@ -423,17 +540,7 @@ impl TypePhaseChecker {
     }
 
     fn check_hardware_binary_op(&self, op: BinaryOp, span: Span) -> Result<(), CompileError> {
-        if matches!(
-            op,
-            BinaryOp::OrOr
-                | BinaryOp::AndAnd
-                | BinaryOp::EqEq
-                | BinaryOp::NotEq
-                | BinaryOp::Lt
-                | BinaryOp::LtEq
-                | BinaryOp::Gt
-                | BinaryOp::GtEq
-        ) {
+        if matches!(op, BinaryOp::OrOr | BinaryOp::AndAnd) {
             return Err(CompileError::lowering_at(
                 TirError::SoftwareOperatorInHardware {
                     op: <&'static str>::from(op).to_string(),
@@ -581,7 +688,7 @@ impl TypePhaseChecker {
         }
     }
 
-    pub(super) fn expr_name(&self, expr: &HirBodyExpr) -> Option<String> {
+    pub(in crate::tir) fn expr_name(&self, expr: &HirBodyExpr) -> Option<String> {
         let mut current = expr;
         loop {
             match &current.node {

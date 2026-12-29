@@ -131,7 +131,7 @@ fn capability_kind_for_id(
     ty_id: TypeId,
 ) -> Option<CapabilityKind> {
     let ty = context.types.type_table().get(ty_id)?;
-    match ty {
+    match ty.endpoint_element() {
         TirType::Domain => Some(CapabilityKind::Domain),
         TirType::Clock { domain } => Some(CapabilityKind::Clock {
             domain: domain

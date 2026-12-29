@@ -1,0 +1,27 @@
+// INJECT deliberately advances the payload while the sink is stalled.
+// The corresponding plan enables the fault to demonstrate replay reduction.
+cell BackpressureProbe<INJECT: bool = false, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    active: in Bit, ready: in Bit, valid: out Bit, payload: out UInt<8>,
+) {
+    reg data: UInt<8> reset(rst, 0)
+    reg previous: UInt<8> reset(rst, 0)
+    reg stalled: Bit reset(rst, 0)
+
+    signal advance: Bit
+    if INJECT {
+        advance := active
+    } else {
+        advance := active and ready
+    }
+    next data := select priority {
+        advance => data + 1,
+        default => data,
+    }
+    next previous := data
+    next stalled := active and not ready
+    valid := active
+    payload := data
+
+    assert(not stalled or (active and (data eq previous)), "payload changed under backpressure")
+}

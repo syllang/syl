@@ -74,6 +74,10 @@ pub enum MapBinaryOp {
     Rem,
     #[strum(serialize = "<<")]
     Shl,
+    #[strum(serialize = ">>")]
+    Shr,
+    #[strum(serialize = ">>>")]
+    AShr,
     #[strum(serialize = "and")]
     BitAnd,
     #[strum(serialize = "or")]
@@ -101,6 +105,8 @@ impl From<BinaryOp> for MapBinaryOp {
             BinaryOp::Div => Self::Div,
             BinaryOp::Rem => Self::Rem,
             BinaryOp::Shl => Self::Shl,
+            BinaryOp::Shr => Self::Shr,
+            BinaryOp::AShr => Self::AShr,
             BinaryOp::AndWord => Self::BitAnd,
             BinaryOp::OrWord => Self::BitOr,
             BinaryOp::XorWord => Self::BitXor,
@@ -126,6 +132,8 @@ impl From<MirBinaryOp> for MapBinaryOp {
             MirBinaryOp::Div => Self::Div,
             MirBinaryOp::Rem => Self::Rem,
             MirBinaryOp::Shl => Self::Shl,
+            MirBinaryOp::Shr => Self::Shr,
+            MirBinaryOp::AShr => Self::AShr,
             MirBinaryOp::BitAnd => Self::BitAnd,
             MirBinaryOp::BitOr => Self::BitOr,
             MirBinaryOp::BitXor => Self::BitXor,
@@ -188,6 +196,20 @@ impl MapTypeRef {
                 },
                 span: Span::default(),
             },
+            TirType::UInt { width } | TirType::SInt { width } | TirType::Bits { width } => {
+                let name = match ty {
+                    TirType::UInt { .. } => "UInt",
+                    TirType::SInt { .. } => "SInt",
+                    _ => "Bits",
+                };
+                Self {
+                    kind: MapTypeKind::Generic {
+                        base: Box::new(Self::from_const_label(name.to_owned())),
+                        args: vec![Self::from_const_label(width.label())],
+                    },
+                    span: Span::default(),
+                }
+            }
             _ => Self {
                 kind: MapTypeKind::Path(vec![ty.label()]),
                 span: Span::default(),

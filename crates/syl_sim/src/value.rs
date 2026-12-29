@@ -74,6 +74,14 @@ impl Value {
         v.mask();
         v
     }
+    pub(crate) fn from_u128(width: u32, n: u128) -> Self {
+        let mut v = Self::from_u64(width, n as u64);
+        if let Some(hi) = v.words.get_mut(1) {
+            hi.data = (n >> 64) as u64;
+        }
+        v.mask();
+        v
+    }
     fn scalar(b: bool) -> Self {
         Self::from_u64(1, b.into())
     }
@@ -119,6 +127,18 @@ impl Value {
         let mask = 1 << (i % 64);
         w.data = (w.data & !mask) | (u64::from(matches!(b, Logic::One | Logic::Z)) << (i % 64));
         w.unknown = (w.unknown & !mask) | (u64::from(matches!(b, Logic::X | Logic::Z)) << (i % 64));
+    }
+    pub(crate) fn sign_extended(&self, width: u32) -> Self {
+        let mut v = self.resized(width);
+        if self.width > 0 {
+            let sign = self.bit(self.width - 1);
+            if sign != Logic::Zero {
+                for i in self.width..width {
+                    v.set_bit(i, sign);
+                }
+            }
+        }
+        v
     }
     pub fn resized(&self, width: u32) -> Self {
         let mut v = self.clone();
@@ -345,6 +365,20 @@ impl Value {
                 } else {
                     Self::x(1)
                 })
+            }
+            Shr | AShr => {
+                if !rhs.is_known() {
+                    return Ok(Self::x(self.width));
+                }
+                let n = rhs.as_u64().unwrap_or(u64::MAX).min(u64::from(self.width)) as u32;
+                let mut out = self.slice(n, self.width - n).resized(self.width);
+                if op == AShr && n > 0 {
+                    let sign = self.bit(self.width - 1);
+                    for i in self.width - n..self.width {
+                        out.set_bit(i, sign);
+                    }
+                }
+                Ok(out)
             }
             Shl => {
                 if !rhs.is_known() {

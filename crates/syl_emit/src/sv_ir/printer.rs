@@ -1,8 +1,15 @@
+mod expr;
 mod format;
+mod names;
 use super::{
-    SvBinaryOp, SvExpr, SvInstance, SvItem, SvModule, SvParam, SvParamDefault, SvResetMode,
-    SvResetPolarity, SvSelectArm, SvWireKind,
+    SvExpr, SvInstance, SvItem, SvModule, SvParam, SvParamDefault, SvResetMode, SvResetPolarity,
+    SvWireKind,
 };
+use crate::{
+    SvSymbol,
+    symbols::{Recorder, generate_else_label},
+};
+use names::{identifier, symbolic};
 
 /// Owns the output buffer while rendering backend IR.
 ///
@@ -11,18 +18,24 @@ use super::{
 /// textual spelling of nested expressions.
 struct SvPrinter<'a> {
     out: &'a mut String,
+    recorder: Option<&'a mut Recorder>,
     parameter_default: bool,
     uses_hex: bool,
     failure_groups: usize,
+    select_wires: String,
+    next_select: usize,
 }
 
-pub(crate) fn text(modules: &[SvModule], header: bool) -> String {
+pub(crate) fn text(modules: &[SvModule], header: bool, recorder: Option<&mut Recorder>) -> String {
     let mut out = String::new();
     SvPrinter {
         out: &mut out,
+        recorder,
         uses_hex: false,
         parameter_default: false,
         failure_groups: 0,
+        select_wires: String::new(),
+        next_select: 0,
     }
     .design(modules, header);
     out
@@ -38,9 +51,12 @@ fn render_expression(expr: &SvExpr, parameter_default: bool) -> String {
     let mut out = String::new();
     SvPrinter {
         out: &mut out,
+        recorder: None,
         uses_hex: false,
         parameter_default,
         failure_groups: 0,
+        select_wires: String::new(),
+        next_select: 0,
     }
     .expr(expr);
     out
@@ -70,10 +86,42 @@ impl<'a> SvPrinter<'a> {
         }
     }
 
+    fn attrs(&mut self, pad: &str, attrs: &[(String, Option<String>)]) {
+        for (key, value) in attrs {
+            self.out.push_str(&format!("{pad}(* {key}"));
+            if let Some(v) = value {
+                self.out.push_str(&format!(" = {v:?}"));
+            }
+            self.out.push_str(" *)\n");
+        }
+    }
+    fn identifier(&mut self, kind: &'static str, name: &str, decorate: impl FnOnce(&mut SvSymbol)) {
+        let rendered = identifier(name);
+        if let Some(recorder) = &mut self.recorder {
+            let start = self.out.len() + usize::from(rendered.starts_with('\\'));
+            recorder.declare(kind, name, start, decorate);
+        }
+        self.out.push_str(&rendered);
+    }
+
+    // Newlines already terminate escaped names. Keep generated files free
+    // of trailing spaces without changing any recorded identifier offsets.
+    fn end_declaration_line(&mut self) {
+        if self.out.ends_with(' ') {
+            self.out.pop();
+        }
+        self.out.push('\n');
+    }
+
     fn module(&mut self, module: &SvModule) {
+        if let Some(recorder) = &mut self.recorder {
+            recorder.module(module);
+        }
         self.failure_groups = 0;
         self.doc(0, module.doc.as_deref());
-        self.out.push_str(&format!("module {}", module.name));
+        self.attrs("", &module.attrs);
+        self.out.push_str("module ");
+        self.identifier("module", &module.name, |_| {});
         if !module.params.is_empty() {
             self.out.push_str(" #(\n");
             for (idx, param) in module.params.iter().enumerate() {
@@ -97,18 +145,20 @@ impl<'a> SvPrinter<'a> {
                     ","
                 };
                 self.doc(4, port.doc.as_deref());
-                self.out.push_str(&format!(
-                    "    {} {}{}{}\n",
-                    <&'static str>::from(port.direction),
-                    range_prefix(&port.width),
-                    port.name,
-                    comma
-                ));
+                let direction = <&'static str>::from(port.direction);
+                self.out
+                    .push_str(&format!("    {direction} {}", range_prefix(&port.width)));
+                self.identifier("port", &port.name, |symbol| {
+                    symbol.width = Some(port.width.clone());
+                    symbol.direction = Some(direction);
+                });
+                self.out.push_str(comma);
+                self.end_declaration_line();
             }
             self.out.push_str(");\n");
         }
         for item in &module.items {
-            self.item(item, 2);
+            self.item(item, 2, false);
         }
         if self.uses_hex {
             self.out.push_str(include_str!("hex.sv"));
@@ -117,32 +167,38 @@ impl<'a> SvPrinter<'a> {
         self.out.push_str("endmodule\n");
     }
 
+    // Evaluate with a positive sign bit over the full u64 domain, then
+    // expose the same natural width (at least 32 bits) as a literal.
+    fn computed_nat(&mut self, name: &str, expression: &str, pad: &str, end: &str) -> String {
+        let value = format!("{name}$nat");
+        self.out.push_str(&format!(
+            "{pad}localparam signed [64:0] {value} = {expression}{end}\n"
+        ));
+        format!("(({value} <= 65'sd2147483647) ? 32 : 1 + $clog2({value} + 65'd1))'({value})")
+    }
+
     fn param(&mut self, param: &SvParam, comma: &str) {
         let default = match &param.default {
-            SvParamDefault::Text(text) => text.clone(),
+            SvParamDefault::Text(text) => symbolic(text).into_owned(),
             SvParamDefault::String(text) => {
                 self.doc(4, param.doc.as_deref());
                 // Yosys infers the type from the string literal.
-                self.out.push_str(&format!("    `ifdef YOSYS\n    parameter {} = {text}{comma}\n    `else\n    parameter string {} = {text}{comma}\n    `endif\n",param.name,param.name));
+                self.out.push_str("    `ifdef YOSYS\n    parameter ");
+                self.identifier("parameter", &param.name, |_| {});
+                self.out.push_str(&format!(
+                    " = {text}{comma}\n    `else\n    parameter string "
+                ));
+                self.identifier("parameter", &param.name, |_| {});
+                self.out
+                    .push_str(&format!(" = {text}{comma}\n    `endif\n"));
                 return;
             }
-            SvParamDefault::ComputedNat(expr) => {
-                // Evaluate the full u64 domain with a positive sign bit. Once
-                // computed, a nat used in hardware has a signed decimal's
-                // natural width (at least 32 bits), just like a literal.
-                let value = format!("{}$nat", param.name);
-                self.out
-                    .push_str(&format!("    localparam signed [64:0] {value} = {expr},\n"));
-                format!(
-                    "(({value} <= 65'sd2147483647) ? 32 : 1 + $clog2({value} + 65'd1))'({value})"
-                )
-            }
+            SvParamDefault::ComputedNat(expr) => self.computed_nat(&param.name, expr, "    ", ","),
         };
         self.doc(4, param.doc.as_deref());
-        self.out.push_str(&format!(
-            "    parameter {} = {default}{comma}\n",
-            param.name
-        ));
+        self.out.push_str("    parameter ");
+        self.identifier("parameter", &param.name, |_| {});
+        self.out.push_str(&format!(" = {default}{comma}\n"));
     }
 
     fn doc(&mut self, indent: usize, doc: Option<&str>) {
@@ -159,13 +215,63 @@ impl<'a> SvPrinter<'a> {
         }
     }
 
-    fn item(&mut self, item: &SvItem, indent: usize) {
-        let pad = " ".repeat(indent);
+    fn generate_body(&mut self, label: &str, items: &[SvItem], indent: usize) {
+        self.identifier("generate", label, |_| {});
+        self.end_declaration_line();
+        if let Some(recorder) = &mut self.recorder {
+            recorder.scope.push(label.into());
+        }
+        for item in items {
+            self.item(item, indent, true);
+        }
+        if let Some(recorder) = &mut self.recorder {
+            recorder.scope.pop();
+        }
+    }
+
+    fn item(&mut self, item: &SvItem, indent: usize, in_generate: bool) {
+        // Keep temporaries in their generate block, after any declarations
+        // referenced by the receiver and before the item that uses them.
+        let start = self.out.len();
+        let wires = self.select_wires.len();
+        self.render_item(item, indent, in_generate);
+        if self.select_wires.len() > wires {
+            self.out.insert_str(start, &self.select_wires[wires..]);
+            if let Some(recorder) = &mut self.recorder {
+                recorder.prepend_wires(start, wires..self.select_wires.len());
+            }
+            self.select_wires.truncate(wires);
+        }
+    }
+
+    fn render_item(&mut self, item: &SvItem, indent: usize, in_generate: bool) {
+        let mut pad = " ".repeat(indent);
+        if let SvItem::GenerateFor { genvar, .. } = item {
+            self.out.push_str(&format!("{pad}genvar "));
+            self.identifier("genvar", genvar, |_| {});
+            self.out.push_str(";\n");
+        }
+        // Nested conditional and loop constructs share the enclosing SV
+        // generate region. Only a module-level construct opens a new region.
+        let region =
+            !in_generate && matches!(item, SvItem::GenerateIf { .. } | SvItem::GenerateFor { .. });
+        if region {
+            self.out.push_str(&format!("{pad}generate\n"));
+            pad.push_str("  ");
+        }
         match item {
             SvItem::Source(comment) => self.doc(indent, Some(comment)),
             SvItem::LocalParam { name, value } => {
-                self.out.push_str(&format!("{pad}localparam {name} = "));
-                self.expr(value);
+                let computed = expr::needs_wide_local(value)
+                    .then(|| self.computed_nat(name, &parameter_expression(value), &pad, ";"));
+                self.out.push_str(&format!("{pad}localparam "));
+                self.identifier("localparam", name, |_| {});
+                self.out.push_str(" = ");
+                if let Some(text) = computed {
+                    self.out.push_str(&text);
+                } else {
+                    self.expr(value);
+                }
                 self.out.push_str(";\n");
             }
             SvItem::Wire { width, name, kind } => {
@@ -180,14 +286,25 @@ impl<'a> SvPrinter<'a> {
                 } else {
                     ""
                 };
-                self.out
-                    .push_str(&format!("{pad}wire {range}{name}{hint};\n"));
+                self.out.push_str(&format!("{pad}wire {range}"));
+                let kind = if *kind == SvWireKind::IndexBase {
+                    "temporary"
+                } else {
+                    "signal"
+                };
+                self.identifier(kind, name, |s| s.width = Some(width.clone()));
+                self.out.push_str(&format!("{hint};\n"));
             }
             SvItem::Reg { width, name } => {
                 self.out
-                    .push_str(&format!("{pad}reg {}{};\n", range_prefix(width), name));
+                    .push_str(&format!("{pad}reg {}", range_prefix(width)));
+                self.identifier("register", name, |s| s.width = Some(width.clone()));
+                self.out.push_str(";\n");
             }
+            SvItem::Attributes(attrs) => self.attrs(&pad, attrs),
             SvItem::MemoryDecl {
+                init,
+                init_file,
                 name,
                 elem_width,
                 depth,
@@ -197,13 +314,39 @@ impl<'a> SvPrinter<'a> {
                     .ok()
                     .filter(|d| *d > 0)
                     .map(|d| (d - 1).to_string())
-                    .unwrap_or_else(|| format!("({depth})-1"));
-                self.out.push_str(&format!(
-                    "{pad}reg {}{name} [0:{last}];\n",
-                    range_prefix(elem_width)
-                ));
+                    .unwrap_or_else(|| format!("({})-1", symbolic(depth)));
+                self.out
+                    .push_str(&format!("{pad}reg {}", range_prefix(elem_width)));
+                self.identifier("memory", name, |symbol| {
+                    symbol.width = Some(elem_width.clone());
+                    symbol.depth = Some(depth.clone());
+                });
+                self.out.push_str(&format!(" [0:{last}];\n"));
+                let name = identifier(name);
+                if let Some(file) = init_file {
+                    self.out
+                        .push_str(&format!("{pad}initial $readmemh({file:?}, {name});\n"));
+                }
+                if !init.is_empty() {
+                    self.out.push_str(&format!("{pad}initial begin\n"));
+                    for (i, v) in init.iter().enumerate() {
+                        let literal = if let Ok(w) = elem_width.parse::<u32>()
+                            && w > 64
+                        {
+                            format!("{w}'h{v:x}")
+                        } else {
+                            u64::try_from(*v).map(decimal_literal).unwrap_or_else(|_| {
+                                format!("({})'(128'h{v:x})", symbolic(elem_width))
+                            })
+                        };
+                        self.out
+                            .push_str(&format!("{pad}  {name}[{i}] = {literal};\n"));
+                    }
+                    self.out.push_str(&format!("{pad}end\n"));
+                }
             }
             SvItem::MemoryWrite {
+                mask,
                 clock,
                 memory,
                 enable,
@@ -214,7 +357,49 @@ impl<'a> SvPrinter<'a> {
                 self.expr(clock);
                 self.out.push_str(&format!(") begin\n{pad}  if ("));
                 self.expr(enable);
-                self.out.push_str(&format!(") {memory}["));
+                if let Some((mask, n, w)) = mask {
+                    let n = symbolic(n);
+                    let w = symbolic(w);
+                    self.out.push_str(") begin\n");
+                    // Keep concrete enables unrolled for BRAM inference. The SV
+                    // elaborator expands the same pattern for a parameterized mask.
+                    let count = n.parse::<u32>().ok().filter(|n| *n <= 1024);
+                    if count.is_none() {
+                        self.out.push_str(&format!("{pad}    for (integer syl$lane = 0; syl$lane < ({n}); syl$lane = syl$lane + 1)\n"));
+                    }
+                    for lane in 0..count.unwrap_or(1) {
+                        let lane = if count.is_some() {
+                            lane.to_string()
+                        } else {
+                            "syl$lane".to_string()
+                        };
+                        self.out.push_str(&format!("{pad}    if ("));
+                        if matches!(mask, SvExpr::Ident(_)) {
+                            self.expr(mask);
+                            self.out.push_str(&format!("[{lane}]"));
+                        } else {
+                            self.out.push_str("1'(");
+                            self.expr(mask);
+                            self.out.push_str(&format!(" >> {lane})"));
+                        }
+                        self.out.push_str(&format!(") {}[", identifier(memory)));
+                        self.expr(addr);
+                        let select = format!("[{lane}*({w}) +: ({w})]");
+                        self.out.push_str(&format!("]{select} <= "));
+                        if matches!(data, SvExpr::Ident(_)) {
+                            self.expr(data);
+                            self.out.push_str(&select);
+                        } else {
+                            self.out.push_str(&format!("({w})'("));
+                            self.expr(data);
+                            self.out.push_str(&format!(" >> ({lane}*({w})))"));
+                        }
+                        self.out.push_str(";\n");
+                    }
+                    self.out.push_str(&format!("{pad}  end\n{pad}end\n"));
+                    return;
+                }
+                self.out.push_str(&format!(") {}[", identifier(memory)));
                 self.expr(addr);
                 self.out.push_str("] <= ");
                 self.expr(data);
@@ -233,7 +418,7 @@ impl<'a> SvPrinter<'a> {
                 self.expr(enable);
                 self.out.push_str(") ");
                 self.expr(target);
-                self.out.push_str(&format!(" <= {memory}["));
+                self.out.push_str(&format!(" <= {}[", identifier(memory)));
                 self.expr(addr);
                 self.out.push_str(&format!("];\n{pad}end\n"));
             }
@@ -302,22 +487,15 @@ impl<'a> SvPrinter<'a> {
                 then_items,
                 else_items,
             } => {
-                self.out.push_str(&format!("{pad}generate\n"));
-                self.out.push_str(&format!("{pad}  if ("));
+                self.out.push_str(&format!("{pad}if ("));
                 self.out.push_str(&parameter_expression(cond));
-                self.out.push_str(&format!(") begin : {label}\n"));
-                for item in then_items {
-                    self.item(item, indent + 4);
-                }
+                self.out.push_str(") begin : ");
+                self.generate_body(label, then_items, pad.len() + 2);
                 if !else_items.is_empty() {
-                    self.out
-                        .push_str(&format!("{pad}  end else begin : {label}_else\n"));
-                    for item in else_items {
-                        self.item(item, indent + 4);
-                    }
+                    self.out.push_str(&format!("{pad}end else begin : "));
+                    self.generate_body(&generate_else_label(label), else_items, pad.len() + 2);
                 }
-                self.out
-                    .push_str(&format!("{pad}  end\n{pad}endgenerate\n"));
+                self.out.push_str(&format!("{pad}end\n"));
             }
             SvItem::GenerateFor {
                 genvar,
@@ -326,19 +504,15 @@ impl<'a> SvPrinter<'a> {
                 label,
                 items,
             } => {
-                self.out.push_str(&format!("{pad}genvar {genvar};\n"));
-                self.out.push_str(&format!("{pad}generate\n"));
-                self.out.push_str(&format!("{pad}  for ({genvar} = "));
+                let genvar = identifier(genvar);
+                self.out.push_str(&format!("{pad}for ({genvar} = "));
                 self.expr(start);
                 self.out.push_str(&format!("; {genvar} < "));
                 self.expr(end);
                 self.out
-                    .push_str(&format!("; {genvar} = {genvar} + 1) begin : {label}\n"));
-                for item in items {
-                    self.item(item, indent + 4);
-                }
-                self.out
-                    .push_str(&format!("{pad}  end\n{pad}endgenerate\n"));
+                    .push_str(&format!("; {genvar} = {genvar} + 1) begin : "));
+                self.generate_body(label, items, pad.len() + 2);
+                self.out.push_str(&format!("{pad}end\n"));
             }
             SvItem::InitialError { message } => {
                 self.out
@@ -347,207 +521,41 @@ impl<'a> SvPrinter<'a> {
                 self.out.push_str(&format!(");\n{pad}end\n"));
             }
         }
-    }
-
-    fn expr(&mut self, expr: &SvExpr) {
-        match expr {
-            SvExpr::Ident(name) => self.out.push_str(name),
-            SvExpr::Int(value) => self.out.push_str(&decimal_literal(*value)),
-            SvExpr::Bool(value) => {
-                if *value {
-                    self.out.push_str("1'b1");
-                } else {
-                    self.out.push_str("1'b0");
-                }
-            }
-            SvExpr::Str(value) => {
-                self.out.push_str(&format::quoted(value));
-            }
-            SvExpr::HighZ => self.out.push_str("'z"),
-            SvExpr::Zero => self.out.push_str("'0"),
-            SvExpr::Unary { op, expr } => {
-                // A comparison to an unsized decimal must not widen the
-                // operand before inversion. A cast gives it its own width.
-                let sized_not = !self.parameter_default
-                    && *op == super::SvUnaryOp::Not
-                    && !matches!(expr.as_ref(), SvExpr::HighZ | SvExpr::Zero);
-                if sized_not {
-                    self.out.push_str("$unsigned(");
-                }
-                self.out.push('(');
-                if self.parameter_default && *op == super::SvUnaryOp::Not {
-                    self.out.push('!');
-                } else {
-                    self.out.push_str(<&'static str>::from(*op));
-                }
-                self.expr(expr);
-                self.out.push(')');
-                if sized_not {
-                    self.out.push(')');
-                }
-            }
-            SvExpr::Binary { op, left, right } => {
-                // Comparisons, shift distances and function arguments have
-                // self-determined operands in SV. Supply a 65-bit context at
-                // the arithmetic itself even when nested under one of them.
-                let wide = self.parameter_default && is_nat_arithmetic(expr);
-                // Match a widened nat on either side of a comparison. In
-                // particular, $clog2 localparams are only 32 bits wide.
-                let compare = self.parameter_default
-                    && matches!(
-                        op,
-                        SvBinaryOp::Eq
-                            | SvBinaryOp::NotEq
-                            | SvBinaryOp::Lt
-                            | SvBinaryOp::LtEq
-                            | SvBinaryOp::Gt
-                            | SvBinaryOp::GtEq
-                    );
-                self.out.push_str(if wide { "65'(" } else { "(" });
-                self.operand(left, compare && is_nat_arithmetic(right));
-                self.out.push(' ');
-                self.out.push_str(<&'static str>::from(*op));
-                self.out.push(' ');
-                self.operand(right, compare && is_nat_arithmetic(left));
-                self.out.push(')');
-            }
-            SvExpr::Mux {
-                cond,
-                then_value,
-                else_value,
-            } => {
-                self.out.push('(');
-                self.expr(cond);
-                self.out.push_str(" ? ");
-                self.expr(then_value);
-                self.out.push_str(" : ");
-                self.expr(else_value);
-                self.out.push(')');
-            }
-            SvExpr::Select {
-                mode,
-                arms,
-                default,
-            } => {
-                self.out.push_str("/* ");
-                self.out.push_str(<&'static str>::from(*mode));
-                self.out.push_str(" */ ");
-                self.select_chain(arms, default);
-            }
-            SvExpr::Concat(parts) => {
-                self.out.push('{');
-                for (idx, part) in parts.iter().enumerate() {
-                    if idx > 0 {
-                        self.out.push_str(", ");
-                    }
-                    self.expr(part);
-                }
-                self.out.push('}');
-            }
-            SvExpr::Slice { value, high, low } => {
-                if matches!(value.as_ref(), SvExpr::Ident(_)) {
-                    self.expr(value);
-                    self.out.push_str(&format!("[{high}:{low}]"));
-                } else {
-                    // A packed expression (including another part-select) cannot
-                    // be followed by a Verilog part-select in all backends.
-                    self.out.push_str(&format!("(({high})-({low})+1)'(("));
-                    self.expr(value);
-                    self.out.push_str(&format!(") >> ({low}))"));
-                }
-            }
-            SvExpr::IndexedPartSelect {
-                value,
-                index,
-                width,
-            } => {
-                self.expr(value);
-                self.out.push('[');
-                self.expr(index);
-                self.out.push_str(&format!("*({width}) +: ({width})]"));
-            }
-            SvExpr::Index { value, index } => {
-                self.expr(value);
-                self.out.push('[');
-                self.expr(index);
-                self.out.push(']');
-            }
-            SvExpr::Call { name, args } => {
-                self.out.push_str(name);
-                self.out.push('(');
-                for (idx, arg) in args.iter().enumerate() {
-                    if idx > 0 {
-                        self.out.push_str(", ");
-                    }
-                    self.expr(arg);
-                }
-                self.out.push(')');
-            }
-        }
-    }
-
-    fn operand(&mut self, expr: &SvExpr, widen: bool) {
-        if widen && !is_nat_arithmetic(expr) {
-            self.out.push_str("65'(");
-            self.expr(expr);
-            self.out.push(')');
-        } else {
-            self.expr(expr);
-        }
-    }
-
-    fn select_chain(&mut self, arms: &[SvSelectArm], default: &SvExpr) {
-        if let Some((arm, rest)) = arms.split_first() {
-            self.out.push('(');
-            self.expr(&arm.guard);
-            self.out.push_str(" ? ");
-            self.expr(&arm.value);
-            self.out.push_str(" : ");
-            self.select_chain(rest, default);
-            self.out.push(')');
-        } else {
-            self.expr(default);
+        if region {
+            pad.truncate(indent);
+            self.out.push_str(&format!("{pad}endgenerate\n"));
         }
     }
 
     fn instance(&mut self, instance: &SvInstance, indent: usize) {
         let pad = " ".repeat(indent);
-        self.out.push_str(&format!("{pad}{}", instance.module));
+        self.out
+            .push_str(&format!("{pad}{}", identifier(&instance.module).trim_end()));
         if !instance.params.is_empty() {
             let params = instance
                 .params
                 .iter()
-                .map(|param| format!(".{}({})", param.name, param.value))
+                .map(|param| format!(".{}({})", identifier(&param.name), symbolic(&param.value)))
                 .collect::<Vec<_>>()
                 .join(", ");
             self.out.push_str(&format!(" #({params})"));
         }
-        self.out.push_str(&format!(" {} (", instance.name));
+        self.out.push(' ');
+        self.identifier("instance", &instance.name, |s| {
+            s.target = Some(instance.module.clone())
+        });
+        self.out.push_str(" (");
         for (idx, connection) in instance.connections.iter().enumerate() {
             if idx > 0 {
                 self.out.push_str(", ");
             }
-            self.out.push_str(&format!(".{}(", connection.formal));
+            self.out
+                .push_str(&format!(".{}(", identifier(&connection.formal)));
             self.expr(&connection.actual);
             self.out.push(')');
         }
         self.out.push_str(");\n");
     }
-}
-
-fn is_nat_arithmetic(expr: &SvExpr) -> bool {
-    matches!(
-        expr,
-        SvExpr::Binary {
-            op: SvBinaryOp::Add
-                | SvBinaryOp::Sub
-                | SvBinaryOp::Mul
-                | SvBinaryOp::Div
-                | SvBinaryOp::Rem
-                | SvBinaryOp::Shl,
-            ..
-        }
-    )
 }
 
 fn range_prefix(width: &str) -> String {
@@ -560,6 +568,6 @@ fn range_prefix(width: &str) -> String {
             format!("[{}:0] ", width - 1)
         }
     } else {
-        format!("[({width})-1:0] ")
+        format!("[({})-1:0] ", symbolic(width))
     }
 }

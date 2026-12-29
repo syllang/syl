@@ -37,29 +37,18 @@ impl Parser {
         Ok(fields)
     }
 
-    pub(super) fn looks_like_generic_app(&self) -> bool {
-        let mut depth = 0usize;
-        let mut idx = self.pos;
-        while let Some(tok) = self.tokens.get(idx) {
-            match tok.kind {
-                TokenKind::Lt => depth += 1,
-                TokenKind::Gt => {
-                    if depth == 0 {
-                        return false;
-                    }
-                    depth -= 1;
-                    if depth == 0 {
-                        return matches!(
-                            self.tokens.get(idx + 1).map(|t| &t.kind),
-                            Some(TokenKind::LParen | TokenKind::LBrace)
-                        );
-                    }
-                }
-                _ => {}
-            }
-            idx += 1;
-        }
-        false
+    pub(super) fn looks_like_generic_app(&mut self) -> bool {
+        // Only files with an ambiguous expression pay for this index. Each
+        // comparison then has constant-time lookahead, even in long chains.
+        let roles = self.angle_roles.get_or_insert_with(|| {
+            let syntax = self
+                .tokens
+                .iter()
+                .enumerate()
+                .map(|(i, token)| (i, &token.kind));
+            angles::classify(self.tokens.len(), syntax)
+        });
+        roles.get(self.pos) == Some(&angles::Angle::Application)
     }
 
     pub(super) fn parse_match(&mut self, start: Span) -> Result<Expr, Vec<Diagnostic>> {
@@ -257,7 +246,13 @@ impl Parser {
                 kind: TokenKind::Int(v),
                 span,
                 ..
-            }) => Ok(Pattern::Int(v, span)),
+            }) => match u64::try_from(v) {
+                Ok(n) => Ok(Pattern::Int(n, span)),
+                Err(_) => {
+                    self.error(span, "pattern exceeds 64 bits");
+                    Err(std::mem::take(&mut self.diagnostics))
+                }
+            },
             Some(Token {
                 kind: TokenKind::Minus,
                 span,
@@ -269,6 +264,10 @@ impl Parser {
                     ..
                 }) = self.bump()
                 {
+                    let Ok(v) = u64::try_from(v) else {
+                        self.error(span.join(end), "pattern exceeds 64 bits");
+                        return Err(std::mem::take(&mut self.diagnostics));
+                    };
                     Ok(Pattern::NegativeInt(v, span.join(end)))
                 } else {
                     self.error(span, "expected integer after - in pattern");
@@ -367,6 +366,24 @@ impl Parser {
             }
             if self.consume(&TokenKind::LBracket).is_some() {
                 let mut index = self.parse_expr(0)?;
+                if self.consume(&TokenKind::Plus).is_some() {
+                    let op = self.expect(TokenKind::Colon)?.span;
+                    let width = self.parse_expr(0)?;
+                    let span = lhs.span().join(self.expect(TokenKind::RBracket)?.span);
+                    let args = [lhs, index, width]
+                        .into_iter()
+                        .map(|e| {
+                            let span = e.span();
+                            CallArg::new(None, e, span)
+                        })
+                        .collect();
+                    lhs = Expr::Call {
+                        callee: Box::new(Expr::Ident("$part_select".into(), op)),
+                        args,
+                        span,
+                    };
+                    continue;
+                }
                 if self.consume(&TokenKind::Colon).is_some() {
                     let low = self.parse_expr(0)?;
                     let span = index.span().join(low.span());
@@ -396,6 +413,15 @@ impl Parser {
                 continue;
             }
 
+            // Keep closing generic brackets separate in the token stream.
+            let gt_count = self.tokens[self.pos..]
+                .iter()
+                .take(3)
+                .enumerate()
+                .take_while(|(i, t)| {
+                    t.kind == TokenKind::Gt && t.span.start == self.tokens[self.pos].span.start + i
+                })
+                .count();
             let (l_bp, r_bp, op) = match self.peek_kind() {
                 Some(TokenKind::OrOr) => (1, 2, BinaryOp::OrOr),
                 Some(TokenKind::KwOr) => (1, 2, BinaryOp::OrWord),
@@ -406,8 +432,25 @@ impl Parser {
                 Some(TokenKind::BangEq) => (5, 6, BinaryOp::NotEq),
                 Some(TokenKind::Lt) => (7, 8, BinaryOp::Lt),
                 Some(TokenKind::LtEq) => (7, 8, BinaryOp::LtEq),
+                Some(TokenKind::Gt) if gt_count >= 2 => (
+                    11,
+                    12,
+                    if gt_count == 3 {
+                        BinaryOp::AShr
+                    } else {
+                        BinaryOp::Shr
+                    },
+                ),
                 Some(TokenKind::Gt) => (7, 8, BinaryOp::Gt),
                 Some(TokenKind::GtEq) => (7, 8, BinaryOp::GtEq),
+                Some(TokenKind::Plus)
+                    if matches!(
+                        self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                        Some(TokenKind::Colon)
+                    ) =>
+                {
+                    break;
+                }
                 Some(TokenKind::Plus) => (9, 10, BinaryOp::Add),
                 Some(TokenKind::Minus) => (9, 10, BinaryOp::Sub),
                 Some(TokenKind::KwXor) => (9, 10, BinaryOp::XorWord),
@@ -430,6 +473,9 @@ impl Parser {
                     return Err(std::mem::take(&mut self.diagnostics));
                 }
             };
+            for _ in 1..gt_count {
+                self.bump();
+            }
             let rhs = self.parse_expr(r_bp)?;
             let span = lhs.span().join(rhs.span()).join(op_span);
             lhs = Expr::Binary {

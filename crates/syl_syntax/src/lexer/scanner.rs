@@ -51,25 +51,43 @@ impl<'a> Scanner<'a> {
         Token::new(kind, self.span(i, i + ch.len_utf8()))
     }
 
-    pub(super) fn lex_number(&mut self) -> Token {
-        let Some((start, _)) = self.peek() else {
-            return Token::new(TokenKind::Int(0), Span::default());
-        };
+    pub(super) fn lex_number(&mut self, diagnostics: &mut Vec<Diagnostic>) -> Token {
+        let start = self.peek().map_or(self.source.len(), |(i, _)| i);
         let mut end = start;
-        let mut value = 0u64;
         while let Some((i, ch)) = self.peek() {
-            if ch.is_ascii_digit() {
-                let Some(digit) = ch.to_digit(10) else {
-                    break;
-                };
-                value = value.saturating_mul(10).saturating_add(u64::from(digit));
-                end = i + ch.len_utf8();
-                self.next();
-            } else {
+            if !ch.is_ascii_alphanumeric() && ch != '_' {
                 break;
             }
+            end = i + 1;
+            self.next();
         }
-        Token::new(TokenKind::Int(value), self.span(start, end))
+        let span = self.span(start, end);
+        let text = &self.source[start..end];
+        let (radix, digits) = match text.get(..2) {
+            Some("0x" | "0X") => (16, &text[2..]),
+            Some("0o" | "0O") => (8, &text[2..]),
+            Some("0b" | "0B") => (2, &text[2..]),
+            _ => (10, text),
+        };
+        let result = if digits.is_empty() {
+            Err("expected digits after radix prefix")
+        } else if digits.split('_').any(str::is_empty) {
+            Err("integer separators must occur singly between digits")
+        } else if !digits.chars().all(|c| c == '_' || c.is_digit(radix)) {
+            Err("invalid digit in integer literal")
+        } else {
+            u128::from_str_radix(&digits.replace('_', ""), radix)
+                .map_err(|_| "integer literal exceeds 128 bits")
+        };
+        let value = result.unwrap_or_else(|message| {
+            diagnostics.push(
+                Diagnostic::new(span, message)
+                    .with_code("E_SYNTAX_INTEGER_LITERAL")
+                    .with_source("syl_syntax::lexer"),
+            );
+            0
+        });
+        Token::new(TokenKind::Int(value), span)
     }
 
     pub(super) fn lex_ident_or_keyword(&mut self) -> Token {
@@ -194,7 +212,8 @@ impl<'a> Scanner<'a> {
         };
         let mut end = start;
         while let Some((i, ch)) = self.peek() {
-            if ch == '\n' {
+            // A CRLF belongs entirely to the whitespace following the comment.
+            if ch == '\n' || (ch == '\r' && self.peek_next('\n')) {
                 break;
             }
             end = i + ch.len_utf8();
@@ -203,6 +222,12 @@ impl<'a> Scanner<'a> {
         self.span(start, end)
     }
 
+    pub(super) fn peek_digit(&self) -> bool {
+        self.chars
+            .clone()
+            .nth(1)
+            .is_some_and(|(_, c)| c.is_ascii_digit())
+    }
     pub(super) fn peek_next(&mut self, expected: char) -> bool {
         let mut iter = self.chars.clone();
         iter.next();

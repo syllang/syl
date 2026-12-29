@@ -92,7 +92,10 @@ impl<'a> ExprLowerer<'a> {
                 _ => ConstExpr::local(self.local_ref_for_expr(expr, name), expr.span())
                     .with_origin(expr.id()),
             },
-            HirExprNode::Int(value) => ConstExpr::nat(*value, expr.span()).with_origin(expr.id()),
+            HirExprNode::Int(value) => match u64::try_from(*value) {
+                Ok(n) => ConstExpr::nat(n, expr.span()).with_origin(expr.id()),
+                Err(_) => self.unsupported_expr(expr.span(), expr.id()),
+            },
             HirExprNode::Bool(value) => {
                 ConstExpr::bool_value(*value, expr.span()).with_origin(expr.id())
             }
@@ -133,6 +136,25 @@ impl<'a> ExprLowerer<'a> {
                 let Some(root) = self.callee_root(callee) else {
                     return self.unsupported_expr(expr.span(), expr.id());
                 };
+                if matches!(&root.node,HirExprNode::Ident(name) if name=="bits_of")
+                    && let HirExprNode::GenericApp { args: types, .. } = &callee.node
+                    && let [ty] = types.as_slice()
+                    && matches!(self.ctx.expr_resolution(self.owner, root), Ok(None))
+                    && let Some(width) = self.ctx.widths().and_then(|r| r.width(self.owner, ty))
+                {
+                    return ConstExpr::nat(width, expr.span()).with_origin(expr.id());
+                }
+                if let HirExprNode::Ident(name) = &root.node
+                    && let Some(op) = syl_hir::math::NatBuiltin::resolve(name)
+                    && matches!(self.ctx.expr_resolution(self.owner, root), Ok(None))
+                {
+                    return ConstExpr::math(
+                        op,
+                        args.iter().map(|a| self.lower_expr(&a.value)).collect(),
+                        expr.span(),
+                    )
+                    .with_origin(expr.id());
+                }
                 let Ok(Some(HirResolution::Def(def))) = self.ctx.expr_resolution(self.owner, root)
                 else {
                     return self.unsupported_expr(expr.span(), expr.id());

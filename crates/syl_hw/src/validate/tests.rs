@@ -219,6 +219,8 @@ fn validates_memory_declarations_ports_and_unknown_operands() {
         vec![HwPort::new(HwDirection::In, "1", "clk")],
         vec![
             item(HwItem::MemoryDecl {
+                init: vec![],
+                init_file: None,
                 name: "storage".into(),
                 elem_width: "8".into(),
                 depth: "16".into(),
@@ -228,6 +230,7 @@ fn validates_memory_declarations_ports_and_unknown_operands() {
                 name: "rd".into(),
             }),
             item(HwItem::MemoryWrite {
+                mask: None,
                 clock: id("clk"),
                 memory: "storage".into(),
                 enable: HwExpr::Int(1),
@@ -249,11 +252,14 @@ fn validates_memory_declarations_ports_and_unknown_operands() {
         vec![],
         vec![
             item(HwItem::MemoryDecl {
+                init: vec![],
+                init_file: None,
                 name: "storage".into(),
                 elem_width: "".into(),
                 depth: "".into(),
             }),
             item(HwItem::MemoryWrite {
+                mask: None,
                 clock: id("clk"),
                 memory: "missing".into(),
                 enable: id("en"),
