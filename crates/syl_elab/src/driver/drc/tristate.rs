@@ -60,6 +60,11 @@ impl<'a> DriveActivityClassifier<'a> {
     fn classify_expr(&self, expr: &EirExpr) -> DriveActivity {
         match expr {
             EirExpr::HighZ => DriveActivity::Inactive,
+            EirExpr::Call { name, args }
+                if name == "$resize" && matches!(args.as_slice(), [_, EirExpr::HighZ]) =>
+            {
+                DriveActivity::Inactive
+            }
             EirExpr::Unsupported { .. } => DriveActivity::Active(None),
             EirExpr::Mux {
                 cond,

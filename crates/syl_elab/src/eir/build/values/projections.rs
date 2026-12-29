@@ -110,6 +110,8 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         }
         let base_code = self.elab_expr(base, env);
         if let ElabExprNode::Range { start, end } = &index.node {
+            let base_code =
+                self.index_source(base_code, None, env, || self.operand_type(base, env));
             let bound = |e| {
                 let v = if let Ok(ConstValue::Nat(n)) = self.elab_const_value(e, env) {
                     EirExpr::Int(n)
@@ -133,6 +135,9 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             return EirExpr::index(base_code, address);
         }
         let index = self.elab_expr(index, env);
+        let base_code = self.index_source(base_code, Some(&index), env, || {
+            self.operand_type(base, env)
+        });
         let element = base
             .wire_name()
             .and_then(|name| env.var(name))
@@ -182,6 +187,13 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         ty: &crate::mir::MirTypeRef,
         field: &str,
     ) -> Option<EirExpr> {
+        let sized;
+        let base = if Self::needs_fill_context(base) {
+            sized = EirExpr::call("$resize", vec![self.width_expr(owner, ty), base.clone()]);
+            &sized
+        } else {
+            base
+        };
         if ty.array().is_some() {
             return None;
         }

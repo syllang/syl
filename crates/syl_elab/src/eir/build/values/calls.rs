@@ -98,7 +98,7 @@ where
                 }
                 _ => None,
             };
-            let values = args
+            let mut values = args
                 .iter()
                 .map(|a| self.elab_expr(&a.value, env))
                 .collect::<Vec<_>>();
@@ -107,12 +107,9 @@ where
                 let limit = if name == "mem_read_comb" {
                     self.memory_depth(&values[0], env)
                 } else {
-                    env.owner
-                        .and_then(|o| self.program.expr_type(o, base))
-                        .and_then(|t| self.tir_to_mir_type(t, base.span()))
-                        .and_then(|t| {
-                            Self::eval_local_nat_expr(&self.width_expr(env.owner, &t), env)
-                        })
+                    let ty = self.operand_type(base, env);
+                    self.size_part_source(&mut values[0], env, || ty.clone());
+                    ty.and_then(|t| Self::eval_local_nat_expr(&self.width_expr(env.owner, &t), env))
                 };
                 let size = values
                     .get(2)

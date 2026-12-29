@@ -496,3 +496,37 @@ fn dependent_packed_layouts_track_the_overridden_field_widths_and_lengths() {
         }
     }
 }
+
+#[test]
+fn impossible_natural_defaults_reject_before_emitting_a_parameter() {
+    for expr in [
+        "-1",
+        "-N",
+        "18446744073709551616",
+        "18446744073709551615+N",
+        "9223372036854775808*(N+1)",
+        "2<<63",
+        "1<<64",
+        "min(8,18446744073709551615+N)",
+    ] {
+        reject(
+            &format!("cell Top<N:nat=1,W:nat={expr}>()->y:UInt<W>{{y:=0}}"),
+            "representable natural default",
+        );
+    }
+    for mode in ["place", "inplace"] {
+        for expr in ["N+1", "N*2", "N<<1"] {
+            let text = format!(
+                "cell Source<N:nat,W:nat={expr}>()->y:UInt<W>{{y:=0}}
+                cell Top(){{let v={mode} Source<18446744073709551615,_>()}}"
+            );
+            reject(&text, "representable natural default");
+            MiddleCompiler::new()
+                .compile_sources(&[&text.replace(",_>", ",8>")])
+                .unwrap();
+        }
+    }
+    let valid = "cell Top<N:nat=0,W:nat=select priority{
+        N eq 0 => 1, default=>18446744073709551615+N,}>()->y:UInt<W>{y:=0}";
+    MiddleCompiler::new().compile_sources(&[valid]).unwrap();
+}

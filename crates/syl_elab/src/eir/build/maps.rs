@@ -279,6 +279,8 @@ where
                             && self.map_signed(right, env)),
                 )
             }
+            MapExpr::BitCall { name, .. } if name == "z" => EirExpr::high_z(),
+            MapExpr::BitCall { name, .. } if name == "zero" => EirExpr::zero(),
             MapExpr::BitCall {
                 name,
                 generic_args,
@@ -289,15 +291,21 @@ where
                         .lower_type_ref(a.ty())
                         .subst(&env.type_replacements)
                 });
+                let mut values = args
+                    .iter()
+                    .map(|a| self.map_expr(a.value(), env))
+                    .collect::<Vec<_>>();
                 if let Some(op) = syl_hir::math::NatBuiltin::resolve(name) {
-                    return self.math_expr(
-                        op,
-                        args.iter().map(|a| self.map_expr(a.value(), env)).collect(),
-                    );
+                    return self.math_expr(op, values);
+                }
+                if name == "$part_select"
+                    && let Some(value) = values.first_mut()
+                {
+                    self.size_part_source(value, env, || self.map_value_type(args[0].value(), env));
                 }
                 self.bit_builtin(
                     (name, ty.as_ref()),
-                    args.iter().map(|a| self.map_expr(a.value(), env)).collect(),
+                    values,
                     args.first()
                         .is_some_and(|a| self.map_signed(a.value(), env)),
                     env,
@@ -313,11 +321,14 @@ where
             MapExpr::Aggregate { ty, fields } => self.map_aggregate_expr(ty, fields, env),
             MapExpr::Field { base, field } => self.map_field_expr(base, field, env),
             MapExpr::Index { base, index } => {
-                let width = self.map_value_type(base, env).and_then(|ty| {
+                let ty = self.map_value_type(base, env);
+                let width = ty.as_ref().and_then(|ty| {
                     ty.array()
                         .map(|(_, elem)| self.width_bound(env.owner, elem))
                 });
-                self.array_index_expr(self.map_expr(base, env), self.map_expr(index, env), width)
+                let index = self.map_expr(index, env);
+                let base = self.index_source(self.map_expr(base, env), Some(&index), env, || ty);
+                self.array_index_expr(base, index, width)
             }
             MapExpr::Match { value, arms } => self.map_match_expr(value, arms, env),
             MapExpr::Select { mode, arms } => self.map_select_expr(*mode, arms, env),
@@ -424,7 +435,7 @@ where
         });
         let input = || self.map_value_type(args.first()?.value(), env);
         let (kind, width) = match name {
-            "unpack" => return explicit,
+            "unpack" | "zero" | "z" => return explicit,
             "UInt" | "Bits" | "SInt" => (name, explicit?),
             "as_uint" | "as_bits" | "as_sint" | "pack" => {
                 let ty = input()?;

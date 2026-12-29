@@ -198,7 +198,7 @@ impl TypePhaseChecker {
                         let env = TirConstEnv::from_generics(owner, &[], self);
                         Self::record_recoverable(
                             errors,
-                            self.check_default_divisors(default, &env),
+                            self.check_default_arithmetic(default, &env, ty == super::TirType::Nat),
                         );
                     }
                     let actual = self.infer_expr_type(owner, default);

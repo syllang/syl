@@ -95,10 +95,11 @@ where
                 }
                 ElabStmt::Let {
                     name,
+                    ty,
                     value: Some(value),
                     ..
                 } => {
-                    items.extend(self.emit_let(name, value, env)?);
+                    items.extend(self.emit_let(name, ty.as_ref(), value, env)?);
                 }
                 ElabStmt::Var {
                     id,
@@ -450,6 +451,7 @@ where
     fn emit_let(
         &self,
         name: &str,
+        ty: Option<&MirTypeRef>,
         value: &ElabExpr,
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
@@ -473,7 +475,11 @@ where
                 range,
                 body,
             } => self.emit_for_let(name, loop_name, range, body, value.span(), env),
-            _ => Ok(self.bind_let_expr(name, value, env)),
+            _ => {
+                let (code, ty) = self.let_value(value, ty, env);
+                env.insert(name, code, ty);
+                Ok(Vec::new())
+            }
         }
     }
 
@@ -550,14 +556,6 @@ where
         Ok(items)
     }
 
-    fn bind_let_expr(&self, name: &str, value: &ElabExpr, env: &mut Env) -> Vec<EirItem> {
-        env.insert(
-            name,
-            self.elab_expr(value, env),
-            MirTypeRef::path_type(vec!["Bit".to_string()], value.span()),
-        );
-        Vec::new()
-    }
     fn emit_expr_stmt(
         &self,
         expr: &ElabExpr,

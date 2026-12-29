@@ -122,7 +122,11 @@ impl<'a> ReturnTypeResolver<'a> {
             } else if let Some(value) = inferred.get(index) {
                 value.clone()
             } else if let Some(default) = &generic.default {
-                self.checker.check_default_divisors(default, &env)?;
+                self.checker.check_default_arithmetic(
+                    default,
+                    &env,
+                    generic.kind.as_ref().and_then(MirTypeRef::path_name) == Some("nat"),
+                )?;
                 if let Some(n) = env.const_nat_value(default, self.checker) {
                     TirGenericArg::Const(TirConstTerm::NatLiteral(n))
                 } else if let Some(b) = env.const_bool_value(default, self.checker) {

@@ -472,3 +472,21 @@ fn bounds_use_the_index_declaration_visible_at_the_access() {
         }}"), expected);
     }
 }
+
+#[test]
+fn a_sized_high_impedance_alias_preserves_the_tristate_enable() {
+    let source = r#"
+        cell Top(a:in UInt<3>, b:in UInt<3>, en:in Bit, p:inout UInt<3>) {
+            let off:UInt<3> = z()
+            p := select { en => a, default => off }
+            p := select { not en => b, default => off }
+        }
+    "#;
+    check(source, None);
+    for overlap in [
+        source.replace("not en", "en"),
+        source.replace("z()", "zero()"),
+    ] {
+        check(&overlap, Some("E_MIDDLE_DUPLICATE_HARDWARE_DRIVER"));
+    }
+}

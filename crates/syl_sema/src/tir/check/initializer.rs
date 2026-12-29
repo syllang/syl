@@ -68,16 +68,38 @@ impl TypePhaseChecker {
     }
 
     // A failed constant fold may just mean a parameter is still symbolic.
-    // Diagnose zero divisors only along a selected default's evaluation path.
-    pub(in crate::tir) fn check_default_divisors(
+    // Reject unrepresentable operations only on a selected default's path.
+    pub(in crate::tir) fn check_default_arithmetic(
         &self,
         expr: &HirBodyExpr,
         env: &TirConstEnv,
+        natural: bool,
     ) -> Result<(), CompileError> {
         use HirExprNode as E;
         use syl_hir::MirPattern;
-        let visit = |expr: &HirBodyExpr| self.check_default_divisors(expr, env);
+        let visit = |expr: &HirBodyExpr| self.check_default_arithmetic(expr, env, natural);
+        let invalid = |actual: String| {
+            CompileError::lowering_at(
+                TirError::TypeMismatch {
+                    expected: "representable natural default".into(),
+                    actual,
+                },
+                expr.span(),
+            )
+        };
         match &expr.node {
+            E::Int(n) if natural && *n > u128::from(u64::MAX) => {
+                return Err(invalid(n.to_string()));
+            }
+            E::Unary {
+                op: UnaryOp::Neg,
+                expr: operand,
+            } if natural => {
+                visit(operand)?;
+                if env.const_nat_value(operand, self) != Some(0) {
+                    return Err(invalid("negative natural value".into()));
+                }
+            }
             E::Binary { op, left, right } => {
                 visit(left)?;
                 // Const evaluation short-circuits boolean operators. Defer
@@ -96,13 +118,31 @@ impl TypePhaseChecker {
                         right.span(),
                     ));
                 }
+                // A checked shift count alone cannot detect lost high bits.
+                // Subtraction on nat values saturates at zero.
+                if natural
+                    && matches!(op, BinaryOp::Add | BinaryOp::Mul | BinaryOp::Shl)
+                    && let Some(a) = env.const_nat_value(left, self)
+                    && let Some(b) = env.const_nat_value(right, self)
+                    && syl_hir::MirBinaryOp::from(*op).eval_nat(a, b).is_none()
+                {
+                    return Err(invalid(format!("{a} {} {b}", <&'static str>::from(*op))));
+                }
             }
             E::Group(inner) | E::Unary { expr: inner, .. } | E::Field { base: inner, .. } => {
                 visit(inner)?
             }
-            E::Call { args, .. } => {
+            E::Call { callee, args } => {
+                // Casts can take signed literals. Other function parameters
+                // are checked against their own declarations.
+                let math = natural
+                    && self
+                        .expr_name(callee)
+                        .as_deref()
+                        .and_then(syl_hir::math::NatBuiltin::resolve)
+                        .is_some();
                 for arg in args {
-                    visit(&arg.value)?;
+                    self.check_default_arithmetic(&arg.value, env, math)?;
                 }
             }
             E::Select { arms, .. } => {
@@ -112,7 +152,7 @@ impl TypePhaseChecker {
                         fallback = Some(&arm.value);
                         continue;
                     }
-                    visit(&arm.pattern)?;
+                    self.check_default_arithmetic(&arm.pattern, env, false)?;
                     let selected = env.const_bool_value(&arm.pattern, self).or_else(|| {
                         env.const_nat_value(&arm.pattern, self)
                             .map(|value| value != 0)
@@ -128,7 +168,7 @@ impl TypePhaseChecker {
                 }
             }
             E::Match { expr: target, arms } => {
-                visit(target)?;
+                self.check_default_arithmetic(target, env, false)?;
                 for arm in arms {
                     let matched = match &arm.pattern {
                         MirPattern::Int(n, _) => env.const_nat_value(target, self).map(|v| v == *n),
