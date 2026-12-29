@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl board evidence v1",
+  "description": "Each run-N directory contains a simulation and a routed clock estimate. Each optional observation-N contains capture.json and the binary UART stream. Numbering starts at one. Use scripts/board_evidence.py verify to recalculate hashes, grades and repeatability from these files.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "target", "profile", "command", "source_revision", "inputs_sha256", "tools", "runs", "repeatability", "board"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "target": {"enum": ["icebreaker", "ecp5"]},
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["top", "board", "device", "package", "constraints", "image", "image_kind", "reset", "uart_capture", "clock", "clock_hz", "seed", "uart"],
+      "properties": {
+        "top": {"type": "string"},
+        "board": {"type": ["string", "null"]},
+        "device": {"type": "string"},
+        "package": {"type": "string"},
+        "speed": {"const": 6},
+        "constraints": {"type": "string"},
+        "image": {"type": "string"},
+        "image_kind": {"type": "string"},
+        "reset": {"type": "string", "minLength": 1},
+        "uart_capture": {"type": "string"},
+        "clock": {"const": "clk"},
+        "clock_hz": {"const": 12000000},
+        "seed": {"const": 1},
+        "uart": {"$ref": "#/$defs/uart"}
+      }
+    },
+    "command": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "source_revision": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}$", "description": "Null when running from exported or modified inputs. Individual hashes are always recorded."},
+    "inputs_sha256": {"$ref": "#/$defs/hashes"},
+    "tools": {
+      "type": "object",
+      "required": ["sylc", "python3", "verilator", "yosys", "iverilog", "vvp"],
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "sha256"],
+        "properties": {
+          "version": {"type": ["string", "null"], "minLength": 1, "description": "Null for icepack, which has no version probe."},
+          "sha256": {"$ref": "#/$defs/hash", "description": "Digest of the resolved executable or launcher."}
+        }
+      }
+    },
+    "runs": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/run"}},
+    "repeatability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "compared_files", "differences"],
+      "properties": {
+        "status": {"enum": ["single", "identical", "different"]},
+        "compared_files": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
+        "differences": {"type": "array", "uniqueItems": true, "items": {"type": "string"}, "description": "Differing files or derived simulation and route_estimate records. Logs can contain temporary paths."}
+      }
+    },
+    "board": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "records"],
+      "properties": {
+        "status": {"enum": ["unverified", "incomplete", "operator_reported_pass", "operator_reported_failure"]},
+        "records": {"type": "array", "items": {"$ref": "#/$defs/observation"}}
+      },
+      "if": {"properties": {"status": {"const": "unverified"}}},
+      "then": {"properties": {"records": {"items": {"properties": {"origin": {"const": "fixture"}}}}}},
+      "else": {"properties": {"records": {"minItems": 1, "items": {"properties": {"origin": {"const": "operator"}}}}}},
+      "allOf": [{
+        "if": {"properties": {"status": {"const": "operator_reported_pass"}}},
+        "then": {"properties": {"records": {
+          "items": {"properties": {"serial_error": {"type": "null"}, "received_bytes": {"const": 8192}}},
+          "allOf": [
+            {"contains": {"properties": {"trigger": {"const": "power-on"}}}},
+            {"contains": {"properties": {"trigger": {"const": "button-release"}}}}
+          ]
+        }}}
+      }]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "target": {"const": "icebreaker"},
+        "profile": {"properties": {
+          "top": {"const": "IcebreakerLogger"}, "board": {"const": "iCEBreaker v1.0b"},
+          "device": {"const": "iCE40UP5K"}, "package": {"const": "SG48"},
+          "constraints": {"const": "examples/boards/icebreaker/icebreaker.pcf"},
+          "image": {"const": "logger.bin"}, "image_kind": {"const": "bitstream"},
+          "uart_capture": {"const": "rtl-uart.bin"}
+        }},
+        "tools": {"required": ["icepack", "nextpnr-ice40"]},
+        "runs": {"items": {"properties": {
+          "files_sha256": {"required": ["logger.bin", "board.sv", "icebreaker.pcf", "rtl-uart.bin"]},
+          "simulation": {"required": ["records", "first_sequence"], "properties": {"records": {"const": 2048}, "first_sequence": {"const": 0}}}
+        }}}
+      }
+    },
+    {
+      "properties": {
+        "target": {"const": "ecp5"},
+        "profile": {"required": ["speed"], "properties": {
+          "top": {"const": "Rv32Pins"}, "board": {"const": null},
+          "device": {"const": "LFE5U-25F"}, "package": {"const": "CABGA381"},
+          "constraints": {"const": "tests/rv32/ecp5_test.lpf"},
+          "image": {"const": "route.config"}, "image_kind": {"const": "package_only_text_configuration"},
+          "uart_capture": {"const": "lowered-uart.bin"}
+        }},
+        "tools": {"required": ["clang", "ld.lld", "llvm-objcopy", "nextpnr-ecp5"]},
+        "runs": {"items": {"properties": {
+          "files_sha256": {"required": ["route.config", "soc.sv", "ecp5_test.lpf", "firmware.hex", "firmware.elf", "lowered-uart.bin"]},
+          "simulation": {"required": ["retired", "uart_stalls", "active_clocks", "gpio", "exit_code", "message", "terminal_trap"],
+            "properties": {"gpio": {"const": 84}, "exit_code": {"const": 0}, "message": {"const": "Syl RV32IM 00587354\n"}, "terminal_trap": {"const": "EBREAK"}}}
+        }}},
+        "board": {"const": {"status": "unverified", "records": []}}
+      }
+    }
+  ],
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "hashes": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/hash"}},
+    "uart": {"const": {"baud": 115200, "format": "8N1", "clocks_per_bit": 104}},
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files_sha256", "simulation", "route_estimate"],
+      "properties": {
+        "files_sha256": {"$ref": "#/$defs/hashes"},
+        "simulation": {"type": "object", "required": ["native", "rtl", "netlist"]},
+        "route_estimate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["clock", "target_mhz", "estimated_mhz", "used"],
+          "properties": {
+            "clock": {"type": "string"},
+            "target_mhz": {"const": 12},
+            "estimated_mhz": {"type": "number", "minimum": 12, "description": "Internal clock estimate from nextpnr only."},
+            "used": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "integer", "minimum": 0}}
+          }
+        }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "description": "capture.json fields plus capture_sha256, received_bytes and serial_error derived on import. The operator attests to the board ID, image and reset event. Fixture streams remain unverified.",
+      "additionalProperties": false,
+      "required": ["schema_version", "target", "board_id", "trigger", "observed_at", "origin", "receiver", "uart", "image_sha256", "uart_sha256", "capture_sha256", "received_bytes", "serial_error"],
+      "properties": {
+        "schema_version": {"const": 1},
+        "target": {"const": "icebreaker"},
+        "board_id": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$"},
+        "trigger": {"enum": ["power-on", "button-release"]},
+        "observed_at": {"type": "string", "format": "date-time", "pattern": "Z$"},
+        "origin": {"enum": ["operator", "fixture"]},
+        "receiver": {"enum": ["serial", "file"]},
+        "uart": {"$ref": "#/$defs/uart"},
+        "image_sha256": {"$ref": "#/$defs/hash"},
+        "uart_sha256": {"$ref": "#/$defs/hash"},
+        "capture_sha256": {"$ref": "#/$defs/hash"},
+        "received_bytes": {"type": "integer", "minimum": 0},
+        "serial_error": {"type": ["string", "null"]}
+      }
+    }
+  }
+}
