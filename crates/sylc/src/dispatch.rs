@@ -25,7 +25,7 @@ pub(crate) fn run(
         RunMode::Csr(_) | RunMode::ImportSv(_) => InputKind::Ip,
         _ => InputKind::Syl,
     };
-    let resolve = || ResolvedProject::resolve(&common, inputs, cwd, kind);
+    let resolve = || ResolvedProject::resolve(&common, inputs.clone(), cwd, kind);
     match mode {
         RunMode::Csr(args) => csr::run(&args, report, resolve()?.protected()),
         // Explicit acquisition must also work when the lock is absent or stale.
@@ -59,6 +59,7 @@ pub(crate) fn run(
         RunMode::Instance(options) => {
             resolve()?.with_analysis(report, |analysis, _| options.run(analysis))
         }
+        RunMode::Fix(options) => crate::fix::run(resolve, &options, report),
         RunMode::Report(options) => build::report(&options),
         RunMode::Build(options) => {
             resolve()?.with_analysis(report, |analysis, _| build::run(analysis, &options))

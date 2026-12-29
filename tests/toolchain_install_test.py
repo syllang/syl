@@ -110,6 +110,7 @@ def check_vsix(vsix, sandbox, version):
             EDITOR / "extension.js",
             EDITOR / "language-configuration.json",
             EDITOR / "syntaxes/syl.tmLanguage.json",
+            *(EDITOR / "edits").rglob("*.js"),
             *(EDITOR / "hardware").rglob("*.js"),
         ]
         for source in runtime:

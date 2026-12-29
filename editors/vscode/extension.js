@@ -1,6 +1,7 @@
 'use strict'
 
 const vscode = require('vscode')
+const { registerEdits } = require('./edits')
 const { registerHardware } = require('./hardware')
 const { LanguageClient, TransportKind } = require('vscode-languageclient/node')
 
@@ -13,6 +14,7 @@ async function activate(context) {
     'syl', 'Syl Language Server',
     { command, transport: TransportKind.stdio },
     {
+      initializationOptions: { syl: { verifiedEdits: 1 } },
       documentSelector: [{ language: 'syl', scheme: 'file' }, { language: 'syl', scheme: 'untitled' }],
       middleware: {
         workspace: {
@@ -27,6 +29,7 @@ async function activate(context) {
   )
   context.subscriptions.push(client, watchedInputs)
   registerHardware(context, client, watchedInputs.event)
+  registerEdits(context, command, watchedInputs.event)
   try {
     await client.start()
   } catch (error) {

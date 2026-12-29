@@ -23,6 +23,10 @@ fn offline_agent_checks_the_repair_without_editing_the_callers_project() {
         log.contains("E_MIDDLE_DUPLICATE_HARDWARE_DRIVER on line 4"),
         "{log}"
     );
+    assert!(
+        log.contains("Verified both inputs on the compiler overlay"),
+        "{log}"
+    );
     assert!(log.contains("TestInvert passed in 5 cycles"), "{log}");
     assert!(
         log.contains("Replayed both input values and verified Invert.y in Syl and RTL"),

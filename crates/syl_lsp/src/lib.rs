@@ -4,6 +4,7 @@ mod diagnostics;
 mod drc;
 mod editor_adapter;
 mod editor_handlers;
+mod edits;
 mod hardware;
 mod mapping;
 mod snapshot;
@@ -126,6 +127,7 @@ impl LanguageServer for SylLanguageServer {
     async fn initialize(&self, params: InitializeParams) -> LspResult<InitializeResult> {
         let mut workspace = WorkspaceState::new(&params);
         workspace.no_std = self.no_std;
+        let code_action_provider = workspace.verified_edits.then(edits::provider);
         // Configuration errors are retained and published after initialized,
         // when the client can receive notifications and watch for a repair.
         let _ = workspace.configure_host(&mut *self.host.lock().await);
@@ -140,6 +142,7 @@ impl LanguageServer for SylLanguageServer {
                 definition_provider: Some(OneOf::Left(true)),
                 document_symbol_provider: Some(OneOf::Left(true)),
                 document_formatting_provider: Some(OneOf::Left(true)),
+                code_action_provider,
                 completion_provider: Some(CompletionOptions {
                     trigger_characters: Some(vec![".".into(), ":".into()]),
                     ..Default::default()
@@ -364,6 +367,14 @@ impl LanguageServer for SylLanguageServer {
             .expect("symbol worker must finish without panicking");
         Ok(Some(self.adapter.document_symbols(symbols)))
     }
+
+    async fn code_action(
+        &self,
+        params: editor_types::CodeActionParams,
+    ) -> LspResult<Option<editor_types::CodeActionResponse>> {
+        self.preview_edits(params).await.map(Some)
+    }
+
     async fn references(
         &self,
         params: editor_types::ReferenceParams,

@@ -41,6 +41,7 @@ impl BackgroundDrcScheduler {
         registry.cancel(CancellationSlot::Diagnostics);
         registry.cancel(CancellationSlot::BackgroundElaboration);
         registry.cancel(CancellationSlot::Hardware);
+        registry.cancel(CancellationSlot::Edits);
         // A specialized graph can be large. Release it outside the state lock.
         drop(state);
         drop(retired);

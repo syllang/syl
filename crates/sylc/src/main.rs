@@ -9,6 +9,7 @@ mod dispatch;
 mod emit;
 mod explain;
 mod file_identity;
+mod fix;
 mod formal;
 mod import_sv;
 mod inspect;

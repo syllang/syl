@@ -72,6 +72,7 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
     // Keep usage errors (exit 2) distinct from checks in dispatch (exit 1).
     let runtime = match path {
         ["emit"] => json!({"requires": {"--filelist": "--out-dir", "--param": "--top"}}),
+        ["fix"] => json!({"requires": {"--verify": "--plan", "--plan": "--verify"}}),
         ["import-sv"] => json!({"requires": {"--domain": "--clock", "--reset": "--clock"}}),
         ["synth"] => json!({"requires": {"--place-route": "--board"}}),
         ["cover"] => json!({"required_one_of": ["--goal", "--cover-stream"]}),
