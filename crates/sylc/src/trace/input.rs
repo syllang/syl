@@ -2,7 +2,7 @@ use super::{Links, Result, TraceArgs, error, provenance::Provenance, report::Rec
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    io::BufReader,
+    io::{BufReader, Read},
     path::Path,
 };
 use syl_sim::vcd::{VcdReader, VcdSignal};
@@ -14,8 +14,8 @@ pub(super) struct Binding {
 
 /// VCD path resolution, provenance and report metadata stay with the host.
 /// The comparison engine consumes the readers directly after selection.
-pub(super) struct Input {
-    pub reader: VcdReader<BufReader<File>>,
+pub(super) struct Input<R = File> {
+    pub reader: VcdReader<BufReader<R>>,
     pub source: Source,
     pub bindings: BTreeMap<String, Binding>,
     pub clock: Option<String>,
@@ -36,9 +36,21 @@ impl Input {
         options: &TraceArgs,
         links: Option<&Links<'_>>,
     ) -> Result<Self> {
+        let reader = File::open(file).map_err(|err| error(format!("{}: {err}", file.display())))?;
+        Self::from_reader(file, reader, scope, options, links)
+    }
+}
+
+impl<R: Read> Input<R> {
+    pub fn from_reader(
+        file: &Path,
+        reader: R,
+        scope: Option<&str>,
+        options: &TraceArgs,
+        links: Option<&Links<'_>>,
+    ) -> Result<Self> {
         let fail = |err| error(format!("{}: {err}", file.display()));
-        let mut reader =
-            VcdReader::new(BufReader::new(File::open(file).map_err(fail)?)).map_err(fail)?;
+        let mut reader = VcdReader::new(BufReader::new(reader)).map_err(fail)?;
         let timescale_fs = reader.timescale_fs();
         let provenance = Provenance::check(
             file,

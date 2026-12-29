@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl replay and waveform evidence v1",
+  "description": "A native four-state failure replay and a comparison of selected settled values at paired rising edges. Only matched_samples exits successfully. No status establishes design equivalence, proof depth or the identity of the peer producer.",
+  "type": "object",
+  "required": ["kind", "schema_version", "status", "top", "clock", "sources", "signals", "replay", "assertion", "native", "peer", "comparison", "limits"],
+  "properties": {
+    "kind": {"const": "syl.trace-evidence"},
+    "schema_version": {"const": 1},
+    "status": {"enum": ["matched_samples", "different_samples", "input_conflict", "indeterminate"]},
+    "top": {"type": "string"},
+    "clock": {"type": "string", "description": "A single direct top input. Each recording must begin with a known low clock."},
+    "sources": {"type": "array", "items": {"$ref": "#/$defs/file"}},
+    "signals": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/signal"}},
+    "replay": {"$ref": "#/$defs/witness"},
+    "assertion": {"$ref": "#/$defs/assertion"},
+    "native": {
+      "$ref": "#/$defs/recording",
+      "properties": {"scope": {"type": "null"}, "provenance": {"properties": {"status": {"const": "verified"}}}}
+    },
+    "peer": {"$ref": "#/$defs/recording"},
+    "comparison": {"$ref": "#/$defs/comparison"},
+    "limits": {
+      "type": "object",
+      "required": ["scope", "proof", "solver_depth", "external_models", "peer_origin", "native_waveform", "initial_state", "final_post_update"],
+      "properties": {
+        "scope": {"const": "finite_replay_prefix"},
+        "proof": {"const": "none"},
+        "solver_depth": {"type": "null", "description": "Witness rows do not determine the depth requested in a solver job."},
+        "external_models": {"const": "not_run"},
+        "peer_origin": {"const": "unverified"},
+        "native_waveform": {"const": "exact_replay"},
+        "initial_state": {"const": "native_four_state"},
+        "final_post_update": {"const": "omitted_assertion_abort"}
+      }
+    }
+  },
+  "oneOf": [
+    {"properties": {"status": {"const": "matched_samples"}, "comparison": {"properties": {
+      "known_pairs": {"minimum": 1}, "first_input_conflict": {"type": "null"}, "first_difference": {"type": "null"}, "first_unknown": {"type": "null"}
+    }}}},
+    {"properties": {"status": {"const": "different_samples"}, "comparison": {"properties": {
+      "first_input_conflict": {"type": "null"}, "first_difference": {"type": "object"}
+    }}}},
+    {"properties": {"status": {"const": "input_conflict"}, "comparison": {"properties": {"first_input_conflict": {"type": "object"}}}}},
+    {"properties": {"status": {"const": "indeterminate"}, "comparison": {"properties": {
+      "first_input_conflict": {"type": "null"}, "first_difference": {"type": "null"}, "first_unknown": {"type": "object"}
+    }}}}
+  ],
+  "$defs": {
+    "cycle": {"type": "integer", "minimum": 1, "description": "One-based rising-edge ordinal including reset."},
+    "decimal": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
+    "optionalDecimal": {"type": ["string", "null"], "pattern": "^(0|[1-9][0-9]*)$"},
+    "bits": {"type": "string", "pattern": "^[01xz]+$"},
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "index": {"type": "integer", "minimum": 0},
+    "file": {
+      "type": "object",
+      "required": ["uri", "sha256"],
+      "properties": {
+        "uri": {"type": "string"},
+        "sha256": {"$ref": "#/$defs/hash"},
+        "embedded_text": {"type": "string", "description": "Present only for bundled standard library sources."}
+      }
+    },
+    "position": {
+      "type": "object",
+      "required": ["line", "character"],
+      "properties": {"line": {"$ref": "#/$defs/index"}, "character": {"$ref": "#/$defs/index"}}
+    },
+    "range": {
+      "type": "object",
+      "description": "Half-open zero-based UTF-16 coordinates. Byte offsets on the containing object use UTF-8.",
+      "required": ["start", "end"],
+      "properties": {"start": {"$ref": "#/$defs/position"}, "end": {"$ref": "#/$defs/position"}}
+    },
+    "source": {
+      "type": "object",
+      "required": ["uri", "byte_start", "byte_end", "range", "sha256"],
+      "properties": {
+        "uri": {"type": "string"},
+        "byte_start": {"$ref": "#/$defs/index"},
+        "byte_end": {"$ref": "#/$defs/index"},
+        "range": {"$ref": "#/$defs/range"},
+        "sha256": {"$ref": "#/$defs/hash"}
+      }
+    },
+    "rtl": {
+      "type": ["object", "null"],
+      "description": "Expected generated declaration. Verify the file hash before navigation. Stdout emission has null file and URI.",
+      "required": ["path", "file", "uri", "byte_start", "byte_end", "range", "sha256"],
+      "properties": {
+        "path": {"type": "string"},
+        "file": {"type": ["string", "null"]},
+        "uri": {"type": ["string", "null"]},
+        "byte_start": {"$ref": "#/$defs/index"},
+        "byte_end": {"$ref": "#/$defs/index"},
+        "range": {"$ref": "#/$defs/range"},
+        "sha256": {"$ref": "#/$defs/hash"}
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "description": "Verified means a native recording's source digest agrees with the current source set, top and parameter specialization. External and raw recordings are unverified.",
+      "required": ["status", "schema_version", "sha256"],
+      "oneOf": [
+        {"properties": {"status": {"const": "unverified"}, "schema_version": {"type": "null"}, "sha256": {"type": "null"}}},
+        {"properties": {"schema_version": {"type": "integer"}, "sha256": {"$ref": "#/$defs/hash"}}}
+      ],
+      "properties": {
+        "status": {"enum": ["verified", "unverified"]},
+        "schema_version": {"type": ["integer", "null"], "minimum": 1},
+        "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "recording": {
+      "type": "object",
+      "required": ["sha256", "file", "provenance", "unmapped", "scope", "timescale_fs", "start", "end"],
+      "properties": {
+        "sha256": {"$ref": "#/$defs/hash", "description": "Digest of all bytes parsed, distinct from the source digest in provenance."},
+        "file": {"type": "string"},
+        "provenance": {"$ref": "#/$defs/provenance"},
+        "unmapped": {"$ref": "#/$defs/index", "description": "Scoped VCD declarations with no matching signal in the selected top."},
+        "scope": {"type": ["string", "null"]},
+        "timescale_fs": {"$ref": "#/$defs/optionalDecimal"},
+        "start": {"$ref": "#/$defs/decimal"},
+        "end": {"$ref": "#/$defs/decimal"}
+      }
+    },
+    "signal": {
+      "type": "object",
+      "required": ["path", "width", "input", "native_path", "peer_path", "source", "native_rtl"],
+      "properties": {
+        "path": {"type": "string"},
+        "width": {"type": "integer", "minimum": 1, "maximum": 1048576},
+        "input": {"type": "boolean", "description": "All non-clock top inputs are checked, even when omitted from --signal."},
+        "native_path": {"type": "string"},
+        "peer_path": {"type": "string"},
+        "source": {"$ref": "#/$defs/source"},
+        "native_rtl": {"$ref": "#/$defs/rtl", "description": "Generated declaration for the native design. Verify its digest before navigation. The peer may come from a different build."}
+      }
+    },
+    "witness": {
+      "type": "object",
+      "required": ["kind", "schema_version", "file", "sha256", "parameters", "environment", "witness_steps", "ignored_symbolic_drivers", "ignored_initial_bits"],
+      "properties": {
+        "kind": {"const": "formal_witness"},
+        "schema_version": {"const": 1},
+        "file": {"type": "string"},
+        "sha256": {"$ref": "#/$defs/hash"},
+        "parameters": {"type": "object", "additionalProperties": {"type": ["integer", "boolean"], "minimum": 0}},
+        "environment": {
+          "type": "object",
+          "required": ["clock", "synchronous_reset", "hold_valid_and_payload_after_stall"],
+          "properties": {
+            "clock": {"type": "string"},
+            "synchronous_reset": {
+              "type": ["object", "null"],
+              "required": ["port", "cycles", "active_high"],
+              "properties": {"port": {"type": "string"}, "cycles": {"$ref": "#/$defs/cycle"}, "active_high": {"type": "boolean"}}
+            },
+            "hold_valid_and_payload_after_stall": {"type": "array", "items": {"type": "string"}}
+          }
+        },
+        "witness_steps": {"$ref": "#/$defs/cycle", "description": "All decoded input rows. Native replay stops at the first assertion failure."},
+        "ignored_symbolic_drivers": {"$ref": "#/$defs/index"},
+        "ignored_initial_bits": {"$ref": "#/$defs/index", "description": "Solver-only initial choices excluded from native replay."}
+      }
+    },
+    "assertion": {
+      "type": "object",
+      "description": "Identity is scoped to this native specialization and the recorded source bytes. The peer tick marks the corresponding rising edge, with no claim that a peer assertion executed.",
+      "required": ["id", "module", "path", "message", "source", "original_cycle", "cycle", "phase", "native_tick", "peer_tick"],
+      "properties": {
+        "id": {"$ref": "#/$defs/index"},
+        "module": {"type": "string"},
+        "path": {"type": "string"},
+        "message": {"type": "string"},
+        "source": {"$ref": "#/$defs/source"},
+        "original_cycle": {"$ref": "#/$defs/cycle"},
+        "cycle": {"$ref": "#/$defs/cycle"},
+        "phase": {"const": "rising_pre_update"},
+        "native_tick": {"$ref": "#/$defs/decimal"},
+        "peer_tick": {"$ref": "#/$defs/decimal"}
+      }
+    },
+    "pair": {
+      "type": ["object", "null"],
+      "required": ["path", "cycle", "phase", "native_tick", "peer_tick", "native_value", "peer_value"],
+      "properties": {
+        "path": {"type": "string", "description": "Lookup key in signals for the source links and VCD paths."},
+        "cycle": {"$ref": "#/$defs/cycle"},
+        "phase": {"enum": ["before_rising", "after_rising", "at_rising"], "description": "The last settled low tick, the settled high tick after a committed edge or the failing high tick for input verification only."},
+        "native_tick": {"$ref": "#/$defs/decimal"},
+        "peer_tick": {"$ref": "#/$defs/decimal"},
+        "native_value": {"$ref": "#/$defs/bits"},
+        "peer_value": {"$ref": "#/$defs/bits"}
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "description": "Cycles pair by ordinal, independent of tick units. Compare paths in lexical order at each phase. Stop attributing differences to outputs at the first input conflict.",
+      "required": ["before_rising", "after_rising", "known_pairs", "initial_x", "first_input_conflict", "first_difference", "first_unknown"],
+      "properties": {
+        "before_rising": {"$ref": "#/$defs/index", "description": "Setup samples compared."},
+        "after_rising": {"$ref": "#/$defs/index", "description": "Post-update samples compared, excluding the failing edge."},
+        "known_pairs": {"$ref": "#/$defs/index", "description": "Selected non-input signal pairs with both values fully known."},
+        "initial_x": {"type": "array", "items": {"type": "string"}, "description": "Identical X-containing values at the first setup sample under active synchronous reset, excluded from the known count."},
+        "first_input_conflict": {"$ref": "#/$defs/pair"},
+        "first_difference": {"$ref": "#/$defs/pair", "description": "First difference between two known values in the comparable prefix."},
+        "first_unknown": {"$ref": "#/$defs/pair", "description": "First selected X or Z outside the documented initial reset exception."}
+      }
+    }
+  }
+}

@@ -15,8 +15,13 @@ use crate::{
     project::Analysis,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, io::Write, path::Path};
-use syl_sim::SimDesign;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{Read, Write},
+    path::Path,
+};
+use syl_sim::{AssertionFailure, SimDesign};
 use syl_span::{Diagnostic, Span};
 
 #[derive(Serialize, Deserialize)]
@@ -169,8 +174,12 @@ pub(super) fn run(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis)
 fn reproduce(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis) -> Result<Observation> {
     let mut vcd = Vec::new();
     let record = args.vcd.as_ref().map(|_| &mut vcd as &mut dyn Write);
-    let (observation, steps) = verify(
-        &args.witness,
+    let file = fs::File::open(&args.witness)
+        .map_err(|e| invalid(format!("{}: {e}", args.witness.display())))?;
+    let Verified {
+        observation, steps, ..
+    } = verify(
+        file,
         args.target.name(design),
         design,
         &analysis.snapshot,
@@ -194,17 +203,33 @@ fn reproduce(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis) -> R
     Ok(observation)
 }
 
+/// A witness records a finite set of choices, not the original solver bound
+/// or its result. Internal choices are never injected into the reference run.
+#[derive(Serialize)]
+pub(crate) struct WitnessInfo {
+    parameters: BTreeMap<String, serde_json::Value>,
+    environment: Environment,
+    witness_steps: usize,
+    ignored_symbolic_drivers: usize,
+    ignored_initial_bits: u64,
+}
+
+pub(crate) struct Verified {
+    pub failure: AssertionFailure,
+    pub info: WitnessInfo,
+    observation: Observation,
+    steps: Vec<super::witness::Step>,
+}
+
 /// Verify before publishing any recorded bytes. The caller chooses whether
 /// to buffer the waveform for export or stream it into a digest.
-fn verify(
-    witness: &Path,
+pub(crate) fn verify(
+    file: impl Read,
     top: &str,
     design: &SimDesign,
     snapshot: &syl_session::AnalysisSnapshot,
     record: Option<&mut dyn Write>,
-) -> Result<(Observation, Vec<super::witness::Step>)> {
-    let file =
-        fs::File::open(witness).map_err(|e| invalid(format!("{}: {e}", witness.display())))?;
+) -> Result<Verified> {
     let case: Counterexample = super::schema::read(file)
         .map_err(|e| invalid(format!("expected a Syl counterexample.json: {e}")))?;
     if case.schema_version != 1 {
@@ -258,5 +283,16 @@ fn verify(
     // Deterministic simulation stops at the first violation. No proper prefix
     // can contain the expected failure, so there is no quadratic prefix search.
     steps.truncate(run.failure.cycle as usize);
-    Ok((Observation::new(run, witness_steps, &case.witness), steps))
+    Ok(Verified {
+        failure: run.failure.clone(),
+        info: WitnessInfo {
+            parameters: case.parameters,
+            environment: case.environment,
+            witness_steps,
+            ignored_symbolic_drivers: case.witness.symbolic_internal_count(),
+            ignored_initial_bits: case.witness.initial_bits(),
+        },
+        observation: Observation::new(run, witness_steps, &case.witness),
+        steps,
+    })
 }

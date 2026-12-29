@@ -43,6 +43,7 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
             "--param": "--top", "--source-map": "--top", "--changes": "--signal",
             "--compare-scope": "--compare", "--by-tick": "--compare",
             "--clock": "--compare", "--context": "--compare", "--edge": "--clock",
+            "--witness": "--clock",
         }),
         _ => Value::Null,
     };
@@ -68,8 +69,10 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
         ["cover"] => json!({"required_one_of": ["--goal", "--cover-stream"]}),
         ["trace"] => json!({"requires": {
             "FILE_OR_DIR": "--top", "--manifest": "--top", "--no-std": "--top",
-            "--std-root": "--top", "--package-root": "--top",
-        }}),
+            "--std-root": "--top", "--package-root": "--top", "--witness": "--top",
+        }, "value_restrictions": [{
+            "when_any": ["--witness"], "allowed_values": {"--edge": ["rising"]},
+        }]}),
         ["sim"] => json!({
             "requires_any": {"--model-timeout-ms": ["--extern-model", "--reference-model"]},
             "conflicts": [

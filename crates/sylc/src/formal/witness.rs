@@ -79,6 +79,14 @@ impl Trace {
             .count()
     }
 
+    pub fn initial_bits(&self) -> u64 {
+        self.signals
+            .iter()
+            .filter(|s| s.init_only)
+            .map(|s| u64::from(s.width))
+            .sum()
+    }
+
     pub fn decode(&self, design: &SimDesign, env: &Environment) -> Result<Vec<Step>> {
         // Standalone replay still requires concrete binary rows throughout.
         self.decode_with_memories(design, env, &InitialWords::new())

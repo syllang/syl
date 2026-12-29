@@ -1,6 +1,7 @@
 //! Inspect four-state VCD data without loading the whole waveform into memory.
 mod budget;
 mod compare;
+mod evidence;
 mod input;
 mod links;
 mod provenance;
@@ -35,7 +36,7 @@ enum Edge {
     Falling,
 }
 
-#[derive(Debug, PartialEq, Eq, Args)]
+#[derive(Clone, Debug, PartialEq, Eq, Args)]
 pub(crate) struct TraceArgs {
     /// Four-state VCD from sylc sim or an external simulator.
     #[arg(long, value_name = "PATH")]
@@ -79,6 +80,11 @@ pub(crate) struct TraceArgs {
     /// Compare after each known edge of this clock, paired by ordinal.
     #[arg(long, value_name = "PATH", requires = "compare")]
     clock: Option<String>,
+    /// Verify the native replay VCD against a counterexample.json. Requires
+    /// --top and rising --clock. Check all inputs and compare selected signals
+    /// (default top outputs) before and after each completed rising edge.
+    #[arg(long, value_name = "PATH", requires = "clock", conflicts_with_all = ["scope", "context"])]
+    witness: Option<PathBuf>,
     /// Edge for --clock (default rising).
     #[arg(long, value_enum, requires = "clock")]
     edge: Option<Edge>,
@@ -95,6 +101,12 @@ pub(crate) struct TraceArgs {
 }
 
 pub(crate) fn raw(options: &TraceArgs, common: &CommonArgs) -> Result<()> {
+    if options.witness.is_some() {
+        return Err(cli_error(
+            "E_CLI",
+            "trace --witness requires --top and Syl sources",
+        ));
+    }
     if common.manifest.is_some()
         || !common.std_roots.is_empty()
         || !common.package_roots.is_empty()
@@ -113,7 +125,11 @@ pub(crate) fn linked(
     top: &str,
     snapshot: &syl_session::AnalysisSnapshot,
 ) -> Result<()> {
-    let links = Links::new(snapshot, top, options)?;
+    let (links, design) = Links::new(snapshot, top, options)?;
+    if let Some(path) = &options.witness {
+        return evidence::run(options, snapshot, &links, &design, path);
+    }
+    drop(design);
     run(options, Some(&links))
 }
 

@@ -48,7 +48,7 @@ struct Target {
 
 pub(super) struct Links<'a> {
     pub digest: String,
-    top: String,
+    pub top: String,
     alternate_roots: Vec<String>,
     sources: &'a SourceMap,
     targets: BTreeMap<String, Target>,
@@ -57,7 +57,11 @@ pub(super) struct Links<'a> {
 }
 
 impl<'a> Links<'a> {
-    pub fn new(snapshot: &'a AnalysisSnapshot, top: &str, options: &TraceArgs) -> Result<Self> {
+    pub fn new(
+        snapshot: &'a AnalysisSnapshot,
+        top: &str,
+        options: &TraceArgs,
+    ) -> Result<(Self, SimDesign)> {
         let hwir = snapshot.hwir().ok_or_else(missing_graph)?;
         // A modeled extern top has declared ports that can be linked to an
         // existing waveform. No model is started and no internal nets are inferred.
@@ -99,7 +103,7 @@ impl<'a> Links<'a> {
                 return Err(error(format!("ambiguous Syl signal path {path}")));
             }
         }
-        Ok(Self {
+        let links = Self {
             digest,
             top: top.to_owned(),
             alternate_roots,
@@ -107,7 +111,8 @@ impl<'a> Links<'a> {
             targets,
             generated,
             map,
-        })
+        };
+        Ok((links, design))
     }
 
     pub fn resolve(&self, path: &str, width: u32, native: bool) -> Result<Option<&str>> {
@@ -161,6 +166,17 @@ impl<'a> Links<'a> {
 
     pub fn span(&self, path: &str) -> Span {
         self.targets[path].span
+    }
+
+    pub fn source(&self, span: Span, files: &mut BTreeMap<SourceId, SourceFile>) -> Result<Source> {
+        Source::resolve(self.sources, span, files)
+            .ok_or_else(|| error("cannot resolve the selected source range"))
+    }
+
+    pub fn generated(&self, path: &str) -> Option<rtl::Rtl> {
+        self.map
+            .as_ref()
+            .and_then(|map| self.targets[path].rtl.location(map))
     }
 }
 
