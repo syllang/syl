@@ -30,6 +30,24 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def exercise_inputs():
+    paths = [
+        "onboarding/run.py", "onboarding/firmware.hex", "onboarding/firmware.json",
+        "formal/checked_skid.syl", "verification/skid_test.json",
+        "verification/backpressure_test.json", "verification/backpressure_test.syl",
+        "rv32/core.syl", "rv32/core_decode.syl", "rv32/core_execute.syl",
+        "rv32/core_fetch.syl", "rv32/core_muldiv.syl", "rv32/soc.syl",
+        "rv32/soc_bus.syl", "rv32/soc_mmio.syl",
+        "rv32/firmware/build.py", "rv32/firmware/demo.c", "rv32/firmware/memory.ld",
+        "rv32/firmware/soc.h", "rv32/firmware/start.S", "agent/diagnose.py",
+    ]
+    return {
+        "examples/increment.syl": ROOT / "scripts/toolchain/increment.syl",
+        "examples/onboarding/skid.syl": ROOT / "examples/std/skid.syl",
+        **{f"examples/{path}": ROOT / "examples" / path for path in paths},
+    }
+
+
 def install(dist, sandbox):
     manifest_file = dist / "manifest.json"
     manifest = json.loads(manifest_file.read_bytes())
@@ -54,8 +72,7 @@ def install(dist, sandbox):
             f"bin/syl_lsp{EXE}",
             "LICENSE",
             "INSTALL.txt",
-            "examples/increment.syl",
-            "examples/agent/diagnose.py",
+            *exercise_inputs(),
             f"editor/{vsix.name}",
         },
         files,
@@ -75,8 +92,8 @@ def install(dist, sandbox):
     for name, sha256 in files.items():
         check(digest(root / name) == sha256, f"bad payload digest for {name}")
     check(digest(root / "editor" / vsix.name) == digest(vsix), "VSIX mismatch")
-    agent = "examples/agent/diagnose.py"
-    check(digest(root / agent) == digest(ROOT / agent), "offline example mismatch")
+    for name, source in exercise_inputs().items():
+        check(files[name] == digest(source), f"offline example mismatch for {name}")
     std = ROOT / "examples/std"
     sources = {path.relative_to(std).as_posix(): digest(path) for path in std.rglob("*.syl")}
     check(sources and manifest["embedded_std_sha256"] == sources, "standard library inventory mismatch")
@@ -129,6 +146,31 @@ def check_vsix(vsix, sandbox, version):
                 dep = json.loads(extension.read(prefix + "package.json"))
                 check(dep["version"] == spec["version"], name)
         extension.extractall(sandbox / "vsix")
+
+
+def check_onboarding(root, sandbox, project, env, version):
+    out = sandbox / "first run"
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-O", root / "examples/onboarding/run.py", "--out-dir", out],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        check=False,
+        timeout=240,
+    )
+    check(result.returncode == 0, (result.stdout, result.stderr))
+    report = json.loads((out / "report.json").read_bytes())
+    check(report["schema_version"] == 1 and report["status"] == "PASS", report)
+    check(report["version"] == version, report["version"])
+    check(report["manifest_sha256"] == digest(root / "manifest.json"), "wrong manifest")
+    check(report["skid"]["changes"] == [["4", "00010001"], ["15", "00100010"]], report["skid"])
+    case = report["backpressure"]
+    check((case["original_cycle"], case["replay_cycle"], case["control"]) == (19, 4, "PASS"), case)
+    check((out / "ip/filelist.f").is_file(), "missing IP handoff")
+    check(report["rv32"]["image_sha256"] == digest(out / "soc/firmware.hex"), "wrong boot image")
+    check(report["rv32"]["exit_code"] == 0 and report["rv32"]["gpio"] == 0x54, report["rv32"])
+    check(report["scope"]["board"] == "unverified", report["scope"])
+    print(result.stdout.decode("utf-8").strip())
 
 
 def smoke(root, sandbox, project, env, version):
@@ -197,6 +239,8 @@ def smoke(root, sandbox, project, env, version):
         b"Replayed both input values and verified Invert.y in Syl and RTL",
     ):
         check(step in result.stdout, result.stdout)
+
+    check_onboarding(root, sandbox, project, env, version)
 
     # Node is a test driver only. No npm, Cargo or checkout is on the child's PATH.
     node = shutil.which("node")
