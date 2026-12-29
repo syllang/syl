@@ -169,9 +169,14 @@ pub(crate) struct PackedWidthResolver(
     words::WordTypes,
 );
 impl PackedWidthResolver {
-    pub(crate) fn width(&self, owner: syl_hir::DefId, ty: &syl_hir::MirTypeRef) -> Option<u64> {
+    fn layout_checker(&self) -> super::TypePhaseChecker {
         let checker = super::TypePhaseChecker::new(self.0.clone());
         checker.active_widths.replace(self.1.clone());
+        checker
+    }
+
+    pub(crate) fn width(&self, owner: syl_hir::DefId, ty: &syl_hir::MirTypeRef) -> Option<u64> {
+        let checker = self.layout_checker();
         checker.packed_width(&checker.type_from_mir_type_ref(owner, ty).ok()?)
     }
 }

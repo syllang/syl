@@ -301,3 +301,59 @@ fn conversions_use_the_lexical_width_inside_a_call_argument() {
         }
     }
 }
+
+#[test]
+fn a_named_width_applies_to_the_initializer_and_to_function_arguments() {
+    let source = r#"
+        fn count(n:nat)->nat{n}
+        const W:nat=count(65)
+        fn keep(v:SInt<W>)->SInt<W>{v}
+        fn same(a:SInt<W>,b:SInt<W>)->bool{a==b}
+        const V:SInt<W>=1-3
+        const A=keep(V)
+        const B=keep(sext<W>(SInt<8>(-2)))
+        const Small=truncate<8>(A)
+        const Check:bool=same(V,B)
+    "#;
+    values(source, |name, value| match name {
+        "W" => assert_eq!(value, ConstValue::Nat(65)),
+        "V" | "A" | "B" => assert_word(value, 65, true, &[u64::MAX - 1, 1]),
+        "Small" => assert_eq!(value, ConstValue::Nat(254)),
+        "Check" => assert_eq!(value, ConstValue::Bool(true)),
+        _ => panic!("unexpected {name}"),
+    });
+}
+
+#[test]
+fn a_generic_default_is_not_a_concrete_scalar_width() {
+    use syl_hir::{HirCallable, HirStmt};
+    use syl_sema::ir::const_mir::ConstKind;
+
+    let files = [
+        SourceParser::new("cell G<W:nat=65>()->q:SInt<W>{const X:SInt<W>=1-3 q:=X}")
+            .parse_file()
+            .unwrap(),
+    ];
+    let session = SemanticSession::new(&files);
+    let checked = session.check();
+    assert!(
+        checked.diagnostics().is_empty(),
+        "{:?}",
+        checked.diagnostics()
+    );
+    let tir = checked.tir().unwrap().design();
+    let (&def, HirCallable::Cell(item)) = tir.hir().callables().iter().next().unwrap() else {
+        panic!("expected a generic cell");
+    };
+    let HirStmt::Const { value, .. } = &item.body.stmts[0] else {
+        panic!("expected a local constant");
+    };
+    let builder = ConstMirBuilder::new(tir);
+    let program = builder.build().unwrap();
+    let mut env = ConstEvalEnv::with_owner(Some(def));
+    let expr = builder.lower_const_expr(def, value);
+    assert_eq!(
+        program.evaluator().expr_value(&expr, &mut env).unwrap(),
+        ConstValue::Unknown(ConstKind::Nat)
+    );
+}
