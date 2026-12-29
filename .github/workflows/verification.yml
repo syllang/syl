@@ -15,11 +15,19 @@ on:
       - crates/sylc/src/cli.rs
       - crates/sylc/src/instance.rs
       - crates/sylc/src/dispatch.rs
+      - crates/sylc/src/invocation.rs
+      - crates/sylc/src/plan.rs
+      - crates/sylc/src/strict_json.rs
       - api/sim-interactive-*.schema.json
       - api/formal-properties-*.schema.json
+      - api/session-record-*.schema.json
+      - api/instance-*.schema.json
+      - api/test-plan-*.schema.json
       - examples/std/**
       - examples/formal/**
       - examples/verification/**
+      - examples/rv32/*.syl
+      - examples/onboarding/firmware.hex
   push:
     branches: [main]
     paths:
@@ -34,11 +42,19 @@ on:
       - crates/sylc/src/cli.rs
       - crates/sylc/src/instance.rs
       - crates/sylc/src/dispatch.rs
+      - crates/sylc/src/invocation.rs
+      - crates/sylc/src/plan.rs
+      - crates/sylc/src/strict_json.rs
       - api/sim-interactive-*.schema.json
       - api/formal-properties-*.schema.json
+      - api/session-record-*.schema.json
+      - api/instance-*.schema.json
+      - api/test-plan-*.schema.json
       - examples/std/**
       - examples/formal/**
       - examples/verification/**
+      - examples/rv32/*.syl
+      - examples/onboarding/firmware.hex
 
 permissions:
   contents: read
@@ -103,6 +119,8 @@ jobs:
           echo "76659e8463895c926569271bd412d0e23d53e8363fb9c9388f0ca8928a804af4  cad.tgz" | sha256sum --check
           tar --no-same-owner -xzf cad.tgz
           echo "$PWD/oss-cad-suite/bin" >> "$GITHUB_PATH"
+      - name: Check SDK test selection and report handling
+        run: python3 -B -m unittest discover -s tests -p 'test_bindings_runner.py' -v
       - name: Run Python, Rust and Scala simulation and formal tests
         run: python3 -B scripts/test_bindings.py
       - name: Check for unexpected changes to tracked files
