@@ -30,6 +30,27 @@ fn compare_words(name: &str, source: &str, expected: &[(&str, String)]) {
 }
 
 #[test]
+fn symbolic_width_resizes_preserve_the_sign_of_inlined_globals() {
+    let source = "
+        const S:SInt<8> = -2
+        const Alias=(S)
+        cell Extend<W:nat=8>()->q:SInt<W> {
+            const K:SInt<W> = resize<W>(Alias)
+            q:=K
+        }
+        cell Top(a:out SInt<65>, b:out SInt<256>) {
+            let x=place Extend<65>()
+            let y=inplace Extend<256>()
+            a:=x b:=y
+        }";
+    compare_words(
+        "wide_symbolic",
+        source,
+        &[("a", "1".repeat(64) + "0"), ("b", "1".repeat(255) + "0")],
+    );
+}
+
+#[test]
 fn extension_and_reinterpretation_keep_the_source_sign_and_destination_width() {
     for w in [65, 127, 128, 256] {
         let source = format!(

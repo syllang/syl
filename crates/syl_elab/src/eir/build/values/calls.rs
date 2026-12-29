@@ -215,6 +215,9 @@ where
         let Some(x) = args.first().cloned() else {
             return EirExpr::unsupported("missing bit operand");
         };
+        // A symbolic target width keeps the conversion in hardware. Its
+        // source may be an inlined global with no type at the use site.
+        let signed = signed || matches!(x, EirExpr::Unary { op: Signed, .. });
         match name {
             "$part_select" => EirExpr::call(name, args),
             "mem_read_comb" if args.len() == 2 => EirExpr::index(x, args[1].clone()),
@@ -279,13 +282,7 @@ where
                 let arg = self
                     .symbolic_const_value(value, env, locals)?
                     .into_scalar()?;
-                let signed = matches!(
-                    &arg,
-                    EirExpr::Unary {
-                        op: EirUnaryOp::Signed,
-                        ..
-                    }
-                ) || matches!(value.kind(), ConstExprKind::Local(local)
+                let signed = matches!(value.kind(), ConstExprKind::Local(local)
                         if env.var(local.name()).is_some_and(|v| v.ty.type_name() == Some("SInt")));
                 let ty = width
                     .map(|n| crate::mir::MirTypeRef::path_type(vec![n.to_string()], expr.span()));
