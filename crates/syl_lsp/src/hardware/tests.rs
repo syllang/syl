@@ -439,3 +439,6 @@ async fn explicit_top_follows_imports_from_the_child_overlay() {
 
 #[path = "focus_tests.rs"]
 mod focus_tests;
+
+#[path = "pages_tests.rs"]
+mod pages_tests;
