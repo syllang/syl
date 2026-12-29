@@ -2,7 +2,7 @@
 mod human;
 mod locations;
 
-use crate::{cli_error, output::write_stdout, project::Analysis, sim};
+use crate::{cli_error, output::write_stdout, project::Analysis};
 use syl_session::{
     CancellationToken,
     hardware::{HardwareError, HardwareIndex, InspectOptions},
@@ -12,10 +12,10 @@ use syl_span::Diagnostic;
 #[derive(clap::Args, Debug, PartialEq, Eq)]
 pub(crate) struct Options {
     /// Root module name or dotted canonical path. Inferred for one root.
-    #[arg(long, value_name = "NAME")]
+    #[arg(long, value_name = "NAME", conflicts_with = "instance")]
     top: Option<String>,
     /// Override a natural number or boolean parameter. Repeat for more bindings.
-    #[arg(long = "param", value_name = "K=V")]
+    #[arg(long = "param", value_name = "K=V", conflicts_with = "instance")]
     params: Vec<String>,
     /// Trace one signal by full or top-relative source path. Omit to list all.
     #[arg(long, value_name = "ID")]
@@ -32,14 +32,14 @@ pub(crate) struct Options {
 }
 
 pub(crate) fn run(args: &Options, analysis: &Analysis) -> Result<(), Box<Diagnostic>> {
-    let params =
-        sim::parameters(&args.params).map_err(|err| cli_error("E_INSPECT_PARAM", err.message))?;
+    let target =
+        crate::instance::Concrete::for_inspection(analysis, args.top.as_deref(), &args.params)?;
     let token = CancellationToken::new();
     let index = HardwareIndex::with_parameters(
         &analysis.snapshot,
         None,
-        args.top.as_deref(),
-        &params,
+        target.top,
+        &target.parameters,
         &token,
     )
     .map_err(diagnostic)?;

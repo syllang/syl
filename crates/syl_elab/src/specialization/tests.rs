@@ -158,3 +158,25 @@ fn lexical_shadows_in_folded_blocks_use_declaration_order() {
     assert_eq!(paths[2].0, "Top.$local.p");
     assert_eq!(paths[0].0, "Top.$local[1].p");
 }
+
+#[test]
+fn very_deep_static_inputs_fail_cleanly_without_limiting_long_flat_sums() {
+    let env = Bindings::new();
+    let width = format!("{}1{}", "(".repeat(80), ")".repeat(80));
+    assert_eq!(dimension(&width, &env), Ok(1));
+    let sum = "1+".repeat(4096) + "1";
+    assert_eq!(dimension(&sum, &env), Ok(4097));
+    for prefix in [
+        "(",
+        "!",
+        "-",
+        "add(",
+        "mux(",
+        "$clog2(",
+        "1 || 1 && 1 + 1 * (",
+    ] {
+        let nested = prefix.repeat(20_000) + "1";
+        let err = number(&nested, &env).unwrap_err();
+        assert!(err.contains("nesting"), "{err}");
+    }
+}

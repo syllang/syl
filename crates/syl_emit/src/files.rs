@@ -137,7 +137,7 @@ impl SystemVerilogBackend {
         options: &EmitOptions,
         lookup: Option<&dyn SourceLocationLookup>,
     ) -> Result<EmittedSvBundle, CompileError> {
-        let design = Self::compile_sv_design(hwir, top, options.source_comments, lookup)?;
+        let design = self.compile_sv_design(hwir, top, options.source_comments, lookup)?;
         check::SvBackendValidator::new(&design).validate()?;
         let mut files = Vec::new();
         let mut filelist = String::new();

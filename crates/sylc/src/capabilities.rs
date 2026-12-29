@@ -35,7 +35,7 @@ pub(crate) fn render(options: &Options) -> String {
             "additional_runtime_checks": true,
             "environment_probed": false,
             "legacy_arguments": "emit_only",
-            "instance_commands": ["check"],
+            "instance_commands": ["build", "check", "cover", "emit", "inspect", "prove", "replay", "sim", "synth"],
             "output_conditions": "all",
         },
         "arguments": arguments(&app, |arg| !arg.is_global_set()),

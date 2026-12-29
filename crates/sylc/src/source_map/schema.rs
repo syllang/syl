@@ -2,6 +2,7 @@
 //! All spans are half-open and positions use zero-based UTF-16 line coordinates.
 
 use serde::{Deserialize, Serialize};
+use syl_session::{hardware::Bindings, instance::InstanceMode};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RtlMap {
@@ -9,6 +10,11 @@ pub struct RtlMap {
     pub schema_version: u32,
     /// Actual emitted module name, independent of the spelling of --top.
     pub top: Option<String>,
+    /// Older v1 maps predate parameter binding and always describe templates.
+    #[serde(default = "crate::rtl::template")]
+    pub mode: InstanceMode,
+    #[serde(default, with = "syl_session::instance::parameters")]
+    pub parameters: Bindings,
     pub source_comments: bool,
     pub layout: Layout,
     /// Absolute --out or --out-dir destination, absent for stdout.
@@ -54,6 +60,9 @@ pub struct Symbol {
     pub generated: Location,
     pub expansion_stack: Vec<Expansion>,
     pub width: Option<String>,
+    /// Effective packed width for a port of the concrete root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_width: Option<u64>,
     pub depth: Option<String>,
     pub direction: Option<String>,
     pub target: Option<String>,

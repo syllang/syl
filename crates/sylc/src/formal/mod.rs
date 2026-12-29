@@ -55,18 +55,21 @@ struct Report<'a> {
 pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
     let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
     let target = command.target();
-    let params = sim::parameters(&target.params)?;
+    let target =
+        crate::instance::Concrete::select(analysis, target.top.as_deref(), &target.params)?;
+    let top = target.top()?;
     let selected = hwir
-        .select_top(&target.top)
+        .select_top(top)
         .map_err(|err| invalid(err.to_string()))?;
     // Preserve dotted assertion paths, resolving a short Syl name to
     // the exact module name understood by the native simulator.
-    let sim_top = if target.top.contains('.') {
-        &target.top
+    let sim_top = if top.contains('.') {
+        top
     } else {
         selected.top().name()
     };
-    let design = &SimDesign::from_hwir(hwir, sim_top, &params).map_err(sim::design_error)?;
+    let design =
+        &SimDesign::from_hwir(hwir, sim_top, &target.parameters).map_err(sim::design_error)?;
     let (options, mode, goal) = match command {
         args::Command::Prove(p) => (
             &p.options,
@@ -79,7 +82,7 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
     let bundle = SystemVerilogBackend::new()
         .emit_top_files_with_options(
             hwir,
-            &target.top,
+            top,
             &EmitOptions::new().with_source_comments(true),
             None,
         )

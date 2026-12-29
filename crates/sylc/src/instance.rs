@@ -6,9 +6,11 @@ use crate::{
 };
 use clap::Args;
 use std::{
+    borrow::Cow,
     fs,
     path::{Path, PathBuf},
 };
+use syl_session::hardware::Bindings;
 use syl_session::instance::{Instance, InstanceError, InstanceMode, parse_parameters};
 use syl_span::Diagnostic;
 
@@ -149,4 +151,83 @@ pub(crate) fn resolve(
         mode,
     )
     .map_err(diagnostic)
+}
+
+/// Commands that specialize hardware can accept a verified saved instance
+/// or their usual explicit options. Inspection alone can infer a missing top.
+pub(crate) struct Concrete<'a> {
+    pub(crate) top: Option<&'a str>,
+    pub(crate) parameters: Cow<'a, Bindings>,
+}
+
+impl<'a> Concrete<'a> {
+    pub(crate) fn select(
+        analysis: &'a Analysis,
+        top: Option<&'a str>,
+        params: &[String],
+    ) -> Result<Self> {
+        Self::load(analysis, top, params, "E_SIM", "E_SIM")
+    }
+
+    pub(crate) fn for_inspection(
+        analysis: &'a Analysis,
+        top: Option<&'a str>,
+        params: &[String],
+    ) -> Result<Self> {
+        Self::load(analysis, top, params, "E_INSPECT_PARAM", "E_INSPECT")
+    }
+
+    fn load(
+        analysis: &'a Analysis,
+        top: Option<&'a str>,
+        params: &[String],
+        parse_code: &str,
+        invalid_code: &str,
+    ) -> Result<Self> {
+        if let Some(instance) = analysis.instance() {
+            if instance.mode() == InstanceMode::Template {
+                return Err(cli_error(
+                    "E_CLI",
+                    "this command requires a concrete instance. Export it without --template",
+                ));
+            }
+            return Ok(Self {
+                top: Some(instance.top()),
+                parameters: Cow::Borrowed(instance.parameters()),
+            });
+        }
+        let mut parameters = parse_parameters(params).map_err(|e| cli_error(parse_code, e))?;
+        if !parameters.is_empty() {
+            let hw = analysis
+                .snapshot
+                .hwir()
+                .ok_or_else(crate::project::missing_graph)?;
+            // Inspection without a selector infers a unique project root.
+            // Preserve the consumer's own diagnostics for ambiguous selectors
+            // and its support for simulating externally modeled tops.
+            let selected = top.or_else(|| match hw.root_modules().ok()?.as_slice() {
+                [module] => Some(module.name()),
+                _ => None,
+            });
+            if let Some(name) = selected
+                && hw.select_top(name).is_ok()
+            {
+                (parameters, _) =
+                    syl_session::instance::specialize(&analysis.snapshot, name, &parameters)
+                        .map_err(|e| match e {
+                            InstanceError::Invalid(reason) => cli_error(invalid_code, reason),
+                            other => diagnostic(other),
+                        })?;
+            }
+        }
+        Ok(Self {
+            top,
+            parameters: Cow::Owned(parameters),
+        })
+    }
+
+    pub(crate) fn top(&self) -> Result<&'a str> {
+        self.top
+            .ok_or_else(|| cli_error("E_CLI", "expected --top or --instance"))
+    }
 }

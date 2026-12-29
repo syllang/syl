@@ -7,7 +7,6 @@ syl_csr|method|syl_csr::RegisterMap::syl|fn(self: &Self) -> String
 syl_csr|struct|syl_csr::RegisterMap|public
 syl_elab|enum|syl_elab::metadata::model::HardwareCellSummaryBuilderError|public
 syl_elab|enum|syl_elab::metadata::model::HardwareCreateKind|public
-syl_elab|enum|syl_elab::specialization::ParamValue|public
 syl_elab|field|syl_elab::specialization::path::Generate::iteration|Option<(String, u64)>
 syl_elab|field|syl_elab::specialization::path::Generate::label|String
 syl_elab|field|syl_elab::specialization::path::SourceName::expansions|Vec<String>
@@ -183,6 +182,7 @@ syl_elab|use|HardwareReadFact|named|source=metadata::HardwareReadFact
 syl_elab|use|HardwareReadFact|named|source=model::HardwareReadFact
 syl_elab|use|MapIrStage|named|source=output::MapIrStage
 syl_elab|use|MapIrStage|named|source=pipeline::MapIrStage
+syl_elab|use|ParamValue|named|source=syl_hw::ParamValue
 syl_elab|use|SourceName|named|source=path::SourceName
 syl_elab|use|dimension|named|source=constant::dimension
 syl_elab|use|eval|named|source=constant::eval
@@ -193,12 +193,11 @@ syl_elab|variant|syl_elab::metadata::model::HardwareCellSummaryBuilderError::Val
 syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Memory|unit
 syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Signal|unit
 syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Storage|unit
-syl_elab|variant|syl_elab::specialization::ParamValue::Bool|(bool)
-syl_elab|variant|syl_elab::specialization::ParamValue::Nat|(u64)
 syl_emit|enum|syl_emit::CompileError|public
 syl_emit|enum|syl_emit::VerilogError|public
 syl_emit|field|syl_emit::files::EmitOptions::header_comment|bool
 syl_emit|field|syl_emit::files::EmitOptions::source_comments|bool
+syl_emit|function|syl_emit::binding::bound_parameter_attribute|fn(name: &str) -> String
 syl_emit|function|syl_emit::symbols::generate_else_label|fn(label: &str) -> String
 syl_emit|method|syl_emit::CompileError::invalid_hwir|fn(report: syl_hw::HwValidationReport) -> Self
 syl_emit|method|syl_emit::CompileError::unsupported_hwir|fn(message: impl Into<String>) -> Self
@@ -212,6 +211,7 @@ syl_emit|method|syl_emit::SystemVerilogBackend::emit_top_with_options|fn(self: &
 syl_emit|method|syl_emit::SystemVerilogBackend::emit_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::emit|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<String, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::new|fn() -> Self
+syl_emit|method|syl_emit::SystemVerilogBackend::with_top_parameters|fn(self: Self, parameters: BTreeMap<String, ParamValue>) -> Self
 syl_emit|method|syl_emit::files::EmitOptions::new|fn() -> Self
 syl_emit|method|syl_emit::files::EmitOptions::with_header_comment|fn(self: Self, enabled: bool) -> Self
 syl_emit|method|syl_emit::files::EmitOptions::with_source_comments|fn(self: Self, enabled: bool) -> Self
@@ -263,6 +263,7 @@ syl_emit|use|SourceLocationLookup|named|source=files::SourceLocationLookup
 syl_emit|use|SourceLocation|named|source=files::SourceLocation
 syl_emit|use|SvModuleMap|named|source=symbols::SvModuleMap
 syl_emit|use|SvSymbol|named|source=symbols::SvSymbol
+syl_emit|use|bound_parameter_attribute|named|source=binding::bound_parameter_attribute
 syl_emit|use|generate_else_label|named|source=symbols::generate_else_label
 syl_emit|variant|syl_emit::CompileError::InvalidHwir|{ report: syl_hw::HwValidationReport }
 syl_emit|variant|syl_emit::CompileError::Top|(syl_hw::HwSelectionError)
@@ -896,6 +897,7 @@ syl_hw|enum|syl_hw::expr::HwSelectMode|public
 syl_hw|enum|syl_hw::expr::HwUnaryOp|public
 syl_hw|enum|syl_hw::format::FormatPiece|public
 syl_hw|enum|syl_hw::format::FormatStyle|public
+syl_hw|enum|syl_hw::parametric::ParamValue|public
 syl_hw|enum|syl_hw::parametric::ParametricHwItem|public
 syl_hw|enum|syl_hw::place::HwPlaceExpr|public
 syl_hw|enum|syl_hw::place::HwPlace|public
@@ -1089,6 +1091,7 @@ syl_hw|use|HwValidationReport|named|source=validate::HwValidationReport
 syl_hw|use|HwValidator|named|source=validate::HwValidator
 syl_hw|use|NormalizedParametricHwDesign|named|source=validate::NormalizedParametricHwDesign
 syl_hw|use|ObjectId|named|source=ids::ObjectId
+syl_hw|use|ParamValue|named|source=parametric::ParamValue
 syl_hw|use|ParametricHwDesign|named|source=parametric::ParametricHwDesign
 syl_hw|use|ParametricHwItem|named|source=parametric::ParametricHwItem
 syl_hw|use|ParametricHwModule|named|source=parametric::ParametricHwModule
@@ -1163,6 +1166,8 @@ syl_hw|variant|syl_hw::format::FormatStyle::Enum|{ name: String, variants: Vec<(
 syl_hw|variant|syl_hw::format::FormatStyle::Hex|{ upper: bool, prefix: bool, digits: u16 }
 syl_hw|variant|syl_hw::format::FormatStyle::Signed|unit
 syl_hw|variant|syl_hw::format::FormatStyle::Unsigned|unit
+syl_hw|variant|syl_hw::parametric::ParamValue::Bool|(bool)
+syl_hw|variant|syl_hw::parametric::ParamValue::Nat|(u64)
 syl_hw|variant|syl_hw::parametric::ParametricHwItem::Core|{ item: crate::HwItem, origin: crate::HwOrigin }
 syl_hw|variant|syl_hw::parametric::ParametricHwItem::StaticFor|{ index: String, start: crate::HwExpr, end: crate::HwExpr, label: String, items: Vec<ParametricHwItem>, origin: crate::HwOrigin }
 syl_hw|variant|syl_hw::parametric::ParametricHwItem::StaticIf|{ cond: crate::HwExpr, label: String, then_items: Vec<ParametricHwItem>, else_items: Vec<ParametricHwItem>, origin: crate::HwOrigin }
@@ -3200,6 +3205,7 @@ syl_session|use|WorkspacePackage|named|source=snapshot::WorkspacePackage
 syl_session|use|WorkspacePackage|named|source=workspace::WorkspacePackage
 syl_session|use|WorkspaceSnapshot|named|source=snapshot::WorkspaceSnapshot
 syl_session|use|WorkspaceSnapshot|named|source=workspace::WorkspaceSnapshot
+syl_session|use|dimension|named|source=syl_elab::specialization::dimension
 syl_session|use|source_digest|named|source=inputs::source_digest
 syl_session|variant|syl_session::config::ProjectConfigBuilderError::UninitializedField|(&str)
 syl_session|variant|syl_session::config::ProjectConfigBuilderError::ValidationError|(::derive_builder::export::core::string::String)

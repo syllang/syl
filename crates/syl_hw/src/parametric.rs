@@ -1,5 +1,12 @@
 use crate::{HwExpr, HwItem, HwOrigin, HwParam, HwPort};
 
+/// Concrete value of a generic hardware parameter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum ParamValue {
+    Nat(u64),
+    Bool(bool),
+}
+
 /// Backend-facing hardware IR root produced by elaboration.
 ///
 /// Structurally similar to [`HwDesign`](crate::HwDesign) (an ordered list of

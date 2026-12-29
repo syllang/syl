@@ -4,16 +4,26 @@ use serde::Serialize;
 use std::path::PathBuf;
 
 #[derive(Debug, PartialEq, Eq, Args)]
+#[command(group(clap::ArgGroup::new("selected").args(["top", "instance"]).required(true)))]
 pub(crate) struct Target {
     /// Top cell name or canonical Syl path.
     #[arg(long)]
-    pub top: String,
+    pub top: Option<String>,
     /// Bind a top-level nat or bool parameter.
-    #[arg(long = "param", value_name = "K=V")]
+    #[arg(long = "param", value_name = "K=V", conflicts_with = "instance")]
     pub params: Vec<String>,
     /// Print a versioned result to stdout. Diagnostics still go to stderr.
     #[arg(long)]
     pub json: bool,
+}
+
+impl Target {
+    /// Keep the original spelling in proof reports and witness identity.
+    pub fn name<'a>(&'a self, design: &'a syl_sim::SimDesign) -> &'a str {
+        self.top
+            .as_deref()
+            .unwrap_or(&design.instances[0].source.path)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Args)]

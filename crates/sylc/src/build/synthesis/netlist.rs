@@ -3,6 +3,7 @@ use super::{ConcreteTop, Memory, ParameterValue, Result, error};
 use crate::build::interface::{Direction, Interface};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use syl_session::instance::InstanceMode;
 
 #[derive(Deserialize)]
 pub(super) struct Netlist {
@@ -15,7 +16,7 @@ pub(super) struct Module {
     cells: BTreeMap<String, Cell>,
     ports: BTreeMap<String, Port>,
     #[serde(default)]
-    attributes: BTreeMap<String, serde::de::IgnoredAny>,
+    attributes: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     memories: BTreeMap<String, Array>,
     #[serde(default)]
@@ -92,7 +93,12 @@ impl Module {
             .collect()
     }
 
-    pub fn verify(&self, interface: &Interface, concrete: &ConcreteTop) -> Result<()> {
+    pub fn verify(
+        &self,
+        interface: &Interface,
+        concrete: &ConcreteTop,
+        mode: InstanceMode,
+    ) -> Result<()> {
         if self.ports.len() != interface.ports.len() {
             return Err(error("Yosys and Syl disagree on the number of top ports"));
         }
@@ -113,10 +119,16 @@ impl Module {
                 ParameterValue::Nat(n) => n,
                 ParameterValue::Bool(b) => u64::from(b),
             };
-            let actual = self
-                .parameter_default_values
-                .get(name)
-                .and_then(|bits| u64::from_str_radix(bits, 2).ok());
+            let bits = match mode {
+                InstanceMode::Template => {
+                    self.parameter_default_values.get(name).map(String::as_str)
+                }
+                InstanceMode::Concrete => self
+                    .attributes
+                    .get(&syl_emit::bound_parameter_attribute(name))
+                    .and_then(serde_json::Value::as_str),
+            };
+            let actual = bits.and_then(|bits| u64::from_str_radix(bits, 2).ok());
             if actual != Some(expected) {
                 return Err(error(format!("Yosys and Syl disagree on parameter {name}")));
             }

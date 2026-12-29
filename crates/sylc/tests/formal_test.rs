@@ -658,3 +658,6 @@ fn public_stream_example_replays_both_designs_and_preserves_a_completed_run() {
 #[cfg(unix)]
 #[path = "formal_test/engine_test.rs"]
 mod engine_test;
+
+#[path = "formal_test/instance_test.rs"]
+mod instance_test;

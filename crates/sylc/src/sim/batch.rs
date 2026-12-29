@@ -132,7 +132,7 @@ pub(super) fn run(
     };
     write_stdout_line(format_args!(
         "{} backend={backend} batch={batch} cycles={} seed={seed} digest={}{cache}",
-        args.top, args.cycles, result.digest
+        design.instances[0].source.path, args.cycles, result.digest
     ))?;
     Ok(true)
 }

@@ -5,14 +5,17 @@ pub use schema::{
     Expansion, Layout, Location, Module, Position, Range, RtlMap, SourceFile, Symbol,
 };
 
-use crate::cli_error;
+use crate::{cli_error, rtl::Target};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use syl_emit::{
     EmitOptions, EmittedSvBundle, EmittedSvSource, SourceLocation, SourceLocationLookup,
-    SvModuleMap, SvSymbol, SystemVerilogBackend,
+    SvModuleMap, SvSymbol,
 };
-use syl_session::AnalysisSnapshot;
+use syl_session::{
+    AnalysisSnapshot,
+    instance::{self, InstanceMode},
+};
 use syl_span::{Diagnostic, SourceFile as Text, SourceId, SourceMap, SourcePosition, Span};
 use url::Url;
 
@@ -40,7 +43,7 @@ impl Artifact<'_> {
         &self,
         sources: &SourceMap,
         output: Option<&Path>,
-        selected: bool,
+        target: &Target,
         comments: bool,
     ) -> Result<String, Box<Diagnostic>> {
         let output = output
@@ -48,7 +51,7 @@ impl Artifact<'_> {
             .transpose()
             .map_err(|e| cli_error("E_IO", e.to_string()))?;
         let map = self
-            .build(sources, output.as_deref(), selected, comments)
+            .build(sources, output.as_deref(), target, comments)
             .map_err(|e| cli_error("E_EMIT", e))?;
         let mut json =
             serde_json::to_string_pretty(&map).map_err(|e| cli_error("E_EMIT", e.to_string()))?;
@@ -60,7 +63,7 @@ impl Artifact<'_> {
         &self,
         sources: &SourceMap,
         output: Option<&Path>,
-        selected: bool,
+        target: &Target,
         comments: bool,
     ) -> Result<RtlMap, String> {
         let mut modules = vec![];
@@ -82,6 +85,13 @@ impl Artifact<'_> {
                 Layout::Split
             }
         };
+        if let Some(root) = modules.last_mut() {
+            for symbol in &mut root.symbols {
+                if symbol.kind == "port" {
+                    symbol.effective_width = target.port_widths.get(&symbol.name).copied();
+                }
+            }
+        }
         // Include the entire input set. Type and constant definitions can
         // change hardware without having any generated declaration of their own.
         let mut inputs = sources
@@ -93,7 +103,12 @@ impl Artifact<'_> {
         Ok(RtlMap {
             kind: KIND.into(),
             schema_version: VERSION,
-            top: modules.last().filter(|_| selected).map(|m| m.name.clone()),
+            top: modules
+                .last()
+                .filter(|_| target.top.is_some())
+                .map(|m| m.name.clone()),
+            mode: target.mode,
+            parameters: target.parameters.clone(),
             source_comments: comments,
             layout,
             output: output.map(path_string).transpose()?,
@@ -125,11 +140,35 @@ impl RtlMap {
         let hwir = snapshot
             .hwir()
             .ok_or("missing hardware graph for source map validation")?;
-        let backend = SystemVerilogBackend::new();
+        // Resolve the canonical selector using snapshot metadata. A map may
+        // describe a top whose physical name is also an ambiguous short name.
+        let selector = self.top.as_ref().map(|top| {
+            self.modules
+                .last()
+                .filter(|m| &m.name == top && !m.canonical_path.is_empty())
+                .map(|m| m.canonical_path.join("."))
+                .unwrap_or_else(|| top.clone())
+        });
+        let top = selector.as_deref();
+        let target = match self.mode {
+            InstanceMode::Template => Target::template(top),
+            InstanceMode::Concrete => {
+                let top = top.ok_or("a concrete map requires a top")?;
+                let (parameters, port_widths) =
+                    instance::specialize(snapshot, top, &self.parameters)
+                        .map_err(|e| e.to_string())?;
+                Target {
+                    top: Some(top.into()),
+                    mode: self.mode,
+                    parameters,
+                    port_widths,
+                }
+            }
+        };
+        let backend = target.backend();
         let options = EmitOptions::new().with_source_comments(self.source_comments);
         let sources = snapshot.source_map();
         let lookup = SourceLookup(sources);
-        let top = self.top.as_deref();
         let output = self.output.as_deref().map(Path::new);
         let combined;
         let split;
@@ -151,7 +190,7 @@ impl RtlMap {
                 Artifact::Split(&split)
             }
         };
-        let expected = artifact.build(sources, output, top.is_some(), self.source_comments)?;
+        let expected = artifact.build(sources, output, &target, self.source_comments)?;
         if *self != expected {
             return Err(
                 "stale or inconsistent Syl RTL source map. Regenerate it with sylc emit".into(),
@@ -238,6 +277,7 @@ impl GeneratedFile {
                 })
                 .collect(),
             width: symbol.width().map(String::from),
+            effective_width: None,
             depth: symbol.depth().map(String::from),
             direction: symbol.direction().map(String::from),
             target: symbol.target().map(String::from),

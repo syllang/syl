@@ -62,12 +62,12 @@ pub(crate) fn run(
             resolve()?.with_analysis(report, |analysis, _| options.run(analysis))
         }
         RunMode::Report(options) => build::report(&options),
-        RunMode::Build(options) => resolve()?.with_analysis(report, |analysis, _| {
-            build::run(&analysis.snapshot, &options, analysis.protected())
-        }),
-        RunMode::Synth(options) => resolve()?.with_analysis(report, |analysis, _| {
-            build::synthesize(&analysis.snapshot, &options, analysis.protected())
-        }),
+        RunMode::Build(options) => {
+            resolve()?.with_analysis(report, |analysis, _| build::run(analysis, &options))
+        }
+        RunMode::Synth(options) => {
+            resolve()?.with_analysis(report, |analysis, _| build::synthesize(analysis, &options))
+        }
         RunMode::Inspect(options) => {
             resolve()?.with_analysis(report, |analysis, _| inspect::run(&options, analysis))
         }
@@ -100,9 +100,10 @@ pub(crate) fn run(
         }
         RunMode::Sim(args) => resolve()?.with_analysis(report, |analysis, diagnostics| {
             let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
-            let params = sim::parameters(&args.params)?;
-            let mut design =
-                SimDesign::from_hwir(hwir, &args.top, &params).map_err(sim::design_error)?;
+            let target =
+                crate::instance::Concrete::select(analysis, args.top.as_deref(), &args.params)?;
+            let mut design = SimDesign::from_hwir(hwir, target.top()?, &target.parameters)
+                .map_err(sim::design_error)?;
             let overlays = sim::apply_memory_overlays(&mut design, &args.mem_init)?;
             sim::run(
                 &analysis.snapshot,

@@ -30,6 +30,7 @@ impl SvDesign {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub(super) struct SvModule {
+    pub(super) template_of: Option<String>,
     pub(super) attrs: Vec<(String, Option<String>)>,
     pub(super) canonical_path: Vec<String>,
     pub(super) doc: Option<String>,
@@ -47,6 +48,7 @@ impl SvModule {
         items: Vec<SvItem>,
     ) -> Self {
         Self {
+            template_of: None,
             canonical_path: Vec::new(),
             doc: None,
             name: name.into(),
@@ -73,6 +75,7 @@ pub(super) struct SvParam {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SvParamDefault {
+    Bound(syl_hw::ParamValue),
     Text(String),
     ComputedNat(String),
     String(String),

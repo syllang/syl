@@ -1,3 +1,5 @@
+mod binding;
+pub use binding::bound_parameter_attribute;
 mod check;
 mod files;
 pub use files::{
@@ -10,7 +12,8 @@ mod symbols;
 pub use symbols::{EmittedSvSource, SvModuleMap, SvSymbol, generate_else_label};
 mod temporaries;
 
-use syl_hw::{HwNormalizer, ParametricHwDesign};
+use std::collections::BTreeMap;
+use syl_hw::{HwNormalizer, ParamValue, ParametricHwDesign};
 use thiserror::Error;
 
 /// Errors that can occur during SystemVerilog backend compilation.
@@ -115,16 +118,28 @@ pub enum VerilogError {
 /// ```
 #[derive(Debug)]
 #[non_exhaustive]
-pub struct SystemVerilogBackend;
+pub struct SystemVerilogBackend {
+    parameters: Option<BTreeMap<String, ParamValue>>,
+}
 
 impl SystemVerilogBackend {
     pub fn new() -> Self {
-        Self
+        Self { parameters: None }
+    }
+
+    /// Fix all parameters on a selected top. Supply effective values including
+    /// source defaults. Only the root is fixed, leaving child instances generic.
+    ///
+    /// Emission rejects an absent top, missing or unknown names and type
+    /// mismatches. Resolve defaults and validate dimensions before calling.
+    pub fn with_top_parameters(mut self, parameters: BTreeMap<String, ParamValue>) -> Self {
+        self.parameters = Some(parameters);
+        self
     }
 
     /// Emits a debug dump of the generated SV module structure.
     pub fn debug_dump(&self, hwir: &ParametricHwDesign) -> Result<String, CompileError> {
-        let design = Self::compile_sv_design(hwir, None, false, None)?;
+        let design = self.compile_sv_design(hwir, None, false, None)?;
         Ok(design.debug_dump())
     }
 
@@ -140,7 +155,8 @@ impl SystemVerilogBackend {
         options: &EmitOptions,
         lookup: Option<&dyn SourceLocationLookup>,
     ) -> Result<String, CompileError> {
-        Self::emit_text(hwir, None, options, lookup, None)
+        let design = self.compile_sv_design(hwir, None, options.source_comments, lookup)?;
+        Self::emit_text(&design, options.header_comment, None)
     }
 
     /// Emit one non-external top and its dependencies, in dependency order.
@@ -152,24 +168,23 @@ impl SystemVerilogBackend {
         options: &EmitOptions,
         lookup: Option<&dyn SourceLocationLookup>,
     ) -> Result<String, CompileError> {
-        Self::emit_text(hwir, Some(top), options, lookup, None)
+        let design = self.compile_sv_design(hwir, Some(top), options.source_comments, lookup)?;
+        Self::emit_text(&design, options.header_comment, None)
     }
 
     fn emit_text(
-        hwir: &ParametricHwDesign,
-        top: Option<&str>,
-        options: &EmitOptions,
-        lookup: Option<&dyn SourceLocationLookup>,
+        design: &sv_ir::SvDesign,
+        header: bool,
         recorder: Option<&mut symbols::Recorder>,
     ) -> Result<String, CompileError> {
-        let design = Self::compile_sv_design(hwir, top, options.source_comments, lookup)?;
-        let text = sv_ir::printer::text(&design.modules, options.header_comment, recorder);
-        check::SvBackendValidator::new(&design).validate()?;
+        check::SvBackendValidator::new(design).validate()?;
+        let text = sv_ir::printer::text(&design.modules, header, recorder);
         check::SvSourceValidator::new().validate(&text)?;
         Ok(text)
     }
 
     fn compile_sv_design(
+        &self,
         hwir: &ParametricHwDesign,
         top: Option<&str>,
         source_comments: bool,
@@ -182,8 +197,15 @@ impl SystemVerilogBackend {
         match top {
             Some(name) => {
                 let selection = normalized.design().select_top(name)?;
-                emitter.lower(selection.modules().iter().copied())
+                let mut design = emitter.lower(selection.modules().iter().copied())?;
+                if let Some(parameters) = &self.parameters {
+                    binding::bind(&mut design, hwir, selection.top(), parameters)?;
+                }
+                Ok(design)
             }
+            None if self.parameters.is_some() => Err(CompileError::unsupported_hwir(
+                "binding parameters requires a selected top",
+            )),
             None => emitter.lower(normalized.modules().iter()),
         }
     }

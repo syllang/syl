@@ -16,6 +16,7 @@ impl OutputArgs {
         }
         Ok(Self {
             top: unique(self.top, other.top, "--top")?,
+            params: self.params.into_iter().chain(other.params).collect(),
             out_path: unique(self.out_path, other.out_path, "--out")?,
             out_dir: unique(self.out_dir, other.out_dir, "--out-dir")?,
             filelist: unique(self.filelist, other.filelist, "--filelist")?,
@@ -24,6 +25,9 @@ impl OutputArgs {
         })
     }
     fn validate(&self) -> Result<(), String> {
+        if !self.params.is_empty() && self.top.is_none() {
+            return Err("--param requires --top".into());
+        }
         if self.out_path.is_some() && self.out_dir.is_some() {
             return Err("--out and --out-dir are mutually exclusive".into());
         }
@@ -46,7 +50,9 @@ impl SylcApp {
     {
         let mut command = Self::command();
         let mut args = explicit_option_values(&command, args.into_iter().map(Into::into));
-        normalize_instance(&mut command, &mut args)?;
+        for option in ["--instance", "--manifest"] {
+            normalize_input_option(&mut command, &mut args, option)?;
+        }
         let mut matches = command.try_get_matches_from_mut(&args)?;
         let mut app =
             Self::from_arg_matches_mut(&mut matches).map_err(|error| error.format(&mut command))?;
@@ -114,7 +120,7 @@ impl SylcApp {
                 files.inputs,
             ),
             Some(SylcCommand::Sim(args)) => {
-                let inputs = vec![args.input.clone()];
+                let inputs = args.input.iter().cloned().collect();
                 (RunMode::Sim(args), inputs)
             }
             Some(SylcCommand::Check { options, files }) => (RunMode::Check(options), files.inputs),
@@ -130,7 +136,18 @@ impl SylcApp {
         if let RunMode::Emit(output) = &mode {
             output.validate()?;
         }
-        if self.common.instance.is_some() && !matches!(mode, RunMode::Check(_)) {
+        if self.common.instance.is_some()
+            && !matches!(
+                mode,
+                RunMode::Check(_)
+                    | RunMode::Emit(_)
+                    | RunMode::Build(_)
+                    | RunMode::Synth(_)
+                    | RunMode::Inspect(_)
+                    | RunMode::Sim(_)
+                    | RunMode::Formal(_)
+            )
+        {
             return Err("--instance is not supported by this command".into());
         }
         Ok(CliInvocation {
@@ -192,9 +209,14 @@ fn explicit_option_values(
 }
 
 // Clap checks conflicts and required alternatives before propagating parent
-// globals into a subcommand. Move an explicit instance there before parsing,
+// globals into a subcommand. Move input options there before parsing,
 // while values are still unambiguous --name=value arguments.
-fn normalize_instance(command: &mut Command, args: &mut [OsString]) -> Result<(), clap::Error> {
+fn normalize_input_option(
+    command: &mut Command,
+    args: &mut [OsString],
+    option: &str,
+) -> Result<(), clap::Error> {
+    let key = format!("{option}=");
     let prefix = args
         .iter()
         .enumerate()
@@ -202,14 +224,14 @@ fn normalize_instance(command: &mut Command, args: &mut [OsString]) -> Result<()
         .take_while(|(_, arg)| *arg != "--");
     let mut paths = prefix
         .clone()
-        .filter(|(_, arg)| arg.as_encoded_bytes().starts_with(b"--instance="));
+        .filter(|(_, arg)| arg.as_encoded_bytes().starts_with(key.as_bytes()));
     let Some((index, _)) = paths.next() else {
         return Ok(());
     };
     if paths.next().is_some() {
         return Err(command.error(
             clap::error::ErrorKind::ArgumentConflict,
-            "--instance cannot be used multiple times",
+            format!("{option} cannot be used multiple times"),
         ));
     }
     if let Some((subcommand, _)) = prefix.into_iter().find(|(_, arg)| {

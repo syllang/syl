@@ -238,7 +238,7 @@ impl Plan {
         check_name(&module)?;
         let plan = Self {
             mode,
-            top: options.target.top.clone(),
+            top: options.target.name(design).into(),
             module,
             parameters: parameters(design)?,
             environment,

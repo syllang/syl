@@ -19,7 +19,7 @@ pub use model::{
     EdgeKind, Inspection, Instance, InstanceKind, Latency, LatencyReason, PathStop, Reset,
     ResetMode, ResetPolarity, Role, SCHEMA_VERSION, Signal, SignalKind,
 };
-pub use syl_elab::specialization::{Bindings, ParamValue};
+pub use syl_elab::specialization::{Bindings, ParamValue, dimension};
 
 use crate::{AnalysisSnapshot, CancellationToken, DocumentUri, ProjectError};
 use cursor::CursorIndex;
