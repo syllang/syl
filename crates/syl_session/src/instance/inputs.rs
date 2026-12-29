@@ -151,3 +151,48 @@ pub(super) fn difference(expected: &[InstanceInput], actual: &[InstanceInput]) -
         _ => unreachable!("only called for different lists"),
     }
 }
+
+// Without a manifest, a file underneath the invocation directory derives
+// its module prefix from that directory. A handed-off single file can only
+// change that prefix. All other fields still go through exact verification.
+pub(super) fn relocate(
+    saved: &super::Instance,
+    snapshot: &AnalysisSnapshot,
+) -> Option<super::Instance> {
+    let mut pins = saved
+        .inputs()
+        .iter()
+        .enumerate()
+        .filter(|(_, pin)| pin.kind != InputKind::StandardLibrary);
+    let (index, pin) = pins.next()?;
+    if pins.next().is_some() || pin.kind != InputKind::Source {
+        return None;
+    }
+    let old = pin.module.as_deref()?;
+    let (module, name) = saved.top().rsplit_once('.')?;
+    if module != old
+        || old.split('.').any(str::is_empty)
+        || old.contains(['/', '\\', ':'])
+        || old.chars().any(char::is_control)
+        || pin.path != format!("{}.syl", old.replace('.', "/"))
+    {
+        return None;
+    }
+    let mut files = snapshot
+        .files()
+        .iter()
+        .filter(|f| f.module_path().first().is_none_or(|s| s != "std"));
+    let parts = files.next()?.module_path();
+    if files.next().is_some() || old.rsplit('.').next()? != parts.last()? {
+        return None;
+    }
+    let current = parts.join(".");
+    if current == old {
+        return None;
+    }
+    let mut relocated = saved.clone();
+    relocated.0.top = format!("{current}.{name}");
+    relocated.0.inputs[index].module = Some(current);
+    relocated.0.inputs[index].path = format!("{}.syl", parts.join("/"));
+    Some(relocated)
+}

@@ -152,3 +152,39 @@ fn stale_source_and_derived_values_are_rejected() {
         assert!(mutated.verify(&initial, None).is_err(), "{path}");
     }
 }
+
+#[test]
+fn standalone_handoff_permits_only_the_module_prefix_to_change() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let file = root.join("examples/verify/link.syl");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, SOURCE).unwrap();
+    let mut original =
+        AnalysisHost::with_config(crate::ProjectConfig::new().with_workspace_root(root.clone()));
+    let first = original.load(std::slice::from_ref(&file)).unwrap();
+    let saved = concrete(&first);
+    assert_eq!(saved.top(), "examples.verify.link.Link");
+
+    let copy = root.join("link.syl");
+    fs::copy(&file, &copy).unwrap();
+    let mut new =
+        AnalysisHost::with_config(crate::ProjectConfig::new().with_workspace_root(root.clone()));
+    let second = new.load(std::slice::from_ref(&copy)).unwrap();
+    let moved = saved.verified(&second, None).unwrap();
+    assert_eq!(moved.top(), "link.Link");
+    assert_eq!(moved, concrete(&second));
+    assert_eq!(saved.top(), "examples.verify.link.Link");
+
+    fs::write(&copy, format!("{SOURCE}\n")).unwrap();
+    let edited = new.load(&[copy]).unwrap();
+    assert!(matches!(
+        saved.verified(&edited, None),
+        Err(InstanceError::Mismatch(_))
+    ));
+    let renamed = root.join("other.syl");
+    fs::copy(&file, &renamed).unwrap();
+    let third = new.load(&[renamed]).unwrap();
+    assert!(saved.verified(&third, None).is_err());
+}

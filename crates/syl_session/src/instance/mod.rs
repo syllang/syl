@@ -163,17 +163,38 @@ impl Instance {
         snapshot: &AnalysisSnapshot,
         manifest: Option<&ProjectManifest>,
     ) -> Result<()> {
+        self.verified(snapshot, manifest).map(|_| ())
+    }
+
+    /// Return the verified instance using the current canonical module name.
+    /// A standalone source can move between directories when its basename,
+    /// contents and every other input remain identical.
+    pub fn verified(
+        &self,
+        snapshot: &AnalysisSnapshot,
+        manifest: Option<&ProjectManifest>,
+    ) -> Result<Self> {
+        let moved = if manifest.is_none() {
+            inputs::relocate(self, snapshot)
+        } else {
+            None
+        };
+        let expected = moved.as_ref().unwrap_or(self);
         let current = Self::resolve(
             snapshot,
             manifest,
-            self.top(),
+            expected.top(),
             &self.overrides(),
             self.mode(),
         )?;
-        if self == &current {
-            return Ok(());
+        if expected == &current {
+            return Ok(current);
         }
-        let reason = if self.0.tool_version != current.0.tool_version {
+        Err(InstanceError::Mismatch(expected.difference(&current)))
+    }
+
+    fn difference(&self, current: &Self) -> String {
+        if self.0.tool_version != current.0.tool_version {
             format!(
                 "tool version {} differs from {}",
                 self.0.tool_version, current.0.tool_version
@@ -190,8 +211,7 @@ impl Instance {
             "effective parameters or defaults changed".into()
         } else {
             "port widths changed".into()
-        };
-        Err(InstanceError::Mismatch(reason))
+        }
     }
 
     /// SHA-256 of the compact canonical JSON encoding, including all input pins.

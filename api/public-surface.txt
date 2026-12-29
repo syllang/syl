@@ -2946,6 +2946,7 @@ syl_session|method|syl_session::instance::Instance::port_widths|fn(self: &Self) 
 syl_session|method|syl_session::instance::Instance::resolve|fn(snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>, top: &str, overrides: &Bindings, mode: InstanceMode) -> std::result::Result<Self, InstanceError>
 syl_session|method|syl_session::instance::Instance::resources|fn(self: &Self) -> &[InstanceResource]
 syl_session|method|syl_session::instance::Instance::top|fn(self: &Self) -> &str
+syl_session|method|syl_session::instance::Instance::verified|fn(self: &Self, snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>) -> std::result::Result<Self, InstanceError>
 syl_session|method|syl_session::instance::Instance::verify|fn(self: &Self, snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>) -> std::result::Result<(), InstanceError>
 syl_session|method|syl_session::instance::resources::InstanceResource::declared|fn(self: &Self) -> &str
 syl_session|method|syl_session::instance::resources::InstanceResource::path|fn(self: &Self) -> &str
