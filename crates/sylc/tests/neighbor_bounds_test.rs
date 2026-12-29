@@ -158,3 +158,148 @@ fn excluding_an_endpoint_for_a_read_does_not_prove_a_shifted_write() {
         BOUNDS,
     );
 }
+
+fn check_offset(work: &SimulationDir, source: &str, args: &[&str], accepted: bool) {
+    fs::write(work.0.join("offset_test.syl"), source).unwrap();
+    for action in ["check", "emit"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_sylc"))
+            .current_dir(&work.0)
+            .args([action, "offset_test.syl", "--no-std"])
+            .args(args)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(!accepted)),
+            "{action} {args:?}\n{source}\n{error}"
+        );
+        if !accepted {
+            assert!(
+                error.contains(BOUNDS),
+                "{action} {args:?}\n{source}\n{error}"
+            );
+        }
+        if action == "emit" {
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout).contains("module "),
+                accepted,
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fixed_and_parameterized_offsets_follow_the_active_lanes() {
+    let work = SimulationDir::new("offsets");
+    for n in [1, 2, 4, 8] {
+        for delta in [-3i32, -2, -1, 1, 2, 3] {
+            for slack in [0, 1] {
+                let guard = if delta < 0 {
+                    format!("i >= {}", -delta - slack)
+                } else {
+                    let op = if slack == 0 { "<" } else { "<=" };
+                    format!("i+{delta} {op} N")
+                };
+                let safe = (0..n).all(|i| {
+                    let lane = i + delta;
+                    let active = if delta < 0 {
+                        lane >= -slack
+                    } else {
+                        lane < n + slack
+                    };
+                    !active || (0..n).contains(&lane)
+                });
+                if slack == 1 && safe {
+                    // The relaxed guard still activates no lanes at this size.
+                    continue;
+                }
+                let body = format!(
+                    "(x: in [N]UInt<8>, y: out [N]UInt<8>) {{
+                        for i in 0..N {{
+                            if {guard} {{ y[i] := x[i{delta:+}] }} else {{ y[i] := x[i] }}
+                        }}
+                    }}"
+                );
+                let fixed = format!("cell Top{}", body.replace('N', &n.to_string()));
+                let generic = format!("cell Top<N:nat=4>{body}");
+                let placed = format!(
+                    "cell Neighbor<N:nat=4>{body}
+                     cell Top(x: in [{n}]UInt<8>, y: out [{n}]UInt<8>) {{
+                         place Neighbor<{n}>(x:x, y:y)
+                     }}"
+                );
+                check_offset(&work, &fixed, &["--top", "Top"], safe);
+                check_offset(&work, &fixed, &[], safe);
+
+                // The existing symbolic endpoint proof covers unit offsets only.
+                let proven = safe && delta.abs() == 1;
+                check_offset(
+                    &work,
+                    &generic,
+                    &["--top", "Top", "--param", &format!("N={n}")],
+                    proven,
+                );
+                check_offset(&work, &placed, &[], proven);
+            }
+        }
+    }
+}
+
+#[test]
+fn fixed_backward_reads_preserve_element_and_bit_order() {
+    let source = "cell Top(x: in [8]UInt<8>, y: out [8]UInt<8>, p: in UInt<8>, b: out Bit) {
+        for i in 0..8 {
+            if i >= 3 { y[i] := x[i-3] } else { y[i] := x[i] }
+        }
+        b := p[5-2]
+    }";
+    let vectors: Vec<_> = (0..16u64)
+        .map(|p| {
+            let x = 0x7654_3210_fedc_ba98 ^ (p * 0x0101_0101_0101_0101);
+            serde_json::json!({
+                "drive": {"x":x, "p":p},
+                "expect": {"y":(x << 24) | (x & 0xff_ffff), "b":p >> 3}
+            })
+        })
+        .collect();
+    packed::verify(
+        source,
+        &vectors,
+        r#"module bench;
+            reg [63:0] x;
+            reg [7:0] p;
+            wire [63:0] y;
+            wire b;
+            Top dut(.*);
+            initial begin
+                for (int n = 0; n < 16; ++n) begin
+                    p = n[7:0];
+                    x = 64'h76543210fedcba98 ^ {8{p}};
+                    #1;
+                    if (y !== {x[39:0], x[23:0]} || b !== p[3])
+                        $fatal(1, "wrong backward read at %0d", n);
+                end
+                $finish;
+            end
+        endmodule"#,
+    );
+}
+
+#[test]
+fn subtraction_requires_a_whole_constant_read_index_and_fixed_width() {
+    for index in ["1-2", "5-1", "v-1", "1-v", "v+(3-2)", "2*(3-2)"] {
+        packed::reject(
+            &format!("cell Top(x:in [4]UInt<8>, v:in Bit, y:out UInt<8>) {{ y:=x[{index}] }}"),
+            BOUNDS,
+        );
+    }
+    for source in [
+        "cell Top(x:in [2]UInt<4>, y:out Bit) { y:=x[0][5-1] }",
+        "cell Top(x:in Bit, y:inout [4]Bit) { y[2-1]:=x }",
+        "cell Top<K:nat=3>(x:in [pow2(K)]Bit, y:out Bit) { y:=x[2-1] }",
+    ] {
+        packed::reject(source, BOUNDS);
+    }
+}
