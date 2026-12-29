@@ -1,0 +1,42 @@
+// Single-clock safety checks. Apply synchronous reset for at least one edge
+// before traffic. Assertions sample before each rising-edge state update and
+// are masked during reset. None of these cells make formal assumptions.
+// A source must hold its offer after a stall, including the edge on which
+// ready returns. The receiver may change ready freely or stall forever.
+use std.stream.Stream
+
+// Connect only readable signals, e.g. a placed producer's valid and payload
+// together with the consumer's ready. No read of a driven endpoint is needed.
+cell StreamStable<T, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    valid: in Bit, ready: in Bit, payload: in T,
+) {
+    reg waiting: Bit reset(rst, 0)
+    reg previous: T reset(rst, zero<T>())
+    next waiting := valid and not ready
+    next previous := payload
+    assert(not waiting or valid, "Stream valid dropped during stall (ready={ready})")
+    assert(not waiting or (payload eq previous), "Stream payload changed during stall (ready={ready})")
+}
+
+// A read-only endpoint can be shared with application-specific checks.
+cell StreamContract<T, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, stream: in Stream<T>.tap,
+) {
+    place StreamStable<T, D>(
+        clk: clk, rst: rst, valid: stream.valid, ready: stream.ready, payload: stream.payload,
+    )
+}
+
+// Insert between a source and a sink without adding a cycle or driving the
+// stream from the observer. The check applies to the upstream producer.
+cell CheckedStream<T, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, up: in Stream<T>.sink,
+) -> down: Stream<T>.source {
+    down.valid := up.valid
+    down.payload := up.payload
+    up.ready := down.ready
+    place StreamStable<T, D>(
+        clk: clk, rst: rst, valid: up.valid, ready: down.ready, payload: up.payload,
+    )
+}
