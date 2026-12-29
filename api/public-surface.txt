@@ -11,6 +11,7 @@ syl_elab|function|syl_elab::specialization::constant::dimension|fn(source: &str,
 syl_elab|function|syl_elab::specialization::constant::eval|fn(expr: &syl_hw::HwExpr, env: &super::Bindings) -> std::result::Result<u64, String>
 syl_elab|function|syl_elab::specialization::constant::number|fn(source: &str, env: &super::Bindings) -> std::result::Result<u64, String>
 syl_elab|function|syl_elab::specialization::instance_parameters|fn(module: &syl_hw::ParametricHwModule, instance: &syl_hw::HwInstance, parent: &Bindings, path: &str) -> std::result::Result<Bindings, String>
+syl_elab|function|syl_elab::specialization::path::qualify_local_paths|fn(objects: impl IntoIterator<Item = (&mut String, &str, Option<usize>)>) -> Result<(), String>
 syl_elab|method|syl_elab::metadata::model::HardwareCellSummary::builder|fn(callable: impl Into<String>, instance: impl Into<String>, origin: HwOrigin) -> HardwareCellSummaryBuilder
 syl_elab|method|syl_elab::metadata::model::HardwareCellSummary::callable|fn(self: &Self) -> &str
 syl_elab|method|syl_elab::metadata::model::HardwareCellSummary::creates|fn(self: &Self) -> &[String]
@@ -178,6 +179,7 @@ syl_elab|use|SourceName|named|source=path::SourceName
 syl_elab|use|dimension|named|source=constant::dimension
 syl_elab|use|eval|named|source=constant::eval
 syl_elab|use|number|named|source=constant::number
+syl_elab|use|qualify_local_paths|named|source=path::qualify_local_paths
 syl_elab|variant|syl_elab::metadata::model::HardwareCellSummaryBuilderError::UninitializedField|(&str)
 syl_elab|variant|syl_elab::metadata::model::HardwareCellSummaryBuilderError::ValidationError|(::derive_builder::export::core::string::String)
 syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Memory|unit

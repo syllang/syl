@@ -54,6 +54,13 @@ pub(crate) enum SylcCommand {
         #[arg(required = true, value_name = "SOURCE")]
         inputs: Vec<PathBuf>,
     },
+    /// Inspect hierarchy, drivers, consumers, structural latency and clock crossings.
+    Inspect {
+        #[command(flatten)]
+        options: crate::inspect::Options,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
     /// Create a project in the current directory or at PATH.
     Init {
         #[arg(default_value = ".")]
@@ -211,6 +218,7 @@ pub(crate) enum RunMode {
     Fmt(bool),
     Test(TestOptions),
     Check,
+    Inspect(crate::inspect::Options),
     Emit(OutputArgs),
     Sim(Box<SimArgs>),
     Build(BuildOptions),

@@ -68,6 +68,7 @@ impl<'a, 'hw> Builder<'a, 'hw> {
         while let Some(mut scope) = self.pending.pop() {
             self.block(scope.module.items(), &mut scope)?;
         }
+        self.graph.finalize_paths()?;
         Ok((self.graph, self.hierarchy))
     }
 }

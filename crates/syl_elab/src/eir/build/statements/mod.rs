@@ -71,6 +71,9 @@ where
     ) -> Result<Vec<EirItem>, CompileError> {
         let mut updates = Updates::default();
         env.enter_scope(body);
+        if !env.expansion_stack.is_empty() {
+            self.predeclare_cell_locals(body, env);
+        }
         self.index_controls(body, env);
         let mut items = Vec::new();
         for stmt in &body.stmts {
@@ -362,6 +365,7 @@ where
         if matches!(regular_value, ConstValue::Unknown(_))
             && !matches!(effective_value, ConstValue::Nat(_) | ConstValue::Bool(_))
         {
+            env.declare_static_name(&physical_name);
             Ok(vec![EirItem::StaticParam {
                 name: physical_name,
                 value: self.elab_expr(request.value, env),
@@ -490,7 +494,7 @@ where
             MirTypeRef::path_type(vec!["Bit".to_string()], span),
         );
         let mut loop_env = env.clone();
-        loop_env.prefix = Some(format!("{local_name}[{loop_name}]"));
+        loop_env.prefix = Some(local_name);
         self.emit_for(
             ForEmit {
                 binding: Some(binding_name),
@@ -526,8 +530,15 @@ where
             EirExpr::ident(&physical_name),
             result_ty.clone(),
         );
-        let mut items =
-            self.emit_result_signals(&physical_name, &result_ty, request.value.span(), env);
+        let mut items = self.emit_result_signals(
+            ViewSignalSpec {
+                binding: &physical_name,
+                physical_prefix: &physical_name,
+                ty: &result_ty,
+                span: request.value.span(),
+            },
+            env,
+        );
         items.extend(self.emit_instance(InstanceEmitRequest {
             source_name: None,
             inst_name: &physical_name,

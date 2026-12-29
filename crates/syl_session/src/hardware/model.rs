@@ -11,7 +11,9 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// IDs are case-sensitive Syl hierarchy paths rooted at `top`. The hierarchy
 /// and crossing list cover this entire specialization. A selected query returns
 /// only that signal in `signals` and includes bounded paths in both directions.
-/// No path enumeration occurs when `selected` is absent.
+/// No path enumeration occurs when `selected` is absent. A returned field
+/// keeps its caller-visible path. A shadowed local gains a `$local` scope,
+/// e.g. `Top.buffered.$local.valid` for the register behind `Top.buffered.valid`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Inspection {

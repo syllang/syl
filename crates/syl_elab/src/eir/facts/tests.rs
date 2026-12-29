@@ -179,3 +179,42 @@ fn guarded_hardware_indices_leave_scope_and_parent_names_are_restored() {
         ["local", "outer", "outer", "temp", "outer"]
     );
 }
+
+#[test]
+fn packed_shadow_does_not_change_the_enclosing_memory_address_role() {
+    let modules = [
+        EirModule::new_extern("Consumer", Vec::new(), vec![input("x", "1")]),
+        EirModule::new(
+            "Top",
+            Vec::new(),
+            vec![input("addr", "1")],
+            vec![
+                EirItem::MemoryDecl {
+                    init: Vec::new(),
+                    init_file: None,
+                    name: "bus".into(),
+                    elem_width: "1".into(),
+                    depth: "2".into(),
+                    origin: origin(),
+                },
+                indexed_instance("addr"),
+                conditional(
+                    "branch",
+                    vec![signal("bus"), indexed_instance("addr")],
+                    vec![],
+                ),
+                indexed_instance("addr"),
+            ],
+        ),
+    ];
+    let facts = EirFactCollector::collect(&modules, &OpaqueSummaryTable::new()).unwrap();
+    let reads = facts
+        .reads()
+        .iter()
+        .map(|r| r.source_place().to_expr().fact_key())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reads,
+        ["addr", "bus", "addr", "idx(bus,addr)", "addr", "bus"]
+    );
+}

@@ -149,12 +149,6 @@ impl Graph {
             return Err(HardwareError::LimitExceeded("signal count"));
         }
         let id = self.nodes.len();
-        if self.ids.insert(signal.id.clone(), id).is_some() {
-            return Err(HardwareError::InvalidDesign(format!(
-                "duplicate source path `{}`",
-                signal.id
-            )));
-        }
         self.nodes.push(Node {
             signal,
             incoming: Vec::new(),
@@ -166,6 +160,26 @@ impl Graph {
             alias: None,
         });
         Ok(id)
+    }
+
+    // Connections use vector indices, so returned fields and child locals can
+    // be disambiguated once, after materializing all active declarations.
+    pub fn finalize_paths(&mut self) -> Result<()> {
+        syl_elab::specialization::qualify_local_paths(self.nodes.iter_mut().map(|n| {
+            (
+                &mut n.signal.id,
+                n.signal.name.as_str(),
+                n.signal.source.as_ref().map(|s| s.byte_start),
+            )
+        }))
+        .map_err(HardwareError::InvalidDesign)?;
+        self.ids = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(id, node)| (node.signal.id.clone(), id))
+            .collect();
+        Ok(())
     }
 
     pub fn name(&self, id: usize) -> &str {

@@ -4,6 +4,7 @@ mod diagnostics;
 mod dispatch;
 mod emit;
 mod import_sv;
+mod inspect;
 mod invocation;
 mod output;
 mod project;

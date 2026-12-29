@@ -5,7 +5,7 @@ mod constant;
 mod path;
 
 pub use constant::{dimension, eval, number};
-pub use path::{Generate, SourceName};
+pub use path::{Generate, SourceName, qualify_local_paths};
 use std::collections::BTreeMap;
 use syl_hw::{HwInstance, ParametricHwModule};
 

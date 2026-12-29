@@ -4,21 +4,32 @@ use super::{
     EirModule, EirObject, EirObjectKind, EirPort, EirRead, EirSignalActivity,
 };
 use crate::{CompileError, DriverError, EirError};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use syl_sema::OpaqueSummaryTable;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RootKind {
+    Packed,
+    Memory,
+}
+
+type Roots<'a> = BTreeMap<&'a str, RootKind>;
 
 /// Signatures are visible throughout the design. Projection indices can
 /// additionally refer to hardware objects already declared in their module.
 struct ModuleIndex<'design> {
     ports: BTreeMap<&'design str, &'design [EirPort]>,
-    roots: BTreeMap<&'design str, BTreeSet<&'design str>>,
+    roots: BTreeMap<&'design str, Roots<'design>>,
 }
 
 impl<'design> ModuleIndex<'design> {
-    fn roots_for(&mut self, module: &'design str) -> &mut BTreeSet<&'design str> {
-        self.roots
-            .entry(module)
-            .or_insert_with(|| self.ports[module].iter().map(EirPort::name).collect())
+    fn roots_for(&mut self, module: &'design str) -> &mut Roots<'design> {
+        self.roots.entry(module).or_insert_with(|| {
+            self.ports[module]
+                .iter()
+                .map(|p| (p.name(), RootKind::Packed))
+                .collect()
+        })
     }
 }
 
@@ -31,7 +42,7 @@ pub(crate) struct EirFactCollector<'design, 'scope> {
     index: &'scope mut ModuleIndex<'design>,
     module: &'design str,
     guard_stack: Vec<EirGuardFrame>,
-    guarded_roots: Vec<&'design str>,
+    guarded_roots: Vec<(&'design str, Option<RootKind>)>,
 }
 
 impl<'design> EirFactCollector<'design, '_> {
@@ -74,7 +85,7 @@ impl<'design> EirFactCollector<'design, '_> {
                     origin,
                     ..
                 } => {
-                    self.declare_root(name);
+                    self.declare_root(name, RootKind::Memory);
                     self.objects.push(EirObject::new(super::EirObjectInput {
                         module: self.module.to_owned(),
                         name: name.clone(),
@@ -94,7 +105,7 @@ impl<'design> EirFactCollector<'design, '_> {
                     origin,
                     ..
                 } => {
-                    self.declare_root(name);
+                    self.declare_root(name, RootKind::Packed);
                     self.objects.push(EirObject::new(super::EirObjectInput {
                         module: self.module.to_owned(),
                         name: name.clone(),
@@ -111,7 +122,7 @@ impl<'design> EirFactCollector<'design, '_> {
                     origin,
                     ..
                 } => {
-                    self.declare_root(name);
+                    self.declare_root(name, RootKind::Packed);
                     self.objects.push(EirObject::new(super::EirObjectInput {
                         module: self.module.to_owned(),
                         name: name.clone(),
@@ -205,11 +216,10 @@ impl<'design> EirFactCollector<'design, '_> {
         Ok(())
     }
 
-    fn declare_root(&mut self, name: &'design str) {
-        // Only roll back names introduced by this guard. A shadowed parent
-        // root must still be visible when the guard ends.
-        if self.index.roots_for(self.module).insert(name) && !self.guard_stack.is_empty() {
-            self.guarded_roots.push(name);
+    fn declare_root(&mut self, name: &'design str, kind: RootKind) {
+        let prior = self.index.roots_for(self.module).insert(name, kind);
+        if !self.guard_stack.is_empty() {
+            self.guarded_roots.push((name, prior));
         }
     }
 
@@ -222,9 +232,10 @@ impl<'design> EirFactCollector<'design, '_> {
         // A symbolic loop index is an elaboration value, even if a parent
         // signal happens to share its physical spelling.
         let shadowed = match &guard {
-            EirGuardFrame::Loop { index, .. } => {
-                self.index.roots_for(self.module).take(index.as_str())
-            }
+            EirGuardFrame::Loop { index, .. } => self
+                .index
+                .roots_for(self.module)
+                .remove_entry(index.as_str()),
             _ => None,
         };
         self.guard_stack.push(guard);
@@ -232,8 +243,13 @@ impl<'design> EirFactCollector<'design, '_> {
         self.guard_stack.pop();
         if mark < self.guarded_roots.len() || shadowed.is_some() {
             let roots = self.index.roots_for(self.module);
-            for name in self.guarded_roots.drain(mark..) {
-                roots.remove(name);
+            // Restore both visibility and kind when leaving nested scopes.
+            for (name, prior) in self.guarded_roots.drain(mark..).rev() {
+                if let Some(kind) = prior {
+                    roots.insert(name, kind);
+                } else {
+                    roots.remove(name);
+                }
             }
             roots.extend(shadowed);
         }
@@ -392,11 +408,11 @@ impl<'design> EirFactCollector<'design, '_> {
 #[non_exhaustive]
 struct EirReadPlaceCollector<'a> {
     places: Vec<EirPlace>,
-    hardware_roots: &'a BTreeSet<&'a str>,
+    hardware_roots: &'a Roots<'a>,
 }
 
 impl<'a> EirReadPlaceCollector<'a> {
-    fn new(hardware_roots: &'a BTreeSet<&'a str>) -> Self {
+    fn new(hardware_roots: &'a Roots<'a>) -> Self {
         Self {
             places: Vec::new(),
             hardware_roots,
@@ -419,8 +435,12 @@ impl<'a> EirReadPlaceCollector<'a> {
     }
 
     fn collect_expr_with_root_filter(&mut self, expr: &EirExpr, root_filter: RootFilter) {
-        if let Ok(place) = EirPlace::try_from(expr) {
-            if root_filter.allows(&place, self.hardware_roots) {
+        if let Ok(mut place) = EirPlace::try_from(expr) {
+            let root = self.hardware_roots.get(place.root_name());
+            if matches!(root_filter, RootFilter::AllowUnknown) || root.is_some() {
+                if root == Some(&RootKind::Memory) {
+                    place.remove_memory_address();
+                }
                 self.places.push(place);
                 self.collect_projection_indices(expr);
             }
@@ -502,40 +522,6 @@ impl<'a> EirReadPlaceCollector<'a> {
 enum RootFilter {
     AllowUnknown,
     KnownOnly,
-}
-
-impl RootFilter {
-    fn allows(&self, place: &EirPlace, hardware_roots: &BTreeSet<&str>) -> bool {
-        match self {
-            Self::AllowUnknown => true,
-            Self::KnownOnly => EirPlaceRoot::new(place)
-                .name()
-                .is_some_and(|root| hardware_roots.contains(root)),
-        }
-    }
-}
-
-#[non_exhaustive]
-struct EirPlaceRoot<'a> {
-    place: &'a EirPlace,
-}
-
-impl<'a> EirPlaceRoot<'a> {
-    fn new(place: &'a EirPlace) -> Self {
-        Self { place }
-    }
-
-    fn name(&self) -> Option<&'a str> {
-        let mut place = self.place;
-        loop {
-            match place {
-                EirPlace::Ident(name) => return Some(name),
-                EirPlace::Slice { base, .. }
-                | EirPlace::IndexedPartSelect { base, .. }
-                | EirPlace::Index { base, .. } => place = base,
-            }
-        }
-    }
 }
 
 #[cfg(test)]

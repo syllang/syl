@@ -409,3 +409,75 @@ fn memory_initialization_and_lane_masks_retain_distinct_uses() {
                 && edge.signal.as_deref() == Some("Top.mask"))
     );
 }
+
+#[test]
+fn generated_inline_registers_navigate_to_each_concrete_lane_and_runtime_address() {
+    let source = "cell Item(clk:in Clock, i:in Bit) -> y:Bit {
+    reg q:Bit
+    next q := i
+    y := q
+}
+cell Top<N:nat=2,>(clk:in Clock, data:in [N]Bit, bits:in [2]Bit, k:in UInt<1>) -> y:Bit {
+    let lanes = for j in 0..N { inplace Item(clk, data[j]) }
+    let chosen = inplace Item(clk,bits[k])
+    y := chosen
+}";
+    let index = index(&snapshot(source), "Top");
+    let uri = DocumentUri::new("untitled:syl/design");
+    let ids = ["Top.chosen.q", "Top.lanes[0].q", "Top.lanes[1].q"];
+    assert_eq!(index.signals_at(&uri, SourcePosition::new(1, 8)), ids);
+    assert_eq!(index.signals_at(&uri, SourcePosition::new(2, 9)), ids);
+    let report = inspect(&index, None);
+    for n in 0..2 {
+        let q = signal(&report, &format!("Top.lanes[{n}].q"));
+        assert_eq!(q.latency.cycles, Some(1));
+        let driver = q.drivers.iter().find(|d| d.role == Role::Data).unwrap();
+        assert_eq!(driver.signal.as_deref(), Some("Top.data"));
+        let bits = driver.related_bits.unwrap();
+        assert_eq!((bits.low, bits.high, bits.dynamic), (n, n, false));
+    }
+    let q = signal(&report, "Top.chosen.q");
+    assert_eq!(q.latency.reason, Some(LatencyReason::DynamicSelection));
+    assert!(
+        q.drivers
+            .iter()
+            .any(|d| d.role == Role::Address && d.signal.as_deref() == Some("Top.k"))
+    );
+    assert!(
+        q.drivers
+            .iter()
+            .any(|d| d.signal.as_deref() == Some("Top.bits")
+                && d.related_bits.is_some_and(|b| b.dynamic))
+    );
+}
+
+#[test]
+fn folded_lexical_shadows_retain_both_sources_and_distinct_consumers() {
+    let source = "cell Alias(x:in Bit,y:out Bit,z:out Bit) {
+    signal p:Bit := x
+    let orig = p
+    if true {
+        signal p:Bit := not x
+        y := orig
+        z := p
+    }
+}";
+    let index = index(&snapshot(source), "Alias");
+    let report = inspect(&index, None);
+    let uri = DocumentUri::new("untitled:syl/design");
+    for (line, column, path, output) in [
+        (1, 11, "Alias.p", "Alias.y"),
+        (4, 15, "Alias.$local.p", "Alias.z"),
+    ] {
+        assert_eq!(
+            index.signals_at(&uri, SourcePosition::new(line, column)),
+            [path]
+        );
+        let net = signal(&report, path);
+        assert!(
+            net.consumers
+                .iter()
+                .any(|d| d.signal.as_deref() == Some(output))
+        );
+    }
+}

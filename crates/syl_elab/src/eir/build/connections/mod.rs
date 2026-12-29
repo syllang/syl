@@ -184,27 +184,26 @@ where
 
     pub(super) fn emit_result_signals(
         &self,
-        prefix: &str,
-        ty: &MirTypeRef,
-        span: Span,
+        spec: ViewSignalSpec<'_>,
         env: &mut Env,
     ) -> Vec<EirItem> {
-        self.emit_view_signals(
-            ViewSignalSpec {
-                binding: prefix,
-                physical_prefix: prefix,
-                ty,
-                span,
-            },
-            env,
-        )
-        .unwrap_or_else(|| {
+        let ViewSignalSpec {
+            binding,
+            physical_prefix,
+            ty,
+            span,
+        } = spec;
+        self.emit_view_signals(spec, env).unwrap_or_else(|| {
+            let mut origin = env.origin(span);
+            if binding != physical_prefix {
+                origin = origin.with_field(binding);
+            }
             vec![EirItem::Signal {
                 domain: self.port_domain(ty),
                 width: self.width_bound(env.owner, ty),
-                name: prefix.to_string(),
+                name: physical_prefix.to_owned(),
                 activity: EirSignalActivity::Optional,
-                origin: env.origin(span),
+                origin,
             }]
         })
     }
@@ -382,7 +381,6 @@ where
                 self.specialize_type_for_elab(&result.ty, request.callable_def, request.callee);
             self.bind_cell_result(request.inst_name, &result.name, &result_ty, &mut cell_env);
         }
-        self.predeclare_cell_locals(&request.item.body, &mut cell_env);
         let items = self.emit_body(&request.item.body, &mut cell_env)?;
         Ok(vec![EirItem::CellExpansion(
             crate::eir::EirCellExpansion::new(request.callable_name, request.inst_name, items),
@@ -453,32 +451,20 @@ where
         }
     }
 
-    fn predeclare_cell_locals(&self, body: &ElabBlock, env: &mut Env) {
+    // Resolve concurrent references only after the block's physical names have
+    // been assigned. Nested blocks receive their own bindings on scope entry.
+    pub(super) fn predeclare_cell_locals(&self, body: &ElabBlock, env: &mut Env) {
         for stmt in &body.stmts {
-            match stmt {
-                ElabStmt::Signal {
-                    name, ty: Some(ty), ..
-                }
-                | ElabStmt::Reg {
-                    name, ty: Some(ty), ..
-                } => {
-                    if env.var(name).is_none() {
-                        let ty = self.subst_type_vars(ty, &env.type_replacements);
-                        env.insert(name, EirExpr::ident(env.local_name(name)), ty);
-                    }
-                }
-                ElabStmt::ElabIf {
-                    then_block,
-                    else_block,
-                    ..
-                } => {
-                    self.predeclare_cell_locals(then_block, env);
-                    if let Some(block) = else_block {
-                        self.predeclare_cell_locals(block, env);
-                    }
-                }
-                ElabStmt::ElabFor { body, .. } => self.predeclare_cell_locals(body, env),
-                _ => {}
+            if let ElabStmt::Signal {
+                name, ty: Some(ty), ..
+            }
+            | ElabStmt::Reg {
+                name, ty: Some(ty), ..
+            } = stmt
+                && env.var(name).is_none()
+            {
+                let ty = self.subst_type_vars(ty, &env.type_replacements);
+                env.insert(name, EirExpr::ident(env.local_name(name)), ty);
             }
         }
     }
@@ -561,9 +547,11 @@ where
         {
             for field in &view_decl.fields {
                 if let Some(field_ty) = self.view_field_type(cell_env.owner, ty, &field.name) {
+                    let wire = format!("{}_{}", actual, field.name);
+                    cell_env.reserve_return_wire(&wire);
                     cell_env.insert(
                         format!("{formal}.{}", field.name),
-                        EirExpr::ident(format!("{}_{}", actual, field.name)),
+                        EirExpr::ident(wire),
                         field_ty,
                     );
                 }
