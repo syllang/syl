@@ -36,6 +36,9 @@ class Recorder:
         if reply.get("ok") or reply.get("terminal"):
             self._write({"request": request, "reply": reply})
             self._count += 1
+            if not reply["ok"]:
+                # The engine ended here, regardless of how the host handles the failure.
+                self.finish()
 
     def finish(self) -> None:
         self._write({"end": self._count})

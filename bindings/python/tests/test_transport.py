@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from syltest import ProtocolError, ReplayError, SessionTimeout, SylcError
+from syltest import Mismatch, ProtocolError, ReplayError, SessionTimeout, SylcError
 from syltest._live import simulate
 from syltest._record import replay
 
@@ -28,18 +28,39 @@ REPLY = {"ok": True, "step": 1, "cycle": 0, "values": {}}
 ROW = {"request": REQUEST, "reply": REPLY}
 
 
-def session(script, *, timeout=5, greeting=READY):
+def session(script, *, greeting=READY, record=None):
     code = f"print({json.dumps(greeting)!r})\n{script}"
-    return simulate([sys.executable, "-IBu", "-c", code], Path.cwd(), timeout, None)
+    return simulate([sys.executable, "-IBu", "-c", code], Path.cwd(), 5, record)
 
 
 class TransportTests(unittest.TestCase):
     def test_hanging_child_is_stopped(self):
-        with self.assertRaises(SessionTimeout):
-            with session("input(); import time; time.sleep(60)", timeout=0.5) as dut:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "test.jsonl"
+            with session("input(); import time; time.sleep(60)", record=path) as dut:
+                # Set the short deadline only after successful startup on loaded machines.
+                dut._channel._timeout = 0.25
+                with self.assertRaises(SessionTimeout):
+                    dut.transaction()
+            with self.assertRaises(SylcError):
                 dut.transaction()
-        with self.assertRaises(SylcError):
-            dut.transaction()
+            with self.assertRaises(ReplayError):
+                replay(path, HEADER, lambda req: REPLY)
+
+    def test_terminal_reply_keeps_footer_when_host_reraises(self):
+        reply = {
+            "ok": False, "step": 1, "cycle": 0, "terminal": True,
+            "error": {"phase": "expect", "code": "mismatch", "message": "expected x"},
+        }
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "test.jsonl"
+            with self.assertRaisesRegex(AssertionError, "host check"):
+                with session(f"input(); print({json.dumps(reply)!r})", record=path) as dut:
+                    try:
+                        dut.transaction()
+                    except Mismatch:
+                        raise AssertionError("host check")
+            self.assertEqual(replay(path, HEADER, lambda req: reply).failure, reply["error"])
 
     def test_reject_malformed_greeting(self):
         for change in ({"event": "unknown"}, {"fail_on_x": 0}, {"ports": {}}, {"source_sha256": ""}):
@@ -60,6 +81,12 @@ class TransportTests(unittest.TestCase):
             "[]", "hello", '{"ok":true,"ok":false}', '{"ok":NaN}',
             json.dumps({**REPLY, "step": 2}), json.dumps({**REPLY, "cycle": False}),
             json.dumps({**REPLY, "values": {"extra": "01"}}),
+            json.dumps({**REPLY, "logs": "not an array"}),
+            json.dumps({**REPLY, "warnings": {}}),
+            json.dumps({
+                "ok": False, "step": 1, "cycle": 0, "terminal": False,
+                "error": {"phase": "validate", "code": "invalid", "message": "bad input"},
+            }),
         ):
             with self.subTest(reply=reply), self.assertRaises(ProtocolError):
                 with session(f"input(); print({reply!r})") as dut:

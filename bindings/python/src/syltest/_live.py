@@ -233,8 +233,12 @@ class Simulation:
                         self._check_memory(request, reply)
                     elif set(reply["values"].keys()) != set(request.get("read", ())):
                         raise ValueError("read selection changed")
+                elif not reply["terminal"] and (step != self._steps or cycle != self._cycle):
+                    raise ValueError("rejected request advanced time")
                 self._steps, self._cycle = step, cycle
             if request["op"] == "step" and (reply["ok"] or reply["terminal"]):
+                if not isinstance(reply.get("logs", []), list) or not isinstance(reply.get("warnings", []), list):
+                    raise ValueError("expected arrays of simulator diagnostics")
                 self._logs = tuple(reply.get("logs", ()))
                 self._logs_truncated = reply.get("logs_truncated", False)
                 self._warnings = tuple(reply.get("warnings", ()))
@@ -250,6 +254,9 @@ class Simulation:
                 self._channel.stop(graceful=True)
             if self._recorder is not None:
                 self._recorder.observe(request, reply)
+        except OSError:
+            self._channel.stop()
+            raise
         except (AttributeError, KeyError, ValueError, TypeError) as exc:
             self._channel.stop()
             raise ProtocolError(f"invalid interactive reply: {exc}") from exc
@@ -514,17 +521,17 @@ def _session(
         except BaseException as exc:
             # A failed host assertion may still leave a fully replayable prefix.
             # Lost responses, timeouts and malformed messages must stay incomplete.
-            if log is not None and (
-                isinstance(exc, SimulationError) and exc.terminal
-                or not channel.closed and not isinstance(exc, OSError)
-            ):
+            if log is not None and not channel.closed and not isinstance(exc, OSError):
                 with suppress(OSError):
                     log.finish()
             raise
         else:
-            channel.close()
-            if log is not None:
-                log.finish()
+            # A caught transport error leaves the channel closed and the file incomplete.
+            # A terminal response already wrote its end marker in Recorder.observe.
+            if not channel.closed:
+                channel.close()
+                if log is not None:
+                    log.finish()
 
 
 @contextmanager
