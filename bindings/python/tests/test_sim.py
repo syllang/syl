@@ -1,0 +1,263 @@
+"""The running Syl simulator is the only source of samples in this suite."""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import subprocess
+import tempfile
+import unittest
+from collections import deque
+from pathlib import Path
+
+from syltest import (
+    AssertionFailed,
+    Design,
+    Mismatch,
+    ReplayError,
+    SimulationError,
+    SylcError,
+    UnknownValue,
+    WaitTimeout,
+)
+
+ROOT = Path(__file__).resolve().parents[3]
+SKID = ROOT / "examples/formal/checked_skid.syl"
+FAULT = ROOT / "examples/verification/backpressure_test.syl"
+FIXTURE = Path(__file__).with_name("register_test.syl")
+
+
+class RealSimTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.cwd = Path(directory.name)
+        self.skid = Design(SKID, "CheckedSkid", cwd=self.cwd)
+
+    def test_hierarchical_names_and_phases(self):
+        with self.skid.sim() as dut:
+            self.assertEqual(dut.top, "CheckedSkid")
+            self.assertTrue(dut.ports["clk"].clock)
+            self.assertEqual(dut.ports["rst"].reset, "high")
+            self.assertEqual(dut.buffered.head.info.path, "CheckedSkid.buffered.head")
+            self.assertEqual(dut.buffered.head.info.kind, "register")
+            self.assertTrue(dut.buffered.head.info.source["uri"].endswith("skid.syl"))
+            self.assertEqual(dut.describe("up_payload").path, "CheckedSkid.up.payload")
+            self.assertEqual(dut.steps, 0)
+            self.assertEqual(dut.buffered.head.peek().bits, "xxxxxxxx")
+            self.assertEqual(int(dut.steps), 1)
+            with self.assertRaises(UnknownValue):
+                int(dut.buffered.head.peek())
+            self.assertEqual(dut.steps, 1)
+
+            dut.reset(drive={"down.ready": 0, "up.valid": 0, "up.payload": 0})
+            dut.up.valid.poke(True)
+            dut.up.payload.poke(17)
+            dut.step()
+            dut.poke(up_payload=34)
+            before = dut.read("buffered.full", "buffered.tail", "buffered.push")
+            self.assertEqual(before, {"buffered.full": 0, "buffered.tail": 0, "buffered.push": 1})
+            after = dut.step(
+                read=["buffered.full", "buffered.tail", "buffered.push"],
+                expect={"CheckedSkid.buffered.head": 17, "up_ready": 0},
+            )
+            self.assertEqual(after, {"buffered.full": 1, "buffered.tail": 34, "buffered.push": 0})
+            dut["buffered.$local.valid"].expect(1)
+            dut.down.payload.expect(17)
+            self.assertEqual(dut.cycle, 3)
+            self.assertEqual(dut.down.valid.wait_until(timeout=0), 0)
+            dut.poke(up_valid=False, down_ready=True)
+            self.assertEqual(dut.wait_until("down.valid", 0, timeout=2), 2)
+            self.assertEqual(dut.cycle, 5)
+
+    def test_discover_signals(self):
+        with self.skid.sim() as dut:
+            items = list(dut.signals("buffered.", page_size=2))
+            self.assertEqual(items, list(dut.signals("CheckedSkid.buffered.")))
+            paths = {item.path for item in items}
+            self.assertIn("CheckedSkid.buffered.head", paths)
+            self.assertIn("CheckedSkid.buffered.valid", paths)
+            self.assertIn("CheckedSkid.buffered.$local.valid", paths)
+            self.assertEqual(len(paths), len(items))
+            self.assertEqual(list(dut.signals("absent")), [])
+            self.assertEqual(dut.steps, 0)
+
+    def test_seeded_stalls_against_a_queue(self):
+        rng = random.Random(0x5A17)
+        queue = deque()
+        sent = received = stalls = 0
+        with self.skid.sim(record="seeded.jsonl") as dut:
+            dut.reset()
+            pending = None
+            for _ in range(200):
+                if pending is None and rng.randrange(4):
+                    pending = rng.getrandbits(8)
+                ready = rng.getrandbits(1)
+                dut.poke(up_valid=pending is not None, up_payload=pending or 0, down_ready=ready)
+                pins = dut.read("up_ready", "down_valid", "down_payload")
+                self.assertEqual(pins["up_ready"], len(queue) < 2)
+                self.assertEqual(pins["down_valid"], bool(queue))
+                if pins["down_valid"]:
+                    self.assertEqual(pins["down_payload"], queue[0])
+                    if ready:
+                        queue.popleft()
+                        received += 1
+                    else:
+                        stalls += 1
+                if pending is not None and pins["up_ready"]:
+                    queue.append(pending)
+                    pending = None
+                    sent += 1
+                dut.step(expect={"buffered.full": len(queue) == 2})
+            dut.poke(up_valid=0, down_ready=1)
+            while queue:
+                dut.down.payload.expect(queue.popleft())
+                dut.step()
+                received += 1
+            dut.down.valid.expect(0)
+            cycles = dut.cycle
+        self.assertGreater(stalls, 20)
+        self.assertGreater(sent, 20)
+        self.assertEqual(sent, received)
+        self.assertEqual(self.skid.replay_session("seeded.jsonl").cycle, cycles)
+
+    def test_active_low_wide_and_unknown_values(self):
+        for width in (65, 129, 256):
+            with self.subTest(width=width):
+                design = Design(FIXTURE, "Sample", params={"W": width})
+                with design.sim() as dut:
+                    self.assertEqual(dut.ports["rst_n"].reset, "low")
+                    dut.reset(2)
+                    self.assertEqual(dut.cycle, 2)
+                    dut.expect(q=0, rst_n=1)
+                    word = (1 << (width - 1)) | 15
+                    sample = dut.transaction(
+                        drive={"d": word}, clocks=["clk"], read=["q", "stored"]
+                    )
+                    self.assertEqual(int(sample["q"]), word)
+                    self.assertEqual(sample["stored"].width, width)
+                    self.assertEqual(sample["stored"].signed, word - (1 << width))
+                    unknown = "zx" + "1" * (width - 2)
+                    dut.step(drive={"d": unknown}, expect={"q": unknown})
+                    self.assertEqual(dut.q.peek().bits, unknown)
+                    with self.assertRaises(UnknownValue):
+                        bool(dut.q.peek())
+                    dut.reset()
+                    dut.q.expect(0)
+
+    def test_dual_clock_and_no_clock(self):
+        with Design(FIXTURE, "Pair").sim() as dut:
+            with self.assertRaisesRegex(ValueError, "single clock"):
+                dut.step()
+            with self.assertRaisesRegex(ValueError, "single reset"):
+                dut.reset()
+            dut.transaction(drive={"ra": 1, "rb": 1}, clocks=["a", "b"])
+            dut.poke(ra=0, rb=0, da=1, db=1)
+            dut.step(clock="a", expect={"qa": 1, "qb": 0})
+            dut.step(clock="b", expect={"qa": 1, "qb": 1})
+            dut.step(5, clock=["a", "b"], drive={"da": 0, "db": 0}, expect={"qa": 0, "qb": 0})
+            self.assertEqual(dut.cycle, 8)
+            dut.reset(signal="ra", clock="a")
+        with Design(FIXTURE, "Wire").sim() as dut:
+            dut.poke("d", 0b1010)
+            dut.q.expect(10)
+            self.assertEqual(dut.cycle, 0)
+            with self.assertRaisesRegex(ValueError, "single clock"):
+                dut.step()
+
+    def test_rejection_does_not_apply_a_partial_drive(self):
+        with self.skid.sim(record="rejected.jsonl") as dut:
+            dut.reset(drive={"up_valid": 0, "up_payload": 0, "down_ready": 0})
+            at = dut.steps
+            for bad in (
+                {"drive": {"up_valid": 1, "up_payload": 256}},
+                {"drive": {"up_valid": 1, "up_payload": "x"}},
+                {"drive": {"buffered.head": 1}},
+                {"drive": {"down_valid": 1}},
+                {"drive": {"clk": 1}},
+                {"clocks": ["clk", "clk"]},
+                {"read": ["up_valid", "up_valid"]},
+                {"expect": {"buffered.missing": 0}},
+            ):
+                with self.subTest(bad=bad), self.assertRaises(SimulationError) as cm:
+                    dut.transaction(**bad)
+                self.assertFalse(cm.exception.terminal)
+                self.assertEqual(cm.exception.phase, "validate")
+                self.assertEqual(dut.steps, at)
+                self.assertEqual(dut.up.valid.peek(), 0)
+            with self.assertRaisesRegex(ValueError, "duplicate drive"):
+                dut.poke({"up_payload": 1, "up.payload": 2})
+            with self.assertRaises(ValueError):
+                dut.poke("up_payload", -1)
+            with self.assertRaises(ValueError):
+                dut.step(0)
+            dut.step(expect={"down_valid": 0})
+        self.assertEqual(self.skid.replay_session("rejected.jsonl").cycle, 2)
+
+    def test_await_timeout_preserves_session(self):
+        with self.skid.sim() as dut:
+            dut.reset(drive={"up_valid": 0, "up_payload": 0, "down_ready": 0})
+            with self.assertRaises(WaitTimeout):
+                dut.wait_until("down_valid", timeout=3)
+            self.assertEqual(dut.cycle, 4)
+            dut.up.valid.poke(1)
+            self.assertEqual(dut.wait_until(lambda s: bool(s.down.valid.peek()), timeout=1), 1)
+
+    def test_mismatch_is_terminal_and_replay_is_checked(self):
+        record = self.cwd / "fail.jsonl"
+        with self.assertRaises(Mismatch) as raised:
+            with self.skid.sim(record=record) as dut:
+                dut.reset()
+                dut.buffered.head.expect(17)
+        error = raised.exception
+        self.assertTrue(error.terminal)
+        self.assertEqual(error.expected, "00010001")
+        self.assertEqual(error.actual, "00000000")
+        self.assertEqual(error.path, "buffered.head")
+        self.assertTrue(error.location["uri"].endswith("skid.syl"))
+        self.assertEqual(self.skid.replay_session(record).failure["phase"], "expect")
+        with self.assertRaises(FileExistsError):
+            with self.skid.sim(record=record):
+                self.fail("existing recording was opened")
+        lines = record.read_text().splitlines()
+        record.write_text("\n".join(lines[:-1]) + "\n")
+        with self.assertRaisesRegex(ReplayError, "incomplete"):
+            self.skid.replay_session(record)
+        last = json.loads(lines[-2])
+        last["reply"]["error"]["actual"] = "00010001"
+        lines[-2] = json.dumps(last)
+        record.write_text("\n".join(lines) + "\n")
+        with self.assertRaisesRegex(ReplayError, "diverged"):
+            self.skid.replay_session(record)
+
+    def test_assertion_at_edge_before_commit(self):
+        design = Design(FAULT, "BackpressureProbe", params={"INJECT": True}, cwd=self.cwd)
+        with self.assertRaises(AssertionFailed) as raised:
+            with design.sim(record="assertion.jsonl") as dut:
+                dut.reset()
+                dut.step(5, drive={"active": 1, "ready": 0})
+        self.assertEqual(raised.exception.cycle, 2)
+        self.assertEqual(raised.exception.attempted_cycle, 3)
+        self.assertEqual(raised.exception.phase, "rising")
+        self.assertEqual(raised.exception.path, "BackpressureProbe.assert[0]")
+        self.assertEqual(design.replay_session("assertion.jsonl").failure["code"], "assertion")
+
+    def test_dut_messages(self):
+        with Design(FIXTURE, "Logger").sim() as dut:
+            dut.step(2)
+            self.assertEqual(dut.logs, ("[cycle 1] Logger: sampled", "[cycle 2] Logger: sampled"))
+            self.assertFalse(dut.logs_truncated)
+            dut.step(160)
+            self.assertTrue(dut.logs_truncated)
+            self.assertEqual(len(dut.logs), 128)
+
+    def test_saved_instance_and_startup_diagnostics(self):
+        cmd = [os.environ.get("SYLC", "sylc"), "instance", str(FIXTURE), "--top", "Sample"]
+        subprocess.run(cmd + ["--param", "W=77", "--out", "saved.json"], cwd=self.cwd, check=True)
+        with Design(FIXTURE, instance="saved.json", cwd=self.cwd).sim() as dut:
+            self.assertEqual(dut.ports["q"].width, 77)
+        with self.assertRaises(SylcError) as raised:
+            with Design(FIXTURE, "NoSuchCell").sim():
+                self.fail("invalid top was accepted")
+        self.assertIn("NoSuchCell", raised.exception.diagnostics)

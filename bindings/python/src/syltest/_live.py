@@ -1,0 +1,484 @@
+"""Cycle-accurate interaction with one concrete design on the reference simulator."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager, suppress
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+
+from ._channel import Channel, Json
+from ._errors import AssertionFailed, Mismatch, ProtocolError, SimulationError, WaitTimeout
+from ._record import Recorder, ReplayReport, replay
+from ._values import Driven, Value, encode
+
+
+@dataclass(frozen=True, slots=True)
+class Port:
+    name: str
+    width: int
+    direction: str
+    clock: bool
+    reset: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SignalInfo:
+    path: str
+    width: int
+    kind: str | None
+    source: dict[str, Any] | None
+
+
+def _name(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError("signal name must be a nonempty string")
+    return value
+
+
+def _paths(paths: str | Iterable[str]) -> list[str]:
+    return [_name(paths)] if isinstance(paths, str) else [_name(path) for path in paths]
+
+
+def _encode(values: Mapping[str, Driven] | None) -> dict[str, str]:
+    if values is None:
+        return {}
+    return {_name(name): encode(value) for name, value in values.items()}
+
+
+def _arguments(args: tuple[Any, ...], kwargs: dict[str, Driven]) -> Mapping[str, Driven]:
+    if not args and kwargs:
+        return kwargs
+    if len(args) == 2 and not kwargs:
+        return {_name(args[0]): args[1]}
+    if len(args) == 1 and isinstance(args[0], Mapping) and not kwargs:
+        return args[0]
+    raise TypeError("supply name and value, one mapping, or named signal values")
+
+
+def _ports(ready: Json) -> Mapping[str, Port]:
+    if (
+        ready.get("event") != "ready"
+        or type(ready.get("schema_version")) is not int
+        or ready["schema_version"] != 1
+    ):
+        raise ProtocolError("expected a sylc interactive v1 greeting")
+    ports = {}
+    try:
+        _name(ready["top"])
+        for field in ("source_sha256", "memory_sha256"):
+            digest = _name(ready[field])
+            if len(digest) != 64 or digest.strip("0123456789abcdef"):
+                raise ValueError(f"invalid {field}")
+        for field in ("strict_unique", "fail_on_x"):
+            if type(ready[field]) is not bool:
+                raise ValueError(f"invalid {field}")
+        if not isinstance(ready["ports"], list):
+            raise ValueError("expected ports")
+        for row in ready["ports"]:
+            name = _name(row["name"])
+            if (
+                name in ports
+                or type(row["width"]) is not int
+                or row["width"] <= 0
+                or row["direction"] not in ("in", "out", "inout")
+                or not isinstance(row["clock"], bool)
+                or row["reset"] not in ("high", "low", None)
+            ):
+                raise ValueError("invalid port")
+            ports[name] = Port(name, row["width"], row["direction"], row["clock"], row["reset"])
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ProtocolError("invalid sylc port description") from exc
+    return MappingProxyType(ports)
+
+
+def _unique(names: Iterable[str], kind: str) -> str:
+    choices = list(names)
+    if len(choices) != 1:
+        raise ValueError(f"expected a single {kind}, found {choices!r}. Select one explicitly")
+    return choices[0]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Signal:
+    """A path in one simulation. Resolve it explicitly with .info or sample it with .peek()."""
+
+    _sim: Simulation
+    path: str
+
+    def __getattr__(self, name: str) -> Signal:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return self[name]
+
+    def __getitem__(self, name: str) -> Signal:
+        return Signal(self._sim, self.path + "." + _name(name))
+
+    def __bool__(self) -> bool:
+        raise TypeError("use .peek() to test a signal's value")
+
+    def __eq__(self, other: object) -> bool:
+        raise TypeError("use .peek() to compare sampled values")
+
+    @property
+    def info(self) -> SignalInfo:
+        return self._sim.describe(self.path)
+
+    def poke(self, value: Driven) -> None:
+        self._sim.poke(self.path, value)
+
+    def peek(self) -> Value:
+        return self._sim.peek(self.path)
+
+    def expect(self, value: Driven) -> None:
+        self._sim.expect(self.path, value)
+
+    def wait_until(
+        self, value: Driven = 1, *, timeout: int = 100, clock: str | Iterable[str] | None = None
+    ) -> int:
+        return self._sim.wait_until(self.path, value, timeout=timeout, clock=clock)
+
+
+class Simulation:
+    """An interactive session. Access any path with dut["buffered.head"]."""
+
+    __slots__ = (
+        "_channel", "_ports", "_top", "_steps", "_cycle", "_recorder",
+        "_logs", "_logs_truncated", "_aliases", "_linked",
+    )
+
+    def __init__(self, channel: Channel, ready: Json, recorder: Recorder | None = None):
+        self._channel = channel
+        self._ports = _ports(ready)
+        self._top: str = ready["top"]
+        self._steps = self._cycle = 0
+        self._recorder = recorder
+        self._logs: tuple[str, ...] = ()
+        self._logs_truncated = False
+        self._aliases: dict[str, str] | None = None
+        self._linked: dict[str, str] = {}
+
+    def __getattr__(self, name: str) -> Signal:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return self[name]
+
+    def __getitem__(self, name: str) -> Signal:
+        return Signal(self, _name(name))
+
+    @property
+    def logs(self) -> tuple[str, ...]:
+        """Messages from the last step transaction, including all repetitions."""
+        return self._logs
+
+    @property
+    def logs_truncated(self) -> bool:
+        return self._logs_truncated
+
+    @property
+    def ports(self) -> Mapping[str, Port]:
+        return self._ports
+
+    @property
+    def top(self) -> str:
+        return self._top
+
+    @property
+    def cycle(self) -> int:
+        """Committed groups containing a rising edge, including reset pulses."""
+        return self._cycle
+
+    @property
+    def steps(self) -> int:
+        """Simulator steps, including settles without an explicit pulse."""
+        return self._steps
+
+    def _send(self, request: Json) -> Json:
+        reply = self._channel.exchange(request)
+        try:
+            if type(reply["ok"]) is not bool:
+                raise ValueError("invalid status")
+            if not reply["ok"]:
+                error = reply["error"]
+                if (
+                    type(reply["terminal"]) is not bool
+                    or not all(isinstance(error[key], str) for key in ("phase", "code", "message"))
+                    or (error["code"] == "invalid") == reply["terminal"]
+                ):
+                    raise ValueError("invalid error response")
+            if not reply["ok"] or request["op"] in ("step", "peek"):
+                step, cycle = reply["step"], reply["cycle"]
+                if type(step) is not int or type(cycle) is not int:
+                    raise ValueError("invalid counters")
+                if step < self._steps or cycle < self._cycle:
+                    raise ValueError("counters decreased")
+                if reply["ok"]:
+                    count = request.get("repeat", 1) if request["op"] == "step" else 0
+                    if step != self._steps + count or (not count and cycle != self._cycle):
+                        raise ValueError("unexpected simulator step")
+                    values = reply["values"]
+                    if set(values.keys()) != set(request.get("read", ())):
+                        raise ValueError("read selection changed")
+                self._steps, self._cycle = step, cycle
+            if request["op"] == "step" and (reply["ok"] or reply["terminal"]):
+                self._logs = tuple(reply.get("logs", ()))
+                self._logs_truncated = reply.get("logs_truncated", False)
+            if not reply["ok"] and reply["terminal"]:
+                self._channel.stop(graceful=True)
+            if self._recorder is not None:
+                self._recorder.observe(request, reply)
+        except (AttributeError, KeyError, ValueError, TypeError) as exc:
+            self._channel.stop()
+            raise ProtocolError(f"invalid interactive reply: {exc}") from exc
+        return reply
+
+    def _call(self, request: Json) -> Json:
+        reply = self._send(request)
+        if not reply["ok"]:
+            error = {"assertion": AssertionFailed, "mismatch": Mismatch}.get(
+                reply["error"]["code"], SimulationError
+            )
+            raise error(reply, diagnostics=getattr(self._channel, "diagnostics", ""))
+        return reply
+
+    def _sample(self, request: Json) -> dict[str, Value]:
+        reply = self._call(request)
+        try:
+            return {name: Value(bits) for name, bits in reply["values"].items()}
+        except ValueError as exc:
+            self._channel.stop()
+            raise ProtocolError("invalid four-state sample") from exc
+
+    def _metadata(self, request: Json) -> tuple[list[SignalInfo], int | None]:
+        reply = self._call(request)
+        try:
+            items = []
+            for signal in reply["signals"]:
+                if type(signal["width"]) is not int or signal["width"] <= 0:
+                    raise ValueError("width")
+                items.append(
+                    SignalInfo(
+                        _name(signal["path"]), signal["width"],
+                        signal.get("kind"), signal.get("source"),
+                    )
+                )
+            if request["op"] == "describe":
+                if len(items) != len(request["paths"]):
+                    raise ValueError("wrong number of descriptions")
+                return items, None
+            cursor = reply["next_offset"]
+            if len(items) > request["limit"] or (
+                cursor is not None and (type(cursor) is not int or cursor <= request["offset"])
+            ):
+                raise ValueError("invalid page")
+            return items, cursor
+        except (ValueError, TypeError, KeyError) as exc:
+            self._channel.stop()
+            raise ProtocolError("invalid signal metadata") from exc
+
+    def describe(self, path: str) -> SignalInfo:
+        """Resolve a signal to its full path and width without running the design."""
+        items, _ = self._metadata({"op": "describe", "paths": [_name(path)]})
+        return items[0]
+
+    def signals(self, prefix: str = "", *, page_size: int = 128) -> Iterator[SignalInfo]:
+        """Iterate exact paths, lazily fetching pages without running the design."""
+        if type(page_size) is not int or not 1 <= page_size <= 256:
+            raise ValueError("page_size must be an integer in 1..256")
+        offset: int | None = 0
+        while offset is not None:
+            items, offset = self._metadata(
+                {"op": "signals", "prefix": prefix, "offset": offset, "limit": page_size}
+            )
+            yield from items
+
+    def _drives(self, values: Mapping[str, Driven] | None) -> dict[str, str]:
+        """Link dotted top-level paths to declared inputs using the server's own names."""
+        result = {}
+        for name, bits in _encode(values).items():
+            if "." in name and name not in self.ports:
+                if self._aliases is None:
+                    # Never infer a drive target by replacing dots with underscores.
+                    ports = [p.name for p in self.ports.values() if p.direction != "out"]
+                    aliases: dict[str, str] = {}
+                    for start in range(0, len(ports), 128):
+                        batch = ports[start : start + 128]
+                        descriptions, _ = self._metadata({"op": "describe", "paths": batch})
+                        for physical, info in zip(batch, descriptions):
+                            aliases[info.path] = physical
+                    self._aliases = aliases
+                if name not in self._linked:
+                    # Ask the same resolver used by peek to reject ambiguous aliases.
+                    target = self.describe(name).path
+                    if target in self._aliases:
+                        self._linked[name] = self._aliases[target]
+                name = self._linked.get(name, name)
+            if name in result:
+                raise ValueError(f"duplicate drive for {name!r}")
+            result[name] = bits
+        return result
+
+    def transaction(
+        self,
+        *,
+        drive: Mapping[str, Driven] | None = None,
+        clocks: str | Iterable[str] = (),
+        read: str | Iterable[str] = (),
+        expect: Mapping[str, Driven] | None = None,
+        repeat: int = 1,
+    ) -> dict[str, Value]:
+        """Drive together, settle, pulse the clock group and inspect the final settled state."""
+        if type(repeat) is not int or not 1 <= repeat <= 100000:
+            raise ValueError("repeat must be an integer in 1..100000")
+        return self._sample(
+            {
+                "op": "step",
+                "drive": self._drives(drive),
+                "clocks": _paths(clocks),
+                "read": _paths(read),
+                "expect": _encode(expect),
+                "repeat": repeat,
+            }
+        )
+
+    def _clocks(self, clock: str | Iterable[str] | None) -> list[str]:
+        if clock is None:
+            return [_unique((p.name for p in self.ports.values() if p.clock), "clock")]
+        names = _paths(clock)
+        if not names:
+            raise ValueError("step requires clocks. Use transaction() to settle without a pulse")
+        return names
+
+    def step(
+        self,
+        n: int = 1,
+        *,
+        clock: str | Iterable[str] | None = None,
+        drive: Mapping[str, Driven] | None = None,
+        read: str | Iterable[str] = (),
+        expect: Mapping[str, Driven] | None = None,
+    ) -> dict[str, Value]:
+        """Pulse one clock or a simultaneous group n times, sampling only after the last pulse."""
+        return self.transaction(
+            drive=drive, clocks=self._clocks(clock), read=read, expect=expect, repeat=n
+        )
+
+    def reset(
+        self,
+        cycles: int = 1,
+        *,
+        signal: str | None = None,
+        clock: str | Iterable[str] | None = None,
+        drive: Mapping[str, Driven] | None = None,
+    ) -> None:
+        """Pulse with the selected reset asserted, then release it without an extra pulse."""
+        resets = {p.name: p.reset for p in self.ports.values() if p.reset is not None}
+        if signal is None:
+            signal = _unique(resets, "reset")
+        if signal not in resets:
+            raise ValueError(f"{signal!r} is not a reset")
+        values = dict(drive or {})
+        if signal in values:
+            raise ValueError(f"conflicting drive for reset {signal!r}")
+        active = resets[signal] == "high"
+        values[signal] = active
+        self.step(cycles, clock=clock, drive=values)
+        self.poke(signal, not active)
+
+    def poke(self, *args: Any, **signals: Driven) -> None:
+        """Drive one name/value pair or simultaneous named inputs, then settle."""
+        self.transaction(drive=_arguments(args, signals))
+
+    def expect(self, *args: Any, **signals: Driven) -> None:
+        """Check one name/value pair or simultaneous named expectations after settling."""
+        self.transaction(expect=_arguments(args, signals))
+
+    def read(self, *paths: str) -> dict[str, Value]:
+        """Read a coherent sample, settling once on a new session."""
+        if not self.steps:
+            return self.transaction(read=paths)
+        return self._sample({"op": "peek", "read": _paths(paths)})
+
+    def peek(self, path: str) -> Value:
+        return self.read(path)[path]
+
+    def wait_until(
+        self,
+        condition: str | Callable[[Simulation], bool],
+        value: Driven = 1,
+        *,
+        timeout: int = 100,
+        clock: str | Iterable[str] | None = None,
+    ) -> int:
+        """Check now and after each pulse. Return the number of pulses or raise WaitTimeout."""
+        if type(timeout) is not int or timeout < 0:
+            raise ValueError("timeout must be a nonnegative pulse count")
+        selected = _paths(clock) if clock is not None else None
+        if callable(condition):
+            predicate = condition
+            label = getattr(condition, "__name__", "predicate")
+        else:
+            name = _name(condition)
+            bits = encode(value)
+            label = f"{name} == {bits}"
+
+            def predicate(sim: Simulation) -> bool:
+                current = sim.peek(name)
+                if len(bits) > current.width or (bits.strip("01") and len(bits) != current.width):
+                    raise ValueError(f"expected value does not fit {name}")
+                return current.bits == bits.zfill(current.width)
+
+        for count in range(timeout + 1):
+            if predicate(self):
+                return count
+            if count < timeout:
+                self.step(clock=selected)
+        raise WaitTimeout(f"{label} unmet after {timeout} pulses at cycle {self.cycle}")
+
+
+@contextmanager
+def _session(
+    command: list[str], cwd: Path, timeout: float, record: Path | None = None
+) -> Iterator[tuple[Simulation, Json]]:
+    with ExitStack() as stack:
+        channel = Channel(command, cwd, timeout)
+        stack.callback(channel.stop)
+        ready = channel.exchange(None)
+        header = {"schema_version": 1, "kind": "syltest.session", "ready": ready}
+        log = None
+        if record is not None:
+            log = Recorder(stack.enter_context(record.open("x", encoding="utf-8", newline="\n")), header)
+        sim = Simulation(channel, ready, log)
+        try:
+            yield sim, header
+        except BaseException as exc:
+            # A failed host assertion may still leave a fully replayable prefix.
+            # Lost responses, timeouts and malformed messages must stay incomplete.
+            if log is not None and (
+                isinstance(exc, SimulationError) and exc.terminal
+                or not channel.closed and not isinstance(exc, OSError)
+            ):
+                with suppress(OSError):
+                    log.finish()
+            raise
+        else:
+            channel.close()
+            if log is not None:
+                log.finish()
+
+
+@contextmanager
+def simulate(
+    command: list[str], cwd: Path, timeout: float, record: Path | None
+) -> Iterator[Simulation]:
+    with _session(command, cwd, timeout, record) as (sim, _):
+        yield sim
+
+
+def replay_session(
+    command: list[str], cwd: Path, timeout: float, record: Path
+) -> ReplayReport:
+    with _session(command, cwd, timeout) as (sim, header):
+        return replay(record, header, sim._send)

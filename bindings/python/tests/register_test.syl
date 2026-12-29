@@ -1,0 +1,27 @@
+cell Sample<W: nat = 65,>(
+    clk: in Clock, rst_n: in Reset<Sync, ActiveLow>, d: in UInt<W>,
+) -> q: UInt<W> {
+    reg stored: UInt<W> reset(rst_n, 0)
+    next stored := d
+    q := stored
+}
+
+cell Pair<A: Domain, B: Domain>(
+    a: in Clock<A>, b: in Clock<B>, ra: in Reset<A>, rb: in Reset<B>,
+    da: in Bit, db: in Bit, qa: out Bit, qb: out Bit,
+) {
+    reg left: Bit reset(ra, 0)
+    reg right: Bit reset(rb, 0)
+    next left := da
+    next right := db
+    qa := left
+    qb := right
+}
+
+cell Wire(d: in UInt<4>) -> q: UInt<4> {
+    q := d
+}
+
+cell Logger(clk: in Clock) {
+    log("sampled")
+}
