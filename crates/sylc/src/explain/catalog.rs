@@ -265,6 +265,15 @@ pub(super) static ENTRIES: &[Explanation] = &[
         ),
     },
     Explanation {
+        code: "E_MIDDLE_INVALID_DISCONNECT",
+        summary: "A bare `_` cannot leave this connection open.",
+        suggestion: "Use an unbound `_` in `place` only for an output or a view whose fields are all outputs. Connect inputs, inouts and reverse signals such as ready. Supply real bindings for `inplace`.",
+        example: source(
+            "cell Copy(x: in Bit, y: out Bit) { y := x }\ncell Top(d: in Bit) { place Copy(x: _, y: _) }\n",
+            "cell Copy(x: in Bit, y: out Bit) { y := x }\ncell Top(d: in Bit) { place Copy(x: d, y: _) }\n",
+        ),
+    },
+    Explanation {
         code: "E_MIDDLE_UNKNOWN_PARAMETER",
         summary: "A named argument does not match a parameter or port on the callee.",
         suggestion: "Check the callee declaration. Use its parameter or port name on the left and a value from the caller on the right.",
