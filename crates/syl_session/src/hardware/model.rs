@@ -1,5 +1,5 @@
 use super::SourceLocation;
-use crate::instance::json::serialize_parameters;
+use crate::instance::parameters;
 use serde::Serialize;
 use syl_elab::specialization::Bindings;
 
@@ -40,7 +40,7 @@ pub struct Instance {
     pub canonical_path: Option<String>,
     /// Natural numbers serialize as decimal strings, preserving all 64 bits.
     /// Boolean parameters serialize as JSON booleans.
-    #[serde(serialize_with = "serialize_parameters")]
+    #[serde(serialize_with = "parameters::serialize")]
     pub parameters: Bindings,
     /// Call site, or the definition for the root.
     pub source: Option<SourceLocation>,

@@ -2,7 +2,8 @@
 //! about a snapshot. Verify it against the caller's inputs before using it.
 //! Paths in a record never instruct the session to open a project.
 mod inputs;
-pub(crate) mod json;
+mod json;
+pub mod parameters;
 mod resources;
 
 pub use inputs::{InputKind, InstanceInput, source_digest};
@@ -103,10 +104,7 @@ struct Description {
     mode: InstanceMode,
     top: String,
     module: String,
-    #[serde(
-        serialize_with = "json::serialize_parameters",
-        deserialize_with = "json::parameters"
-    )]
+    #[serde(with = "parameters")]
     parameters: Bindings,
     defaulted: Vec<String>,
     #[serde(deserialize_with = "json::unique_map")]

@@ -1,9 +1,9 @@
 //! Keep machine-readable instance files unambiguous, including when embedded
 //! in another JSON record. Serde otherwise accepts arrays for named structures
 //! and silently replaces duplicate keys in a map.
-use super::{Bindings, ParamValue, SCHEMA_VERSION};
+use super::SCHEMA_VERSION;
 use serde::{
-    Deserialize, Deserializer, Serialize, Serializer,
+    Deserialize, Deserializer,
     de::{Error, MapAccess, Visitor, value::MapAccessDeserializer},
 };
 use std::{collections::BTreeMap, fmt, marker::PhantomData};
@@ -90,44 +90,4 @@ pub(super) fn unique_map<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
         }
     }
     de.deserialize_map(Unique(PhantomData))
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-enum Parameter {
-    Natural(String),
-    Bool(bool),
-}
-
-pub(crate) fn serialize_parameters<S: Serializer>(
-    values: &Bindings,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_map(values.iter().map(|(name, value)| {
-        let value = match value {
-            ParamValue::Nat(value) => Parameter::Natural(value.to_string()),
-            ParamValue::Bool(value) => Parameter::Bool(*value),
-        };
-        (name, value)
-    }))
-}
-
-pub(super) fn parameters<'de, D: Deserializer<'de>>(de: D) -> Result<Bindings, D::Error> {
-    unique_map(de)?
-        .into_iter()
-        .map(|(name, value)| {
-            let value = match value {
-                Parameter::Natural(text) => {
-                    let value = text
-                        .parse::<u64>()
-                        .ok()
-                        .filter(|n| n.to_string() == text)
-                        .ok_or_else(|| D::Error::custom(format!("invalid natural for {name}")))?;
-                    ParamValue::Nat(value)
-                }
-                Parameter::Bool(value) => ParamValue::Bool(value),
-            };
-            Ok((name, value))
-        })
-        .collect()
 }
