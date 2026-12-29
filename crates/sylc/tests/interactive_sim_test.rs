@@ -325,3 +325,55 @@ fn discovery_paginates_generated_paths_before_first_settle() {
     assert_eq!(r[15]["step"], 1);
     assert_eq!(r[15]["values"]["Top.lanes[5].local"], "1");
 }
+
+#[test]
+fn log_capture_is_bounded_per_request_and_preserves_terminal_evidence() {
+    let r = run(
+        PIPELINE,
+        "Top",
+        &[],
+        r#"{"op":"step","drive":{"rst":"1","i":"1"},"clocks":["clk"],"repeat":129}
+{"op":"peek","read":["q"]}
+{"op":"step"}
+{"op":"step","clocks":["clk"],"expect":{"y":"0"}}"#,
+        false,
+    );
+    assert_eq!(r.len(), 5);
+    let logs = r[1]["logs"].as_array().unwrap();
+    assert_eq!(logs.len(), 128);
+    assert!(logs[0].as_str().unwrap().starts_with("[cycle 1]"));
+    assert!(logs[127].as_str().unwrap().starts_with("[cycle 128]"));
+    assert_eq!(r[1]["logs_truncated"], true);
+    assert_eq!(r[1]["cycle"], 129);
+    assert!(r[2].get("logs").is_none());
+    assert!(r[3].get("logs").is_none());
+    assert_eq!(r[4]["logs_truncated"], false);
+    let last = r[4]["logs"].as_array().unwrap();
+    assert_eq!(last.len(), 1);
+    assert!(last[0].as_str().unwrap().starts_with("[cycle 130]"));
+    assert!(last[0].as_str().unwrap().ends_with("sample 0001"));
+}
+
+#[test]
+fn log_budget_counts_utf8_bytes_and_only_keeps_complete_lines() {
+    let message = "語".repeat(300);
+    let source = format!(r#"cell Top(clk: in Clock) {{ log("{message}") }}"#);
+    let r = run(
+        &source,
+        "Top",
+        &[],
+        r#"{"op":"step","clocks":["clk"],"repeat":128}"#,
+        true,
+    );
+    let lines = r[1]["logs"].as_array().unwrap();
+    assert!((1..128).contains(&lines.len()));
+    let mut bytes = 0;
+    for line in lines {
+        let text = line.as_str().unwrap();
+        assert!(text.ends_with(&message));
+        bytes += text.len();
+    }
+    assert!(bytes <= 65536);
+    assert!(bytes + 1024 > 65536);
+    assert_eq!(r[1]["logs_truncated"], true);
+}

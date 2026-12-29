@@ -8,6 +8,7 @@ use crate::cli::SimArgs;
 use request::{Action, Observations, Step};
 use serde_json::{Value as Json, json};
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     io::{self, BufRead, Read, Write},
 };
@@ -33,9 +34,6 @@ impl<'d> Session<'d> {
         let mut sim = Simulator::new(design);
         sim.strict_unique = args.strict_unique;
         sim.fail_on_unknown_assertion = args.fail_on_x;
-        // DUT logging must not write to the protocol stream or accumulate
-        // unbounded history during a long-lived session.
-        sim.set_log_sink(|_| {});
         let mut ports = BTreeMap::new();
         let mut clocks = BTreeMap::new();
         for port in design.top_ports() {
@@ -200,6 +198,34 @@ impl Failure {
     }
 }
 
+/// Retain a bounded prefix of complete DUT messages for one request,
+/// including any messages produced before a terminal failure.
+#[derive(Default)]
+struct Logs {
+    lines: Vec<String>,
+    bytes: usize,
+    truncated: bool,
+}
+
+impl Logs {
+    fn push(&mut self, line: &str) {
+        if self.truncated || self.lines.len() == 128 || line.len() > 65536 - self.bytes {
+            self.truncated = true;
+            return;
+        }
+        self.bytes += line.len();
+        self.lines.push(line.into());
+    }
+
+    fn attach(self, mut response: Json) -> Json {
+        if self.truncated || !self.lines.is_empty() {
+            response["logs"] = self.lines.into();
+            response["logs_truncated"] = self.truncated.into();
+        }
+        response
+    }
+}
+
 fn send(writer: &mut impl Write, response: Json) -> Result<()> {
     serde_json::to_writer(&mut *writer, &response).map_err(error)?;
     writer
@@ -209,7 +235,11 @@ fn send(writer: &mut impl Write, response: Json) -> Result<()> {
 }
 
 pub(super) fn run(snapshot: &AnalysisSnapshot, design: &SimDesign, args: &SimArgs) -> Result<()> {
+    let logs = RefCell::new(Logs::default());
     let mut session = Session::new(design, snapshot, args)?;
+    session
+        .sim
+        .set_log_sink(|line| logs.borrow_mut().push(line));
     let mut reader = io::stdin().lock();
     let mut writer = io::stdout().lock();
     send(&mut writer, session.ready()?)?;
@@ -243,9 +273,10 @@ pub(super) fn run(snapshot: &AnalysisSnapshot, design: &SimDesign, args: &SimArg
             }) => session.catalog.page(&prefix, offset, limit),
             Ok(Action::Peek(paths)) => session.observe_values(&paths),
             Ok(Action::Step(step)) => match session.advance(step) {
-                Ok(response) => response,
+                Ok(response) => logs.take().attach(response),
                 Err(mut failure) => {
-                    send(&mut writer, failure.response(&session, snapshot))?;
+                    let response = failure.response(&session, snapshot);
+                    send(&mut writer, logs.take().attach(response))?;
                     return Err(failure.diagnostic);
                 }
             },
