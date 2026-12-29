@@ -1,0 +1,10 @@
+# iCEBreaker v1.0b, factory jumpers, iCE40UP5K-SG48, 12 MHz oscillator.
+# https://docs.icebreaker-fpga.org/hardware/icebreaker/
+# https://docs.icebreaker-fpga.org/assets/img/icebreaker/icebreaker-v1_0b-legend.jpg
+# https://github.com/YosysHQ/icestorm/blob/main/examples/icebreaker/icebreaker.pcf
+set_io clk 35
+set_io button_n 10
+set_io tx 9
+# Active-low green heartbeat and red error indicators on the main board.
+set_io led_n 37
+set_io error_n 11
