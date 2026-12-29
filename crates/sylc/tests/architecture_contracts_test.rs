@@ -1,3 +1,6 @@
+#[path = "architecture_contracts_test/metadata_test.rs"]
+mod metadata;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -35,21 +38,11 @@ fn architecture_readmes_cover_contract_sections() {
 
 #[test]
 fn architecture_manifests_match_dependency_contract() {
+    let packages = metadata::workspace();
     for contract in crate_contracts() {
-        let manifest_path = workspace_root()
-            .join("crates")
-            .join(contract.name)
-            .join("Cargo.toml");
-        let manifest = read_text(&manifest_path);
-
-        let dependencies = workspace_dependency_names(dependency_names(manifest_section(
-            &manifest,
-            "dependencies",
-        )));
-        let dev_dependencies = workspace_dependency_names(optional_dependency_names(
-            optional_manifest_section(&manifest, "dev-dependencies"),
-        ));
-
+        let package = &packages[contract.name];
+        let dependencies = workspace_dependencies(&package.normal);
+        let dev_dependencies = workspace_dependencies(&package.dev);
         assert_eq!(
             dependencies,
             set_of(contract.dependencies),
@@ -73,10 +66,10 @@ fn architecture_workspace_dependencies_stay_one_way_and_acyclic() {
 
     for contract in contracts {
         ranks.insert(contract.name, contract.rank);
-        graph.insert(
-            contract.name,
-            manifest_workspace_dependencies(contract.name),
-        );
+        let package = &metadata::workspace()[contract.name];
+        let mut edges = workspace_dependencies(&package.normal);
+        edges.extend(workspace_dependencies(&package.build));
+        graph.insert(contract.name, edges);
     }
 
     for (crate_name, dependencies) in &graph {
@@ -439,17 +432,12 @@ fn read_text(path: &Path) -> String {
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
 }
 
-fn manifest_workspace_dependencies(crate_name: &str) -> Vec<String> {
-    let manifest_path = workspace_root()
-        .join("crates")
-        .join(crate_name)
-        .join("Cargo.toml");
-    let manifest = read_text(&manifest_path);
-    dependency_names(manifest_section(&manifest, "dependencies"))
-        .into_iter()
-        .filter(|dependency| {
-            dependency == "syl" || dependency == "sylc" || dependency.starts_with("syl_")
-        })
+fn workspace_dependencies(names: &BTreeSet<String>) -> BTreeSet<String> {
+    let packages = metadata::workspace();
+    names
+        .iter()
+        .filter(|name| packages.contains_key(*name) || name.starts_with("syl_"))
+        .cloned()
         .collect()
 }
 
@@ -457,60 +445,61 @@ fn set_of(values: &[&str]) -> BTreeSet<String> {
     values.iter().map(|value| (*value).to_string()).collect()
 }
 
-fn dependency_names(section: &str) -> BTreeSet<String> {
-    optional_dependency_names(Some(section))
-}
-
-fn workspace_dependency_names(dependencies: BTreeSet<String>) -> BTreeSet<String> {
-    dependencies
-        .into_iter()
-        .filter(|name| name == "syl" || name == "sylc" || name.starts_with("syl_"))
-        .collect()
-}
-
-fn optional_dependency_names(section: Option<&str>) -> BTreeSet<String> {
-    let mut dependencies = BTreeSet::new();
-    let Some(section) = section else {
-        return dependencies;
-    };
-
-    for line in section.lines() {
-        let line = line
-            .split_once('#')
-            .map(|(head, _)| head)
-            .unwrap_or(line)
-            .trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Some((key, _)) = line.split_once('=') else {
-            continue;
+#[test]
+fn architecture_dependencies_use_package_names_on_every_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("Cargo.toml"),
+        r#"
+        [workspace]
+        members = ["crates/*"]
+        resolver = "2"
+        [workspace.dependencies]
+        inherited = { package = "syl_hw", path = "crates/syl_hw" }
+    "#,
+    )
+    .unwrap();
+    for name in [
+        "frontend", "syl_span", "syl_hw", "syl_elab", "syl_emit", "syl_sim",
+    ] {
+        let dir = root.join("crates").join(name);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        let dependencies = if name == "frontend" {
+            r#"
+                [dependencies]
+                syl_span = { path = "../syl_span" }
+                inherited.workspace = true
+                [target.'cfg(target_os = "none")'.dependencies.special]
+                package = "syl_elab"
+                path = "../syl_elab"
+                optional = true
+                [dev-dependencies]
+                printer = { package = "syl_emit", path = "../syl_emit" }
+                [build-dependencies]
+                syl_sim = { path = "../syl_sim" }
+            "#
+        } else {
+            ""
         };
-        let Some(name) = key.trim().split('.').next() else {
-            continue;
-        };
-        if !name.is_empty() {
-            dependencies.insert(name.to_string());
-        }
+        fs::write(
+            dir.join("Cargo.toml"),
+            format!(
+                "[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n{dependencies}"
+            ),
+        )
+        .unwrap();
     }
-
-    dependencies
+    let packages = metadata::read(root);
+    let edges = &packages["frontend"];
+    assert_eq!(edges.normal, set_of(&["syl_span", "syl_hw", "syl_elab"]));
+    assert_eq!(edges.required, set_of(&["syl_span", "syl_hw"]));
+    assert_eq!(edges.dev, set_of(&["syl_emit"]));
+    assert_eq!(edges.build, set_of(&["syl_sim"]));
 }
 
-fn manifest_section<'a>(manifest: &'a str, section: &str) -> &'a str {
-    optional_manifest_section(manifest, section)
-        .unwrap_or_else(|| panic!("missing [{section}] section in manifest"))
-}
-
-fn optional_manifest_section<'a>(manifest: &'a str, section: &str) -> Option<&'a str> {
-    let header = format!("[{section}]");
-    let start = manifest.find(&header)?;
-    let tail = &manifest[start + header.len()..];
-    let end = tail.find("\n[").unwrap_or(tail.len());
-    Some(&tail[..end])
-}
-
-fn dependency_cycles(graph: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
+fn dependency_cycles(graph: &BTreeMap<&'static str, BTreeSet<String>>) -> Vec<String> {
     let mut state = BTreeMap::new();
     let mut stack = Vec::new();
     let mut cycles = BTreeSet::new();
@@ -524,7 +513,7 @@ fn dependency_cycles(graph: &BTreeMap<&'static str, Vec<String>>) -> Vec<String>
 
 fn visit_for_cycles(
     crate_name: &'static str,
-    graph: &BTreeMap<&'static str, Vec<String>>,
+    graph: &BTreeMap<&'static str, BTreeSet<String>>,
     state: &mut BTreeMap<&'static str, VisitState>,
     stack: &mut Vec<&'static str>,
     cycles: &mut BTreeSet<String>,
