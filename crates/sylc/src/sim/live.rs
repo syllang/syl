@@ -1,5 +1,6 @@
 //! One interactive session owns one reference trajectory. Each input record
 //! gets exactly one flushed JSON response, even for a recoverable rejection.
+mod catalog;
 mod request;
 
 use super::{MAX_INTERACTIVE_BYTES, Result, error, located, runtime};
@@ -13,13 +14,13 @@ use std::{
 use syl_session::AnalysisSnapshot;
 use syl_sim::{
     DomainId, HwDirection, HwResetPolarity, RuntimeError, SimDesign, SimPort, Simulator, Value,
-    live::{SignalPaths, validate_test_design},
+    live::validate_test_design,
 };
 use syl_span::Diagnostic;
 
 struct Session<'d> {
     sim: Simulator<'d>,
-    paths: SignalPaths<'d>,
+    catalog: catalog::Catalog<'d>,
     ports: BTreeMap<&'d str, &'d SimPort>,
     clocks: BTreeMap<&'d str, DomainId>,
     step: u64,
@@ -27,7 +28,7 @@ struct Session<'d> {
 }
 
 impl<'d> Session<'d> {
-    fn new(design: &'d SimDesign, args: &SimArgs) -> Result<Self> {
+    fn new(design: &'d SimDesign, snapshot: &'d AnalysisSnapshot, args: &SimArgs) -> Result<Self> {
         validate_test_design(design).map_err(error)?;
         let mut sim = Simulator::new(design);
         sim.strict_unique = args.strict_unique;
@@ -51,7 +52,7 @@ impl<'d> Session<'d> {
         }
         Ok(Self {
             sim,
-            paths: SignalPaths::new(design),
+            catalog: catalog::Catalog::new(design, snapshot.source_map()),
             ports,
             clocks,
             step: 0,
@@ -97,17 +98,6 @@ impl<'d> Session<'d> {
             .map(|(name, id)| (name, self.sim.read(*id).to_binary()))
             .collect();
         json!({"ok":true, "step":self.step, "cycle":self.sim.cycle(), "values":values})
-    }
-
-    fn describe(&self, paths: Observations) -> Json {
-        let signals: Vec<_> = paths
-            .into_iter()
-            .map(|(_, id)| {
-                let net = self.sim.design().signal(id);
-                json!({"path":net.source.path,"width":net.width})
-            })
-            .collect();
-        json!({"ok":true,"signals":signals})
     }
 
     fn rejected(&self, message: String) -> Json {
@@ -219,7 +209,7 @@ fn send(writer: &mut impl Write, response: Json) -> Result<()> {
 }
 
 pub(super) fn run(snapshot: &AnalysisSnapshot, design: &SimDesign, args: &SimArgs) -> Result<()> {
-    let mut session = Session::new(design, args)?;
+    let mut session = Session::new(design, snapshot, args)?;
     let mut reader = io::stdin().lock();
     let mut writer = io::stdout().lock();
     send(&mut writer, session.ready()?)?;
@@ -245,7 +235,12 @@ pub(super) fn run(snapshot: &AnalysisSnapshot, design: &SimDesign, args: &SimArg
         let response = match session.bind(&line) {
             Err(message) => session.rejected(message),
             Ok(Action::Close) => return send(&mut writer, json!({"ok":true})),
-            Ok(Action::Describe(paths)) => session.describe(paths),
+            Ok(Action::Describe(paths)) => session.catalog.describe(paths),
+            Ok(Action::Signals {
+                prefix,
+                offset,
+                limit,
+            }) => session.catalog.page(&prefix, offset, limit),
             Ok(Action::Peek(paths)) => session.observe_values(&paths),
             Ok(Action::Step(step)) => match session.advance(step) {
                 Ok(response) => response,

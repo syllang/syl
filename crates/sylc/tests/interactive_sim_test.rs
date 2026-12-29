@@ -78,8 +78,11 @@ fn simultaneous_edges_sample_before_commit_and_repeat_checks_the_last_sample() {
         json!({"name":"src_clk","direction":"in","width":1,"clock":true,"reset":null})
     );
     assert_eq!(r[0]["ports"][1]["reset"], "high");
-    let stage = json!({"path":"PulseSynchronizer.synced.stage1","width":1});
-    assert_eq!(r[1]["signals"], json!([stage, stage]));
+    let stage = &r[1]["signals"][0];
+    assert_eq!(stage["path"], "PulseSynchronizer.synced.stage1");
+    assert_eq!(stage["width"], 1);
+    assert_eq!(stage["kind"], "register");
+    assert_eq!(stage, &r[1]["signals"][1]);
     assert_eq!(r[2]["values"]["dst_pulse"], "0");
     assert_eq!(
         r[3]["values"],
@@ -259,4 +262,66 @@ fn released_inout_and_explicit_z_are_observable() {
     assert_eq!(r[1]["values"]["observed"], "z");
     assert_eq!(r[2]["values"]["observed"], "1");
     assert_eq!(r[3]["values"]["observed"], "z");
+}
+
+#[test]
+fn discovery_paginates_generated_paths_before_first_settle() {
+    let source = r#"cell Leaf(y:out Bit) { signal local:Bit := 1 y := local }
+         cell Top<N:nat=70>(y:out [N]Bit) {
+             let lanes = for i in 0..N { place Leaf(y:y[i]) }
+         }"#;
+    let r = run(
+        source,
+        "Top",
+        &[],
+        r#"{"op":"signals"}
+{"op":"signals","offset":128}
+{"op":"signals","prefix":"","limit":256}
+{"op":"signals","prefix":"Top.lanes[5].","limit":1}
+{"op":"signals","prefix":"lanes[5].","offset":1,"limit":1}
+{"op":"signals","prefix":"lanes[5]."}
+{"op":"describe","paths":["lanes[5].local"]}
+{"op":"signals","prefix":"local"}
+{"op":"signals","offset":999999}
+{"op":"signals","limit":0}
+{"op":"signals","limit":257}
+{"op":"signals","offset":-1}
+{"op":"signals","prefix":null}
+{"op":"peek","read":["y"]}
+{"op":"step","read":["Top.lanes[5].local"]}"#,
+        true,
+    );
+    assert_eq!(r.len(), 16);
+    assert_eq!(r[1]["signals"].as_array().unwrap().len(), 128);
+    assert_eq!(r[1]["next_offset"], 128);
+    assert_eq!(r[2]["next_offset"], Value::Null);
+    let all = r[3]["signals"].as_array().unwrap();
+    assert_eq!(all.len(), 141);
+    assert_eq!(all[0]["kind"], "port");
+    assert_eq!(r[1]["signals"], json!(all[..128]));
+    assert_eq!(r[2]["signals"], json!(all[128..]));
+    assert_eq!(r[4]["next_offset"], 1);
+    assert_eq!(r[5]["next_offset"], Value::Null);
+    let lane = json!([r[4]["signals"][0], r[5]["signals"][0]]);
+    assert_eq!(r[6]["signals"], lane);
+    let local = &r[7]["signals"][0];
+    assert_eq!(local["path"], "Top.lanes[5].local");
+    assert_eq!(local["kind"], "signal");
+    assert_eq!(local["source"]["range"]["start"]["line"], 0);
+    assert!(
+        local["source"]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("dut_test.syl")
+    );
+    assert!(lane.as_array().unwrap().contains(local));
+    for empty in &r[8..10] {
+        assert_eq!(empty, &json!({"ok":true,"signals":[],"next_offset":null}));
+    }
+    for invalid in &r[10..15] {
+        assert_eq!(invalid["error"]["code"], "invalid");
+        assert_eq!(invalid["step"], 0);
+    }
+    assert_eq!(r[15]["step"], 1);
+    assert_eq!(r[15]["values"]["Top.lanes[5].local"], "1");
 }

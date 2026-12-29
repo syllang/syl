@@ -23,6 +23,14 @@ enum Request {
         #[serde(default = "once")]
         repeat: u32,
     },
+    Signals {
+        #[serde(default)]
+        prefix: String,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default = "default_limit")]
+        limit: usize,
+    },
     Describe {
         paths: Vec<String>,
     },
@@ -30,6 +38,10 @@ enum Request {
         read: Vec<String>,
     },
     Close {},
+}
+
+fn default_limit() -> usize {
+    128
 }
 
 fn once() -> u32 {
@@ -51,6 +63,11 @@ pub(super) enum Action {
     Step(Step),
     Peek(Observations),
     Describe(Observations),
+    Signals {
+        prefix: String,
+        offset: usize,
+        limit: usize,
+    },
     Close,
 }
 
@@ -104,7 +121,7 @@ impl Session<'_> {
             if !unique.insert(name.clone()) {
                 return Err(format!("duplicate signal {name}"));
             }
-            let id = self.paths.resolve(&name)?;
+            let id = self.catalog.resolve(&name)?;
             if let Some(cost) = &mut budget {
                 cost.charge(self.sim.design().signal(id).width)?;
             }
@@ -119,6 +136,20 @@ impl Session<'_> {
         let mut budget = Budget::default();
         let (drive, clocks, read, expect, repeat) = match request {
             Request::Close {} => return Ok(Action::Close),
+            Request::Signals {
+                prefix,
+                offset,
+                limit,
+            } => {
+                if !(1..=256).contains(&limit) {
+                    return Err("limit must be in 1..=256".into());
+                }
+                return Ok(Action::Signals {
+                    prefix,
+                    offset,
+                    limit,
+                });
+            }
             Request::Describe { paths } => return self.observe(paths, None).map(Action::Describe),
             Request::Peek { read } => {
                 if self.step == 0 {
@@ -174,7 +205,7 @@ impl Session<'_> {
         let mut expected = Vec::new();
         let mut ids = BTreeSet::new();
         for (name, bits) in expect {
-            let id = self.paths.resolve(&name)?;
+            let id = self.catalog.resolve(&name)?;
             if !ids.insert(id) {
                 return Err(format!("repeated expectation for {name}"));
             }
