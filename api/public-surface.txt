@@ -2621,14 +2621,89 @@ syl_sema|variant|syl_sema::tir::type_system::reset::TirResetMode::Sync|unit
 syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveHigh|unit
 syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveLow|unit
 syl_session|assoc_const|syl_session::manifest::ProjectManifest::FILE_NAME|public
+syl_session|constant|syl_session::hardware::model::SCHEMA_VERSION|u32
 syl_session|constant|syl_session::manifest::MANIFEST_FILE_NAME|&str
 syl_session|enum|syl_session::config::ProjectConfigBuilderError|public
 syl_session|enum|syl_session::document::DocumentOrigin|public
 syl_session|enum|syl_session::error::ProjectError|public
+syl_session|enum|syl_session::hardware::HardwareError|public
+syl_session|enum|syl_session::hardware::model::CrossingEvidence|public
+syl_session|enum|syl_session::hardware::model::CrossingKind|public
+syl_session|enum|syl_session::hardware::model::Direction|public
+syl_session|enum|syl_session::hardware::model::EdgeKind|public
+syl_session|enum|syl_session::hardware::model::InstanceKind|public
+syl_session|enum|syl_session::hardware::model::LatencyReason|public
+syl_session|enum|syl_session::hardware::model::PathStop|public
+syl_session|enum|syl_session::hardware::model::ResetMode|public
+syl_session|enum|syl_session::hardware::model::ResetPolarity|public
+syl_session|enum|syl_session::hardware::model::Role|public
+syl_session|enum|syl_session::hardware::model::SignalKind|public
+syl_session|field|syl_session::hardware::InspectOptions::max_depth|usize
+syl_session|field|syl_session::hardware::InspectOptions::max_paths|usize
+syl_session|field|syl_session::hardware::InspectOptions::signal|Option<String>
 syl_session|field|syl_session::hardware::location::SourceLocation::byte_end|usize
 syl_session|field|syl_session::hardware::location::SourceLocation::byte_start|usize
 syl_session|field|syl_session::hardware::location::SourceLocation::range|syl_span::SourceRange
 syl_session|field|syl_session::hardware::location::SourceLocation::uri|String
+syl_session|field|syl_session::hardware::model::BitRange::dynamic|bool
+syl_session|field|syl_session::hardware::model::BitRange::high|u32
+syl_session|field|syl_session::hardware::model::BitRange::low|u32
+syl_session|field|syl_session::hardware::model::CombinationalPath::bits|Vec<BitRange>
+syl_session|field|syl_session::hardware::model::CombinationalPath::direction|Direction
+syl_session|field|syl_session::hardware::model::CombinationalPath::locations|Vec<Option<super::SourceLocation>>
+syl_session|field|syl_session::hardware::model::CombinationalPath::signals|Vec<String>
+syl_session|field|syl_session::hardware::model::CombinationalPath::stop|PathStop
+syl_session|field|syl_session::hardware::model::Crossing::destination_clock|String
+syl_session|field|syl_session::hardware::model::Crossing::evidence|CrossingEvidence
+syl_session|field|syl_session::hardware::model::Crossing::from|String
+syl_session|field|syl_session::hardware::model::Crossing::kind|CrossingKind
+syl_session|field|syl_session::hardware::model::Crossing::source_clock|Option<String>
+syl_session|field|syl_session::hardware::model::Crossing::source|Option<super::SourceLocation>
+syl_session|field|syl_session::hardware::model::Crossing::to|String
+syl_session|field|syl_session::hardware::model::Dependency::bits|BitRange
+syl_session|field|syl_session::hardware::model::Dependency::expansions|Vec<String>
+syl_session|field|syl_session::hardware::model::Dependency::kind|EdgeKind
+syl_session|field|syl_session::hardware::model::Dependency::related_bits|Option<BitRange>
+syl_session|field|syl_session::hardware::model::Dependency::role|Role
+syl_session|field|syl_session::hardware::model::Dependency::signal|Option<String>
+syl_session|field|syl_session::hardware::model::Dependency::source|Option<super::SourceLocation>
+syl_session|field|syl_session::hardware::model::Inspection::cdc_edges|Vec<Crossing>
+syl_session|field|syl_session::hardware::model::Inspection::hierarchy|Vec<Instance>
+syl_session|field|syl_session::hardware::model::Inspection::paths|Vec<CombinationalPath>
+syl_session|field|syl_session::hardware::model::Inspection::schema_version|u32
+syl_session|field|syl_session::hardware::model::Inspection::selected|Option<String>
+syl_session|field|syl_session::hardware::model::Inspection::signals|Vec<Signal>
+syl_session|field|syl_session::hardware::model::Inspection::top|String
+syl_session|field|syl_session::hardware::model::Inspection::truncated|bool
+syl_session|field|syl_session::hardware::model::Instance::canonical_path|Option<String>
+syl_session|field|syl_session::hardware::model::Instance::definition|Option<super::SourceLocation>
+syl_session|field|syl_session::hardware::model::Instance::id|String
+syl_session|field|syl_session::hardware::model::Instance::kind|InstanceKind
+syl_session|field|syl_session::hardware::model::Instance::module|String
+syl_session|field|syl_session::hardware::model::Instance::parameters|syl_elab::specialization::Bindings
+syl_session|field|syl_session::hardware::model::Instance::parent|Option<String>
+syl_session|field|syl_session::hardware::model::Instance::source|Option<super::SourceLocation>
+syl_session|field|syl_session::hardware::model::Latency::cycles|Option<u32>
+syl_session|field|syl_session::hardware::model::Latency::reason|Option<LatencyReason>
+syl_session|field|syl_session::hardware::model::Reset::mode|ResetMode
+syl_session|field|syl_session::hardware::model::Reset::polarity|ResetPolarity
+syl_session|field|syl_session::hardware::model::Reset::signal|String
+syl_session|field|syl_session::hardware::model::Signal::clocks|Vec<String>
+syl_session|field|syl_session::hardware::model::Signal::consumers|Vec<Dependency>
+syl_session|field|syl_session::hardware::model::Signal::depth|Option<u32>
+syl_session|field|syl_session::hardware::model::Signal::domain|Option<String>
+syl_session|field|syl_session::hardware::model::Signal::drivers|Vec<Dependency>
+syl_session|field|syl_session::hardware::model::Signal::id|String
+syl_session|field|syl_session::hardware::model::Signal::instance|String
+syl_session|field|syl_session::hardware::model::Signal::is_clock|bool
+syl_session|field|syl_session::hardware::model::Signal::kind|SignalKind
+syl_session|field|syl_session::hardware::model::Signal::latency|Latency
+syl_session|field|syl_session::hardware::model::Signal::name|String
+syl_session|field|syl_session::hardware::model::Signal::physical_name|String
+syl_session|field|syl_session::hardware::model::Signal::reset|Option<Reset>
+syl_session|field|syl_session::hardware::model::Signal::source|Option<super::SourceLocation>
+syl_session|field|syl_session::hardware::model::Signal::unknown_clock|bool
+syl_session|field|syl_session::hardware::model::Signal::width|u32
 syl_session|method|syl_session::cancel::CancellationToken::cancel|fn(self: &Self)
 syl_session|method|syl_session::cancel::CancellationToken::is_cancelled|fn(self: &Self) -> bool
 syl_session|method|syl_session::cancel::CancellationToken::new|fn() -> Self
@@ -2686,6 +2761,11 @@ syl_session|method|syl_session::document::SourceDocument::path|fn(self: &Self) -
 syl_session|method|syl_session::document::SourceDocument::text|fn(self: &Self) -> &str
 syl_session|method|syl_session::document::SourceDocument::uri|fn(self: &Self) -> &DocumentUri
 syl_session|method|syl_session::document::SourceDocument::version|fn(self: &Self) -> DocumentVersion
+syl_session|method|syl_session::hardware::HardwareIndex::build|fn(snapshot: &AnalysisSnapshot, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
+syl_session|method|syl_session::hardware::HardwareIndex::for_uri|fn(snapshot: &AnalysisSnapshot, uri: &DocumentUri, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
+syl_session|method|syl_session::hardware::HardwareIndex::inspect|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<Inspection, HardwareError>
+syl_session|method|syl_session::hardware::HardwareIndex::signals_at|fn(self: &Self, uri: &DocumentUri, position: SourcePosition) -> Vec<&str>
+syl_session|method|syl_session::hardware::HardwareIndex::with_parameters|fn(snapshot: &AnalysisSnapshot, uri: Option<&DocumentUri>, top: Option<&str>, parameters: &Bindings, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
 syl_session|method|syl_session::hardware::location::SourceLocation::from_span|fn(map: &SourceMap, span: Span) -> Option<Self>
 syl_session|method|syl_session::host::AnalysisHost::apply_document_changes_at_version|fn(self: &mut Self, uri: &DocumentUri, changes: &[TextDocumentEdit], version: DocumentVersion) -> Result<DocumentVersion, ProjectError>
 syl_session|method|syl_session::host::AnalysisHost::apply_manifest|fn(self: &mut Self, manifest: &ProjectManifest) -> Result<(), ProjectError>
@@ -2826,7 +2906,18 @@ syl_session|struct|syl_session::database::AnalysisDatabase|public
 syl_session|struct|syl_session::database::revision::DatabaseRevision|public
 syl_session|struct|syl_session::document::DocumentVersion|public
 syl_session|struct|syl_session::document::SourceDocument|public
+syl_session|struct|syl_session::hardware::HardwareIndex|public
+syl_session|struct|syl_session::hardware::InspectOptions|public
 syl_session|struct|syl_session::hardware::location::SourceLocation|public
+syl_session|struct|syl_session::hardware::model::BitRange|public
+syl_session|struct|syl_session::hardware::model::CombinationalPath|public
+syl_session|struct|syl_session::hardware::model::Crossing|public
+syl_session|struct|syl_session::hardware::model::Dependency|public
+syl_session|struct|syl_session::hardware::model::Inspection|public
+syl_session|struct|syl_session::hardware::model::Instance|public
+syl_session|struct|syl_session::hardware::model::Latency|public
+syl_session|struct|syl_session::hardware::model::Reset|public
+syl_session|struct|syl_session::hardware::model::Signal|public
 syl_session|struct|syl_session::host::AnalysisHost|public
 syl_session|struct|syl_session::import_resolver::ImportResolver|public
 syl_session|struct|syl_session::manifest::ProjectManifest|public
@@ -2855,14 +2946,28 @@ syl_session|use|AnalysisFile|named|source=snapshot::AnalysisFile
 syl_session|use|AnalysisHost|named|source=host::AnalysisHost
 syl_session|use|AnalysisSnapshot|named|source=model::AnalysisSnapshot
 syl_session|use|AnalysisSnapshot|named|source=snapshot::AnalysisSnapshot
+syl_session|use|Bindings|named|source=syl_elab::specialization::Bindings
+syl_session|use|BitRange|named|source=model::BitRange
 syl_session|use|CancellationToken|named|source=cancel::CancellationToken
+syl_session|use|CombinationalPath|named|source=model::CombinationalPath
+syl_session|use|CrossingEvidence|named|source=model::CrossingEvidence
+syl_session|use|CrossingKind|named|source=model::CrossingKind
+syl_session|use|Crossing|named|source=model::Crossing
 syl_session|use|DatabaseRevision|named|source=database::DatabaseRevision
 syl_session|use|DatabaseRevision|named|source=revision::DatabaseRevision
+syl_session|use|Dependency|named|source=model::Dependency
+syl_session|use|Direction|named|source=model::Direction
 syl_session|use|DocumentOrigin|named|source=document::DocumentOrigin
 syl_session|use|DocumentUri|named|source=uri::DocumentUri
 syl_session|use|DocumentVersion|named|source=document::DocumentVersion
+syl_session|use|EdgeKind|named|source=model::EdgeKind
 syl_session|use|FsVfs|named|source=vfs::FsVfs
 syl_session|use|ImportResolver|named|source=import_resolver::ImportResolver
+syl_session|use|Inspection|named|source=model::Inspection
+syl_session|use|InstanceKind|named|source=model::InstanceKind
+syl_session|use|Instance|named|source=model::Instance
+syl_session|use|LatencyReason|named|source=model::LatencyReason
+syl_session|use|Latency|named|source=model::Latency
 syl_session|use|MANIFEST_FILE_NAME|named|source=manifest::MANIFEST_FILE_NAME
 syl_session|use|PackageGraph|named|source=snapshot::PackageGraph
 syl_session|use|PackageGraph|named|source=workspace::PackageGraph
@@ -2870,6 +2975,8 @@ syl_session|use|PackageImport|named|source=snapshot::PackageImport
 syl_session|use|PackageImport|named|source=workspace::PackageImport
 syl_session|use|PackageStageDiagnostics|named|source=model::PackageStageDiagnostics
 syl_session|use|PackageStageDiagnostics|named|source=snapshot::PackageStageDiagnostics
+syl_session|use|ParamValue|named|source=syl_elab::specialization::ParamValue
+syl_session|use|PathStop|named|source=model::PathStop
 syl_session|use|ProjectConfigBuilder|named|source=config::ProjectConfigBuilder
 syl_session|use|ProjectConfig|named|source=config::ProjectConfig
 syl_session|use|ProjectError|named|source=error::ProjectError
@@ -2877,8 +2984,15 @@ syl_session|use|ProjectManifest|named|source=manifest::ProjectManifest
 syl_session|use|ProjectResolver|named|source=resolver::ProjectResolver
 syl_session|use|Project|named|source=model::Project
 syl_session|use|Project|named|source=snapshot::Project
+syl_session|use|ResetMode|named|source=model::ResetMode
+syl_session|use|ResetPolarity|named|source=model::ResetPolarity
+syl_session|use|Reset|named|source=model::Reset
 syl_session|use|ResolvedSnapshot|named|source=model::ResolvedSnapshot
 syl_session|use|ResolvedSnapshot|named|source=snapshot::ResolvedSnapshot
+syl_session|use|Role|named|source=model::Role
+syl_session|use|SCHEMA_VERSION|named|source=model::SCHEMA_VERSION
+syl_session|use|SignalKind|named|source=model::SignalKind
+syl_session|use|Signal|named|source=model::Signal
 syl_session|use|SourceDatabaseDocument|named|source=snapshot::SourceDatabaseDocument
 syl_session|use|SourceDatabaseDocument|named|source=workspace::SourceDatabaseDocument
 syl_session|use|SourceDatabase|named|source=snapshot::SourceDatabase
@@ -2907,6 +3021,78 @@ syl_session|variant|syl_session::error::ProjectError::ReadDirEntry|{ path: std::
 syl_session|variant|syl_session::error::ProjectError::ReadDir|{ path: std::path::PathBuf, source: std::io::Error }
 syl_session|variant|syl_session::error::ProjectError::Read|{ path: std::path::PathBuf, source: std::io::Error }
 syl_session|variant|syl_session::error::ProjectError::StaleDocumentVersion|{ uri: String, requested: u64, current: u64 }
+syl_session|variant|syl_session::hardware::HardwareError::AmbiguousTop|{ candidates: Vec<String> }
+syl_session|variant|syl_session::hardware::HardwareError::Cancelled|unit
+syl_session|variant|syl_session::hardware::HardwareError::InvalidDesign|(String)
+syl_session|variant|syl_session::hardware::HardwareError::InvalidLimit|{ name: &str, max: usize }
+syl_session|variant|syl_session::hardware::HardwareError::LimitExceeded|(&str)
+syl_session|variant|syl_session::hardware::HardwareError::Unavailable|unit
+syl_session|variant|syl_session::hardware::HardwareError::UnknownSignal|{ name: String }
+syl_session|variant|syl_session::hardware::HardwareError::UnknownTop|{ name: String }
+syl_session|variant|syl_session::hardware::model::CrossingEvidence::CheckedSource|unit
+syl_session|variant|syl_session::hardware::model::CrossingEvidence::Connection|unit
+syl_session|variant|syl_session::hardware::model::CrossingEvidence::TrustedExtern|unit
+syl_session|variant|syl_session::hardware::model::CrossingKind::AsyncFifo|unit
+syl_session|variant|syl_session::hardware::model::CrossingKind::Custom|unit
+syl_session|variant|syl_session::hardware::model::CrossingKind::Handshake|unit
+syl_session|variant|syl_session::hardware::model::CrossingKind::Sample|unit
+syl_session|variant|syl_session::hardware::model::CrossingKind::TwoFlopSync|unit
+syl_session|variant|syl_session::hardware::model::Direction::Downstream|unit
+syl_session|variant|syl_session::hardware::model::Direction::Upstream|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Assertion|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Connection|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Continuous|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Extern|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Inout|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Log|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::MemoryInit|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::MemoryRead|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::MemoryWrite|unit
+syl_session|variant|syl_session::hardware::model::EdgeKind::Register|unit
+syl_session|variant|syl_session::hardware::model::InstanceKind::Extern|unit
+syl_session|variant|syl_session::hardware::model::InstanceKind::Inline|unit
+syl_session|variant|syl_session::hardware::model::InstanceKind::Module|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Bidirectional|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::ClockCrossing|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Constant|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Control|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::DynamicSelection|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Feedback|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Memory|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::MixedDepth|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Opaque|unit
+syl_session|variant|syl_session::hardware::model::LatencyReason::Undriven|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Bidirectional|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Constant|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Cycle|unit
+syl_session|variant|syl_session::hardware::model::PathStop::DepthLimit|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Input|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Memory|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Observation|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Opaque|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Output|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Sequential|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Undriven|unit
+syl_session|variant|syl_session::hardware::model::PathStop::Unused|unit
+syl_session|variant|syl_session::hardware::model::ResetMode::Async|unit
+syl_session|variant|syl_session::hardware::model::ResetMode::Sync|unit
+syl_session|variant|syl_session::hardware::model::ResetPolarity::ActiveHigh|unit
+syl_session|variant|syl_session::hardware::model::ResetPolarity::ActiveLow|unit
+syl_session|variant|syl_session::hardware::model::Role::Address|unit
+syl_session|variant|syl_session::hardware::model::Role::Clock|unit
+syl_session|variant|syl_session::hardware::model::Role::Condition|unit
+syl_session|variant|syl_session::hardware::model::Role::Data|unit
+syl_session|variant|syl_session::hardware::model::Role::Enable|unit
+syl_session|variant|syl_session::hardware::model::Role::Mask|unit
+syl_session|variant|syl_session::hardware::model::Role::Message|unit
+syl_session|variant|syl_session::hardware::model::Role::ResetValue|unit
+syl_session|variant|syl_session::hardware::model::Role::Reset|unit
+syl_session|variant|syl_session::hardware::model::SignalKind::Inout|unit
+syl_session|variant|syl_session::hardware::model::SignalKind::Input|unit
+syl_session|variant|syl_session::hardware::model::SignalKind::Memory|unit
+syl_session|variant|syl_session::hardware::model::SignalKind::Output|unit
+syl_session|variant|syl_session::hardware::model::SignalKind::Register|unit
+syl_session|variant|syl_session::hardware::model::SignalKind::Wire|unit
 syl_sim|enum|syl_sim::backend::CpuSimdMode|public
 syl_sim|enum|syl_sim::backend::GpuKernelMode|public
 syl_sim|enum|syl_sim::backend::ResolvedBackend|public

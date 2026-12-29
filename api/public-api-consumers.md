@@ -2705,14 +2705,89 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveHigh|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveLow|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_session|assoc_const|syl_session::manifest::ProjectManifest::FILE_NAME|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|constant|syl_session::hardware::model::SCHEMA_VERSION|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|constant|syl_session::manifest::MANIFEST_FILE_NAME|&str` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|enum|syl_session::config::ProjectConfigBuilderError|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|enum|syl_session::document::DocumentOrigin|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|enum|syl_session::error::ProjectError|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|enum|syl_session::hardware::HardwareError|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::CrossingEvidence|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::CrossingKind|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::Direction|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::EdgeKind|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::InstanceKind|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::LatencyReason|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::PathStop|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::ResetMode|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::ResetPolarity|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::Role|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::SignalKind|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::InspectOptions::max_depth|usize` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::InspectOptions::max_paths|usize` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::InspectOptions::signal|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|field|syl_session::hardware::location::SourceLocation::byte_end|usize` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|field|syl_session::hardware::location::SourceLocation::byte_start|usize` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|field|syl_session::hardware::location::SourceLocation::range|syl_span::SourceRange` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|field|syl_session::hardware::location::SourceLocation::uri|String` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::BitRange::dynamic|bool` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::BitRange::high|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::BitRange::low|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::CombinationalPath::bits|Vec<BitRange>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::CombinationalPath::direction|Direction` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::CombinationalPath::locations|Vec<Option<super::SourceLocation>>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::CombinationalPath::signals|Vec<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::CombinationalPath::stop|PathStop` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Crossing::destination_clock|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Crossing::evidence|CrossingEvidence` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Crossing::from|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Crossing::kind|CrossingKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Crossing::source_clock|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Crossing::source|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::Crossing::to|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::bits|BitRange` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::expansions|Vec<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::kind|EdgeKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::related_bits|Option<BitRange>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::role|Role` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::signal|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::source|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::Inspection::cdc_edges|Vec<Crossing>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::hierarchy|Vec<Instance>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::paths|Vec<CombinationalPath>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::schema_version|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::selected|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::signals|Vec<Signal>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::top|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::truncated|bool` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::canonical_path|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::definition|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::Instance::id|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::kind|InstanceKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::module|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::parameters|syl_elab::specialization::Bindings` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::parent|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::source|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::Latency::cycles|Option<u32>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Latency::reason|Option<LatencyReason>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Reset::mode|ResetMode` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Reset::polarity|ResetPolarity` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Reset::signal|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::clocks|Vec<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::consumers|Vec<Dependency>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::depth|Option<u32>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::domain|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::drivers|Vec<Dependency>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::id|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::instance|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::is_clock|bool` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::kind|SignalKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::latency|Latency` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::name|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::physical_name|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::reset|Option<Reset>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::source|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::Signal::unknown_clock|bool` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::width|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|method|syl_session::cancel::CancellationToken::cancel|fn(self: &Self)` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::cancel::CancellationToken::is_cancelled|fn(self: &Self) -> bool` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::cancel::CancellationToken::new|fn() -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2770,6 +2845,11 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|method|syl_session::document::SourceDocument::text|fn(self: &Self) -> &str` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::document::SourceDocument::uri|fn(self: &Self) -> &DocumentUri` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::document::SourceDocument::version|fn(self: &Self) -> DocumentVersion` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|method|syl_session::hardware::HardwareIndex::build|fn(snapshot: &AnalysisSnapshot, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|method|syl_session::hardware::HardwareIndex::for_uri|fn(snapshot: &AnalysisSnapshot, uri: &DocumentUri, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|method|syl_session::hardware::HardwareIndex::inspect|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<Inspection, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|method|syl_session::hardware::HardwareIndex::signals_at|fn(self: &Self, uri: &DocumentUri, position: SourcePosition) -> Vec<&str>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|method|syl_session::hardware::HardwareIndex::with_parameters|fn(snapshot: &AnalysisSnapshot, uri: Option<&DocumentUri>, top: Option<&str>, parameters: &Bindings, token: &CancellationToken) -> std::result::Result<Self, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|method|syl_session::hardware::location::SourceLocation::from_span|fn(map: &SourceMap, span: Span) -> Option<Self>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|method|syl_session::host::AnalysisHost::apply_document_changes_at_version|fn(self: &mut Self, uri: &DocumentUri, changes: &[TextDocumentEdit], version: DocumentVersion) -> Result<DocumentVersion, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::host::AnalysisHost::apply_manifest|fn(self: &mut Self, manifest: &ProjectManifest) -> Result<(), ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2910,7 +2990,18 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|struct|syl_session::database::revision::DatabaseRevision|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::document::DocumentVersion|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::document::SourceDocument|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|struct|syl_session::hardware::HardwareIndex|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::InspectOptions|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|struct|syl_session::hardware::location::SourceLocation|public` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|struct|syl_session::hardware::model::BitRange|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::CombinationalPath|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Crossing|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Dependency|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Inspection|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Instance|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Latency|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Reset|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Signal|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|struct|syl_session::host::AnalysisHost|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::import_resolver::ImportResolver|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::manifest::ProjectManifest|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2939,14 +3030,28 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|AnalysisHost|named|source=host::AnalysisHost` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|AnalysisSnapshot|named|source=model::AnalysisSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|AnalysisSnapshot|named|source=snapshot::AnalysisSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|Bindings|named|source=syl_elab::specialization::Bindings` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|BitRange|named|source=model::BitRange` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|CancellationToken|named|source=cancel::CancellationToken` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|CombinationalPath|named|source=model::CombinationalPath` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|CrossingEvidence|named|source=model::CrossingEvidence` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|CrossingKind|named|source=model::CrossingKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|Crossing|named|source=model::Crossing` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|DatabaseRevision|named|source=database::DatabaseRevision` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|DatabaseRevision|named|source=revision::DatabaseRevision` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|Dependency|named|source=model::Dependency` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|Direction|named|source=model::Direction` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|DocumentOrigin|named|source=document::DocumentOrigin` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|DocumentUri|named|source=uri::DocumentUri` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|DocumentVersion|named|source=document::DocumentVersion` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|EdgeKind|named|source=model::EdgeKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|FsVfs|named|source=vfs::FsVfs` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|ImportResolver|named|source=import_resolver::ImportResolver` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|Inspection|named|source=model::Inspection` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|InstanceKind|named|source=model::InstanceKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|Instance|named|source=model::Instance` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|LatencyReason|named|source=model::LatencyReason` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|Latency|named|source=model::Latency` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|MANIFEST_FILE_NAME|named|source=manifest::MANIFEST_FILE_NAME` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageGraph|named|source=snapshot::PackageGraph` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageGraph|named|source=workspace::PackageGraph` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2954,6 +3059,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|PackageImport|named|source=workspace::PackageImport` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageStageDiagnostics|named|source=model::PackageStageDiagnostics` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageStageDiagnostics|named|source=snapshot::PackageStageDiagnostics` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|ParamValue|named|source=syl_elab::specialization::ParamValue` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|PathStop|named|source=model::PathStop` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|ProjectConfigBuilder|named|source=config::ProjectConfigBuilder` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|ProjectConfig|named|source=config::ProjectConfig` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|ProjectError|named|source=error::ProjectError` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2961,8 +3068,15 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|ProjectResolver|named|source=resolver::ProjectResolver` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|Project|named|source=model::Project` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|Project|named|source=snapshot::Project` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|ResetMode|named|source=model::ResetMode` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|ResetPolarity|named|source=model::ResetPolarity` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|Reset|named|source=model::Reset` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|ResolvedSnapshot|named|source=model::ResolvedSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|ResolvedSnapshot|named|source=snapshot::ResolvedSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|Role|named|source=model::Role` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|SCHEMA_VERSION|named|source=model::SCHEMA_VERSION` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|SignalKind|named|source=model::SignalKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|Signal|named|source=model::Signal` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|SourceDatabaseDocument|named|source=snapshot::SourceDatabaseDocument` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|SourceDatabaseDocument|named|source=workspace::SourceDatabaseDocument` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|SourceDatabase|named|source=snapshot::SourceDatabase` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2991,6 +3105,78 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|variant|syl_session::error::ProjectError::ReadDir|{ path: std::path::PathBuf, source: std::io::Error }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::error::ProjectError::Read|{ path: std::path::PathBuf, source: std::io::Error }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::error::ProjectError::StaleDocumentVersion|{ uri: String, requested: u64, current: u64 }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|variant|syl_session::hardware::HardwareError::AmbiguousTop|{ candidates: Vec<String> }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::Cancelled|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::InvalidDesign|(String)` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::InvalidLimit|{ name: &str, max: usize }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::LimitExceeded|(&str)` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::Unavailable|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::UnknownSignal|{ name: String }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::UnknownTop|{ name: String }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingEvidence::CheckedSource|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingEvidence::Connection|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingEvidence::TrustedExtern|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingKind::AsyncFifo|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingKind::Custom|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingKind::Handshake|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingKind::Sample|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingKind::TwoFlopSync|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Direction::Downstream|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Direction::Upstream|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Assertion|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Connection|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Continuous|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Extern|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Inout|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Log|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::MemoryInit|unit` - CLI inspection and editor requests distinguish memory initializers from masked write dependencies.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::MemoryRead|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::MemoryWrite|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Register|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::InstanceKind::Extern|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::InstanceKind::Inline|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::InstanceKind::Module|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Bidirectional|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::ClockCrossing|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Constant|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Control|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::DynamicSelection|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Feedback|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Memory|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::MixedDepth|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Opaque|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Undriven|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Bidirectional|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Constant|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Cycle|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::DepthLimit|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Input|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Memory|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Observation|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Opaque|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Output|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Sequential|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Undriven|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Unused|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::ResetMode::Async|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::ResetMode::Sync|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::ResetPolarity::ActiveHigh|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::ResetPolarity::ActiveLow|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Address|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Clock|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Condition|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Data|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Enable|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Mask|unit` - CLI inspection and editor requests distinguish memory initializers from masked write dependencies.
+- `syl_session|variant|syl_session::hardware::model::Role::Message|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::ResetValue|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Reset|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::SignalKind::Inout|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::SignalKind::Input|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::SignalKind::Memory|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::SignalKind::Output|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::SignalKind::Register|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::SignalKind::Wire|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_sim|enum|syl_sim::backend::CpuSimdMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::GpuKernelMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::ResolvedBackend|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.

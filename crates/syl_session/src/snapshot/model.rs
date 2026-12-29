@@ -559,13 +559,7 @@ impl AnalysisSnapshot {
         &self,
         token: &CancellationToken,
     ) -> Result<Option<&ParametricHwDesign>, ProjectError> {
-        Self::check_cancellation(token)?;
-        if !self.diagnostics.is_empty() {
-            return Ok(None);
-        }
-        let output = catch_query(token, || {
-            self.with_db(|db, revision| workspace_elaboration_query(db, revision).clone())
-        })?;
+        let output = self.hardware_output_with_token(None, token)?;
         Ok(output.and_then(|value| retain::keep_elaboration(&self.answers, value).hwir()))
     }
 
