@@ -1,10 +1,7 @@
 use super::{ConstEvalEnv, ConstEvaluator};
 use crate::{
     CompileError, ConstEvalError,
-    ir::const_mir::{
-        ConstConversion, ConstExpr, ConstExprKind, ConstKind, ConstValue, ConstWord,
-        word::check_word_width,
-    },
+    ir::const_mir::{ConstConversion, ConstExpr, ConstKind, ConstValue, ConstWord},
     tir::ScalarDomain,
 };
 use num_bigint::BigInt;
@@ -35,7 +32,7 @@ impl ConstEvaluator<'_> {
         span: Span,
         env: &mut ConstEvalEnv,
     ) -> Result<ConstValue, CompileError> {
-        let input = self.domain(source);
+        let input = self.comparison_domain(source);
         let ScalarDomain::Word {
             width: Some(target),
             signed,
@@ -43,21 +40,18 @@ impl ConstEvaluator<'_> {
         else {
             return Ok(ConstValue::Unknown(ConstKind::Nat));
         };
-        check_word_width(target, span)?;
+        self.word_budget.materialize(target, span)?;
         let extend = |is_signed| match op {
             ConstConversion::SignExtend => true,
             ConstConversion::ZeroExtend | ConstConversion::Unsigned => false,
             _ => is_signed,
         };
-        let number = if let ConstExprKind::Integer(n) = source.kind() {
-            self.consume_step(source.span())?;
-            BigInt::from(*n)
-        } else {
+        let number = {
             let expected = Some(ScalarDomain::Word {
                 width: Some(target),
                 signed,
             });
-            match self.mir_expr_value_in(source, env, expected)? {
+            match self.mir_expr_value_in(source, env, input.or(expected))? {
                 ConstValue::Word(word) => word.integer(extend(word.is_signed())),
                 ConstValue::Nat(bits) => {
                     if let Some(ScalarDomain::Word {

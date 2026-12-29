@@ -1,11 +1,11 @@
-//! Const MIR stores hardware scalar *bits* in a u64. Keep arithmetic in the
-//! declaration's domain until the value crosses that representation boundary.
+//! Declaration domains, typed wrapping and hardware comparisons.
 use super::{ConstEvalEnv, ConstEvaluator};
 use crate::{
-    CompileError, ConstEvalError, TirError,
-    ir::const_mir::{ConstExpr, ConstExprKind, ConstKind, ConstValue, checked_integer_binary},
+    CompileError, ConstEvalError,
+    ir::const_mir::{ConstExpr, ConstExprKind, ConstKind, ConstValue, ConstWord, Integer},
     tir::ScalarDomain,
 };
+use num_bigint::BigInt;
 use syl_hir::{MirBinaryOp as B, MirUnaryOp as U};
 use syl_span::Span;
 
@@ -16,19 +16,30 @@ struct Word {
 }
 
 impl Word {
-    fn encode(self, value: i128, span: Span) -> Result<u64, CompileError> {
-        if self.width > 64 {
-            return u64::try_from(value).map_err(|_| {
-                CompileError::lowering_at(
-                    TirError::TypeMismatch {
-                        expected: "a constant scalar representable in 64 bits".into(),
-                        actual: format!("{}-bit value {value}", self.width),
-                    },
-                    span,
-                )
-            });
+    fn encode(self, value: Integer, span: Span) -> Result<ConstValue, CompileError> {
+        match value {
+            Integer::Inline(n) if self.width <= 64 => Ok(ConstValue::Nat(self.mask(n))),
+            n => ConstWord::encode(self.width, self.signed, n.into_big(), span),
         }
-        Ok((value as u64) & (u64::MAX >> (64 - self.width)))
+    }
+
+    fn mask(self, value: i128) -> u64 {
+        (value as u64) & (u64::MAX >> (64 - self.width))
+    }
+
+    fn normalize(self, value: Integer) -> Integer {
+        if let Integer::Inline(n) = value
+            && self.width <= 64
+        {
+            return Integer::Inline(self.decode(self.mask(n)));
+        }
+        let modulus = BigInt::from(1u8) << self.width;
+        let bits = value.into_big() & (&modulus - 1u8);
+        Integer::Wide(if self.signed && bits.bits() == self.width {
+            bits - modulus
+        } else {
+            bits
+        })
     }
 
     fn decode(self, bits: u64) -> i128 {
@@ -74,7 +85,7 @@ impl ConstEvaluator<'_> {
                 });
             }
             ConstExprKind::Conversion { op, width, value } => {
-                return Some(op.domain(*width, self.domain(value)));
+                return Some(op.domain(*width, self.comparison_domain(value)));
             }
             _ => {}
         }
@@ -85,10 +96,24 @@ impl ConstEvaluator<'_> {
         widths.expression_domain(expr.origin()?)
     }
 
+    // A natural alias may be assigned a hardware type. The initializer
+    // still saturates, but subsequent operations consume the assigned word.
+    fn output_domain(&self, expr: &ConstExpr) -> Option<ScalarDomain> {
+        match self.domain(expr) {
+            Some(ScalarDomain::Natural) => self
+                .program_layout?
+                .widths
+                .as_ref()?
+                .assigned_domain(expr.origin()?)
+                .or(Some(ScalarDomain::Natural)),
+            other => other,
+        }
+    }
+
     // A comparison can have two unnamed operands (e.g. S + 1 < 0). Find
     // the hardware type without looking through a natural declaration.
-    fn comparison_domain(&self, expr: &ConstExpr) -> Option<ScalarDomain> {
-        if let Some(domain) = self.domain(expr) {
+    pub(super) fn comparison_domain(&self, expr: &ConstExpr) -> Option<ScalarDomain> {
+        if let Some(domain) = self.output_domain(expr) {
             return matches!(domain, ScalarDomain::Word { .. }).then_some(domain);
         }
         if !arithmetic(expr) {
@@ -101,6 +126,29 @@ impl ConstEvaluator<'_> {
                 .or_else(|| self.comparison_domain(right)),
             _ => None,
         }
+    }
+
+    // A natural initializer still runs in its own domain. Convert the final
+    // nonnegative result only after the natural operation (e.g. 1 - 3).
+    pub(super) fn materialize_word(
+        &mut self,
+        value: ConstValue,
+        expr: &ConstExpr,
+        expected: Option<ScalarDomain>,
+    ) -> Result<ConstValue, CompileError> {
+        if let ConstValue::Nat(bits) = value
+            && let Some(ScalarDomain::Word {
+                width: Some(width @ 65..),
+                signed,
+            }) = self
+                .output_domain(expr)
+                .filter(|domain| matches!(domain, ScalarDomain::Word { .. }))
+                .or(expected)
+        {
+            self.word_budget.materialize(width, expr.span())?;
+            return ConstWord::encode(width, signed, BigInt::from(bits), expr.span());
+        }
+        Ok(value)
     }
 
     pub(super) fn word_value(
@@ -121,6 +169,7 @@ impl ConstEvaluator<'_> {
             let Some(width @ 1..) = width else {
                 return Ok(Some(ConstValue::Unknown(ConstKind::Bool)));
             };
+            self.word_budget.materialize(width, expr.span())?;
             let word = Word { width, signed };
             let (Some((a, _)), Some((b, _))) = (
                 self.operand(left, env, word)?,
@@ -128,17 +177,18 @@ impl ConstEvaluator<'_> {
             ) else {
                 return Ok(Some(ConstValue::Unknown(ConstKind::Bool)));
             };
+            let cmp = a.compare(b);
             return Ok(Some(ConstValue::Bool(match op {
-                B::Eq => a == b,
-                B::NotEq => a != b,
-                B::Lt => a < b,
-                B::LtEq => a <= b,
-                B::Gt => a > b,
-                B::GtEq => a >= b,
+                B::Eq => cmp.is_eq(),
+                B::NotEq => !cmp.is_eq(),
+                B::Lt => cmp.is_lt(),
+                B::LtEq => cmp.is_le(),
+                B::Gt => cmp.is_gt(),
+                B::GtEq => cmp.is_ge(),
                 _ => unreachable!(),
             })));
         }
-        if !arithmetic(expr) {
+        if !arithmetic(expr) && !matches!(expr.kind(), ConstExprKind::Integer(_)) {
             return Ok(None);
         }
         let Some(ScalarDomain::Word { width, signed }) = self.domain(expr).or(expected) else {
@@ -147,10 +197,16 @@ impl ConstEvaluator<'_> {
         let Some(width @ 1..) = width else {
             return Ok(Some(ConstValue::Unknown(ConstKind::Nat)));
         };
+        self.word_budget.materialize(width, expr.span())?;
         let word = Word { width, signed };
+        if let ConstExprKind::Integer(n) = expr.kind() {
+            return word
+                .encode(Integer::literal(*n, true), expr.span())
+                .map(Some);
+        }
         let result = self.integer_operation(expr, env, word)?;
         Ok(Some(match result {
-            Some((value, _)) => ConstValue::Nat(word.encode(value, expr.span())?),
+            Some((value, _)) => word.encode(value, expr.span())?,
             None => ConstValue::Unknown(ConstKind::Nat),
         }))
     }
@@ -162,20 +218,36 @@ impl ConstEvaluator<'_> {
         expr: &ConstExpr,
         env: &mut ConstEvalEnv,
         word: Word,
-    ) -> Result<Option<(i128, bool)>, CompileError> {
-        let domain = self.domain(expr);
+    ) -> Result<Option<(Integer, bool)>, CompileError> {
+        let domain = self.output_domain(expr);
         if domain.is_none() && arithmetic(expr) {
             self.consume_step(expr.span())?;
             return self.integer_operation(expr, env, word);
         }
+        if let ConstExprKind::Integer(n) = expr.kind()
+            && domain.is_none()
+        {
+            self.consume_step(expr.span())?;
+            return Ok(Some((Integer::literal(*n, true), false)));
+        }
         match self.mir_expr_value(expr, env)? {
+            ConstValue::Word(n) => {
+                self.word_budget.materialize(n.width(), expr.span())?;
+                Ok(Some((Integer::Wide(n.integer(n.is_signed())), true)))
+            }
             ConstValue::Nat(bits) => match domain {
                 Some(ScalarDomain::Word {
                     width: Some(width @ 1..),
                     signed,
-                }) => Ok(Some((Word { width, signed }.decode(bits), true))),
+                }) => Ok(Some((
+                    Integer::Inline(Word { width, signed }.decode(bits)),
+                    true,
+                ))),
                 Some(ScalarDomain::Word { .. }) => Ok(None),
-                _ => Ok(Some((i128::from(bits), false))),
+                _ => Ok(Some((
+                    Integer::literal(bits.into(), word.width > 64),
+                    false,
+                ))),
             },
             ConstValue::Unknown(ConstKind::Nat) => Ok(None),
             _ => Err(self.const_error(ConstEvalError::InvalidConstBinaryExpression, expr.span())),
@@ -187,7 +259,7 @@ impl ConstEvaluator<'_> {
         expr: &ConstExpr,
         env: &mut ConstEvalEnv,
         word: Word,
-    ) -> Result<Option<(i128, bool)>, CompileError> {
+    ) -> Result<Option<(Integer, bool)>, CompileError> {
         let invalid =
             || CompileError::lowering_at(ConstEvalError::InvalidConstBinaryExpression, expr.span());
         let (value, typed) = match expr.kind() {
@@ -197,9 +269,9 @@ impl ConstEvaluator<'_> {
                 };
                 (
                     if *op == U::Neg {
-                        n.checked_neg().ok_or_else(invalid)?
+                        n.negate(expr.span())?
                     } else {
-                        !n
+                        n.invert()
                     },
                     typed,
                 )
@@ -212,29 +284,29 @@ impl ConstEvaluator<'_> {
                     return Ok(None);
                 };
                 let typed = a_typed || b_typed;
-                let value = match op {
-                    B::Mul if typed && word.width <= 64 => a.wrapping_mul(b),
-                    B::Shl if typed && word.width <= 64 && b >= 0 => {
-                        if b >= i128::from(word.width) {
-                            0
-                        } else {
-                            a << b
+                // >> follows the input's signedness. >>> always fills from
+                // its top bit, even when the result remains unsigned.
+                let (op, a) = match *op {
+                    B::Shr if typed && word.signed => (B::AShr, a),
+                    B::AShr if typed && !word.signed => (
+                        B::AShr,
+                        Word {
+                            signed: true,
+                            ..word
                         }
-                    }
-                    B::Shr if typed && b >= 0 => {
-                        i128::from(word.encode(a, expr.span())?) >> b.min(64)
-                    }
-                    _ => checked_integer_binary(*op, a, b, expr.span())?.ok_or_else(invalid)?,
+                        .normalize(a),
+                    ),
+                    op => (op, a),
                 };
+                let value = self
+                    .word_budget
+                    .binary(op, (a, b), typed.then_some(word.width), expr.span())?
+                    .ok_or_else(invalid)?;
                 (value, typed)
             }
             _ => unreachable!("only integer operations enter this path"),
         };
-        let value = if typed {
-            word.decode(word.encode(value, expr.span())?)
-        } else {
-            value
-        };
+        let value = if typed { word.normalize(value) } else { value };
         Ok(Some((value, typed)))
     }
 }

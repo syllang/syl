@@ -11,14 +11,15 @@ impl TirConstEnv {
         id: LocalId,
         value: &HirBodyExpr,
         checker: &TypePhaseChecker,
-    ) {
-        if let Some(bits) = self.word_bits(value, checker) {
+    ) -> Result<(), CompileError> {
+        if let Some(bits) = self.word_value(value, checker)? {
             self.words.insert(id, bits);
         } else if let Ok(Some(span)) =
             self.selected_overlap(value, checker, true, &mut BTreeSet::new())
         {
             self.overlapping_words.insert(id, span);
         }
+        Ok(())
     }
 
     // A unique select is valid hardware even if its runtime check can
@@ -91,7 +92,7 @@ impl TirConstEnv {
                     return Ok(Some(span));
                 }
                 if self.const_bool_value(target, checker).is_none()
-                    && self.condition_number(target, checker).is_none()
+                    && self.condition_bit(target, checker).is_none()
                 {
                     return Ok(None);
                 }
@@ -114,7 +115,7 @@ impl TirConstEnv {
                     }
                     let Some(active) = self
                         .const_bool_value(&arm.pattern, checker)
-                        .or_else(|| self.condition_number(&arm.pattern, checker).map(|v| v != 0))
+                        .or_else(|| self.condition_bit(&arm.pattern, checker))
                     else {
                         return Ok(None);
                     };

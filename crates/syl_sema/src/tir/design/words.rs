@@ -86,6 +86,19 @@ impl PackedWidthResolver {
         self.declared_scalar(def, &self.0.fns().get(&def)?.ret_ty.as_ref()?.ty)
     }
 
+    pub(crate) fn assigned_domain(&self, id: ExprId) -> Option<ScalarDomain> {
+        self.2.expressions.get(&id).copied().or_else(|| {
+            let HirResolution::Def(def) = self.0.expr_resolutions().get(&id)? else {
+                return None;
+            };
+            self.2
+                .bindings
+                .get(&BindingRef::Def(*def))
+                .copied()
+                .or_else(|| self.declared_scalar(*def, self.0.consts().get(def)?.ty.as_ref()?))
+        })
+    }
+
     pub(crate) fn expression_domain(&self, id: ExprId) -> Option<ScalarDomain> {
         match self.0.expr_resolutions().get(&id) {
             Some(HirResolution::Def(def)) if self.0.consts().contains_key(def) => {

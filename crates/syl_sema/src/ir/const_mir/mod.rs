@@ -16,12 +16,15 @@ mod eval;
 mod integer;
 mod lower;
 mod metrics;
+mod numeric;
 mod word;
 
 pub(crate) const STEP_LIMIT: usize = 10_000;
 
 pub use eval::{ConstEvalEnv, ConstEvaluator};
 pub(crate) use integer::checked_integer_binary;
+pub(crate) use numeric::{Integer, WordBudget};
+pub(crate) use word::MAX_WORD_BITS;
 pub use word::{ConstConversion, ConstWord};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

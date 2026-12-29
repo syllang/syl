@@ -27,7 +27,7 @@ pub(super) struct TirConstEnv {
     owner: DefId,
     bindings: BTreeMap<LocalId, TirConstBinding>,
     // Packed values are available to const MIR without becoming naturals.
-    pub(super) words: BTreeMap<LocalId, u64>,
+    pub(super) words: BTreeMap<LocalId, TirConstValue>,
     overlapping_words: BTreeMap<LocalId, syl_span::Span>,
     pub(super) visible: BTreeMap<String, LocalId>,
     visited: BTreeSet<DefId>,

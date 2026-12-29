@@ -1,9 +1,8 @@
-use crate::hir::view::HirDesignViewExt;
 use crate::{
     CompileError, TirError,
     tir::{TypePhaseChecker, consts::TirConstEnv, extension_method::method_callee},
 };
-use syl_hir::{DefId, HirBodyExpr, HirExprNode, resolution::HirResolution};
+use syl_hir::{HirBodyExpr, HirExprNode};
 use syl_syntax::{BinaryOp, UnaryOp};
 
 impl TypePhaseChecker {
@@ -260,10 +259,9 @@ impl TypePhaseChecker {
                         continue;
                     }
                     self.check_static_path(&arm.pattern, env, false, expected)?;
-                    let selected = env.const_bool_value(&arm.pattern, self).or_else(|| {
-                        env.condition_number(&arm.pattern, self)
-                            .map(|value| value != 0)
-                    });
+                    let selected = env
+                        .const_bool_value(&arm.pattern, self)
+                        .or_else(|| env.condition_bit(&arm.pattern, self));
                     match selected {
                         Some(true) => return visit(&arm.value),
                         Some(false) => {}
@@ -283,79 +281,5 @@ impl TypePhaseChecker {
             _ => {}
         }
         Ok(())
-    }
-
-    pub(super) fn hardware_integer(
-        &self,
-        expr: &HirBodyExpr,
-    ) -> Result<Option<i128>, CompileError> {
-        self.fold_integer(self.current_owner()?, expr)
-    }
-
-    // None represents a symbolic operand. Overflow and invalid arithmetic
-    // on known operands are errors, never deferred integer conversions.
-    fn fold_integer(&self, owner: DefId, expr: &HirBodyExpr) -> Result<Option<i128>, CompileError> {
-        let invalid =
-            || CompileError::lowering_at(TirError::InvalidElaborationExpression, expr.span());
-        let eval = |e: &HirBodyExpr| self.fold_integer(owner, e);
-        let n = match &expr.node {
-            HirExprNode::Int(n) => i128::try_from(*n).map_err(|_| invalid())?,
-            HirExprNode::Group(inner) => return eval(inner),
-            HirExprNode::Ident(_) => match self.hir.expr_resolution(owner, expr)? {
-                Some(HirResolution::Local(id)) => {
-                    return Ok(self.local_nats.get(&id).copied().map(i128::from));
-                }
-                Some(HirResolution::Def(id)) => {
-                    let Some(item) = self.hir.consts().get(&id) else {
-                        return Ok(None);
-                    };
-                    // A declaration checks its initializer in the natural
-                    // domain. Only the surrounding hardware expression uses
-                    // signed literal folding.
-                    if item
-                        .ty
-                        .as_ref()
-                        .is_some_and(|ty| ty.path_name() != Some("nat"))
-                    {
-                        return Ok(None);
-                    }
-                    return Ok(self.nat_value(id, &item.value).map(i128::from));
-                }
-                _ => return Ok(None),
-            },
-            HirExprNode::Unary {
-                op: UnaryOp::Neg,
-                expr,
-            } => {
-                if matches!(expr.node,HirExprNode::Int(n) if n==1u128<<127) {
-                    return Ok(Some(i128::MIN));
-                }
-                let Some(n) = eval(expr)? else {
-                    return Ok(None);
-                };
-                n.checked_neg().ok_or_else(invalid)?
-            }
-            HirExprNode::Binary { op, left, right } => {
-                let (Some(a), Some(b)) = (eval(left)?, eval(right)?) else {
-                    return Ok(None);
-                };
-                return crate::ir::const_mir::checked_integer_binary(
-                    (*op).into(),
-                    a,
-                    b,
-                    expr.span(),
-                );
-            }
-            _ => {
-                let value = self.nat_value(owner, expr);
-                if value.is_none() && matches!(expr.node, HirExprNode::Call { .. }) {
-                    let env =
-                        TirConstEnv::from_generics(owner, self.signature_generics(owner), self);
-                    env.check_natural_call(expr, self)?;
-                }
-                return Ok(value.map(i128::from));
-            }
-        };
-        Ok(Some(n))
     }
 }

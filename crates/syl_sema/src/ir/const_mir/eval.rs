@@ -58,6 +58,7 @@ pub struct ConstEvaluator<'program> {
     call_stack: Vec<String>,
     step_limit: usize,
     remaining_steps: usize,
+    word_budget: super::WordBudget,
     call_cache: BTreeMap<ConstCallKey, ConstValue>,
     expr_values: BTreeMap<ExprId, ConstValue>,
 }
@@ -88,6 +89,7 @@ impl<'program> ConstEvaluator<'program> {
             call_stack: Vec::new(),
             step_limit,
             remaining_steps: step_limit,
+            word_budget: super::WordBudget::default(),
             call_cache: BTreeMap::new(),
             expr_values: BTreeMap::new(),
         }
@@ -104,6 +106,7 @@ impl<'program> ConstEvaluator<'program> {
     ) -> Result<ConstValue, CompileError> {
         self.call_stack.clear();
         self.remaining_steps = self.step_limit;
+        self.word_budget = super::WordBudget::default();
         self.expr_values.clear();
         self.mir_expr_value(expr, env)
     }
@@ -325,7 +328,13 @@ impl<'program> ConstEvaluator<'program> {
                         ));
                     }
                 },
-                Terminator::Return(Some(expr)) => return self.mir_expr_value(expr, env),
+                Terminator::Return(Some(expr)) => {
+                    let expected = self
+                        .program_layout
+                        .and_then(|p| p.widths.as_ref())
+                        .and_then(|w| w.result_domain(function.def()));
+                    return self.mir_expr_value_in(expr, env, expected);
+                }
                 Terminator::Return(None) => {
                     return Err(CompileError::lowering_at(
                         ConstEvalError::InvalidElaborationExpression,
@@ -520,6 +529,7 @@ impl<'program> ConstEvaluator<'program> {
                 ));
             }
         }?;
+        let value = self.materialize_word(value, expr, expected)?;
         if let Some(origin) = expr.origin() {
             self.expr_values.insert(origin, value.clone());
         }

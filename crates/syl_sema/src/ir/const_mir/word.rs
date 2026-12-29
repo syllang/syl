@@ -62,14 +62,31 @@ impl ConstWord {
         self.limbs.iter().all(|&n| n == 0)
     }
 
+    /// Read packed bits without truncation, for consumers such as memory images.
+    pub fn to_u128(&self) -> Option<u128> {
+        self.limbs[2..]
+            .iter()
+            .all(|&n| n == 0)
+            .then(|| u128::from(self.limbs[0]) | (u128::from(self.limbs[1]) << 64))
+    }
+
     /// Returns no decision for patterns outside the integer domain.
     pub fn matches_pattern(&self, pattern: &MirPattern) -> Option<bool> {
         match pattern {
             MirPattern::Int(n, _) => {
                 Some(self.limbs[0] == *n && self.limbs[1..].iter().all(|&n| n == 0))
             }
+            MirPattern::NegativeInt(0, _) if self.signed => Some(self.is_zero()),
             MirPattern::NegativeInt(n, _) if self.signed => {
-                Some(self.integer(true) == -BigInt::from(*n))
+                // A pattern magnitude fits one limb. All higher bits of
+                // a negative pattern are sign bits, including partial limbs.
+                let last = self.limbs.len() - 1;
+                let top = u64::MAX >> (63 - ((self.width - 1) % 64));
+                Some(
+                    self.limbs[0] == n.wrapping_neg()
+                        && self.limbs[last] == top
+                        && self.limbs[1..last].iter().all(|&n| n == u64::MAX),
+                )
             }
             MirPattern::Wildcard(_) => Some(true),
             _ => None,

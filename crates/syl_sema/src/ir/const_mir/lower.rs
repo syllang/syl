@@ -113,10 +113,9 @@ impl<'a> ExprLowerer<'a> {
                 _ => ConstExpr::local(self.local_ref_for_expr(expr, name), expr.span())
                     .with_origin(expr.id()),
             },
-            HirExprNode::Int(value) => match u64::try_from(*value) {
-                Ok(n) => ConstExpr::nat(n, expr.span()).with_origin(expr.id()),
-                Err(_) => self.unsupported_expr(expr.span(), expr.id()),
-            },
+            HirExprNode::Int(value) => {
+                ConstExpr::integer(*value, expr.span()).with_origin(expr.id())
+            }
             HirExprNode::Bool(value) => {
                 ConstExpr::bool_value(*value, expr.span()).with_origin(expr.id())
             }
@@ -183,6 +182,29 @@ impl<'a> ExprLowerer<'a> {
                     )
                     .with_origin(expr.id());
                 }
+                if let HirExprNode::Ident(name) = &root.node
+                    && let [arg] = args.as_slice()
+                    && arg.name.is_none()
+                    && matches!(self.ctx.expr_resolution(self.owner, root), Ok(None))
+                {
+                    let width = match &callee.node {
+                        HirExprNode::GenericApp { args, .. } => {
+                            let [width] = args.as_slice() else {
+                                return self.unsupported_expr(expr.span(), expr.id());
+                            };
+                            let Some(n) = self.conversion_width(width) else {
+                                return self.unsupported_expr(expr.span(), expr.id());
+                            };
+                            Some(n)
+                        }
+                        _ => None,
+                    };
+                    if let Some(converted) =
+                        ConstExpr::conversion(name, width, self.lower_expr(&arg.value), expr.span())
+                    {
+                        return converted.with_origin(expr.id());
+                    }
+                }
                 let Ok(Some(HirResolution::Def(def))) = self.ctx.expr_resolution(self.owner, root)
                 else {
                     return self.unsupported_expr(expr.span(), expr.id());
@@ -212,6 +234,15 @@ impl<'a> ExprLowerer<'a> {
             HirExprNode::Unsupported => self.unsupported_expr(expr.span(), expr.id()),
             _ => self.unsupported_expr(expr.span(), expr.id()),
         }
+    }
+
+    fn conversion_width(&self, arg: &MirTypeRef) -> Option<u64> {
+        if let Some(n) = arg.path_name().and_then(|name| name.parse().ok()) {
+            return Some(n);
+        }
+        let bits = MirTypeRef::path_type(vec!["Bits".into()], arg.span());
+        let ty = MirTypeRef::generic_type(bits, vec![arg.clone()], arg.span());
+        self.ctx.widths()?.width(self.owner, &ty)
     }
 
     fn lower_function_call(
