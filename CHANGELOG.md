@@ -5,9 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+See the [simulator changelog](crates/syl_sim/CHANGELOG.md) for `syl_sim`.
+
 ## [Unreleased]
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/sylc-v0.1.0) - 2026-12-27
+## `sylc` - [0.1.0](https://github.com/syllang/syl/releases/tag/sylc-v0.1.0) - 2026-12-27
 
 ### Added
 
@@ -54,7 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *(api+syl_elab+sylc)* align public api surface
 - *(conformance+syl_elab+sylc)* align builtin fixture names
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/syl_lsp-v0.1.0) - 2026-12-27
+## `syl_lsp` - [0.1.0](https://github.com/syllang/syl/releases/tag/syl_lsp-v0.1.0) - 2026-12-27
 
 ### Added
 
@@ -67,7 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - *(language+sylc+toolchain)* move analysis ownership to Salsa queries ([#19](https://github.com/syllang/syl/pull/19))
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/syl-v0.1.0) - 2026-12-27
+## `syl` - [0.1.0](https://github.com/syllang/syl/releases/tag/syl-v0.1.0) - 2026-12-27
 
 ### Added
 
@@ -75,7 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *(cli+ide+toolchain)* add syl.toml manifest, opaque summary loading, and sylc CLI upgrade ([#22](https://github.com/syllang/syl/pull/22))
 - *(.)* add initial Syl compiler baseline ([#1](https://github.com/syllang/syl/pull/1))
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/syl_query-v0.1.0) - 2026-12-27
+## `syl_query` - [0.1.0](https://github.com/syllang/syl/releases/tag/syl_query-v0.1.0) - 2026-12-27
 
 ### Added
 
@@ -91,7 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *(syl_syntax)* split Parser methods by concern ([#14](https://github.com/syllang/syl/pull/14))
 - *(frontend+backend+ide)* expand pipeline public type rustdoc
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/syl_session-v0.1.0) - 2026-12-27
+## `syl_session` - [0.1.0](https://github.com/syllang/syl/releases/tag/syl_session-v0.1.0) - 2026-12-27
 
 ### Added
 
@@ -114,7 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *(frontend+backend+ide)* expand pipeline public type rustdoc
 - *(syl_sema)* [**breaking**] drop empty SemanticCompiler entrypoint
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/syl_elab-v0.1.0) - 2026-12-27
+## `syl_elab` - [0.1.0](https://github.com/syllang/syl/releases/tag/syl_elab-v0.1.0) - 2026-12-27
 
 ### Added
 
@@ -173,7 +175,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *(api+syl_elab+sylc)* align public api surface
 - *(conformance+syl_elab+sylc)* align builtin fixture names
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/syl_sema-v0.1.0) - 2026-12-27
+## `syl_sema` - [0.1.0](https://github.com/syllang/syl/releases/tag/syl_sema-v0.1.0) - 2026-12-27
 
 ### Added
 
@@ -234,7 +236,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *(syl_hir+syl_sema+syl_syntax)* apply rustfmt baseline fixes
 - *(syl_sema)* apply rustfmt baseline fixes
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/syl_hir-v0.1.0) - 2026-12-27
+## `syl_hir` - [0.1.0](https://github.com/syllang/syl/releases/tag/syl_hir-v0.1.0) - 2026-12-27
 
 ### Added
 
@@ -255,7 +257,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *(syl_hir)* [**breaking**] encapsulate HirDesign fields behind getset accessors ([#16](https://github.com/syllang/syl/pull/16))
 - *(syl_hir+syl_sema+syl_syntax)* apply rustfmt baseline fixes
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/syl_syntax-v0.1.0) - 2026-12-27
+## `syl_syntax` - [0.1.0](https://github.com/syllang/syl/releases/tag/syl_syntax-v0.1.0) - 2026-12-27
 
 ### Added
 
@@ -284,7 +286,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *(syl_elab+syl_sema+syl_syntax)* apply rustfmt baseline fixes
 - *(syl_hir+syl_sema+syl_syntax)* apply rustfmt baseline fixes
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/syl_emit-v0.1.0) - 2026-12-27
+## `syl_emit` - [0.1.0](https://github.com/syllang/syl/releases/tag/syl_emit-v0.1.0) - 2026-12-27
 
 ### Added
 
@@ -308,7 +310,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *(language+sylc+toolchain)* move analysis ownership to Salsa queries ([#19](https://github.com/syllang/syl/pull/19))
 - *(frontend+backend+ide)* expand pipeline public type rustdoc
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/syl_hw-v0.1.0) - 2026-12-27
+## `syl_hw` - [0.1.0](https://github.com/syllang/syl/releases/tag/syl_hw-v0.1.0) - 2026-12-27
 
 ### Added
 
@@ -324,7 +326,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - *(frontend+backend+ide)* expand pipeline public type rustdoc
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/syl_span-v0.1.0) - 2026-12-27
+## `syl_span` - [0.1.0](https://github.com/syllang/syl/releases/tag/syl_span-v0.1.0) - 2026-12-27
 
 ### Added
 
@@ -333,6 +335,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Other
 
 - *(language+sylc+toolchain)* move analysis ownership to Salsa queries ([#19](https://github.com/syllang/syl/pull/19))
-# Changelog
-
-All notable changes to Syl will be documented in this file.
