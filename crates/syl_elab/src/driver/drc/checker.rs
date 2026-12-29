@@ -77,8 +77,9 @@ impl<'a> DriverDrcChecker<'a> {
         self.collect_read_completeness();
         self.collect_signal_activity();
         self.errors.extend(super::comb::collect_errors(self.eir));
-        self.errors
-            .extend(super::memory::MemoryPortDrcChecker::new(self.eir).collect_errors());
+        self.errors.extend(
+            super::memory::MemoryPortDrcChecker::new(self.eir, self.facts).collect_errors(),
+        );
         self.errors.extend(
             super::cdc::CdcChecker::new(self.eir, self.facts, self.opaque_summaries)
                 .collect_errors(),

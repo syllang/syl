@@ -176,7 +176,7 @@ impl<'a> PlaceBounds<'a> {
                 let DriverPlace::Object(obj) = self.root_place(base)? else {
                     return None;
                 };
-                let w = self.objects.sibling_width(obj.id(), name)?;
+                let w = self.objects.sibling_width(obj.id(), name, self.guard)?;
                 1u64.checked_shl(w.try_into().ok()?)?.checked_sub(1)
             }
             D::Binary {

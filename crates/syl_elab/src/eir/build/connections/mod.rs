@@ -462,8 +462,10 @@ where
                 | ElabStmt::Reg {
                     name, ty: Some(ty), ..
                 } => {
-                    let ty = self.subst_type_vars(ty, &env.type_replacements);
-                    env.insert(name, EirExpr::ident(env.local_name(name)), ty);
+                    if env.var(name).is_none() {
+                        let ty = self.subst_type_vars(ty, &env.type_replacements);
+                        env.insert(name, EirExpr::ident(env.local_name(name)), ty);
+                    }
                 }
                 ElabStmt::ElabIf {
                     then_block,

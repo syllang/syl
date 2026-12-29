@@ -240,7 +240,7 @@ where
     pub(super) fn drive_value(
         &self,
         value: &ElabExpr,
-        target: Option<&str>,
+        target: Option<&crate::mir::MirTypeRef>,
         env: &Env,
     ) -> Result<EirExpr, CompileError> {
         let rhs = self.elab_expr(value, env);
@@ -248,9 +248,9 @@ where
         // literal limbs is self-sized. Apply the destination width explicitly.
         if let ElabExprNode::Int(n) = value.node
             && n > i32::MAX as u128
-            && let Some(var) = target.and_then(|name| env.var(name))
+            && let Some(ty) = target
         {
-            let width = self.width_expr(env.owner, &var.ty);
+            let width = self.width_expr(env.owner, ty);
             let required = 128 - n.leading_zeros();
             if let Some(w) = Self::eval_local_nat_expr(&width, env)
                 && w < u64::from(required)

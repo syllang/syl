@@ -7,7 +7,7 @@ use crate::{
     driver::{
         CreateFact, CreateKind, DriveEffect, DriveFact, DriverCellSummary, DriverFacts, ReadFact,
     },
-    eir::{EirDesign, EirDriveKind, EirInstance, EirItem, EirObjectKind},
+    eir::{EirDesign, EirDriveKind, EirGuard, EirInstance, EirItem, EirObjectKind},
 };
 use std::collections::BTreeMap;
 use syl_sema::{OpaqueItemKind, OpaqueSummaryTable};
@@ -38,7 +38,7 @@ impl<'a> DriverFactsCollector<'a> {
     }
 
     pub(crate) fn collect(mut self) -> Result<DriverFacts, Vec<CompileError>> {
-        self.index_objects();
+        self.index_ports();
         self.collect_creates();
         self.collect_drive_facts();
         self.collect_read_facts();
@@ -59,17 +59,17 @@ impl<'a> DriverFactsCollector<'a> {
         ))
     }
 
-    fn index_objects(&mut self) {
+    fn index_ports(&mut self) {
         self.objects = DriverObjectTable::new();
         for module in self.eir.modules() {
             for port in module.ports() {
-                self.objects
-                    .intern_with_bound(module.name(), port.name(), port.width_bound());
+                self.objects.intern_with_bound(
+                    module.name(),
+                    port.name(),
+                    port.width_bound(),
+                    &EirGuard::root(),
+                );
             }
-        }
-        for object in self.eir.objects() {
-            self.objects
-                .intern_with_bound(object.module(), object.name(), object.width_bound());
         }
     }
 
@@ -80,13 +80,19 @@ impl<'a> DriverFactsCollector<'a> {
                 EirObjectKind::Signal => CreateKind::Signal,
                 EirObjectKind::Storage => CreateKind::Storage,
             };
-            let object_id = self.objects.intern(object.module(), object.name());
+            let object_id = self.objects.intern_with_bound(
+                object.module(),
+                object.name(),
+                object.width_bound(),
+                object.guard(),
+            );
             self.creates.push(CreateFact::new(
                 object.module(),
                 object.name(),
                 object_id,
                 kind,
                 object.activity(),
+                object.guard().clone(),
                 object.origin().clone(),
             ));
         }
@@ -95,7 +101,7 @@ impl<'a> DriverFactsCollector<'a> {
     fn collect_drive_facts(&mut self) {
         for drive in self.eir.drives() {
             let target = match self
-                .place_resolver(drive.module())
+                .place_resolver(drive.module(), drive.guard())
                 .resolve_place(drive.target_place())
             {
                 Ok(target) => target,
@@ -135,7 +141,7 @@ impl<'a> DriverFactsCollector<'a> {
     fn collect_read_facts(&mut self) {
         for read in self.eir.reads() {
             let source = match self
-                .place_resolver(read.module())
+                .place_resolver(read.module(), read.guard())
                 .resolve_place(read.source_place())
             {
                 Ok(source) => source,
@@ -157,8 +163,9 @@ impl<'a> DriverFactsCollector<'a> {
     fn place_resolver<'module, 'objects>(
         &'objects self,
         module: &'module str,
+        scope: &'module EirGuard,
     ) -> DriverPlaceResolver<'module, 'objects> {
-        DriverPlaceResolver::new(module, &self.objects)
+        DriverPlaceResolver::new(module, scope, &self.objects)
     }
 
     fn place_error(&self, error: DriverPlaceError, span: syl_span::Span) -> CompileError {
