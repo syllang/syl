@@ -1,7 +1,7 @@
 use super::SourceLocation;
+use crate::instance::json::serialize_parameters;
 use serde::Serialize;
-use std::collections::BTreeMap;
-use syl_elab::specialization::{Bindings, ParamValue};
+use syl_elab::specialization::Bindings;
 
 /// Version of the serialized inspection contract shared by CLI and IDE clients.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -45,31 +45,6 @@ pub struct Instance {
     /// Call site, or the definition for the root.
     pub source: Option<SourceLocation>,
     pub definition: Option<SourceLocation>,
-}
-
-fn serialize_parameters<S: serde::Serializer>(
-    values: &Bindings,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    #[derive(Serialize)]
-    #[serde(untagged)]
-    enum Value {
-        Natural(String),
-        Bool(bool),
-    }
-    values
-        .iter()
-        .map(|(key, value)| {
-            (
-                key,
-                match value {
-                    ParamValue::Nat(value) => Value::Natural(value.to_string()),
-                    ParamValue::Bool(value) => Value::Bool(*value),
-                },
-            )
-        })
-        .collect::<BTreeMap<_, _>>()
-        .serialize(serializer)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

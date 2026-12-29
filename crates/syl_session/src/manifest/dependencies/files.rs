@@ -31,7 +31,7 @@ fn relative(path: &Path) -> Result<String, ProjectError> {
     Ok(name)
 }
 
-pub(super) fn location(base: &Path, target: &Path) -> Result<String, ProjectError> {
+pub(in crate::manifest) fn location(base: &Path, target: &Path) -> Result<String, ProjectError> {
     let common = base
         .ancestors()
         .find(|dir| target.starts_with(dir))

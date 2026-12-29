@@ -7,6 +7,7 @@ mod opaque_tests;
 mod tests;
 
 use crate::{FsVfs, ProjectConfig, ProjectError, Vfs};
+pub(crate) use dependencies::digest as sha256;
 pub use dependencies::{DependencyLock, GitDependency, LOCK_FILE_NAME, LockedPackage};
 use dependencies::{DependencySet, Operation, RawDependency};
 pub(crate) use dependencies::{ImportScope, PackageCatalog};
@@ -23,6 +24,7 @@ pub const MANIFEST_FILE_NAME: &str = "syl.toml";
 #[non_exhaustive]
 pub struct ProjectManifest {
     manifest_path: PathBuf,
+    pub(crate) sha256: String,
     root_dir: PathBuf,
     name: Option<String>,
     version: Option<String>,
@@ -161,6 +163,7 @@ impl ProjectManifest {
         };
         let manifest = Self {
             manifest_path: path.clone(),
+            sha256: sha256(&text),
             root_dir: root.to_path_buf(),
             name: raw.project.name,
             version: raw.project.version,
@@ -207,6 +210,10 @@ impl ProjectManifest {
     }
     pub fn root_dir(&self) -> &Path {
         &self.root_dir
+    }
+
+    pub(crate) fn relative_path(&self, path: &Path) -> Result<String, ProjectError> {
+        dependencies::location(&self.root_dir, path)
     }
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()

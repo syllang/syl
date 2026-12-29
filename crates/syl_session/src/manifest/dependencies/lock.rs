@@ -53,7 +53,7 @@ pub struct LockedPackage {
     pub ip_files: BTreeMap<String, String>,
 }
 
-pub(super) fn digest(contents: impl AsRef<[u8]>) -> String {
+pub(crate) fn digest(contents: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(contents))
 }
 
