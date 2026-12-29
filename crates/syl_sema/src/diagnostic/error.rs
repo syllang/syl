@@ -274,6 +274,8 @@ pub enum EirError {
     LocalBindingLoweringUnsupported,
     #[error("signal requires an explicit type in the HWIR lowerer")]
     SignalRequiresType,
+    #[error("cannot update outer variable {name} in a for loop with a symbolic range")]
+    SymbolicLoopMutation { name: String },
     #[error("reg requires a type")]
     RegisterRequiresType,
     #[error("reg requires one matching Clock port or exactly one Clock port in scope")]
@@ -364,6 +366,7 @@ impl EirError {
             Self::IllegalHardwareStatement => "E_MIDDLE_ILLEGAL_HARDWARE_STATEMENT",
             Self::LocalBindingLoweringUnsupported => "E_MIDDLE_LOCAL_BINDING_UNSUPPORTED",
             Self::SignalRequiresType => "E_MIDDLE_SIGNAL_REQUIRES_TYPE",
+            Self::SymbolicLoopMutation { .. } => "E_MIDDLE_SYMBOLIC_LOOP_MUTATION",
             Self::RegisterRequiresType => "E_MIDDLE_REGISTER_REQUIRES_TYPE",
             Self::RegisterRequiresClock => "E_MIDDLE_REGISTER_REQUIRES_CLOCK",
             Self::RegisterRequiresReset => "E_MIDDLE_REGISTER_REQUIRES_RESET",

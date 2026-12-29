@@ -232,7 +232,10 @@ where
         request: SignalEmit<'_>,
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
-        let mut items = Vec::new();
+        let mut items = match request.value.map(|value| &value.node) {
+            Some(ElabExprNode::Place { callee, .. }) => self.capture_mutable_args(callee, env),
+            _ => Vec::new(),
+        };
         let ty = request
             .ty
             .ok_or_else(|| CompileError::lowering_at(EirError::SignalRequiresType, request.span))?;
@@ -510,40 +513,31 @@ where
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
         let physical_name = env.local_name(request.name);
-        let Some(result_ty) = self.callable_result_type_from_elab(request.callee, env) else {
-            let items = self.emit_instance(InstanceEmitRequest {
-                source_name: None,
-                inst_name: &physical_name,
-                callee: request.callee,
-                args: request.args,
+        let mut items = self.capture_mutable_args(request.callee, env);
+        if let Some(result_ty) = self.callable_result_type_from_elab(request.callee, env) {
+            env.insert(
+                request.name,
+                EirExpr::ident(&physical_name),
+                result_ty.clone(),
+            );
+            // The expansion already identifies its parent in the source path.
+            // Preserve extra generated prefixes that distinguish unrolled copies.
+            let binding = env
+                .expansion_stack
+                .last()
+                .and_then(|frame| physical_name.strip_prefix(frame.instance()))
+                .and_then(|suffix| suffix.strip_prefix('_'))
+                .unwrap_or(&physical_name);
+            items.extend(self.emit_result_signals(
+                ViewSignalSpec {
+                    binding,
+                    physical_prefix: &physical_name,
+                    ty: &result_ty,
+                    span: request.value.span(),
+                },
                 env,
-                inplace: request.inplace,
-                span: request.value.span(),
-            })?;
-            return Ok(items);
-        };
-        env.insert(
-            request.name,
-            EirExpr::ident(&physical_name),
-            result_ty.clone(),
-        );
-        // The expansion already identifies its parent in the source path.
-        // Preserve extra generated prefixes that distinguish unrolled copies.
-        let binding = env
-            .expansion_stack
-            .last()
-            .and_then(|frame| physical_name.strip_prefix(frame.instance()))
-            .and_then(|suffix| suffix.strip_prefix('_'))
-            .unwrap_or(&physical_name);
-        let mut items = self.emit_result_signals(
-            ViewSignalSpec {
-                binding,
-                physical_prefix: &physical_name,
-                ty: &result_ty,
-                span: request.value.span(),
-            },
-            env,
-        );
+            ));
+        }
         items.extend(self.emit_instance(InstanceEmitRequest {
             source_name: None,
             inst_name: &physical_name,

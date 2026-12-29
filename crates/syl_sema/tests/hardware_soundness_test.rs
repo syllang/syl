@@ -509,3 +509,100 @@ fn unbounded_specializations_report_the_existing_const_evaluation_limit() {
         rejects(source, "E_MIDDLE_CONST_STEP_LIMIT");
     }
 }
+
+#[test]
+fn symbolic_guards_can_have_a_decisive_right_operand() {
+    for (expr, selected) in [
+        ("B || true", true),
+        ("B && false", false),
+        ("B && true", false),
+        ("B || false", false),
+    ] {
+        let src = format!(
+            r#"cell Conditional<B:bool>() {{
+                if {expr} {{ compile_error("always") }}
+            }}"#,
+        );
+        if selected {
+            rejects(&src, "E_MIDDLE_COMPILE_ERROR");
+        } else {
+            accepts(&src);
+        }
+    }
+    rejects(
+        r#"cell S<B:bool>(){if B && false {} else {compile_error("always")}}"#,
+        "E_MIDDLE_COMPILE_ERROR",
+    );
+}
+
+#[test]
+fn static_loop_guards_check_only_the_iterations_that_exist() {
+    for body in [
+        r#"for i in 0..N { if i == 2 { compile_error("lane two") } }"#,
+        "for i in 0..N { place Guard<i>() }",
+        "for i in 0..N { const K:nat=i let bit=inplace Guard<K>() }",
+        "for i in 0..N { if i == 2 { place Guard() } }",
+        "for i in 0..N { for j in i..N { if j == 2 { place Guard<j>() } } }",
+        "let a=for i in 0..N { place Guard<i>() }",
+        r#"var total:nat=0 for i in 0..N { total=total+1 }
+           if total == 3 { compile_error("lane two") }"#,
+    ] {
+        let decl = format!(
+            r#"cell Guard<I:nat=2>() -> value:Bit {{
+                if I == 2 {{ compile_error("lane two") }}
+                value:=1
+            }}
+            cell Outer<N:nat>() {{ {body} }}"#,
+        );
+        accepts(&decl);
+        for n in [0, 2] {
+            accepts(&format!("{decl} cell Top() {{ place Outer<{n}>() }}"));
+        }
+        let source = format!("{decl} cell Top() {{ place Outer<3>() }}");
+        let errors = diagnostics(&source);
+        assert_eq!(errors.len(), 1, "{source} {errors:?}");
+        assert_eq!(errors[0].code.as_deref(), Some("E_MIDDLE_COMPILE_ERROR"));
+        assert!(errors[0].message.contains("lane two"));
+    }
+    accepts("cell Plain(){} cell Big(){for k in 0..20000 {place Plain()}}");
+    accepts(
+        r#"cell Wide(x:in [20000]Bit)->y:[20000]Bit{
+        for i in 0..20000 { y[i]:=x[i] }
+    }"#,
+    );
+    rejects(
+        r#"cell Bounded(){for i in 0..10001 {if i == 20000 {compile_error("never")}}}"#,
+        "E_MIDDLE_CONST_STEP_LIMIT",
+    );
+}
+
+#[test]
+fn concrete_call_arguments_follow_mutable_scalar_assignments_and_joins() {
+    for op in ["place", "inplace"] {
+        let decl = format!(
+            r#"cell Guard<I:nat, ACTIVE:bool>() {{
+                if ACTIVE && I == 0 {{compile_error("zero")}}
+            }}
+            cell Wrapper<N:nat, E:bool>() {{
+                var active:bool=false
+                var width:nat=0
+                {op} Guard<width,active>()
+                width=N
+                if E {{ width=width-1 active=true }}
+                {op} Guard<width,active>()
+            }}"#,
+        );
+        accepts(&decl);
+        for args in ["1,false", "2,true"] {
+            accepts(&format!("{decl} cell Top(){{place Wrapper<{args}>()}}"));
+        }
+        let source = format!("{decl} cell Top(){{place Wrapper<1,true>()}}");
+        let ds = diagnostics(&source);
+        assert_eq!(ds.len(), 1, "{source} {ds:?}");
+        assert_eq!(ds[0].code.as_deref(), Some("E_MIDDLE_COMPILE_ERROR"));
+        assert_eq!(
+            ds[0].related.last().unwrap().span.start,
+            source.rfind("Guard<").unwrap()
+        );
+    }
+}

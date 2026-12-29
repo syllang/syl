@@ -106,14 +106,30 @@ impl TypePhaseChecker {
         } else {
             context.env.clone()
         };
-        match context.env.const_range_bounds(range, self) {
-            Some((start, end)) if start >= end => Ok(context.env.clone()),
-            Some(_) => {
+        match (
+            context.env.const_range_bounds(range, self),
+            loop_id,
+            context.mode,
+        ) {
+            (Some((start, end)), _, _) if start >= end => Ok(context.env.clone()),
+            (Some((start, end)), Some(id), HardwareBlockMode::Normal)
+                if super::iterations::checks_each_iteration(body) =>
+            {
+                // Record the canonical shape with a symbolic index. Concrete
+                // iterations use private tables so no single lane wins.
+                let prior = context.errors.len();
+                self.check_control_block(body, &loop_env, context.errors)?;
+                if context.errors.len() != prior {
+                    return Ok(context.env.clone());
+                }
+                self.check_iterations(id, start..end, body, context)
+            }
+            (Some(_), _, _) => {
                 let nested =
                     self.check_hardware_block(body, &loop_env, context.mode, context.errors)?;
                 Ok(context.env.apply_visible_mutations_from(&nested))
             }
-            None => {
+            (None, _, _) => {
                 let nested = self.check_control_block(body, &loop_env, context.errors)?;
                 Ok(context.env.merge_visible_mutations_from(&nested))
             }

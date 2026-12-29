@@ -1,6 +1,7 @@
 use crate::{
     CompileError,
-    eir::EirItem,
+    eir::{EirExpr, EirItem},
+    mir::{MirConstExpr, MirTypeRef},
     program::{ElabCallArg, ElabExpr, ElabExprNode},
 };
 use syl_span::Span;
@@ -46,7 +47,7 @@ where
         request: NamedExprPlaceEmit<'_>,
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
-        let mut items = Vec::new();
+        let mut items = self.capture_mutable_args(request.callee, env);
         if let Some(result_ty) = self.callable_result_type_from_elab(request.callee, env) {
             let mut signal_env = env.clone();
             items.extend(self.emit_result_signals(
@@ -69,6 +70,44 @@ where
             span: request.span,
         })?);
         Ok(items)
+    }
+
+    // Parameter bindings and dependent result types need an immutable
+    // name for a symbolic software expression. A subsequent assignment
+    // invalidates the snapshot in Env, leaving earlier instances intact.
+    pub(super) fn capture_mutable_args(&self, callee: &ElabExpr, env: &mut Env) -> Vec<EirItem> {
+        let mut items = Vec::new();
+        let ElabExprNode::GenericApp { args, .. } = &callee.node else {
+            return items;
+        };
+        for arg in args {
+            let Some([name]) = arg.path() else { continue };
+            let Some(var) = env.var(name) else { continue };
+            if !var.software_local
+                || !matches!(var.ty.path_name(), Some("nat" | "bool"))
+                || env.type_replacements.contains_key(name)
+                || matches!(
+                    var.code,
+                    EirExpr::Ident(_) | EirExpr::Int(_) | EirExpr::Bool(_)
+                )
+                || Self::eval_local_nat_expr(&var.code, &Env::default()).is_some()
+            {
+                continue;
+            }
+            let physical = env.generated_binding(env.local_name(name), arg.span());
+            items.push(EirItem::StaticParam {
+                name: physical.clone(),
+                value: var.code.clone(),
+                origin: env.origin(arg.span()).with_field(name),
+            });
+            env.reserve_physical_name(&physical);
+            env.declare_static_name(&physical);
+            env.type_replacements.insert(
+                name.clone(),
+                MirTypeRef::nat_expression(MirConstExpr::ident_expr(physical, arg.span())),
+            );
+        }
+        items
     }
 
     fn expr_place_inst_name(&self, request: &ExprPlaceEmit<'_>, env: &Env) -> String {

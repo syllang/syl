@@ -418,3 +418,55 @@ cell Top() {{ place Outer<false>() }}
         );
     }
 }
+
+#[test]
+fn mutable_generic_arguments_capture_the_value_at_each_call() {
+    let source = r#"
+cell Guard<I:nat, ACTIVE:bool>() -> value:Bit {
+    if ACTIVE && I == 0 {compile_error("zero")}
+    if I == 1 { value:=1 } else { value:=0 }
+}
+cell Wrapper<N:nat=2, E:bool=true>() -> y:Bit {
+    var active:bool=false
+    var width:nat=0
+    place Guard<width,active>()
+    width=N
+    if E { width=width-1 active=true }
+    let pass = place Guard<width,active>()
+    width=width+1
+    signal again:Bit := inplace Guard<width,active>()
+    signal width_0:Bit:=0
+    y:=pass and not again and not width_0
+}
+cell Top() -> y:Bit { let p=place Wrapper<2,true>() y:=p }
+"#;
+    let sv = emit(source);
+    for fragment in [
+        "localparam width =",
+        "localparam active =",
+        ".I(width)",
+        "wire width_0;",
+        "localparam width_1 =",
+        "(width_1 == 1)",
+    ] {
+        assert!(sv.contains(fragment), "{fragment}\n{sv}");
+    }
+    let dir = check_top_sv(&sv);
+    dir.write("top.syl", source);
+    dir.write("input.json", r#"[{"drive":{},"expect":{"y":1}}]"#);
+    success(
+        Command::new(env!("CARGO_BIN_EXE_sylc"))
+            .current_dir(&dir.0)
+            .args([
+                "sim",
+                "--no-std",
+                "--top",
+                "Top",
+                "--stimulus",
+                "input.json",
+                "top.syl",
+            ])
+            .output()
+            .unwrap(),
+    );
+}

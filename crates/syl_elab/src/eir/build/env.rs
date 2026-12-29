@@ -54,6 +54,7 @@ pub(crate) struct Env {
     // bindings. Keep their read semantics without exposing names to the callee.
     pub(super) captured_roots: Rc<HashMap<String, CapturedRoot>>,
     pub(crate) vars: HashMap<String, VarInfo>,
+    pub(super) software_declarations: HashMap<String, Span>,
     pub(crate) type_replacements: HashMap<String, MirTypeRef>,
     // Clones for generated branches share the enclosing module's numbering.
     labels: Rc<RefCell<HashMap<String, LabelSeries>>>,
@@ -180,6 +181,10 @@ impl Env {
 
     fn insert_var(&mut self, name: impl Into<String>, var: VarInfo) {
         let name = name.into();
+        if var.software_local {
+            // The previous value may have been captured by an earlier call.
+            self.type_replacements.remove(&name);
+        }
         let static_type = var.ty.type_name().map(ToOwned::to_owned);
         if let Some(previous) = self.vars.insert(name.clone(), var)
             && let Some(static_type) = previous.ty.type_name().map(ToOwned::to_owned)
@@ -209,10 +214,18 @@ impl Env {
         self.vars.get(name)
     }
 
-    // A caller-visible return field is already a physical wire in the same
-    // module as the expansion. Treat it like an enclosing declaration so that
-    // a child local with the same flattened spelling gets a fresh name.
-    pub(super) fn reserve_return_wire(&mut self, physical: &str) {
+    // An inner declaration may shadow a mutable local or one of its fields.
+    pub(super) fn outer_software_var(&self, name: &str, outer: &Env) -> Option<&VarInfo> {
+        let root = name.split_once('.').map_or(name, |(root, _)| root);
+        if self.software_declarations.get(root) != outer.software_declarations.get(root) {
+            return None;
+        }
+        self.var(name).filter(|var| var.software_local)
+    }
+
+    // Return wires and captured scalar arguments share the caller's RTL
+    // namespace. A child declaration with the same spelling needs a fresh name.
+    pub(super) fn reserve_physical_name(&mut self, physical: &str) {
         Rc::make_mut(&mut self.reserved).insert(physical.to_owned());
         self.scoped_names.entry(physical.to_owned()).or_default();
     }
