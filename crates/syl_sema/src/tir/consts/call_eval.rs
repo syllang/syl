@@ -172,6 +172,7 @@ impl TirConstValue {
     fn from_const(value: ConstValue) -> Option<Self> {
         match value {
             ConstValue::Nat(value) => Some(Self::Nat(value)),
+            ConstValue::Word(value) => Some(Self::Word(value)),
             ConstValue::Bool(value) => Some(Self::Bool(value)),
             ConstValue::Struct(value) => Some(Self::Struct(TirConstStructValue {
                 def: value.kind().def(),
@@ -193,6 +194,7 @@ impl TirConstValue {
     fn to_const(&self, program: &ConstMirProgram) -> Option<ConstValue> {
         match self {
             Self::Nat(value) => Some(ConstValue::Nat(*value)),
+            Self::Word(value) => Some(ConstValue::Word(value.clone())),
             Self::Bool(value) => Some(ConstValue::Bool(*value)),
             Self::Struct(value) => Some(ConstValue::Struct(ConstStructValue::new(
                 program.struct_kind(value.def)?,

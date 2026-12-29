@@ -193,6 +193,8 @@ impl ConstExprKind {
             Self::Local(local) => local.node_count(),
             Self::Unknown(_) => 1,
             Self::Nat(value) => usize::from(*value != 0),
+            Self::Integer(_) | Self::Word(_) => 1,
+            Self::Conversion { value, .. } => 1 + value.node_count(),
             Self::Bool(value) => usize::from(*value),
             Self::Aggregate { fields, .. } => {
                 1 + fields
@@ -218,13 +220,20 @@ impl ConstExprKind {
                 .iter()
                 .map(|field| field.value().local_ref_count())
                 .sum(),
-            Self::Field { base, .. } => base.local_ref_count(),
+            Self::Field { base, .. } | Self::Conversion { value: base, .. } => {
+                base.local_ref_count()
+            }
             Self::Unary { expr, .. } => expr.local_ref_count(),
             Self::Binary { left, right, .. } => left.local_ref_count() + right.local_ref_count(),
             Self::Math { args, .. } | Self::Call { args, .. } => {
                 args.iter().map(ConstExpr::local_ref_count).sum()
             }
-            Self::Unknown(_) | Self::Nat(_) | Self::Bool(_) | Self::Unsupported => 0,
+            Self::Unknown(_)
+            | Self::Nat(_)
+            | Self::Word(_)
+            | Self::Integer(_)
+            | Self::Bool(_)
+            | Self::Unsupported => 0,
         }
     }
 
@@ -235,7 +244,9 @@ impl ConstExprKind {
                 .iter()
                 .map(|field| field.value().resolved_local_ref_count())
                 .sum(),
-            Self::Field { base, .. } => base.resolved_local_ref_count(),
+            Self::Field { base, .. } | Self::Conversion { value: base, .. } => {
+                base.resolved_local_ref_count()
+            }
             Self::Unary { expr, .. } => expr.resolved_local_ref_count(),
             Self::Binary { left, right, .. } => {
                 left.resolved_local_ref_count() + right.resolved_local_ref_count()
@@ -243,7 +254,12 @@ impl ConstExprKind {
             Self::Math { args, .. } | Self::Call { args, .. } => {
                 args.iter().map(ConstExpr::resolved_local_ref_count).sum()
             }
-            Self::Unknown(_) | Self::Nat(_) | Self::Bool(_) | Self::Unsupported => 0,
+            Self::Unknown(_)
+            | Self::Nat(_)
+            | Self::Word(_)
+            | Self::Integer(_)
+            | Self::Bool(_)
+            | Self::Unsupported => 0,
         }
     }
 }

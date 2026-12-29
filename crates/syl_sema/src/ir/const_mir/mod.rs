@@ -16,11 +16,13 @@ mod eval;
 mod integer;
 mod lower;
 mod metrics;
+mod word;
 
 pub(crate) const STEP_LIMIT: usize = 10_000;
 
 pub use eval::{ConstEvalEnv, ConstEvaluator};
 pub(crate) use integer::checked_integer_binary;
+pub use word::{ConstConversion, ConstWord};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
@@ -51,6 +53,8 @@ impl ConstStructKind {
 pub enum ConstValue {
     Unknown(ConstKind),
     Nat(u64),
+    /// A fixed-width hardware value wider than the inline scalar representation.
+    Word(ConstWord),
     Bool(bool),
     Struct(ConstStructValue),
 }
@@ -657,6 +661,14 @@ pub enum ConstExprKind {
     Local(ConstLocalRef),
     Unknown(ConstKind),
     Nat(u64),
+    /// A source integer above the natural range, pending a hardware context.
+    Integer(u128),
+    Word(ConstWord),
+    Conversion {
+        op: ConstConversion,
+        width: Option<u64>,
+        value: Box<ConstExpr>,
+    },
     Bool(bool),
     Aggregate {
         kind: ConstStructKind,

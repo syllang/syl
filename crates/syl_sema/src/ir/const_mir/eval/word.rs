@@ -65,7 +65,19 @@ fn arithmetic(expr: &ConstExpr) -> bool {
 }
 
 impl ConstEvaluator<'_> {
-    fn domain(&self, expr: &ConstExpr) -> Option<ScalarDomain> {
+    pub(super) fn domain(&self, expr: &ConstExpr) -> Option<ScalarDomain> {
+        match expr.kind() {
+            ConstExprKind::Word(word) => {
+                return Some(ScalarDomain::Word {
+                    width: Some(word.width()),
+                    signed: word.is_signed(),
+                });
+            }
+            ConstExprKind::Conversion { op, width, value } => {
+                return Some(op.domain(*width, self.domain(value)));
+            }
+            _ => {}
+        }
         let widths = self.program_layout?.widths.as_ref()?;
         if let ConstExprKind::Call { callee, .. } = expr.kind() {
             return widths.result_domain(*callee);

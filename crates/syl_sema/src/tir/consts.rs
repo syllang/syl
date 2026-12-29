@@ -76,6 +76,7 @@ impl TirConstBinding {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum TirConstValue {
     Nat(u64),
+    Word(crate::ir::const_mir::ConstWord),
     Bool(bool),
     Struct(TirConstStructValue),
 }
@@ -702,7 +703,7 @@ impl TirConstValue {
         match self {
             Self::Nat(_) => Some(TirConstKind::Nat),
             Self::Bool(_) => Some(TirConstKind::Bool),
-            Self::Struct(_) => None,
+            Self::Word(_) | Self::Struct(_) => None,
         }
     }
 }

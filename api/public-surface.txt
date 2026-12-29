@@ -1467,6 +1467,7 @@ syl_sema|enum|syl_sema::ir::const_mir::ConstKind|public
 syl_sema|enum|syl_sema::ir::const_mir::ConstStmt|public
 syl_sema|enum|syl_sema::ir::const_mir::ConstValue|public
 syl_sema|enum|syl_sema::ir::const_mir::Terminator|public
+syl_sema|enum|syl_sema::ir::const_mir::word::ConstConversion|public
 syl_sema|enum|syl_sema::ir::map_ir::MapExpr|public
 syl_sema|enum|syl_sema::ir::map_ir::types::MapBinaryOp|public
 syl_sema|enum|syl_sema::ir::map_ir::types::MapPattern|public
@@ -1644,7 +1645,9 @@ syl_sema|method|syl_sema::ir::const_mir::ConstExpr::aggregate|fn(kind: ConstStru
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::binary|fn(op: MirBinaryOp, left: ConstExpr, right: ConstExpr, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::bool_value|fn(value: bool, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::call|fn(callee: DefId, args: Vec<ConstExpr>, span: Span) -> Self
+syl_sema|method|syl_sema::ir::const_mir::ConstExpr::conversion|fn(name: &str, width: Option<u64>, value: Self, span: Span) -> Option<Self>
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::field|fn(base: ConstExpr, field: impl Into<String>, span: Span) -> Self
+syl_sema|method|syl_sema::ir::const_mir::ConstExpr::integer|fn(value: u128, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::kind|fn(self: &Self) -> &ConstExprKind
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::local|fn(local: ConstLocalRef, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::math|fn(op: syl_hir::math::NatBuiltin, args: Vec<Self>, span: Span) -> Self
@@ -1656,6 +1659,7 @@ syl_sema|method|syl_sema::ir::const_mir::ConstExpr::unary|fn(op: MirUnaryOp, exp
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::unknown|fn(kind: ConstKind, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::unsupported|fn(span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstExpr::with_origin|fn(self: Self, origin: ExprId) -> Self
+syl_sema|method|syl_sema::ir::const_mir::ConstExpr::word|fn(value: ConstWord, span: Span) -> Self
 syl_sema|method|syl_sema::ir::const_mir::ConstFunction::block|fn(self: &Self, id: BlockId) -> Option<&BasicBlock>
 syl_sema|method|syl_sema::ir::const_mir::ConstFunction::def|fn(self: &Self) -> DefId
 syl_sema|method|syl_sema::ir::const_mir::ConstFunction::entry|fn(self: &Self) -> BlockId
@@ -1705,6 +1709,11 @@ syl_sema|method|syl_sema::ir::const_mir::eval::ConstEvaluator::expr_value|fn(sel
 syl_sema|method|syl_sema::ir::const_mir::eval::ConstEvaluator::kind_for_type|fn(self: &Self, ty: &MirTypeRef) -> Option<ConstKind>
 syl_sema|method|syl_sema::ir::const_mir::eval::ConstEvaluator::new|fn(program: &ConstMirProgram) -> Self
 syl_sema|method|syl_sema::ir::const_mir::eval::ConstEvaluator::recorded_expr_values|fn(self: &Self) -> &BTreeMap<ExprId, ConstValue>
+syl_sema|method|syl_sema::ir::const_mir::word::ConstWord::is_signed|fn(self: &Self) -> bool
+syl_sema|method|syl_sema::ir::const_mir::word::ConstWord::is_zero|fn(self: &Self) -> bool
+syl_sema|method|syl_sema::ir::const_mir::word::ConstWord::limbs|fn(self: &Self) -> &[u64]
+syl_sema|method|syl_sema::ir::const_mir::word::ConstWord::matches_pattern|fn(self: &Self, pattern: &MirPattern) -> Option<bool>
+syl_sema|method|syl_sema::ir::const_mir::word::ConstWord::width|fn(self: &Self) -> u64
 syl_sema|method|syl_sema::ir::map_ir::MapArg::name|fn(self: &Self) -> Option<&str>
 syl_sema|method|syl_sema::ir::map_ir::MapArg::value|fn(self: &Self) -> &MapExpr
 syl_sema|method|syl_sema::ir::map_ir::MapFunction::body|fn(self: &Self) -> &MapExpr
@@ -1994,6 +2003,7 @@ syl_sema|struct|syl_sema::ir::const_mir::ConstStructKind|public
 syl_sema|struct|syl_sema::ir::const_mir::ConstStructValue|public
 syl_sema|struct|syl_sema::ir::const_mir::eval::ConstEvalEnv|public
 syl_sema|struct|syl_sema::ir::const_mir::eval::ConstEvaluator|public
+syl_sema|struct|syl_sema::ir::const_mir::word::ConstWord|public
 syl_sema|struct|syl_sema::ir::map_ir::MapArg|public
 syl_sema|struct|syl_sema::ir::map_ir::MapFunction|public
 syl_sema|struct|syl_sema::ir::map_ir::MapIrBuilder|public
@@ -2083,6 +2093,7 @@ syl_sema|use|CompletionItem|named|source=completion::CompletionItem
 syl_sema|use|CompletionItem|named|source=query_support::CompletionItem
 syl_sema|use|CompletionKind|named|source=completion::CompletionKind
 syl_sema|use|CompletionKind|named|source=query_support::CompletionKind
+syl_sema|use|ConstConversion|named|source=word::ConstConversion
 syl_sema|use|ConstEvalEnv|named|source=eval::ConstEvalEnv
 syl_sema|use|ConstEvalError|named|source=diagnostic::ConstEvalError
 syl_sema|use|ConstEvalError|named|source=error::ConstEvalError
@@ -2091,6 +2102,7 @@ syl_sema|use|ConstFactKey|named|source=consts::ConstFactKey
 syl_sema|use|ConstFactKey|named|source=facts::ConstFactKey
 syl_sema|use|ConstFacts|named|source=consts::ConstFacts
 syl_sema|use|ConstFacts|named|source=facts::ConstFacts
+syl_sema|use|ConstWord|named|source=word::ConstWord
 syl_sema|use|ContractProvider|named|source=contract::ContractProvider
 syl_sema|use|DeclarationContract|named|source=contract::DeclarationContract
 syl_sema|use|DefinitionInfo|named|source=analysis::DefinitionInfo
@@ -2320,6 +2332,7 @@ syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::InvalidElaboration
 syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::NotElaborationTimeExpression|{ context: String, source: Box<LoweringError> }
 syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::StepLimitExceeded|{ limit: usize }
 syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::UnknownElaborationIdentifier|{ name: String }
+syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::WordLimitExceeded|{ resource: &str, required: u64, limit: u64 }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::BoundsUnresolved|{ place: String, root: String, reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::CdcViolation|{ source_domain: String, target_domain: String, signal: String, target: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::CombinationalCycle|{ module: String, chain: String }
@@ -2499,13 +2512,16 @@ syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Aggregate|{ kind: Const
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Binary|{ op: syl_hir::MirBinaryOp, left: Box<ConstExpr>, right: Box<ConstExpr> }
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Bool|(bool)
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Call|{ callee: syl_hir::DefId, args: Vec<ConstExpr> }
+syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Conversion|{ op: ConstConversion, width: Option<u64>, value: Box<ConstExpr> }
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Field|{ base: Box<ConstExpr>, field: String }
+syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Integer|(u128)
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Local|(ConstLocalRef)
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Math|{ op: syl_hir::math::NatBuiltin, args: Vec<ConstExpr> }
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Nat|(u64)
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Unary|{ op: syl_hir::MirUnaryOp, expr: Box<ConstExpr> }
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Unknown|(ConstKind)
 syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Unsupported|unit
+syl_sema|variant|syl_sema::ir::const_mir::ConstExprKind::Word|(ConstWord)
 syl_sema|variant|syl_sema::ir::const_mir::ConstKind::Bool|unit
 syl_sema|variant|syl_sema::ir::const_mir::ConstKind::Nat|unit
 syl_sema|variant|syl_sema::ir::const_mir::ConstKind::Struct|(ConstStructKind)
@@ -2514,9 +2530,16 @@ syl_sema|variant|syl_sema::ir::const_mir::ConstValue::Bool|(bool)
 syl_sema|variant|syl_sema::ir::const_mir::ConstValue::Nat|(u64)
 syl_sema|variant|syl_sema::ir::const_mir::ConstValue::Struct|(ConstStructValue)
 syl_sema|variant|syl_sema::ir::const_mir::ConstValue::Unknown|(ConstKind)
+syl_sema|variant|syl_sema::ir::const_mir::ConstValue::Word|(ConstWord)
 syl_sema|variant|syl_sema::ir::const_mir::Terminator::Branch|{ cond: ConstExpr, then_block: BlockId, else_block: BlockId }
 syl_sema|variant|syl_sema::ir::const_mir::Terminator::Goto|(BlockId)
 syl_sema|variant|syl_sema::ir::const_mir::Terminator::Return|(Option<ConstExpr>)
+syl_sema|variant|syl_sema::ir::const_mir::word::ConstConversion::Resize|unit
+syl_sema|variant|syl_sema::ir::const_mir::word::ConstConversion::SignExtend|unit
+syl_sema|variant|syl_sema::ir::const_mir::word::ConstConversion::Signed|unit
+syl_sema|variant|syl_sema::ir::const_mir::word::ConstConversion::Truncate|unit
+syl_sema|variant|syl_sema::ir::const_mir::word::ConstConversion::Unsigned|unit
+syl_sema|variant|syl_sema::ir::const_mir::word::ConstConversion::ZeroExtend|unit
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Aggregate|{ ty: MapTypeRef, fields: Vec<MapNamedExpr> }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Binary|{ op: MapBinaryOp, left: Box<MapExpr>, right: Box<MapExpr> }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::BitCall|{ name: String, generic_args: Vec<MapGenericArg>, args: Vec<MapArg> }

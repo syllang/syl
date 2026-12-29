@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use syl_hir::{DefId, ExprId};
 use syl_span::Span;
 
+mod conversion;
 mod word;
 
 #[derive(Clone, Debug, Default)]
@@ -309,7 +310,9 @@ impl<'program> ConstEvaluator<'program> {
                             cond.span(),
                         ));
                     }
-                    ConstValue::Unknown(ConstKind::Nat) | ConstValue::Nat(_) => {
+                    ConstValue::Unknown(ConstKind::Nat)
+                    | ConstValue::Nat(_)
+                    | ConstValue::Word(_) => {
                         return Err(CompileError::lowering_at(
                             TirError::ElaborationIfRequiresBool,
                             cond.span(),
@@ -375,6 +378,13 @@ impl<'program> ConstEvaluator<'program> {
                 )
             }),
             ConstExprKind::Unknown(kind) => Ok(ConstValue::Unknown(*kind)),
+            ConstExprKind::Word(value) => Ok(ConstValue::Word(value.clone())),
+            ConstExprKind::Integer(_) => {
+                Err(self.const_error(ConstEvalError::InvalidElaborationExpression, expr.span()))
+            }
+            ConstExprKind::Conversion { op, width, value } => {
+                self.convert_word((*op, *width), value, expr.span(), env)
+            }
             ConstExprKind::Nat(value) => Ok(ConstValue::Nat(*value)),
             ConstExprKind::Bool(value) => Ok(ConstValue::Bool(*value)),
             ConstExprKind::Aggregate { kind, fields } => {
@@ -532,7 +542,7 @@ impl<'program> ConstEvaluator<'program> {
     fn kind_of(&self, value: ConstValue) -> ConstKind {
         match value {
             ConstValue::Bool(_) => ConstKind::Bool,
-            ConstValue::Nat(_) => ConstKind::Nat,
+            ConstValue::Nat(_) | ConstValue::Word(_) => ConstKind::Nat,
             ConstValue::Struct(value) => ConstKind::Struct(value.kind()),
             ConstValue::Unknown(kind) => kind,
         }
@@ -557,6 +567,7 @@ impl<'program> ConstEvaluator<'program> {
             ConstValue::Unknown(ConstKind::Nat)
             | ConstValue::Unknown(ConstKind::Bool)
             | ConstValue::Nat(_)
+            | ConstValue::Word(_)
             | ConstValue::Bool(_) => Err(CompileError::lowering_at(
                 ConstEvalError::InvalidElaborationExpression,
                 span,

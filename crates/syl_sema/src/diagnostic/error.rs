@@ -262,6 +262,12 @@ pub enum ConstEvalError {
     ConstArithmeticTypeMismatch,
     #[error("const evaluation exceeded sandbox limit of {limit} steps")]
     StepLimitExceeded { limit: usize },
+    #[error("constant evaluation requires {required} {resource}, exceeding the limit of {limit}")]
+    WordLimitExceeded {
+        resource: &'static str,
+        required: u64,
+        limit: u64,
+    },
 }
 
 impl ConstEvalError {
@@ -278,6 +284,7 @@ impl ConstEvalError {
             Self::ConstLogicalTypeMismatch => "E_MIDDLE_CONST_LOGICAL_TYPE_MISMATCH",
             Self::ConstArithmeticTypeMismatch => "E_MIDDLE_CONST_ARITH_TYPE_MISMATCH",
             Self::StepLimitExceeded { .. } => "E_MIDDLE_CONST_STEP_LIMIT",
+            Self::WordLimitExceeded { .. } => "E_MIDDLE_CONST_WORD_LIMIT",
         }
     }
 }
