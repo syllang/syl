@@ -137,3 +137,164 @@ fn readonly_aliases_are_checked_before_direct_or_replay_wave_open() {
     }
     assert_eq!(fs::read_to_string(source).unwrap(), CLEAN);
 }
+
+#[test]
+fn closed_stdout_reports_io_errors_without_corrupting_json_diagnostics() {
+    let project = TestProject::new();
+    project.write(
+        "top.syl",
+        r#"cell Plain(i:in Bit)->q:Bit {q:=i}
+cell TestEcho(clk:in Clock) { log("sampled") }
+cell Fault(clk:in Clock, i:in Bit) { log("before fault") assert(i and not i) }
+"#,
+    );
+    let run = |args: &[&str]| {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = Command::new(env!("CARGO_BIN_EXE_sylc"))
+            .current_dir(&project.0)
+            .arg("--diagnostics-format=json")
+            .args(args)
+            .stdout(writer)
+            .output()
+            .unwrap();
+        failure(&output);
+        let parsed = report(&output);
+        let diagnostic = &parsed["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "E_IO", "{args:?}: {parsed}");
+        assert!(diagnostic["message"].as_str().unwrap().contains("stdout"));
+        parsed
+    };
+    for args in [
+        &["emit", "top.syl"][..],
+        &["test", "top.syl"],
+        &["test", "top.syl", "--json"],
+        &["sim", "top.syl", "--top", "Plain"],
+        &["sim", "top.syl", "--top", "Plain", "--backend", "cpu-ref"],
+        &["sim", "top.syl", "--top", "TestEcho"],
+    ] {
+        run(args);
+    }
+    for command in [
+        &["sim", "top.syl", "--top", "Fault"][..],
+        &["sim", "top.syl", "--top", "Fault", "--backend", "cpu-ref"],
+    ] {
+        let fault = run(command);
+        assert_eq!(fault["diagnostics"][1]["code"], "E_SIM", "{fault}");
+        assert_eq!(fault["diagnostics"][1]["location"]["start_line"], 3);
+    }
+}
+
+#[test]
+fn unwritable_filelist_is_probed_before_replacing_existing_modules() {
+    let project = TestProject::new();
+    project.write("top.syl", CLEAN);
+    let module = project.write("sv/Top.sv", "previous module");
+    let filelist = project.write("sv/filelist.f", "previous filelist");
+    let original = fs::metadata(&filelist).unwrap().permissions();
+    let mut readonly = original.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&filelist, readonly).unwrap();
+    // Privileged users may still have write access despite the mode bits.
+    let writable = fs::File::options().write(true).open(&filelist).is_ok();
+    let result = project.run(
+        ".",
+        &[
+            "--diagnostics-format=json",
+            "emit",
+            "--out-dir",
+            "sv",
+            "top.syl",
+        ],
+    );
+    fs::set_permissions(&filelist, original).unwrap();
+    if writable {
+        success(&result);
+    } else {
+        failure(&result);
+        assert_eq!(report(&result)["diagnostics"][0]["code"], "E_IO");
+        assert_eq!(fs::read_to_string(module).unwrap(), "previous module");
+        assert_eq!(fs::read_to_string(filelist).unwrap(), "previous filelist");
+    }
+}
+
+#[test]
+fn ambiguous_external_paths_fail_before_emission_but_work_with_local_filelists() {
+    use std::ffi::OsString;
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStringExt;
+    let project = TestProject::new();
+    project.write("top.syl", CLEAN);
+    let list = project.write("custom.f", "previous filelist");
+    for name in [
+        OsString::from("generated$HOME"),
+        OsString::from("generated$(USER)"),
+        #[cfg(unix)]
+        OsString::from("generated\nextra"),
+        #[cfg(unix)]
+        OsString::from("generated\rnew"),
+        #[cfg(unix)]
+        OsString::from("generated\"quoted"),
+        #[cfg(unix)]
+        OsString::from_vec(b"generated-\xff".to_vec()),
+    ] {
+        let dir = project.0.join(&name);
+        fs::create_dir_all(&dir).unwrap();
+        let module = dir.join("Top.sv");
+        fs::write(&module, "previous module").unwrap();
+        let emit = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_sylc"))
+                .current_dir(&project.0)
+                .args(["emit", "top.syl", "--diagnostics-format=json", "--out-dir"])
+                .arg(&name)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let result = emit(&["--filelist", "custom.f"]);
+        failure(&result);
+        let diagnostic = &report(&result)["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "E_CLI", "{diagnostic}");
+        assert!(
+            diagnostic["message"]
+                .as_str()
+                .unwrap()
+                .contains("external filelist")
+        );
+        assert_eq!(fs::read_to_string(&list).unwrap(), "previous filelist");
+        assert_eq!(fs::read_to_string(&module).unwrap(), "previous module");
+        success(&emit(&[]));
+        assert_eq!(
+            fs::read_to_string(dir.join("filelist.f")).unwrap(),
+            "Top.sv\n"
+        );
+        assert!(fs::read_to_string(&module).unwrap().contains("module Top"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn filelist_round_trips_literal_backslashes_and_comment_delimiters() {
+    let project = TestProject::new();
+    project.write("top.syl", CLEAN);
+    for (path, encoded) in [
+        (r"generated\sv with spaces", r"generated\\sv with spaces"),
+        ("*wild", r"\*wild"),
+        ("*with spaces*", r"\*with spaces\*"),
+    ] {
+        success(&project.run(
+            ".",
+            &[
+                "emit",
+                "top.syl",
+                "--out-dir",
+                path,
+                "--filelist",
+                "custom.f",
+            ],
+        ));
+        let contents = fs::read_to_string(project.0.join("custom.f")).unwrap();
+        assert!(contents.contains(encoded), "{contents}");
+        lint_filelist(&project.0, "custom.f");
+    }
+}

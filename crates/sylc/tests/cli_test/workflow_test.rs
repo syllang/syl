@@ -231,6 +231,8 @@ fn emit_many_inputs_with_a_low_descriptor_limit() {
         assert_eq!(output.matches("module Cell").count(), 300);
         assert!(!output.contains("stale"));
     }
+    // Repeating emission also exercises write probes for every existing file.
+    success(&emit("--out-dir", "generated"));
     success(&emit("--out-dir", "generated"));
     let list = fs::read_to_string(project.0.join("generated/filelist.f")).unwrap();
     assert_eq!(list.lines().count(), 300);

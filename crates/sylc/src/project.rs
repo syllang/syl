@@ -114,6 +114,16 @@ impl Analysis {
             .iter()
             .filter_map(|file| file.path())
             .chain(self.project.protected())
+            // Images resolve from the command's working directory. They may
+            // be produced after RTL emission, so skip only known-missing files.
+            .chain(
+                self.snapshot
+                    .hwir()
+                    .into_iter()
+                    .flat_map(|design| design.memory_init_files())
+                    .map(Path::new)
+                    .filter(|path| path.try_exists().unwrap_or(true)),
+            )
     }
 }
 

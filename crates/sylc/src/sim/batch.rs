@@ -1,7 +1,12 @@
 use super::*;
 use syl_sim::gpu_cuda::{CudaCache, KernelMode};
 
-pub(super) fn run(design: &SimDesign, args: &SimArgs, protected: &[&Path]) -> Result<bool> {
+pub(super) fn run(
+    design: &SimDesign,
+    args: &SimArgs,
+    protected: &[&Path],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<bool> {
     if args.threads == Some(0) {
         return Err(error("--threads must be at least 1"));
     }
@@ -85,10 +90,11 @@ pub(super) fn run(design: &SimDesign, args: &SimArgs, protected: &[&Path]) -> Re
                 .map_err(|e| RuntimeError::Invalid(e.to_string()))
         })
         .map_err(runtime)?;
-    for line in &result.replay_logs {
-        println!("{line}");
-    }
+    let logs = result.replay_logs.iter().try_for_each(write_stdout_line);
     if let Some((coordinate, failure)) = result.failure {
+        if let Err(error) = logs {
+            diagnostics.push(*error);
+        }
         return Err(located(
             failure.span,
             format!(
@@ -97,6 +103,7 @@ pub(super) fn run(design: &SimDesign, args: &SimArgs, protected: &[&Path]) -> Re
             ),
         ));
     }
+    logs?;
     let backend = match plan.selection.backend {
         ResolvedBackend::CpuRef => "cpu-ref",
         ResolvedBackend::CpuJit => "cpu-jit",
@@ -109,9 +116,9 @@ pub(super) fn run(design: &SimDesign, args: &SimArgs, protected: &[&Path]) -> Re
         Some(false) => " cache=miss",
         None => "",
     };
-    println!(
+    write_stdout_line(format_args!(
         "{} backend={backend} batch={batch} cycles={} seed={seed} digest={}{cache}",
         args.top, args.cycles, result.digest
-    );
+    ))?;
     Ok(true)
 }

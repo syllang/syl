@@ -991,6 +991,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|method|syl_hw::ids::ObjectId::get|fn(self: Self) -> usize` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::ids::ObjectId::new|fn(value: usize) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::parametric::ParametricHwDesign::debug_dump|fn(self: &Self) -> String` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|method|syl_hw::parametric::ParametricHwDesign::memory_init_files|fn(self: &Self) -> impl Iterator` - The CLI protects every declared memory image when planning generated files and waveforms.
 - `syl_hw|method|syl_hw::parametric::ParametricHwDesign::modules|fn(self: &Self) -> &[ParametricHwModule]` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::parametric::ParametricHwDesign::new|fn(modules: Vec<ParametricHwModule>) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::parametric::ParametricHwItem::core|fn(item: HwItem, origin: HwOrigin) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
