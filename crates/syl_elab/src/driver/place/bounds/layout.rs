@@ -103,9 +103,12 @@ impl DriverLayout {
         };
         for field in fields {
             path.push(field);
-            if (range.low.formula.as_ref() == Some(&field.low)
-                && range.high.formula.as_ref() == Some(&field.high))
-                || field.layout.field_path(range, path)
+            // A one-field wrapper shares its entire interval with its
+            // child. Resolve the deepest such child so a following index
+            // still sees the underlying array or word.
+            if field.layout.field_path(range, path)
+                || (range.low.formula.as_ref() == Some(&field.low)
+                    && range.high.formula.as_ref() == Some(&field.high))
             {
                 return true;
             }

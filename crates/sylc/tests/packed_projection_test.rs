@@ -78,3 +78,34 @@ cell Top<N: nat = 3>(bus: in [N] Bus.target) {
         "duplicate hardware driver for bus[*].rsp.x",
     );
 }
+
+#[test]
+fn a_single_field_wrapper_preserves_its_only_childs_index_domain() {
+    let source = r#"
+bundle Payload<W: nat> { data: [W] Bit }
+bundle Wrapper<W: nat> { inner: Payload<W> }
+cell Top<N: nat = 2, W: nat = 3>(d: in [N] Wrapper<W>, q: out [N] Wrapper<W>) {
+    for i in 0..N {
+        for j in 0..W { signal selected: Bit := d[i].inner.data[j] }
+        q[i] := d[i]
+    }
+}
+"#;
+    packed::verify(
+        source,
+        &[json!({"drive":{"d":39},"expect":{"q":39}})],
+        r#"module bench;
+        bit [5:0] d;
+        wire [5:0] q;
+        Top dut(.*);
+        initial begin
+            d=6'd39; #1;
+            if (q !== d) $fatal(1,"wrong wrapper value");
+        end
+        endmodule"#,
+    );
+    packed::reject(
+        &source.replace("data[j]", "data[j+1]"),
+        "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS",
+    );
+}
