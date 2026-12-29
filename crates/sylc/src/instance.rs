@@ -6,9 +6,11 @@ use crate::{
 };
 use clap::Args;
 use std::{
+    borrow::Cow,
     fs,
     path::{Path, PathBuf},
 };
+use syl_session::hardware::Bindings;
 use syl_session::instance::{Instance, InstanceError, InstanceMode, parse_parameters};
 use syl_span::Diagnostic;
 
@@ -149,4 +151,42 @@ pub(crate) fn resolve(
         mode,
     )
     .map_err(diagnostic)
+}
+
+/// Commands that specialize hardware can accept a verified saved instance
+/// or their usual explicit options. Inspection alone can infer a missing top.
+pub(crate) struct Concrete<'a> {
+    pub(crate) top: Option<&'a str>,
+    pub(crate) parameters: Cow<'a, Bindings>,
+}
+
+impl<'a> Concrete<'a> {
+    pub(crate) fn select(
+        analysis: &'a Analysis,
+        top: Option<&'a str>,
+        params: &[String],
+    ) -> Result<Self> {
+        if let Some(instance) = analysis.instance() {
+            if instance.mode() == InstanceMode::Template {
+                return Err(cli_error(
+                    "E_CLI",
+                    "this command requires a concrete instance. Export it without --template",
+                ));
+            }
+            Ok(Self {
+                top: Some(instance.top()),
+                parameters: Cow::Borrowed(instance.parameters()),
+            })
+        } else {
+            Ok(Self {
+                top,
+                parameters: Cow::Owned(crate::sim::parameters(params)?),
+            })
+        }
+    }
+
+    pub(crate) fn top(&self) -> Result<&'a str> {
+        self.top
+            .ok_or_else(|| cli_error("E_CLI", "expected --top or --instance"))
+    }
 }

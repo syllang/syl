@@ -190,17 +190,19 @@ fn cpu_mode_parser() -> impl TypedValueParser<Value = syl_sim::CpuSimdMode> {
 }
 
 #[derive(Debug, PartialEq, Eq, Args)]
+#[command(group(clap::ArgGroup::new("selected").args(["top", "instance"]).required(true)))]
 pub(crate) struct SimArgs {
     /// Syl source file or directory.
-    pub input: PathBuf,
+    #[arg(required_unless_present_any = ["manifest", "instance"])]
+    pub input: Option<PathBuf>,
     /// Name of the top cell to simulate.
     #[arg(long)]
-    pub top: String,
+    pub top: Option<String>,
     /// Number of automatic clock cycles, including the reset cycle.
     #[arg(long, conflicts_with = "stimulus", default_value_t = 1)]
     pub cycles: u64,
     /// Set a natural number or boolean parameter on the top cell.
-    #[arg(long = "param", value_name = "K=V")]
+    #[arg(long = "param", value_name = "K=V", conflicts_with = "instance")]
     pub params: Vec<String>,
     /// Overlay readmemh data before simulation (repeatable).
     #[arg(long = "mem-init", value_name = "MEMORY=FILE")]

@@ -150,7 +150,7 @@ pub(super) fn run(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis)
         };
         value["schema_version"] = 1.into();
         value["mode"] = "replay".into();
-        value["top"] = args.target.top.clone().into();
+        value["top"] = args.target.name(design).into();
         write_stdout(&format!("{value}\n"))?;
     } else if let Ok(observation) = &result {
         let failure = &observation.failure;
@@ -177,7 +177,7 @@ fn reproduce(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis) -> R
             case.schema_version
         )));
     }
-    if case.top != args.target.top || case.parameters != plan::parameters(design)? {
+    if case.top != args.target.name(design) || case.parameters != plan::parameters(design)? {
         return Err(invalid(
             "counterexample top or parameters do not match the selected design",
         ));

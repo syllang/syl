@@ -49,6 +49,10 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
         info["requires"] = requires;
     }
 
+    if path == ["sim"] {
+        info["required_unless_any"] = json!({"INPUT": ["--manifest", "--instance"]});
+    }
+
     // Keep usage errors (exit 2) distinct from checks in dispatch (exit 1).
     let runtime = match path {
         ["emit"] => json!({"requires": {"--filelist": "--out-dir"}}),

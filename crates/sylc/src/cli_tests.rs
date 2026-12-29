@@ -95,7 +95,7 @@ fn deferred_commands_enforce_required_arguments_across_global_options() {
         DiagnosticsFormat::Json
     );
     assert_eq!(invocation.inputs, [PathBuf::from("counter.syl")]);
-    assert!(matches!(invocation.mode, RunMode::Sim(args) if args.top == "emit"));
+    assert!(matches!(invocation.mode, RunMode::Sim(args) if args.top.as_deref() == Some("emit")));
 }
 
 #[test]

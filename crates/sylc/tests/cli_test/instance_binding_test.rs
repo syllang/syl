@@ -1,0 +1,138 @@
+use super::*;
+
+const SKID: &str = include_str!("../../../../examples/std/skid.syl");
+const JSON: &str = "--diagnostics-format=json";
+
+fn design() -> TestProject {
+    let p = TestProject::new();
+    p.write("syl.toml", "[paths]\nworkspace_roots=['src']\n");
+    p.write("src/skid_test.syl", SKID);
+    p
+}
+
+fn select(p: &TestProject, width: u32) -> Value {
+    let result = p.run(
+        "",
+        &[
+            "instance",
+            "--top",
+            "SkidBuffer",
+            "--param",
+            &format!("T_WIDTH={width}"),
+            "--out",
+            "selected.json",
+        ],
+    );
+    success(&result);
+    serde_json::from_slice(&fs::read(p.0.join("selected.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn skid_buffer_widths_reach_check_inspect_and_both_native_wave_ports() {
+    let p = design();
+    for width in [1, 8, 32] {
+        let saved = select(&p, width);
+        success(&p.run("", &["check", "--instance", "selected.json"]));
+        let inspected = p.run("", &["--instance", "selected.json", "inspect", "--json"]);
+        success(&inspected);
+        let report: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+        assert_eq!(report["top"], saved["top"]);
+        assert_eq!(report["hierarchy"][0]["parameters"], saved["parameters"]);
+        for port in ["up_payload", "down_payload"] {
+            assert_eq!(saved["port_widths"][port], width);
+            let signal = report["signals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["physical_name"] == port)
+                .unwrap();
+            assert_eq!(signal["width"], width);
+        }
+        let simulated = p.run(
+            "",
+            &["sim", "--instance", "selected.json", "--vcd", "wave.vcd"],
+        );
+        success(&simulated);
+        let direct = p.run(
+            "",
+            &[
+                "sim",
+                "--manifest",
+                "syl.toml",
+                "--top",
+                "skid_test.SkidBuffer",
+                "--param",
+                &format!("T_WIDTH={width}"),
+            ],
+        );
+        success(&direct);
+        assert_eq!(direct.stdout, simulated.stdout);
+        let global = p.run(
+            "",
+            &[
+                "--manifest",
+                "syl.toml",
+                "sim",
+                "--top",
+                "skid_test.SkidBuffer",
+                "--param",
+                &format!("T_WIDTH={width}"),
+            ],
+        );
+        success(&global);
+        assert_eq!(global.stdout, simulated.stdout);
+        let wave = fs::read_to_string(p.0.join("wave.vcd")).unwrap();
+        let expected = format!("$var wire {width} ");
+        assert_eq!(
+            wave.lines()
+                .filter(|line| line.starts_with(&expected) && line.ends_with(" payload $end"))
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn specialized_commands_refuse_templates_conflicting_options_and_stale_inputs() {
+    let p = design();
+    success(&p.run(
+        "",
+        &[
+            "instance",
+            "--template",
+            "--top",
+            "SkidBuffer",
+            "--out",
+            "open.json",
+        ],
+    ));
+    for command in ["sim", "inspect", "prove", "cover", "replay"] {
+        let mut args = vec![command, "--instance", "open.json", JSON];
+        if command == "replay" {
+            args.extend(["--witness", "case.json"]);
+        }
+        let template = p.run("", &args);
+        failure(&template);
+        assert!(
+            report(&template)["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("concrete instance")
+        );
+        for extra in [["--top", "SkidBuffer"], ["--param", "T_WIDTH=8"]] {
+            assert_eq!(
+                p.run("", &[&args[..], &extra].concat()).status.code(),
+                Some(2)
+            );
+        }
+    }
+    assert!(!p.0.join("target").exists());
+    select(&p, 8);
+    let saved = fs::read(p.0.join("selected.json")).unwrap();
+    let args = ["sim", "--instance", "selected.json", "--vcd"];
+    failure(&p.run("", &[&args[..], &["selected.json"]].concat()));
+    assert_eq!(fs::read(p.0.join("selected.json")).unwrap(), saved);
+    p.write("src/skid_test.syl", &format!("// edited\n{SKID}"));
+    failure(&p.run("", &[&args[..], &["wave.vcd"]].concat()));
+    assert!(!p.0.join("wave.vcd").exists());
+}

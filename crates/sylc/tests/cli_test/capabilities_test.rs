@@ -90,7 +90,17 @@ fn inventory_distinguishes_globals_flags_positional_arity_and_command_defaults()
         assert_eq!(scaffold["path_arg"], "PATH");
         assert_eq!(scaffold["format"], "project");
     }
-    assert_eq!(named(args("sim"), "--top")["required"], true);
+    for command in ["sim", "prove", "cover", "replay"] {
+        assert_eq!(named(args(command), "--top")["required"], false);
+        assert_eq!(
+            named(&data["commands"], command)["argument_groups"],
+            json!([{"arguments":["--top", "--instance"], "required": true, "multiple": false}])
+        );
+    }
+    assert_eq!(
+        named(&data["commands"], "sim")["required_unless_any"],
+        json!({"INPUT":["--manifest", "--instance"]})
+    );
     assert_eq!(named(args("sim"), "--param")["value_names"], json!(["K=V"]));
     assert_eq!(named(args("sim"), "--param")["repeatable"], true);
     let memory = named(args("sim"), "--mem-init");

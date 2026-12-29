@@ -229,7 +229,7 @@ pub(super) fn run<'a>(
                         design.signal(id).source.span(),
                         format!(
                             "step {i}, {}.{name}: expected {expected}, observed {}",
-                            args.top,
+                            design.instances[0].source.path,
                             sim.read(id)
                         ),
                     ));
@@ -277,7 +277,11 @@ pub(super) fn run<'a>(
     if args.models.reference_model.is_some() {
         write_stdout_line(format_args!("reference samples={}", waves.time))?;
     }
-    write_stdout_line(format_args!("{} cycles={}", args.top, sim.cycle()))?;
+    write_stdout_line(format_args!(
+        "{} cycles={}",
+        design.instances[0].source.path,
+        sim.cycle()
+    ))?;
     for p in design
         .top_ports()
         .iter()
