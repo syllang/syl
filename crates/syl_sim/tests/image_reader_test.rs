@@ -84,3 +84,21 @@ fn read_and_parse_errors_retain_the_memory_declaration_and_effective_geometry() 
         assert!(message.contains(reason), "{message}");
     }
 }
+
+#[test]
+fn syntax_only_validation_accepts_sparse_data_before_dimensions_are_known() {
+    for text in [
+        "",
+        "/* rom */ @1_00 a5_ff // wide\n @1 0x_zz",
+        "@3 aa @0 55 ff 00",
+        "FF @0 00",
+    ] {
+        syl_sim::SimMem::validate_hex_syntax(text).unwrap();
+    }
+    for text in ["@2 xyz", "@not_an_address", "/* comment", "@ffff_ffff 3"] {
+        assert!(
+            syl_sim::SimMem::validate_hex_syntax(text).is_err(),
+            "{text}"
+        );
+    }
+}

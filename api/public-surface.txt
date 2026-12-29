@@ -3648,6 +3648,7 @@ syl_sim|method|syl_sim::design::SimDesign::lower|fn(output: &ElaborationOutput, 
 syl_sim|method|syl_sim::design::SimDesign::register|fn(self: &Self, id: RegId) -> &SimReg
 syl_sim|method|syl_sim::design::SimDesign::signal|fn(self: &Self, id: SignalId) -> &SimSignal
 syl_sim|method|syl_sim::design::SimDesign::top_ports|fn(self: &Self) -> &[SimPort]
+syl_sim|method|syl_sim::design::SimMem::validate_hex_syntax|fn(content: &str) -> Result<(), String>
 syl_sim|method|syl_sim::design::SourceLocation::span|fn(self: &Self) -> Span
 syl_sim|method|syl_sim::fast_cpu::FastBatchCpuSimulator::for_each_tile|fn(self: &mut Self, threads: usize, run: impl Fn(usize, &mut FastTile) + Sync)
 syl_sim|method|syl_sim::fast_cpu::FastBatchCpuSimulator::new|fn(program: &FastProgram, batch: usize, tile_size: usize) -> Self
