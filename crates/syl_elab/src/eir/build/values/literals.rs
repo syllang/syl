@@ -5,6 +5,18 @@ use crate::{
     mir::MirTypeRef,
     program::ElabExpr,
 };
+use syl_sema::ir::const_mir::ConstWord;
+
+impl EirExpr {
+    pub(in crate::eir::build) fn constant_word(word: &ConstWord) -> Self {
+        let cast = if word.is_signed() {
+            EirUnaryOp::Signed
+        } else {
+            EirUnaryOp::Unsigned
+        };
+        Self::unary(cast, Self::packed_integer(word.width(), word.limbs()))
+    }
+}
 
 impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
     // A fixed-width constant has the same arithmetic and signedness as a
@@ -15,7 +27,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         value: &ElabExpr,
         declared: Option<&MirTypeRef>,
         env: &Env,
-    ) -> Option<(EirExpr, MirTypeRef, Option<u64>)> {
+    ) -> Option<(EirExpr, MirTypeRef, Option<ConstValue>)> {
         let ty = declared
             .map(|ty| ty.subst(&env.type_replacements))
             .or_else(|| self.operand_type(value, env))?;
@@ -32,22 +44,34 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             && source.ty.type_name() == ty.type_name()
             && matches!(source.code, EirExpr::Unary { op, .. } if op == cast)
         {
-            return Some((source.code.clone(), ty, source.constant_word));
+            return Some((source.code.clone(), ty, source.constant_word.clone()));
         }
         let width = self.width_expr(env.owner, &ty);
         // Const MIR keeps each operation's operand width. Use its packed
-        // value for both the wire and later calls. Expressions that cannot
-        // be represented in a scalar keep their hardware representation.
-        let word = match self.elab_const_value(value, env) {
-            Ok(ConstValue::Nat(word)) => Some(word),
-            _ => None,
+        // value for both the wire and later calls. Symbolic expressions
+        // keep their hardware representation.
+        let (raw, word) = match self.folded_hardware_value(value, env) {
+            Some((bits, scalar)) => (bits, Some(scalar)),
+            None => (self.hardware_initializer(value, &width, env), None),
         };
-        let raw = match word {
-            Some(word) => EirExpr::Int(word),
-            None => self.hardware_initializer(value, &width, env),
-        };
+        if let Some(ConstValue::Word(bits)) = &word
+            && width == EirExpr::Int(bits.width())
+            && bits.is_signed() == (cast == EirUnaryOp::Signed)
+        {
+            return Some((raw, ty, word));
+        }
         let code = EirExpr::call("$resize", vec![width, raw]);
         Some((EirExpr::unary(cast, code), ty, word))
+    }
+
+    fn folded_hardware_value(&self, expr: &ElabExpr, env: &Env) -> Option<(EirExpr, ConstValue)> {
+        let value = self.elab_const_value(expr, env).ok()?;
+        let bits = match &value {
+            ConstValue::Nat(n) => EirExpr::Int(*n),
+            ConstValue::Word(word) => EirExpr::constant_word(word),
+            _ => return None,
+        };
+        Some((bits, value))
     }
 
     fn hardware_initializer(&self, value: &ElabExpr, width: &EirExpr, env: &Env) -> EirExpr {
@@ -56,9 +80,9 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         let arm = |v: &ElabExpr| {
             let raw = if let Some(ty) = self.operand_type(v, env)
                 && matches!(ty.type_name(), Some("SInt" | "UInt" | "Bits" | "Bit"))
-                && let Ok(ConstValue::Nat(word)) = self.elab_const_value(v, env)
+                && let Some((bits, _)) = self.folded_hardware_value(v, env)
             {
-                EirExpr::Int(word)
+                bits
             } else {
                 self.hardware_initializer(v, width, env)
             };

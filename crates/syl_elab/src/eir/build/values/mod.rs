@@ -32,6 +32,18 @@ where
     ) -> Result<ConstValue, CompileError> {
         self.const_elaborator
             .elab_value(self.program, expr, &mut self.const_eval_env(env))
+            .inspect_err(|error| {
+                // A speculative fold must not hide resource exhaustion by
+                // falling back to an unbounded hardware expression.
+                if matches!(
+                    error.kind(),
+                    syl_sema::LoweringError::Const(crate::ConstEvalError::WordLimitExceeded { .. })
+                ) {
+                    self.constant_error
+                        .borrow_mut()
+                        .get_or_insert_with(|| error.clone());
+                }
+            })
     }
 
     pub(super) fn elab_static_expr(&self, expr: &ElabExpr, env: &Env, natural: bool) -> EirExpr {
@@ -47,6 +59,7 @@ where
         match self.elab_const_value(expr, env) {
             Ok(ConstValue::Nat(n)) => EirExpr::Int(n),
             Ok(ConstValue::Bool(b)) => EirExpr::Bool(b),
+            Ok(ConstValue::Word(word)) if !natural => EirExpr::constant_word(&word),
             _ => self.elab_static_expr(expr, env, natural),
         }
     }
@@ -106,8 +119,8 @@ where
     }
 
     fn const_value_for_var(&self, name: &str, var: &VarInfo, env: &Env) -> Option<ConstValue> {
-        if let Some(word) = var.constant_word {
-            return Some(ConstValue::Nat(word));
+        if let Some(word) = &var.constant_word {
+            return Some(word.clone());
         }
         let ty = self.canonicalize_const_eval_type(env.owner, &var.ty);
         let kind = self.const_elaborator.kind_for_type(&ty);
@@ -398,15 +411,19 @@ where
             ElabExprNode::Group(expr) => self.elab_expr(expr, env),
             ElabExprNode::GenericApp { callee, .. } => self.elab_expr(callee, env),
             ElabExprNode::Call { callee, args } => {
-                // A function can supply a natural operand of an otherwise
-                // signed expression. Evaluate only the call in the nat domain.
+                // Preserve the result's own domain before an outer expression
+                // supplies a potentially different width or signedness.
                 if let Some(owner) = env.owner
                     && let Some(ElabResolution::Def(def)) =
                         self.program.expr_resolution(owner, callee)
                     && self.program.def_kind(def) == Some(ElabDefKind::Fn)
-                    && let Ok(ConstValue::Nat(n)) = self.elab_const_value(expr, env)
+                    && let Ok(value) = self.elab_const_value(expr, env)
                 {
-                    return EirExpr::Int(n);
+                    match value {
+                        ConstValue::Nat(n) => return EirExpr::Int(n),
+                        ConstValue::Word(word) => return EirExpr::constant_word(&word),
+                        _ => {}
+                    }
                 }
                 self.elab_call_expr(callee, args, env)
             }
