@@ -1,3 +1,4 @@
+use crate::ir::mir::MirTypeRefExt;
 use crate::tir::{
     BindingRef, HardwareBlockMode, TirConstTerm, TirType, TypePhaseChecker,
     return_type::ReturnTypeResolver,
@@ -238,6 +239,21 @@ impl TypePhaseChecker {
         {
             let formal = binder.resolve(name, label, value.span())?;
             let ty = self.instantiated_type(def, &formal.ty, &bindings)?;
+            if function.is_none()
+                && map.is_none()
+                && matches!(&value.node, HirExprNode::Ident(id) if id == "_")
+                && self.hir.expr_resolution(owner, value)?.is_none()
+            {
+                if self.has_hidden_port_view(&ty, formal.ty.view_shape().is_some()) {
+                    return Err(crate::binding::invalid_disconnect(
+                        name,
+                        formal,
+                        value.span(),
+                        "declare the interface view directly on the port to expose its directions",
+                    ));
+                }
+                continue;
+            }
             if function.is_some() && self.fn_expr_is_void(value) {
                 return Err(CompileError::lowering_at(
                     TirError::TypeMismatch {

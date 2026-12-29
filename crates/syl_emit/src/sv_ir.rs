@@ -420,6 +420,7 @@ pub(super) struct SvInstance {
     pub(super) params: Vec<SvParamBind>,
     pub(super) name: String,
     pub(super) connections: Vec<SvConnection>,
+    pub(super) open_outputs: Vec<String>,
 }
 
 impl SvInstance {
@@ -428,12 +429,14 @@ impl SvInstance {
         params: Vec<SvParamBind>,
         name: impl Into<String>,
         connections: Vec<SvConnection>,
+        open_outputs: Vec<String>,
     ) -> Self {
         Self {
             module: module.into(),
             params,
             name: name.into(),
             connections,
+            open_outputs,
         }
     }
 }

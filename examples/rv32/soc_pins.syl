@@ -11,24 +11,12 @@ cell Rv32Pins<CLKS_PER_BIT: nat = 16, D: Domain>(
     signal exit_code: UInt<32>
     signal trap: Bit
     signal cause: UInt<4>
-    signal valid: Bit
-    signal addr: UInt<32>
-    signal wdata: UInt<32>
-    signal wstrb: UInt<4>
-    signal ready: Bit
-    signal rdata: UInt<32>
-    signal fault: Bit
-    signal retired: Bit
-    signal pc: UInt<32>
-    signal insn: UInt<32>
-    signal rd: UInt<5>
-    signal data: UInt<32>
 
     place Rv32Soc<CLKS_PER_BIT, D>(
         clk: clk, rst: rst, tx: tx, gpio: gpio, exit_valid: exit_valid, exit_code: exit_code,
-        d_valid: valid, d_addr: addr, d_wdata: wdata, d_wstrb: wstrb,
-        d_ready: ready, d_rdata: rdata, d_fault: fault,
-        retire_valid: retired, retire_pc: pc, retire_insn: insn, retire_rd: rd, retire_data: data,
+        d_valid: _, d_addr: _, d_wdata: _, d_wstrb: _,
+        d_ready: _, d_rdata: _, d_fault: _,
+        retire_valid: _, retire_pc: _, retire_insn: _, retire_rd: _, retire_data: _,
         retire_trap: trap, retire_cause: cause, halted: finished,
     )
 

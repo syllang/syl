@@ -176,6 +176,31 @@ impl FieldCaps {
         (self.whole_read && !self.whole_write) || !self.readable.is_subset(&self.drivable)
     }
 
+    /// Explicitly discarding a port is stricter than omitting it. Every
+    /// physical leaf must exist and be output-only, including view fields.
+    pub(super) fn disconnect_error(&self) -> Option<String> {
+        if self.whole_read {
+            let direction = if self.whole_write {
+                "an inout"
+            } else {
+                "an input"
+            };
+            return Some(format!(
+                "_ requires a pure output, but this port is {direction}"
+            ));
+        }
+        if let Some(field) = self.readable.difference(&self.drivable).next() {
+            return Some(format!("the view requires an input for {field}"));
+        }
+        if let Some(field) = self.readable.first() {
+            return Some(format!("the view contains the inout field {field}"));
+        }
+        if !self.whole_write && self.drivable.is_empty() {
+            return Some("the view has no outputs".into());
+        }
+        None
+    }
+
     fn can_read_local_drive(&self) -> bool {
         self.read_local_drives
     }

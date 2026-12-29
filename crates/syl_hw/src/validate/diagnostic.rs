@@ -62,6 +62,12 @@ pub enum HwValidationDiagnostic {
         target: String,
         name: String,
     },
+    InvalidOpenOutput {
+        module: String,
+        instance: String,
+        target: String,
+        name: String,
+    },
     UnknownReference {
         module: String,
         name: String,
@@ -124,6 +130,15 @@ impl fmt::Display for HwValidationDiagnostic {
             } => write!(
                 f,
                 "unknown instance port in {module}.{instance} for {target}: {name}"
+            ),
+            Self::InvalidOpenOutput {
+                module,
+                instance,
+                target,
+                name,
+            } => write!(
+                f,
+                "only output ports can be left explicitly open in {module}.{instance} for {target}: {name}"
             ),
             Self::UnknownReference { module, name } => {
                 write!(f, "unknown HW reference in module {module}: {name}")

@@ -1,10 +1,10 @@
 use super::{TestProject, failure, report, success};
 
-fn check_missing_binding(
+fn check_binding_error(
     device: &str,
     top: &str,
     code: &str,
-    callee: &str,
+    primary: &str,
     parameter: &str,
 ) -> TestProject {
     let p = TestProject::new();
@@ -23,7 +23,7 @@ fn check_missing_binding(
         let error = &errors[0];
         assert_eq!(error["code"], code, "{data}");
         for (location, file, source, expected) in [
-            (&error["location"], "top.syl", top, callee),
+            (&error["location"], "top.syl", top, primary),
             (
                 &error["related"][0]["location"],
                 "device.syl",
@@ -47,7 +47,7 @@ fn missing_placed_input_stops_check_emission_and_simulation_at_the_call() {
         let value = place Add(a: x)
         y := value
     }";
-    let p = check_missing_binding(
+    let p = check_binding_error(
         device,
         top,
         "E_MIDDLE_MISSING_INPUT",
@@ -63,12 +63,99 @@ fn missing_placed_input_stops_check_emission_and_simulation_at_the_call() {
 }
 
 #[test]
+fn explicit_open_preserves_connected_outputs_and_return_values() {
+    let p = TestProject::new();
+    p.write(
+        "device.syl",
+        "cell Copy(a:in Bit, debug:out Bit, echo:out Bit) -> result:Bit {
+            echo := not a
+            debug := a
+            result := a
+        }",
+    );
+    p.write(
+        "top.syl",
+        "use device.Copy
+        cell Top(d:in Bit, y:out Bit, z:out Bit) {
+            let value = place Copy(debug: _, d, y)
+            z := value
+        }",
+    );
+    let output = p.run("", &["emit", "--no-std", "top.syl"]);
+    success(&output);
+    let rtl = String::from_utf8(output.stdout).unwrap();
+    for port in [".debug()", ".a(d)", ".echo(y)", ".result(value)"] {
+        assert_eq!(rtl.matches(port).count(), 1, "{rtl}");
+    }
+    assert!(!rtl.contains("wire _;"), "{rtl}");
+    p.write(
+        "drive.json",
+        r#"[
+        {"drive":{"d":0},"expect":{"y":1,"z":0}},
+        {"drive":{"d":1},"expect":{"y":0,"z":1}}
+    ]"#,
+    );
+    success(&p.run(
+        "",
+        &[
+            "sim",
+            "--no-std",
+            "top.syl",
+            "--top",
+            "Top",
+            "--stimulus",
+            "drive.json",
+        ],
+    ));
+}
+
+#[test]
+fn open_views_expand_each_output_pin_and_implicit_omissions_stay_absent() {
+    let device =
+        "interface Link<T> {data:T valid:Bit ready:Bit view send {out data out valid in ready}}
+        extern cell Probe<W:nat=8>(clk:in Clock, tx:in [2] Link<UInt<W>>.send, unused:out Bit)";
+    let top = "use device.Probe\ncell Top(c:in Clock){place Probe<_>(tx:_, c)}";
+    let p = check_binding_error(
+        device,
+        top,
+        "E_MIDDLE_INVALID_DISCONNECT",
+        "_",
+        "tx:in [2] Link<UInt<W>>.send",
+    );
+    p.write("device.syl", &device.replace(" in ready", ""));
+    let output = p.run("", &["emit", "--no-std", "top.syl"]);
+    success(&output);
+    let rtl = String::from_utf8(output.stdout).unwrap();
+    for port in [".clk(c)", ".tx_data()", ".tx_valid()"] {
+        assert_eq!(rtl.matches(port).count(), 1, "{rtl}");
+    }
+    for absent in [".unused(", ".tx_ready(", ".tx("] {
+        assert!(!rtl.contains(absent), "{rtl}");
+    }
+}
+
+#[test]
+fn a_signal_named_underscore_still_connects_a_real_wire() {
+    let p = TestProject::new();
+    p.write(
+        "top.syl",
+        "cell Gate(q:out Bit){q:=1}
+         cell Top()->y:Bit{signal _:Bit place Gate(q:_) y:=_}",
+    );
+    let output = p.run("", &["emit", "--no-std", "top.syl"]);
+    success(&output);
+    let rtl = String::from_utf8(output.stdout).unwrap();
+    assert!(rtl.contains(".q(_)"), "{rtl}");
+    assert!(rtl.contains("assign y = _;"), "{rtl}");
+}
+
+#[test]
 fn an_imported_map_never_captures_the_callers_same_named_port() {
     let device = "interface Link<T> { data:T view watch { in data } }
         map act(this s:Link<Bit>.watch, b:Bit)->Bit = s.data and b";
     let top = "use device.Link\nuse device.act
         cell Top(v:in Link<Bit>.watch, x:in Bit, b:in Bit)->y:Bit { y := act(v) }";
-    let p = check_missing_binding(device, top, "E_MIDDLE_MISSING_ARGUMENT", "act", "b:Bit");
+    let p = check_binding_error(device, top, "E_MIDDLE_MISSING_ARGUMENT", "act", "b:Bit");
     p.write("top.syl", &top.replace("act(v)", "act(v, b:x)"));
     p.write(
         "drive.json",

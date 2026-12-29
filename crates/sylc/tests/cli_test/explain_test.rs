@@ -19,6 +19,7 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         "E_MIDDLE_TYPE_MISMATCH",
         "E_MIDDLE_MISSING_ARGUMENT",
         "E_MIDDLE_MISSING_INPUT",
+        "E_MIDDLE_INVALID_DISCONNECT",
         "E_MIDDLE_COMBINATIONAL_CYCLE",
         "E_MIDDLE_INVALID_MATCH",
         "E_MIDDLE_LITERAL_OUT_OF_RANGE",
@@ -112,7 +113,10 @@ fn verify_example(code: &str) {
     assert_eq!(issues.len(), 1, "{code} {diagnostics}");
     assert_eq!(issues[0]["code"], code, "{diagnostics}");
     assert_eq!(issues[0]["severity"], example["severity"], "{diagnostics}");
-    if code == "E_MIDDLE_MISSING_ARGUMENT" {
+    if matches!(
+        code,
+        "E_MIDDLE_MISSING_ARGUMENT" | "E_MIDDLE_INVALID_DISCONNECT"
+    ) {
         assert_eq!(issues[0]["location"]["start_line"], 2, "{diagnostics}");
         assert_eq!(
             issues[0]["related"][0]["location"]["start_line"], 1,

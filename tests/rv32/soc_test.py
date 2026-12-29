@@ -62,7 +62,13 @@ def firmware(work):
 
 def verilator(work):
     demo = work / "demo"
-    run("verilator", "--lint-only", "--sv", "--top-module", "Rv32Pins", "soc.sv", cwd=demo)
+    rtl = (demo / "soc.sv").read_text(encoding="utf-8")
+    pins = rtl.partition("module Rv32Pins")[2].partition("endmodule")[0]
+    for probe in ("d_valid", "d_addr", "d_wdata", "d_wstrb", "d_ready", "d_rdata", "d_fault",
+                  "retire_valid", "retire_pc", "retire_insn", "retire_rd", "retire_data"):
+        if pins.count(f".{probe}()") != 1:
+            raise RuntimeError(f"expected one explicit open connection for Rv32Soc.{probe}")
+    run("verilator", "-j", "2", "--lint-only", "--sv", "--top-module", "Rv32Pins", "soc.sv", cwd=demo)
     for top, bench, params, flags in (
         ("Rv32Bus", "bus", ["-GCLKS_PER_BIT=3"], "-DTEST_CLKS_PER_BIT=3"),
         ("Rv32Soc", "soc", [], ""),

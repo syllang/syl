@@ -393,6 +393,7 @@ pub(crate) struct EirInstance {
     name: String,
     source_name: String,
     connections: Arc<[EirConnection]>,
+    open_outputs: Vec<String>,
     origin: EirOrigin,
 }
 
@@ -413,6 +414,7 @@ impl EirInstance {
             name: name.into(),
             source_name: source_name.into(),
             connections: connections.into(),
+            open_outputs: Vec::new(),
             origin,
         }
     }
@@ -435,6 +437,15 @@ impl EirInstance {
 
     pub(crate) fn connections(&self) -> &[EirConnection] {
         &self.connections
+    }
+
+    pub(crate) fn with_open_outputs(mut self, names: Vec<String>) -> Self {
+        self.open_outputs = names;
+        self
+    }
+
+    pub(crate) fn open_outputs(&self) -> &[String] {
+        &self.open_outputs
     }
 
     pub(crate) fn output(&self, port: &EirConnection) -> Arc<EirOutput> {

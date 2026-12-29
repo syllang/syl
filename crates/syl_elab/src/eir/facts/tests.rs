@@ -92,6 +92,49 @@ fn projection_indices_read_only_hardware_visible_at_the_instance() {
 }
 
 #[test]
+fn explicitly_open_outputs_have_no_driver_or_read_in_the_parent() {
+    let instance = EirInstance::new(
+        "Vendor",
+        vec![],
+        "v",
+        "v",
+        vec![EirConnection::new("d", EirExpr::ident("data"))],
+        origin(),
+    )
+    .with_open_outputs(vec!["debug".into()]);
+    let modules = [
+        EirModule::new_extern(
+            "Vendor",
+            vec![],
+            vec![
+                input("d", "1"),
+                EirPort::new(EirDirection::Out, "1", "debug", origin()),
+            ],
+        ),
+        EirModule::new(
+            "Top",
+            vec![],
+            vec![input("data", "1")],
+            vec![EirItem::Instance(instance)],
+        ),
+    ];
+    let summary = OpaqueItemSummary::builder(OpaqueItemKind::PrecompiledCell, "Vendor")
+        .consumed_field(SummaryPath::new("d"))
+        .driven_field(SummaryPath::new("debug"))
+        .build();
+    for table in [OpaqueSummaryTable::new(), [summary].into_iter().collect()] {
+        let facts = EirFactCollector::collect(&modules, &table).unwrap();
+        assert!(facts.drives().is_empty());
+        assert_eq!(index_names(&facts), ["data"]);
+    }
+    let invalid_summary = OpaqueItemSummary::builder(OpaqueItemKind::PrecompiledCell, "Vendor")
+        .consumed_field(SummaryPath::new("debug"))
+        .build();
+    let table = [invalid_summary].into_iter().collect();
+    assert!(EirFactCollector::collect(&modules, &table).is_err());
+}
+
+#[test]
 fn signature_inout_records_a_read_and_an_unknown_drive_enable() {
     let pad = EirPort::new(EirDirection::InOut, "1", "io", origin());
     let instance = EirInstance::new(

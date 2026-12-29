@@ -1,10 +1,12 @@
 use super::{HwBindingKind, HwValidationDiagnostic, HwValidationReport};
-use crate::{HwExpr, HwItem, ParametricHwDesign, ParametricHwItem, ParametricHwModule};
+use crate::{
+    HwDirection, HwExpr, HwItem, ParametricHwDesign, ParametricHwItem, ParametricHwModule,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct ModuleInterface<'a> {
     params: BTreeSet<&'a str>,
-    ports: BTreeSet<&'a str>,
+    ports: BTreeMap<&'a str, HwDirection>,
 }
 
 pub(super) struct Validator<'a> {
@@ -45,7 +47,11 @@ impl<'a> Validator<'a> {
                     module.name(),
                     ModuleInterface {
                         params: module.params().iter().map(|param| param.name()).collect(),
-                        ports: module.ports().iter().map(|port| port.name()).collect(),
+                        ports: module
+                            .ports()
+                            .iter()
+                            .map(|port| (port.name(), port.direction()))
+                            .collect(),
                     },
                 )
                 .is_some()
@@ -392,23 +398,40 @@ impl<'a> Validator<'a> {
         }
 
         let mut seen_ports = BTreeSet::new();
-        for connection in instance.connections() {
-            if !seen_ports.insert(connection.formal()) {
+        let connected = instance
+            .connections()
+            .iter()
+            .map(|c| (c.formal(), Some(c.actual())));
+        let open = instance
+            .open_outputs()
+            .iter()
+            .map(|name| (name.as_str(), None));
+        for (formal, actual) in connected.chain(open) {
+            if !seen_ports.insert(formal) {
                 self.push(HwValidationDiagnostic::DuplicateInstanceBinding {
                     module: module.name().to_string(),
                     instance: instance.name().to_string(),
                     kind: HwBindingKind::Port,
-                    name: connection.formal().to_string(),
+                    name: formal.to_string(),
                 });
-            } else if !target_ports.contains(connection.formal()) {
+            } else if !target_ports.contains_key(formal) {
                 self.push(HwValidationDiagnostic::UnknownInstancePort {
                     module: module.name().to_string(),
                     instance: instance.name().to_string(),
                     target: instance.module().to_string(),
-                    name: connection.formal().to_string(),
+                    name: formal.to_string(),
+                });
+            } else if actual.is_none() && target_ports[formal] != HwDirection::Out {
+                self.push(HwValidationDiagnostic::InvalidOpenOutput {
+                    module: module.name().to_string(),
+                    instance: instance.name().to_string(),
+                    target: instance.module().to_string(),
+                    name: formal.to_string(),
                 });
             }
-            self.validate_expr(module, connection.actual(), scope);
+            if let Some(expr) = actual {
+                self.validate_expr(module, expr, scope);
+            }
         }
     }
 

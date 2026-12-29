@@ -931,9 +931,11 @@ syl_hw|method|syl_hw::design::HwInstance::connections|fn(self: &Self) -> &[HwCon
 syl_hw|method|syl_hw::design::HwInstance::module|fn(self: &Self) -> &str
 syl_hw|method|syl_hw::design::HwInstance::name|fn(self: &Self) -> &str
 syl_hw|method|syl_hw::design::HwInstance::new|fn(module: impl Into<String>, params: Vec<HwParamBind>, name: impl Into<String>, connections: Vec<HwConnection>) -> Self
+syl_hw|method|syl_hw::design::HwInstance::open_outputs|fn(self: &Self) -> &[String]
 syl_hw|method|syl_hw::design::HwInstance::params|fn(self: &Self) -> &[HwParamBind]
 syl_hw|method|syl_hw::design::HwInstance::source_name|fn(self: &Self) -> &str
 syl_hw|method|syl_hw::design::HwInstance::target_canonical_path|fn(self: &Self) -> &[String]
+syl_hw|method|syl_hw::design::HwInstance::with_open_outputs|fn(self: Self, names: Vec<String>) -> Self
 syl_hw|method|syl_hw::design::HwInstance::with_source_name|fn(self: Self, name: impl Into<String>) -> Self
 syl_hw|method|syl_hw::design::HwInstance::with_target_canonical_path|fn(self: Self, path: Vec<String>) -> Self
 syl_hw|method|syl_hw::design::HwModule::doc|fn(self: &Self) -> Option<&str>
@@ -1211,6 +1213,7 @@ syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::DuplicateBi
 syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::DuplicateInstanceBinding|{ module: String, instance: String, kind: HwBindingKind, name: String }
 syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::DuplicateModule|{ name: String }
 syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::InvalidIdentifier|{ module: Option<String>, kind: HwBindingKind, name: String }
+syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::InvalidOpenOutput|{ module: String, instance: String, target: String, name: String }
 syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::InvalidWidth|{ module: String, kind: HwBindingKind, name: String, width: String }
 syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::UnknownInstanceParam|{ module: String, instance: String, target: String, name: String }
 syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::UnknownInstancePort|{ module: String, instance: String, target: String, name: String }
@@ -2321,6 +2324,7 @@ syl_sema|variant|syl_sema::contract::SymbolKind::Interface|unit
 syl_sema|variant|syl_sema::contract::SymbolKind::Map|unit
 syl_sema|variant|syl_sema::contract::SymbolKind::Struct|unit
 syl_sema|variant|syl_sema::contract::SymbolKind::Use|unit
+syl_sema|variant|syl_sema::diagnostic::error::CapabilityError::InvalidDisconnect|{ callable: String, name: String, reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::CapabilityError::MissingInput|{ callable: String, name: String }
 syl_sema|variant|syl_sema::diagnostic::error::CapabilityError::NotDrivable|{ target: String }
 syl_sema|variant|syl_sema::diagnostic::error::CapabilityError::NotReadable|{ target: String }

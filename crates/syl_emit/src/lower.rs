@@ -358,6 +358,7 @@ impl<'a> SvEmitter<'a> {
                 .iter()
                 .map(|conn| self.lower_connection(conn))
                 .collect::<Result<Vec<_>, _>>()?,
+            instance.open_outputs().to_vec(),
         ))
     }
 

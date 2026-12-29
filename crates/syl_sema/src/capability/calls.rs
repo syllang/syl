@@ -104,6 +104,28 @@ impl CapabilityChecker<'_> {
             .chain(args.iter().map(|arg| (arg.name.as_deref(), &arg.value)))
         {
             let param = binder.resolve(&name, label, actual.span())?;
+            // A real binding named "_" remains a normal wire. Only an
+            // unbound bare argument of a placed cell can request an open pin.
+            if placement
+                && mode != ConnectionKind::Map
+                && matches!(&actual.node, HirExprNode::Ident(id) if id == "_")
+                && self.ctx.expr_resolution(owner, actual)?.is_none()
+            {
+                let reason = if matches!(expr.node, HirExprNode::Place { inplace: true, .. }) {
+                    Some("inplace expands the body and requires a real binding".into())
+                } else {
+                    self.param_caps(def, param)?.disconnect_error()
+                };
+                if let Some(reason) = reason {
+                    return Err(crate::binding::invalid_disconnect(
+                        &name,
+                        param,
+                        actual.span(),
+                        reason,
+                    ));
+                }
+                continue;
+            }
             self.check_arg_against_formal(
                 owner,
                 FormalArgCheck {

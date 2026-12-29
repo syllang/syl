@@ -569,13 +569,19 @@ impl<'a> SvPrinter<'a> {
             s.target = Some(instance.module.clone())
         });
         self.out.push_str(" (");
-        for (idx, connection) in instance.connections.iter().enumerate() {
+        let connected = instance
+            .connections
+            .iter()
+            .map(|c| (&c.formal, Some(&c.actual)));
+        let open = instance.open_outputs.iter().map(|name| (name, None));
+        for (idx, (formal, actual)) in connected.chain(open).enumerate() {
             if idx > 0 {
                 self.out.push_str(", ");
             }
-            self.out
-                .push_str(&format!(".{}(", identifier(&connection.formal)));
-            self.expr(&connection.actual);
+            self.out.push_str(&format!(".{}(", identifier(formal)));
+            if let Some(actual) = actual {
+                self.expr(actual);
+            }
             self.out.push(')');
         }
         self.out.push_str(");\n");

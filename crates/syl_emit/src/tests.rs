@@ -81,6 +81,49 @@ fn core(item: syl_hw::HwItem) -> syl_hw::ParametricHwItem {
 }
 
 #[test]
+fn explicit_open_outputs_emit_empty_named_bindings_with_escaped_port_names() {
+    use syl_hw::{HwConnection, HwExpr, HwInstance, HwItem};
+    let child = ParametricHwModule::new(
+        "Vendor",
+        vec![],
+        vec![
+            HwPort::new(HwDirection::Out, "1", "data"),
+            HwPort::new(HwDirection::Out, "1", "output"),
+            HwPort::new(HwDirection::Out, "1", "quiet"),
+        ],
+        vec![],
+    )
+    .with_extern(true);
+    let connected = vec![HwConnection::new("data", HwExpr::Ident("y".into()))];
+    let mixed = HwInstance::new("Vendor", vec![], "mixed", connected)
+        .with_open_outputs(vec!["output".into()]);
+    let open = HwInstance::new("Vendor", vec![], "empty", vec![])
+        .with_open_outputs(vec!["data".into(), "output".into()]);
+    let top = ParametricHwModule::new(
+        "Top",
+        vec![],
+        vec![HwPort::new(HwDirection::Out, "1", "y")],
+        vec![core(HwItem::Instance(mixed)), core(HwItem::Instance(open))],
+    );
+    let design = ParametricHwDesign::new(vec![child, top]);
+    let backend = SystemVerilogBackend::new();
+    let text = backend.emit(&design).unwrap();
+    assert!(
+        text.contains(r"Vendor mixed (.data(y), .\output ());"),
+        "{text}"
+    );
+    assert!(
+        text.contains(r"Vendor empty (.data(), .\output ());"),
+        "{text}"
+    );
+    assert!(!text.contains("quiet"));
+    assert_eq!(
+        backend.emit_files(&design).unwrap().files()[0].content(),
+        text
+    );
+}
+
+#[test]
 fn emits_all_reset_mode_and_polarity_combinations_exactly() {
     use syl_hw::{HwExpr as E, HwItem, HwReset, HwResetMode as M, HwResetPolarity as P};
     for (mode, polarity, edge, condition) in [

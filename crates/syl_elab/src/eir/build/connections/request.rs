@@ -1,5 +1,4 @@
 use crate::{
-    eir::EirExpr,
     mir::{MirConstExpr, MirTypeRef},
     program::{ElabCallArg, ElabCallableItem, ElabExpr, ElabPortDirection},
 };
@@ -80,16 +79,10 @@ pub(crate) struct CellArgBindingRequest<'a> {
 pub(crate) struct ViewArgConnectionRequest<'a> {
     pub(crate) formal_owner: Option<DefId>,
     pub(crate) formal: &'a str,
-    pub(crate) actual: &'a ElabExpr,
+    pub(crate) actual: Option<&'a ElabExpr>,
+    pub(crate) span: Span,
     pub(crate) ty: &'a MirTypeRef,
     pub(crate) env: &'a super::super::Env,
-}
-
-#[non_exhaustive]
-pub(crate) struct ConnectionPushRequest<'a> {
-    pub(crate) formal: &'a str,
-    pub(crate) actual: EirExpr,
-    pub(crate) span: Span,
 }
 
 #[non_exhaustive]
