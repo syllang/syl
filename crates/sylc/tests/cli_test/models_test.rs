@@ -201,6 +201,8 @@ fn malformed_frames_incomplete_or_ambiguous_values_and_exit_errors_fail_closed()
     let p = TestProject::new();
     p.write("top.syl", IP);
     for (mode, message) in [
+        ("bad_init", "model init #0: unexpected model output"),
+        ("bad_finish", "model finish #2: unexpected model output"),
         ("bad_seq", "seq 1"),
         ("bad_version", "version 1"),
         ("bad_field", "unknown field"),
@@ -211,6 +213,7 @@ fn malformed_frames_incomplete_or_ambiguous_values_and_exit_errors_fail_closed()
         ("crash", "early exit"),
         ("error", "bad vector"),
         ("missing", "missing model output"),
+        ("null", "reply is missing outputs"),
         ("duplicate", "duplicate port y"),
         ("extra", "unexpected model output"),
         ("short", "width 1"),
@@ -233,7 +236,13 @@ fn malformed_frames_incomplete_or_ambiguous_values_and_exit_errors_fail_closed()
 fn timeout_covers_reads_writes_and_shutdown() {
     let p = TestProject::new();
     p.write("top.syl", IP);
-    for mode in ["stall", "hang", "block_write"] {
+    // Allow for interpreter startup on busy hosts and check the exact
+    // operation, so an initialization timeout cannot masquerade as success.
+    for (mode, op) in [
+        ("stall", "eval #1"),
+        ("hang", "finish #2"),
+        ("block_write", "eval #1"),
+    ] {
         if mode == "block_write" {
             p.write(
                 "top.syl",
@@ -250,11 +259,11 @@ fn timeout_covers_reads_writes_and_shutdown() {
                 "--extern-model",
                 &format!("Top.ip={mode}.py"),
                 "--model-timeout-ms",
-                "500",
+                "2000",
             ],
-            "timed out",
+            &format!("model {op}: model timed out after 2000 ms"),
         );
-        assert!(start.elapsed().as_secs() < 10, "did not interrupt {mode}");
+        assert!(start.elapsed().as_secs() < 20, "did not interrupt {mode}");
     }
 }
 
@@ -296,3 +305,78 @@ fn a_top_extern_receives_typed_parameters_and_simultaneous_clock_changes() {
 
 #[path = "reference_test.rs"]
 mod reference_test;
+
+#[test]
+fn python_peers_can_import_siblings_without_importing_from_cwd_or_pythonpath() {
+    let p = TestProject::new();
+    p.write("top.syl", IP);
+    p.write("peers/sibling_test.py", PEER);
+    p.write(
+        "peers/main_test.py",
+        r#"
+from importlib.util import find_spec
+from sibling_test import run
+if find_spec("syl_model_cwd_test") or find_spec("syl_model_injected_test"):
+    raise RuntimeError("unexpected import path")
+run("echo")
+"#,
+    );
+    p.write("syl_model_cwd_test.py", "");
+    p.write("other/syl_model_injected_test.py", "");
+    p.write("other/sitecustomize.py", "open('loaded', 'w').close()");
+    let output = Command::new(env!("CARGO_BIN_EXE_sylc"))
+        .current_dir(&p.0)
+        .env("PYTHONPATH", p.0.join("other"))
+        .args([
+            "sim",
+            "top.syl",
+            "--top",
+            "Top",
+            "--extern-model",
+            "Top.ip=peers/main_test.py",
+        ])
+        .output()
+        .unwrap();
+    success(&output);
+    assert!(!p.0.join("loaded").exists());
+    assert!(!p.0.join("peers/__pycache__").exists());
+}
+
+#[test]
+fn signed_memory_initializers_reach_the_extern_as_complete_packed_words() {
+    let p = TestProject::new();
+    p.write(
+        "top.syl",
+        "
+        extern cell SignedTap(clk:in Clock,d:in SInt<65>,q:out SInt<65>)
+        cell Top(clk:in Clock,addr:in UInt<1>)->q:SInt<65> {
+            mem words:[2] SInt<65>=[-1,-0x1_0000_0000_0000_0000]
+            signal selected:SInt<65>:=mem_read_comb(words,addr)
+            let ip=place SignedTap(clk:clk,d:selected,q:q)
+        }",
+    );
+    p.write("flop.py", PEER);
+    let minus_one = "1".repeat(65);
+    let minimum = format!("1{}", "0".repeat(64));
+    p.write(
+        "steps.json",
+        &json!([
+            {"drive":{"addr":0}, "clocks":["clk"], "expect":{"q":minus_one}},
+            {"drive":{"addr":1}, "clocks":["clk"], "expect":{"q":minimum}}
+        ])
+        .to_string(),
+    );
+    success(&invoke(
+        &p,
+        &[
+            "--extern-model",
+            "Top.ip=flop.py",
+            "--stimulus",
+            "steps.json",
+            "--fail-on-x",
+        ],
+    ));
+    let calls = log(&p, "Top.ip");
+    assert_eq!(calls[1]["inputs"]["d"], minus_one);
+    assert_eq!(calls[4]["inputs"]["d"], minimum);
+}

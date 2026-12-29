@@ -29,7 +29,9 @@ impl Process {
     pub fn spawn(path: &Path, timeout: Duration) -> io::Result<Self> {
         let mut command = if path.extension().is_some_and(|ext| ext == "py") {
             let mut python = Command::new("python3");
-            python.args(["-I", "-B", "-u"]).arg(path);
+            // Keep sibling imports from the selected script's directory.
+            // Ignore PYTHONPATH and the user's site packages.
+            python.args(["-E", "-s", "-B", "-u"]).arg(path);
             python
         } else {
             Command::new(path)

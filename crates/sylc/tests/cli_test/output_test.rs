@@ -146,8 +146,12 @@ fn closed_stdout_reports_io_errors_without_corrupting_json_diagnostics() {
         r#"cell Plain(i:in Bit)->q:Bit {q:=i}
 cell TestEcho(clk:in Clock) { log("sampled") }
 cell Fault(clk:in Clock, i:in Bit) { log("before fault") assert(i and not i) }
+cell Echo(d:in Bit)->y:Bit {y:=d}
+cell Logged(clk:in Clock,d:in Bit)->y:Bit {log("sampled") y:=d}
 "#,
     );
+    project.write("echo.py", include_str!("model_peer_test.py"));
+    project.write("clock_echo.py", include_str!("model_peer_test.py"));
     let run = |args: &[&str]| {
         let (reader, writer) = std::io::pipe().unwrap();
         drop(reader);
@@ -172,9 +176,33 @@ cell Fault(clk:in Clock, i:in Bit) { log("before fault") assert(i and not i) }
         &["sim", "top.syl", "--top", "Plain"],
         &["sim", "top.syl", "--top", "Plain", "--backend", "cpu-ref"],
         &["sim", "top.syl", "--top", "TestEcho"],
+        &[
+            "sim",
+            "top.syl",
+            "--top",
+            "Echo",
+            "--reference-model",
+            "echo.py",
+        ],
     ] {
         run(args);
     }
+    let mismatched = run(&[
+        "sim",
+        "top.syl",
+        "--top",
+        "Logged",
+        "--reference-model",
+        "clock_echo.py",
+    ]);
+    let mismatch = &mismatched["diagnostics"][1];
+    assert_eq!(mismatch["code"], "E_SIM");
+    assert!(
+        mismatch["message"]
+            .as_str()
+            .unwrap()
+            .contains("reference mismatch at Logged.y")
+    );
     for command in [
         &["sim", "top.syl", "--top", "Fault"][..],
         &["sim", "top.syl", "--top", "Fault", "--backend", "cpu-ref"],
