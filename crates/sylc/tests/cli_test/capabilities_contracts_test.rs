@@ -421,3 +421,35 @@ fn simulation_model_messages_are_independent_of_cli_output() {
         ["init", "eval", "finish"].map(String::from).into()
     );
 }
+
+#[test]
+fn case_file_contract_matches_a_captured_mismatch() {
+    let p = TestProject::new();
+    let data = inventory(&p);
+    let test = named(&data["commands"], "test");
+    assert_eq!(test["requires"]["--case-out"], "--plan");
+    assert_eq!(
+        test["requires_any"]["--minimize"],
+        json!(["--replay", "--case-out"])
+    );
+    p.write("dut_test.syl", TOP);
+    let plan = json!({"schema_version":1, "top":"Top", "clocks":{"clk":{"period":1}},
+                      "steps":[{"drive":{"d":1}, "expect":{"y":0}}]});
+    p.write("plan_test.json", &plan.to_string());
+    let args = [
+        "test",
+        "dut_test.syl",
+        "--plan",
+        "plan_test.json",
+        "--case-out",
+        "case_test.json",
+        JSON,
+    ];
+    let result = p.run("", &args);
+    assert_eq!(report(&result)["diagnostics"][0]["code"], "E_TEST_EXPECT");
+    let contract = output(&data, "test", "file", &args);
+    let case = read(&p.0.join("case_test.json"));
+    verify(contract, &case);
+    assert_eq!(case["kind"], "mismatch");
+    assert_eq!(case["instance"]["mode"], "concrete");
+}

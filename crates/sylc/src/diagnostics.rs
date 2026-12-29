@@ -208,6 +208,12 @@ fn severity(value: DiagnosticSeverity) -> &'static str {
     }
 }
 
+/// Match the one-based line and Unicode scalar columns used in CLI diagnostics.
+pub(crate) fn source_position(file: &SourceFile, span: Span) -> (usize, usize) {
+    let range = SourceRange::new(file.text(), span);
+    (range.start_line + 1, range.start_column() + 1)
+}
+
 /// A clamped UTF-8 range with scalar columns, independent of LSP UTF-16 mapping.
 struct SourceRange<'a> {
     text: &'a str,

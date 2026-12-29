@@ -105,6 +105,12 @@ impl TestPlan {
         Ok(Self(doc))
     }
 
+    /// Explicit parameter choices. Keep these distinct from the evaluated
+    /// defaults in the test report when recording a portable instance.
+    pub fn parameters(&self) -> &BTreeMap<String, ParamValue> {
+        &self.0.params
+    }
+
     /// Specialize exactly one matching module. A short name is only valid
     /// when it identifies a unique module in the project.
     pub fn design(&self, hw: &syl_hw::ParametricHwDesign) -> Result<SimDesign, SimError> {

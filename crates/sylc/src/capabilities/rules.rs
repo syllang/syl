@@ -36,7 +36,7 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
         ["check"] => json!({"--param": "--top"}),
         ["test"] => json!({
             "--seed": "--plan", "--replay": "--plan", "--failure-vcd": "--plan",
-            "--minimize": "--replay",
+            "--case-out": "--plan",
         }),
         ["trace"] => json!({
             "--param": "--top", "--source-map": "--top", "--changes": "--signal",
@@ -47,6 +47,9 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
     };
     if !requires.is_null() {
         info["requires"] = requires;
+    }
+    if path == ["test"] {
+        info["requires_any"] = json!({"--minimize": ["--replay", "--case-out"]});
     }
 
     if path == ["sim"] {

@@ -24,6 +24,11 @@ pub(super) fn test() -> Value {
         {"stream": "file", "format": "json", "path_arg": "--replay", "when_present": ["--replay"],
          "schema_version": null, "type": "array", "optional_item_fields": ["drive", "clocks", "expect"],
          "consumer": ["sim", "--stimulus"]},
+        {"stream": "file", "format": "json", "path_arg": "--case-out", "when_present": ["--case-out"],
+         "schema_version": 1, "type": "object", "schema_path": "api/test-case-v1.schema.json",
+         "fields": ["schema_version", "instance", "instance_sha256", "memory_sha256", "top", "seed", "plan_sha256",
+                    "kind", "original_steps", "replay_cycle", "expected", "stimulus", "sha256"],
+         "optional_fields": ["plan_json"], "kinds": ["pass", "plan_only", "assertion", "mismatch"]},
         {"stream": "file", "format": "vcd", "path_arg": "--failure-vcd", "when_present": ["--failure-vcd"],
          "on": "plan_failure"},
     ])

@@ -214,6 +214,9 @@ mod build_image_test;
 #[path = "cli_test/plan_test.rs"]
 mod plan_test;
 
+#[path = "cli_test/case_test.rs"]
+mod case_test;
+
 #[path = "cli_test/deps_test.rs"]
 mod deps_test;
 
