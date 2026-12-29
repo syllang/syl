@@ -471,3 +471,21 @@ fn moving_the_workspace_preserves_discovery_and_terminal_records() {
     assert_eq!(original[2]["signals"][0]["source"]["uri"], leaf);
     assert_eq!(original[3]["error"]["location"]["uri"], leaf);
 }
+
+#[test]
+fn final_expectation_precedes_unknown_output_but_earlier_unknowns_still_stop_repeat() {
+    let fail = |repeat| {
+        let step = json!({"op":"step","expect":{"y":"0"},"repeat":repeat});
+        run(PIPELINE, "Top", &["--fail-on-x"], &step.to_string(), false).remove(1)
+    };
+    // As in sim --stimulus, the last sample checks the user's own expectation
+    // before the generic unknown-output rule.
+    let last = fail(1);
+    assert_eq!(last["error"]["code"], "mismatch");
+    assert_eq!(last["error"]["expected"], "0000");
+    assert_eq!(last["error"]["actual"], "xxxx");
+    let early = fail(2);
+    assert_eq!(early["step"], 1);
+    assert_eq!(early["error"]["code"], "runtime");
+    assert_eq!(early["error"]["actual"], "xxxx");
+}

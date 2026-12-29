@@ -109,7 +109,7 @@ impl<'d> Session<'d> {
     }
 
     fn advance(&mut self, step: Step) -> std::result::Result<Json, Failure> {
-        for _ in 0..step.repeat {
+        for iteration in 1..=step.repeat {
             self.step += 1;
             for (id, value) in &step.drive {
                 self.sim
@@ -128,6 +128,9 @@ impl<'d> Session<'d> {
                     .map_err(|e| Failure::runtime(e, "falling"))?;
             }
             self.sim.unique_violations.clear();
+            if iteration == step.repeat {
+                self.check_expectations(&step)?;
+            }
             if self.fail_on_x
                 && let Some(port) =
                     self.sim.design().top_ports().iter().find(|p| {
@@ -145,6 +148,10 @@ impl<'d> Session<'d> {
                 });
             }
         }
+        Ok(self.observe_values(&step.read))
+    }
+
+    fn check_expectations(&self, step: &Step) -> std::result::Result<(), Failure> {
         for (path, id, expected) in &step.expect {
             let actual = self.sim.read(*id);
             if actual != expected {
@@ -158,7 +165,7 @@ impl<'d> Session<'d> {
                 });
             }
         }
-        Ok(self.observe_values(&step.read))
+        Ok(())
     }
 }
 
