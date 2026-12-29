@@ -1,4 +1,5 @@
 use super::*;
+use syl_emit::SystemVerilogBackend;
 use syl_session::{AnalysisHost, DocumentUri, DocumentVersion};
 
 const SOURCE: &str = "cell Top(a: in Bit, y: out Bit) { y := a }\n";
@@ -43,7 +44,14 @@ fn validation_renders_against_the_current_snapshot_without_reading_destinations(
         ),
         (Artifact::Combined(&combined), None, false),
     ] {
-        let json = artifact.json(sources, path, selected, true).unwrap();
+        let json = artifact
+            .json(
+                sources,
+                path,
+                &Target::template(selected.then_some("Top")),
+                true,
+            )
+            .unwrap();
         let mut map: RtlMap = serde_json::from_str(&json).unwrap();
         map.validate(&current).unwrap();
         assert!(map.validate(&stale).unwrap_err().contains("stale"));
@@ -97,7 +105,7 @@ fn only_embedded_modules_export_stable_identity_and_source_text() {
             )
             .unwrap();
         let json = Artifact::Combined(&sv)
-            .json(&sources, None, true, true)
+            .json(&sources, None, &Target::template(Some("Top")), true)
             .unwrap();
         (sv.content().to_owned(), json)
     };

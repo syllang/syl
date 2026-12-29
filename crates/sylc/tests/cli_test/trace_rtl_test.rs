@@ -452,3 +452,74 @@ fn query_and_difference_fields_match_the_published_trace_schema() {
         }
     }
 }
+
+#[test]
+fn concrete_maps_require_the_same_effective_parameters_and_port_widths() {
+    let p = setup();
+    emit(
+        &p,
+        &["--top", "CounterPair", "--param", "W=4", "--out", "top.sv"],
+    );
+    success(&linked(&p, &["--json"]));
+    let bytes = fs::read(p.0.join("map.json")).unwrap();
+    let mut map: Value = serde_json::from_slice(&bytes).unwrap();
+    let root = map["modules"].as_array_mut().unwrap().last_mut().unwrap();
+    let signal = root["symbols"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|s| s["name"] == "sum")
+        .unwrap();
+    signal["effective_width"] = json!(8);
+    p.write("map.json", &map.to_string());
+    let stale = linked(&p, &["--json"]);
+    failure(&stale);
+    assert_eq!(report(&stale)["diagnostics"][0]["code"], "E_TRACE_MAP");
+
+    emit(
+        &p,
+        &["--top", "CounterPair", "--param", "W=8", "--out", "top.sv"],
+    );
+    let different = linked(&p, &["--json"]);
+    failure(&different);
+    let d = &report(&different)["diagnostics"][0];
+    assert_eq!(d["code"], "E_TRACE_MAP");
+    assert!(d["message"].as_str().unwrap().contains("parameters"));
+}
+
+#[test]
+fn recursive_root_and_nested_ports_link_to_distinct_files() {
+    let p = TestProject::new();
+    p.write(
+        "pipe.syl",
+        include_str!("../../../../examples/std/pipeline.syl"),
+    );
+    let args = [
+        "pipe.syl",
+        "--top",
+        "ElasticDelay",
+        "--param",
+        "T_WIDTH=8",
+        "--param",
+        "LATENCY=3",
+    ];
+    let run = |command, extra: &[&str]| p.run("", &[&[command][..], &args, extra].concat());
+    success(&run(
+        "emit",
+        &["--out-dir", "rtl", "--source-map", "map.json"],
+    ));
+    success(&run("sim", &["--vcd", "native.vcd"]));
+    let linked = trace(&run(
+        "trace",
+        &["--vcd", "native.vcd", "--source-map", "map.json", "--json"],
+    ));
+    let signals = linked["signals"].as_array().unwrap();
+    let generated = |path| {
+        let signal = signals.iter().find(|s| s["path"] == path).unwrap();
+        Path::new(signal["rtl"]["file"].as_str().unwrap())
+    };
+    assert!(generated("ElasticDelay.clk").ends_with("ElasticDelay.sv"));
+    assert!(
+        generated("ElasticDelay.gen_if_1.first.clk").ends_with("ElasticDelay__syl_template.sv")
+    );
+}

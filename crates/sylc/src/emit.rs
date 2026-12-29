@@ -12,16 +12,18 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use syl_emit::{EmitOptions, SystemVerilogBackend};
+use syl_emit::EmitOptions;
 use syl_span::Diagnostic;
 
 pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Diagnostic>> {
     let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
-    let backend = SystemVerilogBackend::new();
+    let target = crate::rtl::Target::select(analysis, output.top.as_deref(), &output.params)?;
+    let top = target.top.as_deref();
+    let backend = target.backend();
     let options = EmitOptions::new().with_source_comments(output.source_comments);
     let lookup = SourceLookup(analysis.snapshot.source_map());
     if let Some(dir) = output.out_dir {
-        let bundle = match output.top.as_deref() {
+        let bundle = match top {
             Some(top) => backend.emit_top_files_with_options(hwir, top, &options, Some(&lookup)),
             None => backend.emit_files_with_options(hwir, &options, Some(&lookup)),
         }
@@ -57,7 +59,7 @@ pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Dia
             map = Artifact::Split(&bundle).json(
                 analysis.snapshot.source_map(),
                 Some(&directory),
-                output.top.is_some(),
+                &target,
                 output.source_comments,
             )?;
             outputs.push((path, &map));
@@ -66,12 +68,12 @@ pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Dia
     }
     if let Some(path) = output.source_map {
         let mapped = backend
-            .emit_mapped_with_options(hwir, output.top.as_deref(), &options, Some(&lookup))
+            .emit_mapped_with_options(hwir, top, &options, Some(&lookup))
             .map_err(emit_error)?;
         let map = Artifact::Combined(&mapped).json(
             analysis.snapshot.source_map(),
             output.out_path.as_deref(),
-            output.top.is_some(),
+            &target,
             output.source_comments,
         )?;
         return write_source(
@@ -81,7 +83,7 @@ pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Dia
             Some((path, &map)),
         );
     }
-    let verilog = match output.top.as_deref() {
+    let verilog = match top {
         Some(top) => backend.emit_top_with_options(hwir, top, &options, Some(&lookup)),
         None => backend.emit_with_options(hwir, &options, Some(&lookup)),
     }

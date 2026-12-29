@@ -266,8 +266,11 @@ pub(crate) struct EmitArgs {
 #[derive(Debug, Default, PartialEq, Eq, Args)]
 pub(crate) struct OutputArgs {
     /// Emit only this cell and its dependencies. Use a dotted Syl path for ambiguous names.
-    #[arg(long, value_name = "NAME")]
+    #[arg(long, value_name = "NAME", conflicts_with = "instance")]
     pub top: Option<String>,
+    /// Fix a nat or bool parameter on --top. Without bindings, emit a template.
+    #[arg(long = "param", value_name = "K=V", conflicts_with = "instance")]
+    pub params: Vec<String>,
     /// Write a single SystemVerilog file.
     #[arg(long = "out", value_name = "OUTPUT", conflicts_with = "out_dir")]
     pub out_path: Option<PathBuf>,

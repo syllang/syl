@@ -16,6 +16,7 @@ impl OutputArgs {
         }
         Ok(Self {
             top: unique(self.top, other.top, "--top")?,
+            params: self.params.into_iter().chain(other.params).collect(),
             out_path: unique(self.out_path, other.out_path, "--out")?,
             out_dir: unique(self.out_dir, other.out_dir, "--out-dir")?,
             filelist: unique(self.filelist, other.filelist, "--filelist")?,
@@ -24,6 +25,9 @@ impl OutputArgs {
         })
     }
     fn validate(&self) -> Result<(), String> {
+        if !self.params.is_empty() && self.top.is_none() {
+            return Err("--param requires --top".into());
+        }
         if self.out_path.is_some() && self.out_dir.is_some() {
             return Err("--out and --out-dir are mutually exclusive".into());
         }
@@ -135,7 +139,11 @@ impl SylcApp {
         if self.common.instance.is_some()
             && !matches!(
                 mode,
-                RunMode::Check(_) | RunMode::Inspect(_) | RunMode::Sim(_) | RunMode::Formal(_)
+                RunMode::Check(_)
+                    | RunMode::Emit(_)
+                    | RunMode::Inspect(_)
+                    | RunMode::Sim(_)
+                    | RunMode::Formal(_)
             )
         {
             return Err("--instance is not supported by this command".into());

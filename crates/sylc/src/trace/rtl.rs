@@ -7,7 +7,7 @@ use crate::{
 };
 use serde::Serialize;
 use std::{collections::BTreeMap, fs::File, io::BufReader, path::Path};
-use syl_session::AnalysisSnapshot;
+use syl_session::{AnalysisSnapshot, instance::InstanceMode};
 use syl_sim::{GenerateScope, PhysicalBinding, PhysicalBindings, SimDesign, SimSignal};
 
 /// Read only the explicitly requested map. Generated file paths are metadata
@@ -69,11 +69,12 @@ impl Binding {
     }
 }
 
-type Key<'a> = (&'a [String], &'a [String], &'a str);
+type Key<'a> = (bool, &'a [String], &'a [String], &'a str);
 
 pub(super) struct Index<'a> {
     design: &'a SimDesign,
     instances: Vec<String>,
+    concrete: bool,
     symbols: BTreeMap<Key<'a>, SymbolId>,
 }
 
@@ -92,13 +93,25 @@ impl<'a> Index<'a> {
             instances.push(scoped_name(parent, physical)?.0);
         }
         let mut symbols = BTreeMap::new();
+        let concrete = map.is_some_and(|m| m.mode == InstanceMode::Concrete);
         if let Some(map) = map {
+            if concrete
+                && design.families[design.instances[0].template.0].parameters != map.parameters
+            {
+                return Err(cli_error(
+                    "E_TRACE_MAP",
+                    "source map parameters differ from the selected design",
+                ));
+            }
             for (i, module) in map.modules.iter().enumerate() {
                 for (j, symbol) in module.symbols.iter().enumerate() {
                     if !matches!(symbol.kind.as_str(), "port" | "register" | "signal") {
                         continue;
                     }
+                    // A recursive concrete root and the private template
+                    // for nested calls share the same canonical Syl path.
                     let key = (
+                        concrete && map.top.as_ref() == Some(&module.name),
                         module.canonical_path.as_slice(),
                         symbol.scope.as_slice(),
                         symbol.name.as_str(),
@@ -124,6 +137,7 @@ impl<'a> Index<'a> {
         Ok(Self {
             design,
             instances,
+            concrete,
             symbols,
         })
     }
@@ -134,6 +148,7 @@ impl<'a> Index<'a> {
         let instance = &self.design.instances[id];
         let family = &self.design.families[instance.template.0];
         let key = (
+            self.concrete && id == 0,
             family.module.as_slice(),
             labels.as_slice(),
             binding.name.as_str(),

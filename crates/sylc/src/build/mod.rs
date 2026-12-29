@@ -215,7 +215,7 @@ impl Bundle {
             map = Artifact::Split(&self.sv).json(
                 snapshot.source_map(),
                 Some(&directory),
-                true,
+                &crate::rtl::Target::template(Some(&options.top)),
                 options.source_comments,
             )?;
             outputs.push((path.clone(), map.as_str()));

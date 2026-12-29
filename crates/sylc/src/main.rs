@@ -16,6 +16,7 @@ mod invocation;
 mod output;
 mod plan;
 mod project;
+mod rtl;
 mod runner;
 mod sim;
 pub mod source_map;

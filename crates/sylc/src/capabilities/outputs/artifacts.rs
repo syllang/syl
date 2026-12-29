@@ -8,7 +8,7 @@ fn source_map() -> Value {
     json!({
         "stream": "file", "format": "json", "path_arg": "--source-map", "when_present": ["--source-map"],
         "schema_version": source_map::VERSION, "kind": source_map::KIND,
-        "fields": ["kind", "schema_version", "top", "source_comments", "layout", "output", "sources", "modules"],
+        "fields": ["kind", "schema_version", "top", "mode", "parameters", "source_comments", "layout", "output", "sources", "modules"],
         "layouts": ["combined", "split"],
         "location": {"byte_base": 0, "line_base": 0, "column_base": 0, "column_unit": "utf16", "end_exclusive": true},
     })
