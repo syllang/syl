@@ -110,6 +110,12 @@
         "api"
       ]
     },
+    "bindings": {
+      "kind": "path",
+      "paths": [
+        "bindings"
+      ]
+    },
     "conformance": {
       "kind": "path",
       "paths": [
