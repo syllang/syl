@@ -1,0 +1,36 @@
+use std.contract.StreamStable
+use std.skid.SkidBuffer
+use std.stream.Stream
+
+// A finite source keeps its offer until the buffer accepts it. The only
+// unconstrained data input in a proof is the consumer's ready signal.
+cell CounterStream<D: Domain>(clk: in Clock<D>, rst: in Reset<D>) -> up: Stream<UInt<8>>.source {
+    reg count: UInt<8> reset(rst, 0)
+    signal active: Bit := not (count eq 32)
+    up.valid := active
+    // The preamble repeats so that a shorter replay can reproduce the
+    // same 0x55 to 0xaa overwrite. Numbered data follows the preamble.
+    up.payload := select priority {
+        count >= 8 => count,
+        count[0] => 170,
+        default => 85,
+    }
+    next count := select priority {
+        up.ready and active => count + 1,
+        default => count,
+    }
+}
+
+cell Checked<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    down_ready: in Bit, down_valid: out Bit, down_payload: out UInt<8>,
+) {
+    let feed = place CounterStream<D>(clk: clk, rst: rst)
+    let buffered = place SkidBuffer<UInt<8>, D>(clk: clk, rst: rst, up: feed)
+    buffered.ready := down_ready
+    down_valid := buffered.valid
+    down_payload := buffered.payload
+    place StreamStable<UInt<8>, D>(
+        clk: clk, rst: rst, valid: buffered.valid, ready: down_ready, payload: buffered.payload,
+    )
+}
