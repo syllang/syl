@@ -142,6 +142,7 @@ pub(super) fn run<'a>(
     // failed write and surface it immediately after the current pulse.
     let log_error = Cell::new(None);
     let mut sim = Simulator::new(design);
+    sim.fail_on_unknown_assertion = args.fail_on_x;
     sim.set_log_sink(|line| {
         log_error.set(log_error.take().or_else(|| write_stdout_line(line).err()));
     });

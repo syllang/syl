@@ -89,7 +89,7 @@ Each JSON array entry drives a simultaneous group of inputs, settles asynchronou
 ]
 ```
 
-Automatic runs initialize inputs to zero, assert top resets according to polarity on the first cycle and pulse all top clocks together. `--cycles` includes the reset cycle and defaults to one. A repeated `--param K=V` binds a natural number or boolean. `--strict-unique` fails on overlapping true guards. `--fail-on-x` fails when a top output contains X or Z at the end of a step. The command prints the cycle count and final output bits.
+Automatic runs initialize inputs to zero, assert top resets according to polarity on the first cycle and pulse all top clocks together. `--cycles` includes the reset cycle and defaults to one. A repeated `--param K=V` binds a natural number or boolean. `--strict-unique` fails on overlapping true guards. `--fail-on-x` rejects X or Z on top outputs at the end of each step and on assertion resets or enabled conditions at each sampling edge. An asserted reset masks the check. The command prints the cycle count and final output bits.
 
 ### Deterministic batch simulation
 

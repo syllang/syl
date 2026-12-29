@@ -104,6 +104,9 @@ pub struct Simulator<'d> {
     models: BTreeMap<InstanceId, External>,
     pub(crate) assertions: AssertionMode,
     pub(crate) stimulus_step: Option<u64>,
+    /// Fail if an assertion's reset or enabled condition is unknown at its
+    /// sampling edge. Four-state simulation otherwise skips these checks.
+    pub fail_on_unknown_assertion: bool,
     pub strict_unique: bool,
     pub unique_violations: Vec<UniqueOverlapViolation>,
 }
@@ -225,6 +228,7 @@ impl<'d> Simulator<'d> {
             log_lines: Vec::new(),
             assertions: AssertionMode::Stop,
             stimulus_step: None,
+            fail_on_unknown_assertion: false,
             strict_unique: false,
             unique_violations: Vec::new(),
         }
@@ -683,7 +687,7 @@ impl<'d> Simulator<'d> {
             if let AssertionMode::Test { checked, unknown } = &mut self.assertions {
                 *checked += 1;
                 *unknown = indeterminate;
-            } else if indeterminate {
+            } else if indeterminate && !self.fail_on_unknown_assertion {
                 continue;
             }
             if value != Logic::One {

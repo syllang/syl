@@ -178,7 +178,7 @@ pub(crate) struct SimArgs {
     pub vcd: Option<PathBuf>,
     #[arg(long)]
     pub strict_unique: bool,
-    /// Reject X or Z on a top output after a stimulus step or automatic cycle.
+    /// Reject X or Z on top outputs after a step and on assertion conditions or resets at sampling edges.
     #[arg(long)]
     pub fail_on_x: bool,
     #[command(flatten)]
