@@ -40,6 +40,11 @@ def parse(data: bytes) -> Json:
     return obj
 
 
+def same_json(a: Any, b: Any) -> bool:
+    """Compare JSON values precisely, including booleans versus numbers."""
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
 class Channel:
     """Own a single child, its two pipes and a dedicated worker for bounded IO."""
 

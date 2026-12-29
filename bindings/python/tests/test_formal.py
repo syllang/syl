@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,6 +43,17 @@ if os.environ.get("SYL_REQUIRE_FORMAL") == "1":
                 proof.replay()
             with self.assertRaises(TypeError):
                 bool(proof)
+
+        def test_saved_instance_and_reset_length(self):
+            subprocess.run(
+                [self.delay.sylc, "instance", DELAY, "--top", "DelayStage", "--param", "T_WIDTH=8",
+                 "--out", "saved.json"],
+                check=True, cwd=self.cwd,
+            )
+            design = Design(DELAY, instance="saved.json", cwd=self.cwd)
+            proof = design.prove(self.capture, reset_cycles=2, **self.options).expect("proved")
+            self.assertEqual(proof.report["parameters"]["T_WIDTH"], 8)
+            self.assertEqual(proof.report["environment"]["synchronous_reset"]["cycles"], 2)
 
         def test_bounded(self):
             result = self.skid.bmc(assume_stream=["up"], **self.options)

@@ -213,7 +213,9 @@ status `unavailable`. Only a reproduced failure supplies `.counterexample` and s
 `failed.replay()`. To rerun a saved counterexample, call
 `stage.replay("counterexample.json", vcd="failure.vcd").expect("reproduced")`.
 Replay outcomes also include `invalid`, `mismatch` and `error`. Startup errors or a missing
-report raise `SylcError` with the compiler diagnostics.
+report raise `SylcError` with the compiler diagnostics. The SDK checks the reported design,
+properties, assumptions, solver settings and goal against the request. A missing property
+document or a different bound raises `ProtocolError` even if the tool printed `proved`.
 
 ## Run this package's tests
 

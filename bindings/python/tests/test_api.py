@@ -45,6 +45,16 @@ class ValueTests(unittest.TestCase):
                 Design("project.syl", **options)
 
 
+def proof_report(**changes):
+    return {
+        "schema_version": 1, "mode": "prove", "top": "Top", "parameters": {},
+        "depth": 16, "solver": "yices", "timeout_seconds": 60, "goal": None,
+        "environment": {"hold_valid_and_payload_after_stall": []},
+        "status": "proved", "out_dir": "result", "assertions": ["Top.assert[0]"],
+        **changes,
+    }
+
+
 class PropertyTests(unittest.TestCase):
     def test_property_serialization(self):
         expr = port("q") == port("d").past()
@@ -99,10 +109,9 @@ class PropertyTests(unittest.TestCase):
     def test_inconclusive_solver_verdicts_survive_nonzero_exit(self):
         design = Design("project.syl", "Top")
         for status in ("unknown", "timeout", "missing_tool", "error", "failed"):
-            report = {
-                "schema_version": 1, "mode": "prove", "top": "Top", "status": status,
-                "out_dir": "artifacts", "native_replay": {"status": "unavailable"},
-            }
+            report = proof_report(
+                status=status, out_dir="artifacts", native_replay={"status": "unavailable"}
+            )
             process = subprocess.CompletedProcess([], 1, json.dumps(report).encode(), b"details")
             with patch("subprocess.run", return_value=process):
                 result = design.prove().expect(status)
@@ -113,12 +122,52 @@ class PropertyTests(unittest.TestCase):
                 result.expect("proved")
 
     def test_inconsistent_formal_report_never_passes(self):
-        base = {
-            "schema_version": 1, "mode": "prove", "top": "Top",
-            "status": "proved", "out_dir": "result",
-        }
-        for changes in ({"top": "Else"}, {"mode": "bmc"}, {"status": "bounded"}, {"schema_version": True}, {}):
-            report = json.dumps({**base, **changes})
+        for changes in (
+            {"top": "Else"}, {"mode": "bmc"}, {"status": "bounded"}, {"schema_version": True},
+            {"solver": "z3"}, {"depth": 8}, {"timeout_seconds": 5}, {"properties": {}},
+            {"assertions": []}, {"native_replay": {"status": "reproduced"}}, {},
+        ):
+            report = json.dumps(proof_report(**changes))
             process = subprocess.CompletedProcess([], 0 if changes else 1, report.encode(), b"err")
             with patch("subprocess.run", return_value=process), self.assertRaises(ProtocolError):
                 Design("project.syl", "Top").prove()
+
+    def test_report_must_echo_the_selected_properties_and_constraints(self):
+        design = Design("project.syl", "Top", params={"N": 1})
+        rule = check("data", port("ready"))
+        doc = json.loads(properties_json((rule,), "prove"))
+        env = {"hold_valid_and_payload_after_stall": ["up"], "synchronous_reset": {"cycles": 2}}
+        good = proof_report(
+            properties=doc, assertions=["property.data"], environment=env, parameters={"N": 1}
+        )
+
+        def run(report):
+            process = subprocess.CompletedProcess([], 0, json.dumps(report).encode(), b"details")
+            with patch("subprocess.run", return_value=process):
+                return design.prove(
+                    rule, out_dir="result", reset_cycles=2, assume_stream=iter(["up"])
+                )
+
+        run(good).expect("proved")
+        for change in (
+            {"properties": None},
+            {"properties": {**doc, "schema_version": True}},
+            {"properties": json.loads(properties_json((check("data", ~port("ready")),), "prove"))},
+            {"assertions": ["Top.assert[0]"]},
+            {"parameters": {"N": True}},
+            {"environment": {**env, "synchronous_reset": {"cycles": 1}}},
+            {"environment": {**env, "hold_valid_and_payload_after_stall": []}},
+            {"out_dir": "stale"},
+        ):
+            with self.subTest(change=change), self.assertRaises(ProtocolError):
+                run({**good, **change})
+        legacy = good.copy()
+        del legacy["properties"]
+        with self.assertRaises(ProtocolError):
+            run(legacy)
+
+    def test_coverage_must_report_the_requested_goal(self):
+        report = proof_report(mode="cover", status="covered", goal={"kind": "output_high", "port": "x"})
+        process = subprocess.CompletedProcess([], 0, json.dumps(report).encode(), b"")
+        with patch("subprocess.run", return_value=process), self.assertRaises(ProtocolError):
+            Design("project.syl", "Top").cover(goal="y")

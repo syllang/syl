@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, TextIO
 
-from ._channel import Json, parse
+from ._channel import Json, parse, same_json
 from ._errors import ProtocolError, ReplayError
 
 
@@ -51,23 +51,18 @@ def _row(stream: BinaryIO) -> Json:
     return parse(line)
 
 
-def _same(a: Json, b: Json) -> bool:
-    # Ordinary Python equality treats true and 1 (and false and 0) as equal.
-    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
-
-
 def replay(path: Path, header: Json, send: Callable[[Json], Json]) -> ReplayReport:
     """Do not infer completion from a matching prefix of a truncated file."""
     count = step = cycle = 0
     failure = None
     with path.open("rb") as stream:
         try:
-            if not _same(_row(stream), header):
+            if not same_json(_row(stream), header):
                 raise ReplayError("recording and selected design differ")
             while True:
                 row = _row(stream)
                 if "end" in row:
-                    if not _same(row, {"end": count}) or stream.read(1):
+                    if not same_json(row, {"end": count}) or stream.read(1):
                         raise ReplayError("unexpected recording length")
                     return ReplayReport(count, step, cycle, failure)
                 request = row.get("request")
@@ -81,7 +76,7 @@ def replay(path: Path, header: Json, send: Callable[[Json], Json]) -> ReplayRepo
                     raise ReplayError(f"invalid recorded request {count + 1}")
                 reply = send(request)
                 count += 1
-                if not _same(reply, row["reply"]) or not (reply.get("ok") or reply.get("terminal")):
+                if not same_json(reply, row["reply"]) or not (reply.get("ok") or reply.get("terminal")):
                     raise ReplayError(
                         f"diverged at request {count}: expected {row.get('reply')!r}, got {reply!r}"
                     )
