@@ -115,6 +115,14 @@ impl CapabilityChecker<'_> {
                 context,
             )?;
         }
+        // Statically inactive branches skip type checking, but still bind names
+        // and arguments here, including a method's implicit receiver.
+        if mode == ConnectionKind::Map
+            && args.len() < params.len()
+            && let Some(error) = binder.missing_arguments(&name, callee.span()).next()
+        {
+            return Err(error);
+        }
         // Inplace expansion already requires a binding for every parameter.
         if args.len() < params.len()
             && mode != ConnectionKind::Map

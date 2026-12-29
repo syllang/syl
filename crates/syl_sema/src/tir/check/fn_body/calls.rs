@@ -63,17 +63,7 @@ impl TypePhaseChecker {
                         self.check_fn_type(&expected, actual, expr, errors);
                     }
                 }
-                for param in &item.params {
-                    if !binder.is_used(&param.name) {
-                        errors.push(CompileError::lowering_at(
-                            TirError::TypeMismatch {
-                                expected: format!("argument `{}`", param.name),
-                                actual: "missing argument".to_string(),
-                            },
-                            callee.span(),
-                        ));
-                    }
-                }
+                errors.extend(binder.missing_arguments(&item.name, callee.span()));
                 item.ret_ty
                     .as_ref()
                     .and_then(|ret| self.type_from_mir_type_ref(def, &ret.ty).ok())

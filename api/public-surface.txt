@@ -2429,6 +2429,7 @@ syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidResetQualifier|{ 
 syl_sema|variant|syl_sema::diagnostic::error::TirError::LiteralOutOfRange|{ value: i128, ty: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::MatchRequiresArm|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingAggregateField|{ ty: String, field: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingArgument|{ callable: String, name: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingReturnValue|{ name: String, expected: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::PipelineFlowMismatch|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::PipelineLatencyMismatch|{ expected: usize, payload: usize, valid: usize }

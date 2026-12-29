@@ -75,7 +75,7 @@ fn reports_the_argument_even_when_the_callee_ignores_it() {
 #[test]
 fn checks_labels_arity_and_void_actuals_before_evaluation() {
     for (args, code) in [
-        ("", "E_MIDDLE_TYPE_MISMATCH"),
+        ("", "E_MIDDLE_MISSING_ARGUMENT"),
         ("noop()", "E_MIDDLE_TYPE_MISMATCH"),
         ("unknown: 1", "E_MIDDLE_UNKNOWN_PARAMETER"),
         ("n: 1, n: 2", "E_MIDDLE_DUPLICATE_ARGUMENT"),
