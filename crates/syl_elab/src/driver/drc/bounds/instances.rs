@@ -27,8 +27,25 @@ impl DriverBoundsChecker<'_> {
         if projections.is_empty() {
             return vec![];
         }
-        hierarchy::check(design, &projections)
+        hierarchy::check(design, &projections, None)
     }
+}
+
+pub(crate) fn check_instance(
+    design: &EirDesign,
+    facts: &DriverFacts,
+    entry: &str,
+    parameters: &Bindings,
+) -> Result<(), CompileError> {
+    let projections = Projection::collect(facts);
+    if !projections.is_empty()
+        && let Some(error) = hierarchy::check(design, &projections, Some((entry, parameters)))
+            .into_iter()
+            .next()
+    {
+        return Err(error);
+    }
+    Ok(())
 }
 
 impl<'a> Projection<'a> {
@@ -113,10 +130,13 @@ impl Projection<'_> {
     }
 
     fn error(&self, site: hierarchy::Site, module: &str, width: u64) -> CompileError {
-        let mut related = vec![(
-            self.origin.span(),
-            "projection in the instantiated cell".into(),
-        )];
+        let mut related = Vec::new();
+        if self.origin.span() != site.instance {
+            related.push((
+                self.origin.span(),
+                "projection in the instantiated cell".into(),
+            ));
+        }
         if site.first != site.instance {
             related.push((site.first, "parameters supplied by this placement".into()));
         }

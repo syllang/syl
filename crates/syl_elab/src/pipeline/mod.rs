@@ -1,5 +1,6 @@
 mod compiler;
 mod debug;
+mod instance;
 mod output;
 mod runner;
 mod stage;

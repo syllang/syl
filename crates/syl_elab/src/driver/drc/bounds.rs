@@ -1,4 +1,5 @@
 mod instances;
+pub(crate) use instances::check_instance;
 
 use std::{cell::OnceCell, collections::BTreeMap};
 

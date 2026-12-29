@@ -42,6 +42,7 @@ impl Calls {
 pub(super) fn check(
     design: &EirDesign,
     projections: &BTreeMap<&str, Vec<Projection<'_>>>,
+    entry: Option<(&str, &Bindings)>,
 ) -> Vec<CompileError> {
     let ordered = dependency_order(design);
     let modules: BTreeMap<_, _> = ordered.iter().map(|m| (m.name(), *m)).collect();
@@ -68,7 +69,11 @@ pub(super) fn check(
             let mut contexts = pending.remove(name).unwrap_or_default();
             // Only entry modules start with their own defaults. A parent can
             // replace a child's default or leave an explicit override unknown.
-            if !referenced.contains(name) && parents.contains(name) {
+            if let Some((root, parameters)) = entry {
+                if root == name {
+                    contexts.entry(parameters.clone()).or_default().explicit = true;
+                }
+            } else if !referenced.contains(name) && parents.contains(name) {
                 let defaults = concrete_parameters(module, &[], &Bindings::new());
                 contexts.entry(defaults).or_default();
             }
@@ -99,6 +104,17 @@ pub(super) fn check(
                         let Some(width) = check.invalid_width(&bindings, &choices) else {
                             continue;
                         };
+                        if calls.sites.is_empty() && entry.is_some() {
+                            let span = check.origin.span();
+                            errors.push(check.error(
+                                Site {
+                                    first: span,
+                                    instance: span,
+                                },
+                                name,
+                                width,
+                            ));
+                        }
                         // One diagnostic per source access and placement, even
                         // when thousands of different bindings fail at this site.
                         for &site in &calls.sites {
