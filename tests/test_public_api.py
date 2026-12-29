@@ -160,3 +160,18 @@ class RustdocLayoutTests(unittest.TestCase):
         self.assertEqual(api.associated_constraint(item), "SIZE = 32")
         with self.assertRaisesRegex(SystemExit, "unsupported rustdoc associated binding"):
             api.associated_constraint({"name": "Item", "binding": {"unknown": {}}})
+
+    def test_callable_traits_retain_inputs_and_return_types(self):
+        records = self.contract_surface("""
+            pub fn visit(include: impl FnMut(&str, u32) -> bool, done: &dyn Fn()) {}
+            pub fn map(f: impl FnOnce(u16) -> Option<u32>) {}
+        """)
+        self.assertIn(
+            "probe-api|function|contract::visit|"
+            "fn(include: impl FnMut(&str, u32) -> bool, done: &dyn Fn())",
+            records,
+        )
+        self.assertIn(
+            "probe-api|function|contract::map|fn(f: impl FnOnce(u16) -> Option<u32>)",
+            records,
+        )
