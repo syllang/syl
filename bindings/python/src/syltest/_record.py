@@ -84,4 +84,4 @@ def replay(path: Path, header: Json, send: Callable[[Json], Json]) -> ReplayRepo
                 if reply.get("terminal"):
                     failure = reply["error"]
         except (ProtocolError, ValueError, RecursionError) as exc:
-            raise ReplayError(f"invalid protocol or recording near request {count + 1}") from exc
+            raise ReplayError(f"invalid protocol or recording near request {count + 1}: {exc}") from exc

@@ -10,7 +10,9 @@ from types import MappingProxyType
 from typing import Any
 
 from ._channel import Channel, Json
-from ._errors import AssertionFailed, Mismatch, ProtocolError, SimulationError, WaitTimeout
+from ._errors import (
+    AssertionFailed, Mismatch, ProtocolError, ReplayError, SimulationError, SylcError, WaitTimeout,
+)
 from ._record import Recorder, ReplayReport, replay
 from ._values import Driven, Value, encode
 
@@ -251,7 +253,12 @@ class Simulation:
                 ):
                     raise ValueError("invalid simulator diagnostics")
             if not reply["ok"] and reply["terminal"]:
-                self._channel.stop(graceful=True)
+                try:
+                    self._channel.finish(terminal=True)
+                except SylcError as exc:
+                    # A malformed ending cannot count as a verified mismatch.
+                    # Keep the original DUT observation as the error's cause.
+                    raise exc from self._failure(reply)
             if self._recorder is not None:
                 self._recorder.observe(request, reply)
         except OSError:
@@ -281,13 +288,16 @@ class Simulation:
         ):
             raise ValueError("unexpected memory range or width")
 
+    def _failure(self, reply: Json) -> SimulationError:
+        error = {"assertion": AssertionFailed, "mismatch": Mismatch}.get(
+            reply["error"]["code"], SimulationError
+        )
+        return error(reply, diagnostics=getattr(self._channel, "diagnostics", ""))
+
     def _call(self, request: Json) -> Json:
         reply = self._send(request)
         if not reply["ok"]:
-            error = {"assertion": AssertionFailed, "mismatch": Mismatch}.get(
-                reply["error"]["code"], SimulationError
-            )
-            raise error(reply, diagnostics=getattr(self._channel, "diagnostics", ""))
+            raise self._failure(reply)
         return reply
 
     def _sample(self, request: Json) -> dict[str, Value]:
@@ -520,22 +530,23 @@ def _session(
             file = stack.enter_context(record.open("x", encoding="utf-8", newline="\n"))
             log = Recorder(file, header)
             sim._recorder = log
-        try:
-            yield sim, header
-        except BaseException as exc:
-            # A failed host assertion may still leave a fully replayable prefix.
-            # Lost responses, timeouts and malformed messages must stay incomplete.
-            if log is not None and not channel.closed and not isinstance(exc, OSError):
-                with suppress(OSError):
-                    log.finish()
-            raise
-        else:
+        def finish() -> None:
             # A caught transport error leaves the channel closed and the file incomplete.
-            # A terminal response already wrote its end marker in Recorder.observe.
+            # A verified terminal response already wrote its end marker in Recorder.observe.
             if not channel.closed:
                 channel.close()
                 if log is not None:
                     log.finish()
+
+        try:
+            yield sim, header
+        except BaseException:
+            # Keep the host failure even if a graceful close also fails.
+            with suppress(Exception):
+                finish()
+            raise
+        else:
+            finish()
 
 
 @contextmanager
@@ -549,5 +560,8 @@ def simulate(
 def replay_session(
     command: list[str], cwd: Path, timeout: float, record: Path
 ) -> ReplayReport:
-    with _session(command, cwd, timeout) as (sim, header):
-        return replay(record, header, sim._send)
+    try:
+        with _session(command, cwd, timeout) as (sim, header):
+            return replay(record, header, sim._send)
+    except SylcError as exc:
+        raise ReplayError(f"recording could not be verified: {exc}") from exc

@@ -193,6 +193,9 @@ source and memory digests, every recorded response and the final count. A succes
 verification returns `ReplayReport` with `requests`, `steps`, `cycle` and the recorded `failure`
 (or `None`). A different observation or incomplete record raises `ReplayError`. The log captures
 interactions with Syl, so host-side Python assertions and callbacks must be run separately.
+The simulator must finish within the final request's timeout, without extra stdout bytes.
+The client requires exit status 0 for a clean close and 1 for a terminal design failure.
+An unexpected exit, extra output or a timeout leaves the recording incomplete.
 
 ## Write and prove a property
 

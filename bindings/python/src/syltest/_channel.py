@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import signal
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import suppress
 from pathlib import Path
 from threading import get_ident
+from time import monotonic
 from typing import Any
 
 from ._errors import ProtocolError, SessionTimeout, SylcError
@@ -61,6 +64,9 @@ class Channel:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=self._stderr,
+                # A launcher may have a child sharing the pipes. Stop the whole
+                # simulator group on a timeout so a pending read can complete.
+                start_new_session=os.name == "posix",
             )
         except OSError as exc:
             self._stderr.close()
@@ -90,6 +96,7 @@ class Channel:
             if len(line) > 1024 * 1024 + 1:
                 raise ValueError("request exceeds 1 MiB")
         try:
+            self._deadline = monotonic() + self._timeout
             data = self._worker.submit(self._line, line).result(self._timeout)
             if not data:
                 raise EOFError("sylc exited before sending a response")
@@ -115,8 +122,12 @@ class Channel:
         if graceful:
             with suppress(subprocess.TimeoutExpired):
                 self._proc.wait(timeout=min(1, self._timeout))
-        if self._proc.poll() is None:
-            self._proc.kill()
+        if self._proc.returncode is None:
+            if os.name == "posix":
+                with suppress(ProcessLookupError):
+                    os.killpg(self._proc.pid, signal.SIGKILL)
+            else:
+                self._proc.kill()
             self._proc.wait()
         self._worker.shutdown()
         for pipe in (self._proc.stdin, self._proc.stdout):
@@ -127,16 +138,44 @@ class Channel:
         self.diagnostics = self._stderr.read().decode("utf-8", errors="replace")
         self._stderr.close()
 
+    def finish(self, *, terminal: bool) -> None:
+        """The last exchange includes exactly one reply, EOF and the expected exit."""
+        assert self._proc.stdout is not None
+        expected = 1 if terminal else 0
+        try:
+            # Read even a single trailing byte, including buffered output from
+            # the same write as the final reply. EOF may precede process exit.
+            read = self._worker.submit(self._proc.stdout.read, 1)
+            if read.result(self._deadline - monotonic()):
+                self.stop()
+                raise ProtocolError(
+                    "unexpected output after final reply",
+                    diagnostics=self.diagnostics, exit_code=self._proc.returncode,
+                )
+            status = self._proc.wait(timeout=self._deadline - monotonic())
+        except (FutureTimeout, subprocess.TimeoutExpired) as exc:
+            self.stop()
+            raise SessionTimeout(
+                f"sylc did not finish within {self._timeout:g}s",
+                diagnostics=self.diagnostics, exit_code=self._proc.returncode,
+            ) from exc
+        except OSError as exc:
+            self.stop()
+            raise SylcError(
+                f"failed to finish the session: {exc}",
+                diagnostics=self.diagnostics, exit_code=self._proc.returncode,
+            ) from exc
+        finally:
+            self.stop()
+        if status != expected:
+            raise ProtocolError(
+                f"unexpected sylc exit status {status}, expected {expected}",
+                diagnostics=self.diagnostics, exit_code=status,
+            )
+
     def close(self) -> None:
         if not self.closed:
-            try:
-                if self.exchange({"op": "close"}).get("ok") is not True:
-                    raise ProtocolError("sylc refused to close the session")
-            finally:
-                self.stop(graceful=True)
-            if self._proc.returncode:
-                raise SylcError(
-                    "sylc exited abnormally after close",
-                    diagnostics=self.diagnostics,
-                    exit_code=self._proc.returncode,
-                )
+            if self.exchange({"op": "close"}).get("ok") is not True:
+                self.stop()
+                raise ProtocolError("sylc refused to close the session")
+            self.finish(terminal=False)
