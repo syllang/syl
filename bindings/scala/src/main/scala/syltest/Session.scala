@@ -96,9 +96,30 @@ final class SimSession private[syltest] (
     values.foreach(v => array.add(v))
     array
 
-  private def words(values: Map[String, DriveValue]): JsonNode =
+  // Only link aliases that resolve to the exact descriptor of a physical
+  // drivable pin. Flattening arbitrary dots would also match internal signals.
+  private lazy val drivable: Map[SignalInfo, String] =
+    val pins = ports.valuesIterator.filter(p => !p.clock && p.direction != "out").map(_.name).toVector
+    val linked = pins.grouped(128).flatMap(batch => describeMany(batch).zip(batch)).toMap
+    Protocol.check(linked.size == pins.size, "ambiguous top input descriptors")
+    linked
+
+  private val aliases = scala.collection.mutable.Map.empty[String, String]
+  private def driveName(name: String): String =
+    if !name.contains('.') || ports.contains(name) then name
+    else aliases.getOrElseUpdate(name, {
+      val signal = describe(name)
+      // Keep unlinked names intact for normal compiler validation and diagnostics.
+      if signal.kind == "port" then drivable.getOrElse(signal, name) else name
+    })
+
+  private def words(values: Map[String, DriveValue], drive: Boolean = false): JsonNode =
     val obj = Json.obj()
-    values.foreach((name, value) => obj.put(name, LogicValue.encode(value)))
+    values.foreach { (name, value) =>
+      val key = if drive then driveName(name) else name
+      require(!obj.has(key), s"duplicate drive for $key")
+      obj.put(key, LogicValue.encode(value))
+    }
     obj
 
   private def sample(req: ObjectNode): Sample = send(req) match
@@ -125,7 +146,7 @@ final class SimSession private[syltest] (
       repeat: Int = 1
   ): Sample =
     sample(Json.obj().put("op", "step").put("repeat", repeat)
-      .set("drive", words(drive)).set("clocks", names(clocks))
+      .set("drive", words(drive, drive = true)).set("clocks", names(clocks))
       .set("read", names(read)).set("expect", words(expect)))
 
   /** Pulse the unique clock by default. Pass the clocks explicitly for multiple domains. */

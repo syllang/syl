@@ -6,6 +6,35 @@ import java.nio.file.{FileAlreadyExistsException, Files, Path}
 class RealSimRecordingTests extends munit.FunSuite:
   import LiveFixtures.*
 
+  test("resolve dotted input handles through the compiler and record physical drives") {
+    temporary { dir =>
+      val record = dir.resolve("handles_test.jsonl")
+      skid.sim(Some(record)) { dut =>
+        dut.reset(drive = idle)
+        val payload = dut / "up" / "payload"
+        payload.poke(34)
+        payload.expect(34)
+        dut.step(drive = Map("up.valid" -> true, "CheckedSkid.up.payload" -> 17))
+        assertEquals((dut / "down" / "payload").peek().toInt, 17)
+        val before = (dut.steps, dut.cycle)
+        intercept[IllegalArgumentException] {
+          dut.transaction(drive = Map("up_payload" -> 1, "up.payload" -> 2))
+        }
+        intercept[SimulationFailure]((dut / "buffered" / "head").poke(55))
+        intercept[SimulationFailure]((dut / "down" / "payload").poke(55))
+        assertEquals((dut.steps, dut.cycle), before)
+        assertEquals(payload.peek().toInt, 17)
+      }
+      val requests = Files.readString(record).linesIterator.map(Json.parse)
+        .filter(_.has("request")).map(_.path("request")).toList
+      assert(requests.exists(_.path("op").stringValue("") == "describe"))
+      val drives = requests.filter(_.has("drive")).map(_.path("drive"))
+      assert(drives.exists(_.path("up_payload").stringValue("") == "100010"))
+      assert(drives.forall(d => !d.has("up.payload") && !d.has("CheckedSkid.up.payload")))
+      assertEquals(skid.replaySession(record).failure, None)
+    }
+  }
+
   test("record accepted operations only, preserve files and verify a terminal mismatch") {
     temporary { dir =>
       val file = dir.resolve("fault_test.jsonl")

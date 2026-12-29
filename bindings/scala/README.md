@@ -43,6 +43,9 @@ lazy val sdk = RootProject(file(sys.env("SYL_ROOT") + "/bindings/scala"))
 lazy val root = project.in(file(".")).dependsOn(sdk)
 ```
 
+Use `sbt -batch testFull` to rerun all tests after changing only a Syl source
+or the compiler. The default sbt 2 test task can reuse cached results.
+
 Save the next example in `src/main/scala/BufferTest.scala` and run
 `sbt -batch 'runMain BufferTest'`. The upstream producer waits for a free
 slot before offering each byte. The test checks the internal head and
@@ -93,6 +96,7 @@ Both accept a map of names to files.
 | `dut.signals("buffered.", pageSize = 32)` | Follows discovery pages without advancing time. For a large hierarchy, use `signalPage` and its `nextOffset` one page at a time. |
 | `dut.describe("buffered.head")` | Resolves one exact path with its width, kind and optional source location. |
 | `dut.poke("up_valid", true)` | Drives a physical input or inout and settles with no explicit edge. Internal signals are read-only. |
+| `(dut / "up" / "payload").poke(34)` | Asks the compiler to resolve a dotted top input path, then drives its physical pin. Duplicate drives through different names are rejected. |
 | `dut.transaction(drive = pins, read = Seq("up_ready"))` | Applies all drives at once. With the default empty clock group, this samples before the next pulse. |
 | `dut.step(4, clocks = Seq("src_clk", "dst_clk"))` | Pulses both clocks together four times. Omitting clocks from `step` requires a single clock. |
 | `dut.reset(cycles = 2, signal = "src_rst", clocks = Seq("src_clk"))` | Asserts according to polarity, pulses twice, then releases without another pulse. Use `cycles = 0` without clocks for an asynchronous reset. |
@@ -108,11 +112,17 @@ counts committed rising groups. An asynchronous reset or a generated
 clock can change state even when no explicit pulse was requested.
 
 Pass unsigned `Int`, `Long`, `BigInt`, `Boolean`, `LogicValue` or plain
-MSB-first `01xz` strings. The simulator zero-extends known short values.
-Mixed X/Z values need the exact width. Use `.bits` for the original word,
+MSB-first `01xz` strings. Uppercase X and Z are accepted and normalized
+to lowercase. The simulator zero-extends known short values.
+Mixed X/Z values need the exact width. Use `.bits` for the normalized word,
 `.toBigIntOption` to handle unknowns, or `.toBigInt` for a strict numeric
 comparison. `.toInt` and `.toLong` check overflow. `.toBoolean` requires
 one known bit.
+
+When an output may start unknown, use
+`dut.waitUntil(8)(_.peek("down_payload").toBigIntOption.contains(BigInt(34)))`.
+This keeps waiting through unknown samples. Gate the comparison on
+`down_valid` as well if only valid data should match.
 
 ## Read a FIFO without popping it
 
@@ -150,7 +160,10 @@ object FifoTest:
 ## Record and verify a test
 
 Pass `record = Some(path)` to `design.sim`. The file path is relative to
-the Scala program's working directory. Choose a new file. The SDK streams
+the Scala program's working directory for both recording and
+`replaySession`. Create its parent directory first and choose a new file.
+Formal artifact paths instead resolve against `design.cwd`. Use absolute
+paths when these directories differ. The SDK streams
 the complete greeting and accepted requests and replies using the
 [shared JSON Lines format](../../docs/verification-protocol.md#record-and-verify-a-session).
 The SDK writes the final count only after stdout reaches EOF and the simulator

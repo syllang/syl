@@ -157,6 +157,16 @@ class RealSimTests extends munit.FunSuite:
     }
   }
 
+  test("upper-case X and Z normalize before drives, expectations and comparisons") {
+    assertEquals(LogicValue("XxZz").bits, "xxzz")
+    local("Echo").sim() { dut =>
+      dut.poke("data", "01XZ")
+      dut.expect("value", "01xZ")
+      assertEquals(dut.peek("value"), LogicValue("01xz"))
+      assertEquals(dut.peek("value").toBigIntOption, None)
+    }
+  }
+
   test("clock-free DUT and first peek settle exactly once") {
     local("Echo").sim() { dut =>
       assert(dut.peek("value").hasUnknown)

@@ -19,6 +19,9 @@ final case class LogicValue(bits: String):
     toInt == 1
 
 object LogicValue:
+  def apply(bits: String): LogicValue =
+    new LogicValue(bits.replace('X', 'x').replace('Z', 'z'))
+
   private[syltest] def encode(value: DriveValue): String = value match
     case v: LogicValue => v.bits
     case bits: String => LogicValue(bits).bits
