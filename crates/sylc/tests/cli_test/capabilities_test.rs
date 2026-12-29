@@ -75,12 +75,15 @@ fn inventory_distinguishes_globals_flags_positional_arity_and_command_defaults()
     let choices = &rules["resource_commands"];
     assert_eq!(choices["with_instance"], rules["instance_commands"]);
     let direct = choices["without_instance"].as_array().unwrap();
-    for command in ["build", "check", "instance", "sim", "synth", "test"] {
+    for command in [
+        "build", "check", "instance", "replay", "sim", "synth", "test",
+    ] {
         assert!(direct.contains(&json!(command)));
     }
     assert!(!direct.contains(&json!("emit")));
     assert_eq!(choices["requires_without_instance"]["test"], "--plan");
     assert_eq!(choices["requires_without_instance"]["check"], "--top");
+    assert_eq!(choices["requires_without_instance"]["replay"], "--case");
     assert_eq!(named(globals, "--no-std")["max_values"], 0);
     assert_eq!(named(&data["arguments"], "--version")["short"], "-V");
 
@@ -101,13 +104,26 @@ fn inventory_distinguishes_globals_flags_positional_arity_and_command_defaults()
         assert_eq!(scaffold["path_arg"], "PATH");
         assert_eq!(scaffold["format"], "project");
     }
-    for command in ["sim", "prove", "cover", "replay"] {
+    for command in ["sim", "prove", "cover"] {
         assert_eq!(named(args(command), "--top")["required"], false);
         assert_eq!(
             named(&data["commands"], command)["argument_groups"],
             json!([{"arguments":["--top", "--instance"], "required": true, "multiple": false}])
         );
     }
+    let replay = named(&data["commands"], "replay");
+    assert_eq!(named(args("replay"), "--top")["required"], false);
+    assert_eq!(
+        replay["argument_groups"],
+        json!([{
+            "arguments": ["--case", "--witness"], "required": true, "multiple": false
+        }])
+    );
+    assert_eq!(
+        replay["required_unless_any"],
+        json!({"--top":["--instance","--case"]})
+    );
+    assert_eq!(replay["requires"], json!({"--compare-source":"--case"}));
     assert_eq!(
         named(&data["commands"], "sim")["required_unless_any"],
         json!({"INPUT":["--manifest", "--instance"]})

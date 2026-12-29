@@ -103,6 +103,9 @@ pub(crate) fn run(
         RunMode::Formal(command) => {
             resolve()?.with_analysis(report, |analysis, _| formal::run(analysis, &command))
         }
+        RunMode::Case(path, options) => resolve()?.with_analysis(report, |analysis, _| {
+            crate::case::run(analysis, &path, &options)
+        }),
         RunMode::Sim(args) => resolve()?.with_analysis(report, |analysis, diagnostics| {
             let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
             let target =

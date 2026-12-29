@@ -34,6 +34,7 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
     // tests exercise each declared dependency in both directions.
     let requires = match path {
         ["check"] => json!({"--param": "--top"}),
+        ["replay"] => json!({"--compare-source": "--case"}),
         ["test"] => json!({
             "--seed": "--plan", "--replay": "--plan", "--failure-vcd": "--plan",
             "--case-out": "--plan",
@@ -50,6 +51,9 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
     }
     if path == ["test"] {
         info["requires_any"] = json!({"--minimize": ["--replay", "--case-out"]});
+    }
+    if path == ["replay"] {
+        info["required_unless_any"] = json!({"--top": ["--instance", "--case"]});
     }
 
     if path == ["sim"] {

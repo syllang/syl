@@ -121,3 +121,67 @@ fn export_pins_the_actual_loaded_image_and_protects_both_paths() {
         from_override["memory_sha256"]
     );
 }
+
+fn replay_image(p: &TestProject, extra: &[&str], status: &str) -> Output {
+    let out = p.run(
+        "receiver",
+        &[
+            &[
+                "replay",
+                "--manifest",
+                "../project_test.toml",
+                "--case",
+                "../case_test.json",
+                "--json",
+                JSON,
+            ][..],
+            extra,
+        ]
+        .concat(),
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    assert_eq!(doc["status"], status, "{out:?}");
+    if status == "reproduced" {
+        success(&out);
+    } else {
+        assert_eq!(out.status.code(), Some(1));
+        if status == "input_mismatch" {
+            let d = &report(&out)["diagnostics"][0];
+            assert_eq!(d["code"], "E_REPLAY_MISMATCH");
+            assert_eq!(d["location"]["start_line"], 2, "{d}");
+        }
+    }
+    out
+}
+
+#[test]
+fn manifest_image_pins_survive_decoys_and_reject_changes_even_to_comments() {
+    let p = image_project();
+    with_image(&p, &[]);
+    replay_image(&p, &[], "reproduced");
+    p.write(CONFIGURED, "5a\n01 // same words in a changed file\n");
+    let out = replay_image(&p, &["--compare-source"], "input_mismatch");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("SHA-256 mismatch"));
+    fs::remove_file(p.0.join(CONFIGURED)).unwrap();
+    replay_image(&p, &[], "input_mismatch");
+}
+
+#[test]
+fn caller_must_reselect_override_and_may_never_overwrite_it() {
+    let p = image_project();
+    with_image(&p, OVERRIDE);
+    let out = replay_image(&p, &[], "input_mismatch");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("missing explicit resource override"));
+    replay_image(&p, OVERRIDE, "reproduced");
+    fs::hard_link(p.0.join(REPLACEMENT), p.0.join("receiver/alias_test.hex")).unwrap();
+    for flag in ["--vcd", "--stimulus-out"] {
+        let out = replay_image(&p, &[OVERRIDE, &[flag, "alias_test.hex"]].concat(), "error");
+        assert_eq!(report(&out)["diagnostics"][0]["code"], "E_CLI");
+        assert_eq!(
+            fs::read_to_string(p.0.join(REPLACEMENT)).unwrap(),
+            OVERRIDE_IMAGE
+        );
+    }
+    p.write(REPLACEMENT, "a5\n02\n");
+    replay_image(&p, OVERRIDE, "input_mismatch");
+}

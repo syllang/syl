@@ -95,18 +95,11 @@ pub(crate) struct CoverOptions {
     pub cover_stream: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Eq, Args)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ReplayOptions {
-    #[command(flatten)]
     pub target: Target,
-    /// Standalone counterexample.json produced by a failed proof or bounded check.
-    #[arg(long, value_name = "PATH")]
     pub witness: PathBuf,
-    /// Save the shortest failing prefix as a sylc sim --stimulus JSON array.
-    #[arg(long, value_name = "PATH")]
     pub stimulus_out: Option<PathBuf>,
-    /// Write a native waveform through the failing sample.
-    #[arg(long, value_name = "PATH")]
     pub vcd: Option<PathBuf>,
 }
 
