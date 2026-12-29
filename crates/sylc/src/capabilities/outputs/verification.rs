@@ -89,6 +89,11 @@ pub(super) fn formal(cover: bool) -> Value {
         "success_statuses": success, "failure_diagnostics_by_status": failures,
     });
     if cover {
+        result["goal_fields_by_kind"] = json!({
+            "output_high": ["kind", "port"],
+            "stall_then_transfer": ["kind", "stream"],
+            "property": ["kind", "name"],
+        });
         result["optional_fields"].as_array_mut().unwrap().extend([
             json!("cover_cycle"),
             json!("unspecified_initial_memory_bits"),

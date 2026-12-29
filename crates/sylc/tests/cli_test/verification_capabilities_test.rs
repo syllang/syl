@@ -424,8 +424,23 @@ fn host_properties_are_in_the_inventory_and_reproducible_job() {
     let p = TestProject::new();
     let data = inventory(&p);
     p.write("register_test.syl", guide_block("syl", "cell Register"));
-    p.write("delay_test.json", guide_block("json", "\"properties\""));
-    for mode in ["prove", "cover"] {
+    p.write("delay_test.json", guide_block("json", "\"delay\""));
+    p.write("capture_test.json", guide_block("json", "\"captured\""));
+    for (mode, document, job, goal) in [
+        ("prove", "delay_test.json", "proof", Value::Null),
+        (
+            "cover",
+            "delay_test.json",
+            "output",
+            json!({"kind":"output_high","port":"q"}),
+        ),
+        (
+            "cover",
+            "capture_test.json",
+            "capture",
+            json!({"kind":"property","name":"captured"}),
+        ),
+    ] {
         let command = named(&data["commands"], mode);
         let spec = &command["properties_input"];
         assert_eq!(spec["option"], "--properties");
@@ -445,14 +460,18 @@ fn host_properties_are_in_the_inventory_and_reproducible_job() {
             "--top",
             "Register",
             "--properties",
-            "delay_test.json",
+            document,
             "--out-dir",
-            mode,
+            job,
             "--json",
             JSON,
         ]);
-        if mode == "cover" {
+        if goal["kind"] == "output_high" {
             cmd.args(["--goal", "q"]);
+        }
+        let contract = output(&data, mode, "stdout", &["--properties"]);
+        if let Some(kind) = goal["kind"].as_str() {
+            assert_fields(&goal, &contract["goal_fields_by_kind"][kind]);
             assert_eq!(
                 command["runtime_constraints"]["exactly_one_goal"]["file_arg"],
                 "--properties"
@@ -461,8 +480,9 @@ fn host_properties_are_in_the_inventory_and_reproducible_job() {
         let out = cmd.output().unwrap();
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-        verify(output(&data, mode, "stdout", &["--properties"]), &doc);
-        let dir = p.0.join(mode);
+        verify(contract, &doc);
+        assert_eq!(doc["goal"], goal);
+        let dir = p.0.join(job);
         let properties = read(&dir.join("properties.json"));
         let file = output(&data, mode, "file", &["--properties", "properties.json"]);
         assert_eq!(file["schema_path"], spec["schema_path"]);
@@ -474,5 +494,30 @@ fn host_properties_are_in_the_inventory_and_reproducible_job() {
         assert_eq!(doc["status"], "missing_tool");
         assert_eq!(doc["properties"], properties);
         assert_eq!(doc["properties_sha256"].as_str().unwrap().len(), 64);
+    }
+    for select in [
+        &["prove"][..],
+        &["prove", "--bmc"],
+        &["cover", "--goal", "q"],
+    ] {
+        let args = [
+            select,
+            &[
+                "register_test.syl",
+                "--top",
+                "Register",
+                "--properties",
+                "capture_test.json",
+                "--json",
+                "--machine",
+                "--out-dir",
+                "rejected",
+            ],
+        ]
+        .concat();
+        let out = p.run("", &args);
+        failure(&out);
+        assert_eq!(report(&out)["diagnostics"][0]["code"], "E_FORMAL");
+        assert!(!p.0.join("rejected").exists());
     }
 }

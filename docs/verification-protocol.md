@@ -349,7 +349,8 @@ expression is an object with exactly one key.
 Replace `a` and `b` with expression objects. Nested `past` is invalid. The final
 `expr` and optional `enable` must each be one bit. `enable` gates evaluation of
 the property. An `assume` may read only inputs, including in its enable condition.
-A proof checks assertions from the selected circuit and the file. A cover job
+A proof checks assertions from the selected circuit and the file. It requires
+at least one assertion across these two sources. A cover job
 requires exactly one goal across `--goal`, `--cover-stream` and a property of
 kind `cover`. Proof and bounded jobs reject cover properties.
 
@@ -361,6 +362,32 @@ Use 1 to 64 unique names matching `[A-Za-z_][A-Za-z0-9_]{0,63}`. The document
 is limited to 64 KiB. Every value has 1 to 4,096 bits. An expression has at
 most 32 levels, counting the root. The file may contain 1,024 expression nodes
 in total, including enable expressions.
+
+### Give a cover goal a name
+
+To exercise the register under a specific condition, save this as
+`capture_test.json`. The assumption keeps `d` high after reset. The cover
+checks for a high output when `d` was high on the preceding active edge.
+
+```json
+{
+  "schema_version": 1,
+  "properties": [
+    {"name": "hold_high", "kind": "assume", "expr": {"port": "d"}},
+    {"name": "captured", "kind": "cover", "enable": {"past": {"port": "d"}}, "expr": {"port": "q"}}
+  ]
+}
+```
+
+```sh
+sylc cover register_test.syl --top Register --properties capture_test.json --depth 6 --json --out-dir capture
+```
+
+The result has `"status":"covered"`, `"cover_cycle":3` and
+`"goal":{"kind":"property","name":"captured"}`. The first edge resets the
+register and the second establishes the history needed by `past`. This trace
+demonstrates reachability under the assumption. Prove the separate delay
+assertion above to check every input sequence.
 
 ### Reproduce an intentional failure
 

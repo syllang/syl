@@ -38,13 +38,22 @@
         "port": {"type": "string", "minLength": 1, "description": "Physical top port other than a clock or reset."},
         "bits": {"type": "string", "pattern": "^[01]+$", "maxLength": 4096, "description": "Exact width, most significant bit first."},
         "not": {"$ref": "#/$defs/expression"},
-        "past": {"$ref": "#/$defs/expression", "description": "Previous active sample. Nested past operators are invalid."},
+        "past": {
+          "description": "Previous active sample. Nested past operators are invalid.",
+          "allOf": [{"$ref": "#/$defs/expression"}, {"$ref": "#/$defs/noPast"}]
+        },
         "eq": {"$ref": "#/$defs/pair"},
         "neq": {"$ref": "#/$defs/pair"},
         "and": {"$ref": "#/$defs/pair"},
         "or": {"$ref": "#/$defs/pair"},
         "implies": {"$ref": "#/$defs/pair"}
       }
+    },
+    "noPast": {
+      "description": "Inside past, disallow past at any depth, including inside a binary operand.",
+      "properties": {"past": false},
+      "additionalProperties": {"$ref": "#/$defs/noPast"},
+      "items": {"$ref": "#/$defs/noPast"}
     },
     "pair": {
       "type": "array",
