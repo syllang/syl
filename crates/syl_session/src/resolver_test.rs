@@ -115,3 +115,61 @@ fn scratch_identity_is_limited_to_the_numbered_editor_uri_form() {
         );
     }
 }
+
+#[test]
+fn nested_legacy_package_roots_rebind_frozen_snapshots_and_allow_spaces() {
+    use crate::{AnalysisHost, ProjectConfig};
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let top = root.join("top.syl");
+    fs::write(
+        &top,
+        "use pkg.Item\ncell Top(a: in Item, y: out Bit) { y := a.data }\n",
+    )
+    .unwrap();
+    for (folder, field) in [("vendor IP", "data"), ("other", "different")] {
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(
+            root.join(folder).join("pkg.syl"),
+            format!("bundle Item {{ {field}: Bit }}\n"),
+        )
+        .unwrap();
+    }
+    let config = |folder: &str| {
+        ProjectConfig::new()
+            .with_workspace_root(root.clone())
+            .with_package_root(root.join(folder))
+    };
+    let mut host = AnalysisHost::with_config(config("vendor IP"));
+    let first = host.load(std::slice::from_ref(&top)).unwrap();
+    assert!(first.diagnostics().is_empty(), "{:?}", first.diagnostics());
+    assert!(first.semantic_diagnostics().is_empty());
+    host.reconfigure(config("other"));
+    let second = host.snapshot().unwrap();
+    assert!(
+        second.diagnostics().is_empty(),
+        "{:?}",
+        second.diagnostics()
+    );
+    let source = second
+        .file_by_uri(&DocumentUri::from_file_path(&top))
+        .unwrap();
+    let dependency = second
+        .file_by_uri(&DocumentUri::from_file_path(&root.join("other/pkg.syl")))
+        .unwrap();
+    assert_eq!(dependency.module_path(), ["other", "pkg"]);
+    assert_eq!(source.import_path_for(dependency), Some(vec!["pkg".into()]));
+    let failures = second.semantic_diagnostics();
+    assert!(!failures.is_empty());
+    assert!(
+        !failures
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E_MIDDLE_UNKNOWN_IMPORT"))
+    );
+    assert!(first.semantic_diagnostics().is_empty());
+    host.reconfigure(config("vendor IP"));
+    assert!(host.snapshot().unwrap().semantic_diagnostics().is_empty());
+    assert_eq!(second.semantic_diagnostics(), failures);
+}

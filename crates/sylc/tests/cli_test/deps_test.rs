@@ -338,3 +338,62 @@ fn synthesis_protects_an_unreferenced_locked_ip_alias_before_publishing() {
     assert_eq!(fs::read_to_string(prior).unwrap(), "previous report");
     assert!(!p.0.join("build/Top.sv").exists());
 }
+
+#[test]
+fn nested_legacy_package_roots_support_short_and_qualified_paths() {
+    let p = TestProject::new();
+    let source = "use pkg.Item\ncell Top(a: in Item, y: out Bit) { y := a.data }\n";
+    p.write("src/top.syl", source);
+    p.write("packages/pkg.syl", "bundle Item { data: Bit }\n");
+    success(&p.run("", &["check", "--package-root", "packages", "src/top.syl"]));
+    p.write(
+        "syl.toml",
+        "[paths]\nworkspace_roots=['.']\npackage_roots=['packages']\n",
+    );
+    success(&p.run("", &["check"]));
+    p.write(
+        "src/other.syl",
+        "use packages.pkg.Item\ncell Other(a: in Item, y: out Bit) { y := a.data }\n",
+    );
+    success(&p.run("", &["emit", "--top", "Top"]));
+    success(&p.run("", &["emit", "--top", "Other"]));
+    // A local workspace file still takes precedence over a search root.
+    p.write("pkg.syl", "bundle Item { local_field: Bit }\n");
+    p.write("src/top.syl", &source.replace("a.data", "a.local_field"));
+    success(&p.run("", &["check"]));
+}
+
+#[test]
+fn csr_preflights_the_last_artifact_against_locked_ip_before_writing_any_output() {
+    let p = fixture();
+    p.write(
+        "led.toml",
+        r#"schema_version = 1
+name = "LedCsr"
+address_width = 8
+data_width = 32
+
+[[registers]]
+name = "control"
+offset = 0
+fields = [{name = "enable", lsb = 0, width = 1, access = "rw", reset = 0}]
+"#,
+    );
+    success(&p.run("", &["deps", "update", "--offline"]));
+    let ip = p.0.join("vendor/logic IP/Vendor.sv");
+    let bytes = fs::read(&ip).unwrap();
+    let prior = p.write("out/LedCsr.syl", "previous hardware");
+    let reference = p.0.join("out/LedCsr.md");
+    fs::hard_link(&ip, &reference).unwrap();
+    let args = ["csr", "led.toml", "--out-dir", "out"];
+    blocked(&p, &args, "E_CLI");
+    assert_eq!(fs::read(&ip).unwrap(), bytes);
+    assert_eq!(fs::read_to_string(&prior).unwrap(), "previous hardware");
+    assert!(!p.0.join("out/LedCsr.h").exists());
+    assert!(!p.0.join("out/LedCsr.rs").exists());
+
+    fs::remove_file(&reference).unwrap();
+    success(&p.run("", &args));
+    assert!(fs::read_to_string(reference).unwrap().contains("LedCsr"));
+    assert_eq!(fs::read(&ip).unwrap(), bytes);
+}

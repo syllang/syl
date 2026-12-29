@@ -116,7 +116,12 @@ impl PackageCatalog {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ImportScope(Option<Arc<ScopeData>>);
+pub(crate) struct ImportScope {
+    package: Option<Arc<ScopeData>>,
+    // A legacy package root inside the workspace can expose a shorter spelling
+    // for the same module. Record only imports actually selected by the resolver.
+    legacy: BTreeMap<Vec<String>, Vec<String>>,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct ScopeData {
@@ -147,37 +152,55 @@ impl ImportScope {
                 }
             }
         }
-        Self(Some(Arc::new(ScopeData {
-            owner: owner.map(String::from),
-            aliases: aliases.clone(),
-            names: Arc::clone(names),
-            visible: exported.keys().cloned().collect(),
-            exported,
-        })))
+        Self {
+            package: Some(Arc::new(ScopeData {
+                owner: owner.map(String::from),
+                aliases: aliases.clone(),
+                names: Arc::clone(names),
+                visible: exported.keys().cloned().collect(),
+                exported,
+            })),
+            legacy: BTreeMap::new(),
+        }
     }
 
     pub(crate) fn active(&self) -> bool {
-        self.0.is_some()
+        self.package.is_some() || !self.legacy.is_empty()
+    }
+
+    pub(crate) fn bind_legacy(&mut self, parts: &[String], module: Vec<String>) {
+        if let Some((_, prefix)) = parts.split_last()
+            && prefix != module
+        {
+            self.legacy.insert(prefix.to_vec(), module);
+        }
     }
 
     pub(crate) fn visible_modules(&self) -> &[Vec<String>] {
-        self.0.as_ref().map_or(&[], |scope| &scope.visible)
+        self.package.as_ref().map_or(&[], |scope| &scope.visible)
     }
 
     pub(crate) fn dependency_source(&self, path: &[String]) -> Option<(&Path, &str)> {
-        let source = self.0.as_ref()?.exported.get(path)?;
+        let source = self.package.as_ref()?.exported.get(path)?;
         Some((&source.path, &source.text))
     }
 
     pub(crate) fn workspace_collision(&self, module: &[String]) -> bool {
-        self.0.as_ref().is_some_and(|scope| {
+        self.package.as_ref().is_some_and(|scope| {
             module.len() > 1
                 && (scope.names.contains(&module[0]) || scope.aliases.contains_key(&module[0]))
         })
     }
 
     pub(crate) fn canonical(&self, parts: &[String]) -> Result<Vec<String>, &'static str> {
-        let Some(scope) = &self.0 else {
+        if let Some((symbol, prefix)) = parts.split_last()
+            && let Some(module) = self.legacy.get(prefix)
+        {
+            let mut resolved = module.clone();
+            resolved.push(symbol.clone());
+            return Ok(resolved);
+        }
+        let Some(scope) = &self.package else {
             return Ok(parts.to_vec());
         };
         let Some(first) = parts.first() else {
@@ -205,18 +228,23 @@ impl ImportScope {
     }
 
     pub(crate) fn local_only(&self) -> bool {
-        self.0.as_ref().is_some_and(|scope| scope.owner.is_some())
+        self.package
+            .as_ref()
+            .is_some_and(|scope| scope.owner.is_some())
     }
 
     /// Spell a loaded module as the importing file sees it.
     pub(crate) fn visible_path(&self, module: &[String], target: &Self) -> Option<Vec<String>> {
-        let Some(scope) = &self.0 else {
+        if let Some((prefix, _)) = self.legacy.iter().find(|(_, path)| *path == module) {
+            return Some(prefix.clone());
+        }
+        let Some(scope) = &self.package else {
             return Some(module.to_vec());
         };
         if module.first().is_some_and(|s| s == "std") {
             return Some(module.to_vec());
         }
-        let owner = target.0.as_ref().and_then(|s| s.owner.as_ref());
+        let owner = target.package.as_ref().and_then(|s| s.owner.as_ref());
         if owner == scope.owner.as_ref() {
             return Some(if owner.is_some() {
                 module.get(1..)?.to_vec()

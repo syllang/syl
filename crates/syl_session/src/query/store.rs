@@ -10,7 +10,7 @@ use salsa::Setter;
 use syl_sema::OpaqueSummaryTable;
 
 use super::{FileSpec, ParsedFileOutput, RevisionInput, SourceFileInput, SylDatabase, parsed_file};
-use crate::ProjectError;
+use crate::{ProjectError, manifest::ImportScope};
 
 pub(crate) struct Generation {
     pub(crate) db: SylDatabase,
@@ -45,7 +45,8 @@ impl Generation {
         let mut generation = Self::new();
         let mut staging = PublishStaging::new(&mut generation);
         for spec in specs {
-            staging.stage(spec);
+            let input = staging.stage(spec);
+            staging.bind_imports(input, &spec.scope);
         }
         staging.finish(opaque);
         generation
@@ -84,10 +85,8 @@ impl<'a> PublishStaging<'a> {
             let text_changed = existing.text(db) != &spec.text;
             let source_changed = *existing.source_id(db) != spec.source_id;
             let module_changed = existing.module_path(db) != &spec.module_path;
-            let scope_changed = existing.scope(db) != &spec.scope;
             let version_changed = *existing.version(db) != spec.version;
-            if text_changed || source_changed || module_changed || scope_changed || version_changed
-            {
+            if text_changed || source_changed || module_changed || version_changed {
                 self.mark_changed();
                 let db = &mut self.generation.db;
                 if text_changed {
@@ -98,9 +97,6 @@ impl<'a> PublishStaging<'a> {
                 }
                 if module_changed {
                     existing.set_module_path(db).to(spec.module_path.clone());
-                }
-                if scope_changed {
-                    existing.set_scope(db).to(spec.scope.clone());
                 }
                 if version_changed {
                     existing.set_version(db).to(spec.version);
@@ -133,6 +129,15 @@ impl<'a> PublishStaging<'a> {
     ) -> (SourceFileInput, Arc<ParsedFileOutput>) {
         let input = self.stage(spec);
         (input, Arc::clone(parsed_file(&self.generation.db, input)))
+    }
+
+    // Import roots are resolved after parsing. Compare the final bindings once
+    // so reloading an unchanged project leaves the semantic memo intact.
+    pub(crate) fn bind_imports(&mut self, input: SourceFileInput, scope: &ImportScope) {
+        if input.scope(&self.generation.db) != scope {
+            self.mark_changed();
+            input.set_scope(&mut self.generation.db).to(scope.clone());
+        }
     }
 
     fn finish(mut self, opaque: &OpaqueSummaryTable) {
