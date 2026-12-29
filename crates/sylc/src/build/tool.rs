@@ -11,14 +11,7 @@ pub(super) struct Workspace(tempfile::TempDir);
 
 impl Workspace {
     pub fn new<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) -> Result<Self> {
-        let mut builder = tempfile::Builder::new();
-        builder.prefix("sylc-synth-");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o700));
-        }
-        let dir = builder.tempdir().map_err(project_error_io)?;
+        let dir = crate::tool_workspace::create("sylc-synth-").map_err(project_error_io)?;
         for (name, contents) in files {
             if Path::new(name)
                 .components()
@@ -50,17 +43,20 @@ impl Workspace {
     }
 
     pub fn run(&self, tool: &'static str, args: &[&str]) -> Result<String> {
-        let output = Command::new(tool)
-            .current_dir(self.0.path())
-            .args(args)
-            .output()
-            .map_err(|e| {
-                if e.kind() == io::ErrorKind::NotFound {
-                    cli_error("E_TOOL", format!("cannot find {tool} on PATH"))
-                } else {
-                    cli_error("E_TOOL", format!("cannot run {tool}: {e}"))
-                }
-            })?;
+        let mut command = Command::new(tool);
+        command.current_dir(self.0.path()).args(args);
+        if tool == "yosys" {
+            // Yosys passes ABC scratch paths through an unquoted command.
+            // Keep them relative to this private working directory.
+            command.env("TMPDIR", ".");
+        }
+        let output = command.output().map_err(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                cli_error("E_TOOL", format!("cannot find {tool} on PATH"))
+            } else {
+                cli_error("E_TOOL", format!("cannot run {tool}: {e}"))
+            }
+        })?;
         let mut log = String::from_utf8_lossy(&output.stdout).into_owned();
         log.push_str(&String::from_utf8_lossy(&output.stderr));
         if !output.status.success() {

@@ -19,6 +19,10 @@ fn tree() -> Value {
 }
 
 fn decode_tree(tree: &Value) -> Result<Abi> {
+    decode_with_metadata(tree, br#"{"files":{"x":{"filename":"ip.sv"}}}"#)
+}
+
+fn decode_with_metadata(tree: &Value, metadata: &[u8]) -> Result<Abi> {
     let request = Request {
         module: "Vendor".into(),
         cell: "Adapter".into(),
@@ -30,10 +34,36 @@ fn decode_tree(tree: &Value) -> Result<Abi> {
     };
     decode(
         &serde_json::to_vec(tree).unwrap(),
-        br#"{"files":{"x":{"filename":"ip.sv"}}}"#,
+        metadata,
         &["ip.sv".into()],
         &request,
     )
+}
+
+#[test]
+fn metadata_accepts_octal_utf8_without_reinterpreting_literal_backslashes() {
+    let meta = br#"{"files":{"x":{"filename":"ip.sv","realpath":"root #\350\256\276\350\256\241/\\350/ip.sv"}}}"#;
+    let json: Value = serde_json::from_slice(&metadata_json(meta)).unwrap();
+    assert_eq!(json["files"]["x"]["realpath"], r"root #设计/\350/ip.sv");
+    assert!(decode_with_metadata(&tree(), meta).is_ok());
+    let standard = br#"{"files":{"x":{"filename":"ip.sv","realpath":"\\350/\u8bbe/ip.sv"}}}"#;
+    assert!(matches!(metadata_json(standard), Cow::Borrowed(_)));
+}
+
+#[test]
+fn octal_path_support_preserves_dependency_and_json_checks() {
+    let extra = br#"{"files":{"x":{"filename":"ip.sv"},"y":{"filename":"other.sv","realpath":"\350\256\276/other.sv"}}}"#;
+    let error = decode_with_metadata(&tree(), extra).err().unwrap();
+    assert!(
+        error
+            .message
+            .contains("unexpected SV dependency 'other.sv'")
+    );
+    for invalid in [r"\151", r"\x80", r"\400", r"\299", r"\2", r"\"] {
+        let metadata =
+            format!(r#"{{"files":{{"x":{{"filename":"ip.sv","realpath":"{invalid}"}}}}}}"#);
+        assert!(decode_with_metadata(&tree(), metadata.as_bytes()).is_err());
+    }
 }
 
 #[test]
