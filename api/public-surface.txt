@@ -456,10 +456,12 @@ syl_hir|field|syl_hir::model::item::HirStructItem::generics|Vec<HirSignatureGene
 syl_hir|field|syl_hir::model::item::HirStructItem::name|String
 syl_hir|field|syl_hir::model::item::HirStructItem::span|syl_span::Span
 syl_hir|field|syl_hir::model::item::HirViewDecl::fields|Vec<HirViewField>
+syl_hir|field|syl_hir::model::item::HirViewDecl::name_span|syl_span::Span
 syl_hir|field|syl_hir::model::item::HirViewDecl::name|String
 syl_hir|field|syl_hir::model::item::HirViewDecl::span|syl_span::Span
 syl_hir|field|syl_hir::model::item::HirViewField::direction|HirViewDirection
 syl_hir|field|syl_hir::model::item::HirViewField::doc|Option<String>
+syl_hir|field|syl_hir::model::item::HirViewField::name_span|syl_span::Span
 syl_hir|field|syl_hir::model::item::HirViewField::name|String
 syl_hir|field|syl_hir::model::item::HirViewField::span|syl_span::Span
 syl_hir|function|syl_hir::math::is_bit_builtin|fn(name: &str) -> bool
@@ -2407,6 +2409,7 @@ syl_sema|variant|syl_sema::diagnostic::error::TirError::CompileTimeFailure|{ mes
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ConstCycle|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateAggregateField|{ ty: String, field: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateEnumDiscriminant|{ enum_name: String, value: u64 }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateView|{ interface: String, view: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ElaborationIfRequiresBool|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::EnumDiscriminantNotOneHot|{ enum_name: String, variant: String, value: u64 }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::EnumDiscriminantOutOfRange|{ enum_name: String, variant: String, value: u64, width: u64 }
@@ -4052,10 +4055,12 @@ syl_syntax|field|syl_syntax::ast::UseItem::doc|Option<String>
 syl_syntax|field|syl_syntax::ast::UseItem::path|Vec<String>
 syl_syntax|field|syl_syntax::ast::UseItem::span|syl_span::Span
 syl_syntax|field|syl_syntax::ast::ViewDecl::fields|Vec<ViewField>
+syl_syntax|field|syl_syntax::ast::ViewDecl::name_span|syl_span::Span
 syl_syntax|field|syl_syntax::ast::ViewDecl::name|String
 syl_syntax|field|syl_syntax::ast::ViewDecl::span|syl_span::Span
 syl_syntax|field|syl_syntax::ast::ViewField::dir|ViewDirection
 syl_syntax|field|syl_syntax::ast::ViewField::doc|Option<String>
+syl_syntax|field|syl_syntax::ast::ViewField::name_span|syl_span::Span
 syl_syntax|field|syl_syntax::ast::ViewField::name|String
 syl_syntax|field|syl_syntax::ast::ViewField::span|syl_span::Span
 syl_syntax|field|syl_syntax::lexer::lossless::Lexeme::kind|LexemeKind

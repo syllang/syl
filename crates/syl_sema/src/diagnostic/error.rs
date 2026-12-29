@@ -134,6 +134,8 @@ pub enum TirError {
     MissingAggregateField { ty: String, field: String },
     #[error("aggregate field {field} does not exist on {ty}")]
     UnknownAggregateField { ty: String, field: String },
+    #[error("duplicate view {view} in interface {interface}")]
+    DuplicateView { interface: String, view: String },
     #[error("unknown method {method} for {receiver}")]
     UnknownMethod { receiver: String, method: String },
     #[error("ambiguous method {method} for {receiver}; candidates: {candidates}")]
@@ -211,6 +213,7 @@ impl TirError {
             Self::DuplicateAggregateField { .. } => "E_MIDDLE_DUPLICATE_AGGREGATE_FIELD",
             Self::MissingAggregateField { .. } => "E_MIDDLE_MISSING_AGGREGATE_FIELD",
             Self::UnknownAggregateField { .. } => "E_MIDDLE_UNKNOWN_AGGREGATE_FIELD",
+            Self::DuplicateView { .. } => "E_MIDDLE_DUPLICATE_VIEW",
             Self::UnknownMethod { .. } => "E_MIDDLE_UNKNOWN_METHOD",
             Self::AmbiguousMethod { .. } => "E_MIDDLE_AMBIGUOUS_METHOD",
             Self::InvalidFsm { .. } => "E_MIDDLE_INVALID_FSM",

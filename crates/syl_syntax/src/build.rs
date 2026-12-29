@@ -258,7 +258,12 @@ impl SelectMode {
 
 impl ViewDecl {
     pub fn new(name: String, fields: Vec<ViewField>, span: Span) -> Self {
-        Self { name, fields, span }
+        Self {
+            name,
+            name_span: span,
+            fields,
+            span,
+        }
     }
 }
 
@@ -268,6 +273,7 @@ impl ViewField {
             doc: None,
             dir,
             name,
+            name_span: span,
             span,
         }
     }

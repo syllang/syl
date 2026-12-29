@@ -73,8 +73,8 @@ fields! {
     HirExternCellItem => span,attrs,generics,params,ports,result;
     HirAttribute => span,args;
     HirFieldDecl => span,ty;
-    HirViewDecl => span,fields;
-    HirViewField => span;
+    HirViewDecl => span,name_span,fields;
+    HirViewField => span,name_span;
     HirPortDecl => span,ty;
     HirSignatureGenericParam => span,kind,default;
     HirSignatureParam => span,ty;
