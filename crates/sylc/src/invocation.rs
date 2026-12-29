@@ -77,6 +77,7 @@ impl SylcApp {
                 let inputs = vec![args.map.clone()];
                 (RunMode::Csr(args), inputs)
             }
+            Some(SylcCommand::Deps(options)) => (RunMode::Deps(options), Vec::new()),
             Some(SylcCommand::Init { path } | SylcCommand::New { path }) => {
                 (RunMode::Init(path), Vec::new())
             }

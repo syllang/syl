@@ -3,7 +3,7 @@
 use crate::{
     Report, build,
     cli::{CliInvocation, RunMode},
-    csr, emit, formal, import_sv, inspect, plan,
+    csr, deps, emit, formal, import_sv, inspect, plan,
     project::{ResolvedProject, missing_graph},
     runner, sim, trace, workflow,
 };
@@ -24,6 +24,8 @@ pub(crate) fn run(
     let resolve = || ResolvedProject::resolve(&common, inputs, cwd);
     match mode {
         RunMode::Csr(args) => csr::run(&args, report, resolve()?.protected()),
+        // Explicit acquisition must also work when the lock is absent or stale.
+        RunMode::Deps(options) => deps::run(&options, common.manifest.as_deref(), cwd),
         RunMode::Init(path) => workflow::init(&path),
         RunMode::ImportSv(options) => {
             let project = resolve()?;
@@ -35,7 +37,7 @@ pub(crate) fn run(
             if project.inputs.is_empty() && project.manifest.is_none() {
                 project.inputs.push(cwd.to_owned());
             }
-            workflow::format(project.require_inputs()?, check)
+            workflow::format(&project, check)
         }
         RunMode::Trace(args) => match args.top.as_deref() {
             Some(top) => resolve()?.with_analysis(report, |analysis, _| {
@@ -62,11 +64,18 @@ pub(crate) fn run(
                 return plan::run(analysis, &options, path);
             }
             let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
+            // A transitive import can bring in a dependency's private tests.
+            let dependency_sources = analysis.dependency_sources();
             runner::run(
                 &options,
                 hwir.modules()
                     .iter()
                     .filter(|module| !module.is_extern())
+                    .filter(|module| {
+                        module
+                            .origin()
+                            .is_none_or(|origin| !dependency_sources.contains(&origin.source()))
+                    })
                     .map(|module| module.name()),
                 |name| SimDesign::from_hwir(hwir, name, &Default::default()),
             )

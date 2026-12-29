@@ -201,3 +201,9 @@ mod build_image_test;
 
 #[path = "cli_test/plan_test.rs"]
 mod plan_test;
+
+#[path = "cli_test/deps_test.rs"]
+mod deps_test;
+
+#[path = "cli_test/deps_git_test.rs"]
+mod deps_git_test;
