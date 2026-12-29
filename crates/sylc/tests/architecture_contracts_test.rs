@@ -10,6 +10,14 @@ use std::{
 #[test]
 fn architecture_readmes_cover_contract_sections() {
     for contract in crate_contracts() {
+        if contract.readme_mentions.is_empty() {
+            assert!(
+                metadata::workspace()[contract.name].private,
+                "only private harnesses may skip the public README contract: {}",
+                contract.name
+            );
+            continue;
+        }
         let readme_path = workspace_root()
             .join("crates")
             .join(contract.name)
@@ -36,13 +44,40 @@ fn architecture_readmes_cover_contract_sections() {
     }
 }
 
+fn assert_contract_coverage(
+    packages: &metadata::Workspace,
+    names: impl IntoIterator<Item = &'static str>,
+) {
+    let mut uncovered: BTreeSet<_> = packages.keys().map(String::as_str).collect();
+    for name in names {
+        assert!(
+            uncovered.remove(name),
+            "duplicate or stale workspace dependency contract for {name}"
+        );
+    }
+    assert!(
+        uncovered.is_empty(),
+        "workspace members missing dependency contracts: {uncovered:?}"
+    );
+}
+
 #[test]
 fn architecture_manifests_match_dependency_contract() {
     let packages = metadata::workspace();
+    assert_contract_coverage(
+        packages,
+        crate_contracts().iter().map(|contract| contract.name),
+    );
     for contract in crate_contracts() {
         let package = &packages[contract.name];
         let dependencies = workspace_dependencies(&package.normal);
         let dev_dependencies = workspace_dependencies(&package.dev);
+        let build_dependencies = workspace_dependencies(&package.build);
+        assert!(
+            build_dependencies.is_empty(),
+            "{} has unregistered workspace [build-dependencies]: {build_dependencies:?}",
+            contract.name
+        );
         assert_eq!(
             dependencies,
             set_of(contract.dependencies),
@@ -207,6 +242,7 @@ struct CrateContract {
     rank: usize,
     dependencies: &'static [&'static str],
     dev_dependencies: &'static [&'static str],
+    /// Empty only for private test harnesses without a public surface.
     readme_mentions: &'static [&'static str],
 }
 
@@ -389,6 +425,13 @@ fn crate_contracts() -> &'static [CrateContract] {
             readme_mentions: &["syl_span", "syl_syntax", "SimpleBus", "schema_version"],
         },
         CrateContract {
+            name: "syl_fuzz",
+            rank: 4,
+            dependencies: &["syl_sema", "syl_span", "syl_syntax"],
+            dev_dependencies: &[],
+            readme_mentions: &[],
+        },
+        CrateContract {
             name: "sylc",
             rank: 9,
             dependencies: &[
@@ -454,8 +497,17 @@ fn set_of(values: &[&str]) -> BTreeSet<String> {
     values.iter().map(|value| (*value).to_string()).collect()
 }
 
-#[test]
-fn architecture_dependencies_use_package_names_on_every_target() {
+const FIXTURE_CONTRACTS: [&str; 7] = [
+    "syl_span",
+    "syl_hw",
+    "syl_elab",
+    "syl_emit",
+    "syl_sim",
+    "syl_syntax",
+    "syl_hir",
+];
+
+fn fixture_workspace() -> metadata::Workspace {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     fs::write(
@@ -469,17 +521,19 @@ fn architecture_dependencies_use_package_names_on_every_target() {
     "#,
     )
     .unwrap();
-    for name in [
-        "frontend", "syl_span", "syl_hw", "syl_elab", "syl_emit", "syl_sim",
-    ] {
+    for name in ["frontend"].into_iter().chain(FIXTURE_CONTRACTS) {
         let dir = root.join("crates").join(name);
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(dir.join("src/lib.rs"), "").unwrap();
         let dependencies = if name == "frontend" {
             r#"
+                publish = false
                 [dependencies]
                 syl_span = { path = "../syl_span" }
                 inherited.workspace = true
+                parser = { package = "syl_syntax", path = "../syl_syntax", optional = true }
+                [target.'cfg(target_os = "none")'.dependencies]
+                lowering = { package = "syl_hir", path = "../syl_hir" }
                 [target.'cfg(target_os = "none")'.dependencies.special]
                 package = "syl_elab"
                 path = "../syl_elab"
@@ -500,9 +554,26 @@ fn architecture_dependencies_use_package_names_on_every_target() {
         )
         .unwrap();
     }
-    let packages = metadata::read(root);
+    metadata::read(root)
+}
+
+#[test]
+#[should_panic(expected = r#"workspace members missing dependency contracts: {"frontend"}"#)]
+fn architecture_rejects_an_unregistered_private_workspace_member() {
+    let packages = fixture_workspace();
+    assert_contract_coverage(&packages, FIXTURE_CONTRACTS);
+}
+
+#[test]
+fn architecture_dependencies_use_package_names_on_every_target() {
+    let packages = fixture_workspace();
     let edges = &packages["frontend"];
-    assert_eq!(edges.normal, set_of(&["syl_span", "syl_hw", "syl_elab"]));
+    assert!(edges.private);
+    assert!(!packages["syl_span"].private);
+    assert_eq!(
+        edges.normal,
+        set_of(&["syl_span", "syl_hw", "syl_elab", "syl_syntax", "syl_hir"])
+    );
     assert_eq!(edges.required, set_of(&["syl_span", "syl_hw"]));
     assert_eq!(edges.dev, set_of(&["syl_emit"]));
     assert_eq!(edges.build, set_of(&["syl_sim"]));
