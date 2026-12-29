@@ -60,6 +60,36 @@ fn cancel_after(checkpoints: usize) -> impl Fn() -> bool {
     }
 }
 
+#[test]
+fn string_declarations_retain_their_kind_through_hardware_lowering() {
+    use syl_elab::specialization::{Bindings, ParamValue, bindings, instance_parameters};
+    use syl_hw::{HwInstance, HwParamBind};
+    for ty in ["string", "Str"] {
+        let source = format!(
+            r#"cell Top<IMAGE:{ty}, FILE:{ty}="firmware.hex", MIRROR:{ty}=FILE,>(i:in Bit,o:out Bit) {{o:=i}}"#
+        );
+        let design = HardwareCompiler::new()
+            .compile_tir(&analyze(&source))
+            .unwrap();
+        let selection = design.select_top("Top").unwrap();
+        let top = selection.top();
+        assert_eq!(top.params().len(), 3);
+        for p in top.params() {
+            assert!(p.is_string(), "{}", p.name());
+            assert!(!p.is_bool());
+            let child = HwInstance::new("Top", vec![HwParamBind::new(p.name(), "1")], "t", vec![]);
+            assert!(instance_parameters(top, &child, &Bindings::new(), "Parent.t").is_err());
+        }
+        for value in [ParamValue::Nat(1), ParamValue::Bool(true)] {
+            let values = Bindings::from([("IMAGE".into(), value)]);
+            assert_eq!(
+                bindings(top, &values).unwrap_err(),
+                "wrong parameter type for Top.IMAGE"
+            );
+        }
+    }
+}
+
 const STAGES: [&str; 10] = [
     "const_mir",
     "map_ir",

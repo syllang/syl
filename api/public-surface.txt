@@ -955,11 +955,13 @@ syl_hw|method|syl_hw::design::HwParam::default_expr|fn(self: &Self) -> Option<&H
 syl_hw|method|syl_hw::design::HwParam::default|fn(self: &Self) -> &str
 syl_hw|method|syl_hw::design::HwParam::doc|fn(self: &Self) -> Option<&str>
 syl_hw|method|syl_hw::design::HwParam::is_bool|fn(self: &Self) -> bool
+syl_hw|method|syl_hw::design::HwParam::is_string|fn(self: &Self) -> bool
 syl_hw|method|syl_hw::design::HwParam::name|fn(self: &Self) -> &str
 syl_hw|method|syl_hw::design::HwParam::new|fn(name: impl Into<String>, default: impl Into<String>) -> Self
 syl_hw|method|syl_hw::design::HwParam::with_bool|fn(self: Self, is_bool: bool) -> Self
 syl_hw|method|syl_hw::design::HwParam::with_default_expr|fn(self: Self, expr: Option<HwExpr>) -> Self
 syl_hw|method|syl_hw::design::HwParam::with_doc|fn(self: Self, doc: Option<String>) -> Self
+syl_hw|method|syl_hw::design::HwParam::with_string|fn(self: Self) -> Self
 syl_hw|method|syl_hw::design::HwParamBind::name|fn(self: &Self) -> &str
 syl_hw|method|syl_hw::design::HwParamBind::new|fn(name: impl Into<String>, value: impl Into<String>) -> Self
 syl_hw|method|syl_hw::design::HwParamBind::value|fn(self: &Self) -> &str

@@ -1043,11 +1043,13 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|method|syl_hw::design::HwParam::default|fn(self: &Self) -> &str` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwParam::doc|fn(self: &Self) -> Option<&str>` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwParam::is_bool|fn(self: &Self) -> bool` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|method|syl_hw::design::HwParam::is_string|fn(self: &Self) -> bool` - Specialization and RTL lowering distinguish string declarations from bindable numeric parameters.
 - `syl_hw|method|syl_hw::design::HwParam::name|fn(self: &Self) -> &str` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwParam::new|fn(name: impl Into<String>, default: impl Into<String>) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwParam::with_bool|fn(self: Self, is_bool: bool) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwParam::with_default_expr|fn(self: Self, expr: Option<HwExpr>) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwParam::with_doc|fn(self: Self, doc: Option<String>) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|method|syl_hw::design::HwParam::with_string|fn(self: Self) -> Self` - Hardware lowering preserves the declared kind when a string default refers to another parameter.
 - `syl_hw|method|syl_hw::design::HwParamBind::name|fn(self: &Self) -> &str` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwParamBind::new|fn(name: impl Into<String>, value: impl Into<String>) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::design::HwParamBind::value|fn(self: &Self) -> &str` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
