@@ -378,6 +378,7 @@ fn dependency_actions_and_register_map_modes_have_distinct_write_contracts() {
         assert_eq!(fs::read(p.0.join("syl.lock")).unwrap(), lock);
     }
     let csr = named(&data["commands"], "csr");
+    assert_eq!(csr["requires"]["--wiring"], "--out-dir");
     assert_eq!(
         csr["argument_groups"],
         json!([{
@@ -399,6 +400,16 @@ fn dependency_actions_and_register_map_modes_have_distinct_write_contracts() {
         let file = file.as_str().unwrap().replace("<name>", "LedCsr");
         assert!(p.0.join("regs").join(file).is_file());
     }
+    let wiring = &csr["outputs"][1];
+    assert_eq!(wiring["when_present"], json!(["--out-dir", "--wiring"]));
+    assert_eq!(wiring["files"], json!(["<name>Wiring.syl"]));
+    let file = p.0.join("regs/LedCsrWiring.syl");
+    assert!(!file.exists());
+    success(&p.run(
+        "",
+        &["csr", "csr.toml", "--out-dir", "regs", "--wiring", JSON],
+    ));
+    assert!(file.is_file());
 }
 
 #[test]

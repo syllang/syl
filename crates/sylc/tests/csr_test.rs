@@ -169,6 +169,8 @@ fn requires_one_output_mode_and_rejects_misplaced_legacy_flags() {
     fs::write(work.0.join("map.toml"), MAP).unwrap();
     for args in [
         &["csr", "map.toml"][..],
+        &["csr", "map.toml", "--wiring"],
+        &["csr", "map.toml", "--check", "--wiring"],
         &["csr", "map.toml", "--check", "--out-dir", "ignored"],
         &["--out-dir", "ignored", "csr", "map.toml", "--check"],
         &["--out", "ignored", "csr", "map.toml", "--check"],
@@ -303,3 +305,6 @@ mod signed_test;
 
 #[path = "csr_test/timer_test.rs"]
 mod timer_test;
+
+#[path = "csr_test/wiring_test.rs"]
+mod wiring_test;

@@ -46,6 +46,10 @@ pub(crate) struct CsrArgs {
     /// Generate NAME.syl, NAME.h, NAME.rs and NAME.md in DIR.
     #[arg(long, value_name = "DIR")]
     out_dir: Option<PathBuf>,
+    /// Also generate NAMEWiring.syl with typed input and output bundles.
+    /// Compile it with --package-root DIR.
+    #[arg(long, requires = "out_dir", conflicts_with = "check")]
+    wiring: bool,
 }
 
 pub(crate) fn run<'a>(
@@ -83,6 +87,7 @@ pub(crate) fn run<'a>(
         ("rs", map.rust()),
         ("md", map.markdown()),
     ];
+    let wiring = args.wiring.then(|| map.wiring());
     let outputs = artifacts
         .iter()
         .map(|(extension, text)| {
@@ -91,6 +96,11 @@ pub(crate) fn run<'a>(
                 text.as_str(),
             )
         })
+        .chain(
+            wiring
+                .as_deref()
+                .map(|text| (dir.join(format!("{}Wiring.syl", map.name())), text)),
+        )
         .collect();
     write_outputs(outputs, protected)
 }

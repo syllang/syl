@@ -1,7 +1,45 @@
 use super::{Access, Field, Register, RegisterMap};
 use std::fmt::Write;
 
+mod wiring;
+
+// One ordered list drives both the flat cell and its optional wiring template.
+#[derive(Clone, Copy)]
+struct Port<'a> {
+    reg: &'a Register,
+    field: &'a Field,
+    set: bool,
+}
+
+impl Port<'_> {
+    fn name(self) -> String {
+        if self.set {
+            format!("set_{}", self.field.stem(self.reg))
+        } else {
+            self.field.port(self.reg)
+        }
+    }
+
+    fn input(self) -> bool {
+        self.set || self.field.access == Access::Ro
+    }
+}
+
 impl RegisterMap {
+    fn ports(&self) -> impl Iterator<Item = Port<'_>> {
+        self.registers.iter().flat_map(|reg| {
+            reg.fields.iter().flat_map(move |field| {
+                let port = Port {
+                    reg,
+                    field,
+                    set: false,
+                };
+                let set = (field.access == Access::W1c).then_some(Port { set: true, ..port });
+                std::iter::once(port).chain(set)
+            })
+        })
+    }
+
     /// Render a synthesizable Syl cell with one registered SimpleBus response slot.
     /// Every field has a port. W1C fields also have a hardware set input.
     /// Signed fields add maps between raw port bits and same-width SInt values.
@@ -29,19 +67,9 @@ impl RegisterMap {
             self.address_width, self.data_width
         )
         .unwrap();
-        for reg in &self.registers {
-            for field in &reg.fields {
-                let ty = field.syl_type();
-                let dir = if field.access == Access::Ro {
-                    "in"
-                } else {
-                    "out"
-                };
-                writeln!(out, "    {}: {dir} {ty},", field.port(reg)).unwrap();
-                if field.access == Access::W1c {
-                    writeln!(out, "    set_{}: in {ty},", field.stem(reg)).unwrap();
-                }
-            }
+        for port in self.ports() {
+            let dir = if port.input() { "in" } else { "out" };
+            writeln!(out, "    {}: {dir} {},", port.name(), port.field.syl_type()).unwrap();
         }
         out.push_str(") {\n");
         self.bus(&mut out);

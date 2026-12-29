@@ -1,0 +1,24 @@
+use std.bus.SimpleBus
+use TrimWiring.TrimInputs
+use TrimWiring.TrimOutputs
+use TrimWiring.TrimWiring
+
+cell WiredTrim<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    bus: in SimpleBus<8, 64>.slave,
+    flag: in Bit, events: in UInt<3>,
+    delta: out UInt<16>, sticky: out UInt<8>, kick: out UInt<32>, wide: out UInt<64>,
+) {
+    signal pins: TrimInputs := TrimInputs {
+        ro_config_flag: as_sint(flag), set_config_events: events,
+    }
+    signal regs: TrimOutputs
+    place TrimWiring<D>(
+        clk: clk, rst: rst, bus: bus,
+        inputs: pins, outputs: regs,
+    )
+    delta := as_uint(sext<16>(regs.rw_config_delta))
+    sticky := as_uint(sext<8>(regs.w1c_config_events))
+    kick := as_uint(sext<32>(regs.pulse_config_trigger))
+    wide := as_uint(regs.rw_wide_value)
+}

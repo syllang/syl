@@ -92,6 +92,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_csr|method|syl_csr::RegisterMap::parse_toml|fn(file: &SourceFile) -> Result<Self, Vec<Diagnostic>>` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
 - `syl_csr|method|syl_csr::RegisterMap::rust|fn(self: &Self) -> String` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
 - `syl_csr|method|syl_csr::RegisterMap::syl|fn(self: &Self) -> String` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|method|syl_csr::RegisterMap::wiring|fn(self: &Self) -> String` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
 - `syl_csr|struct|syl_csr::RegisterMap|public` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
 - `syl_elab|enum|syl_elab::metadata::model::HardwareCellSummaryBuilderError|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|enum|syl_elab::metadata::model::HardwareCreateKind|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
