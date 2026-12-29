@@ -1449,6 +1449,7 @@ version = "0.1.0"
 dependencies = [
  "derive_builder",
  "getset",
+ "num-bigint",
  "strum_macros",
  "syl_elab",
  "syl_emit",

@@ -142,6 +142,21 @@ impl EirExpr {
         if let Ok(word) = u64::try_from(n) {
             return Self::Int(word);
         }
+        Self::packed_integer(
+            u64::from(128 - n.leading_zeros()),
+            &[n as u64, (n >> 64) as u64],
+        )
+    }
+
+    /// Const MIR stores least-significant limbs first. Concatenation starts
+    /// with the high limb, whose exact size matters for signed extensions.
+    pub(crate) fn packed_integer(width: u64, words: &[u64]) -> Self {
+        let Some((&high, lower)) = words.split_last() else {
+            return Self::unsupported("empty packed integer");
+        };
+        if width.div_ceil(64) != words.len() as u64 {
+            return Self::unsupported("packed integer width does not match its storage");
+        }
         let limb = |width, data| {
             Self::call(
                 "$resize",
@@ -151,10 +166,40 @@ impl EirExpr {
                 ],
             )
         };
-        Self::Concat(vec![
-            limb(u64::from(64 - n.leading_zeros()), (n >> 64) as u64),
-            limb(64, n as u64),
-        ])
+        let high_width = (width - 1) % 64 + 1;
+        // Avoid one expression per limb for a large constant with a long
+        // run of leading zeros or ones. A signed one-bit value extends
+        // exactly that bit, regardless of the final word's signedness.
+        let fill = match high {
+            0 => Some(0),
+            n if n == u64::MAX >> (64 - high_width) => Some(u64::MAX),
+            _ => None,
+        };
+        let repeats = if width > 128 {
+            lower.iter().rev().take_while(|&&x| Some(x) == fill).count()
+        } else {
+            0
+        };
+        let top = if repeats == 0 {
+            limb(high_width, high)
+        } else {
+            Self::call(
+                "$resize",
+                vec![
+                    Self::Int(high_width + 64 * repeats as u64),
+                    Self::unary(EirUnaryOp::Signed, Self::Bool(high != 0)),
+                ],
+            )
+        };
+        let lower = &lower[..lower.len() - repeats];
+        if lower.is_empty() {
+            return top;
+        }
+        Self::Concat(
+            std::iter::once(top)
+                .chain(lower.iter().rev().map(|&value| limb(64, value)))
+                .collect(),
+        )
     }
 
     pub(crate) fn unary(op: EirUnaryOp, expr: EirExpr) -> Self {

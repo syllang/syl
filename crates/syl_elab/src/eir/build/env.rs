@@ -1,4 +1,5 @@
 use crate::{
+    const_eval::ConstValue,
     eir::{EirExpansion, EirExpr, EirOrigin},
     mir::MirTypeRef,
     program::{ElabBlock, ElabStmt},
@@ -31,7 +32,7 @@ pub(crate) struct VarInfo {
     pub(crate) is_memory: bool,
     pub(crate) code: EirExpr,
     pub(crate) ty: MirTypeRef,
-    pub(super) constant_word: Option<u64>,
+    pub(super) constant_word: Option<ConstValue>,
     pub(crate) software_local: bool,
     pub(crate) numbering_value: Option<NumberingValue>,
 }
@@ -124,7 +125,7 @@ impl Env {
         name: &str,
         code: EirExpr,
         ty: MirTypeRef,
-        constant_word: Option<u64>,
+        constant_word: Option<ConstValue>,
     ) {
         self.insert_var(
             name,

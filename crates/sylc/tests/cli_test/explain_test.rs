@@ -27,6 +27,7 @@ fn every_advertised_example_reproduces_its_code_and_verifies_its_correction() {
         "E_MIDDLE_DYNAMIC_INOUT_CONNECTION",
         "E_MIDDLE_HIDDEN_INOUT_ENABLE",
         "E_MIDDLE_INOUT_DECODE_LIMIT",
+        "E_MIDDLE_CONST_WORD_LIMIT",
         "E_MIDDLE_UNKNOWN_AGGREGATE_FIELD",
         "E_MIDDLE_DUPLICATE_VIEW",
         "E_MIDDLE_FSM_MISSING_TRANSITION",

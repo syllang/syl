@@ -77,6 +77,8 @@ pub enum TirError {
     CompileTimeFailure { message: String },
     #[error("integer literal {value} out of range for {ty}")]
     LiteralOutOfRange { value: i128, ty: String },
+    #[error("integer literal out of range for {ty} ({reason})")]
+    WideLiteralOutOfRange { reason: String, ty: String },
     #[error("CDC violation: cannot drive {expected} with {actual} without a reset synchronizer")]
     UnsafeResetDrive { expected: String, actual: String },
     #[error("invalid match: {reason}")]
@@ -211,7 +213,9 @@ impl TirError {
             Self::SelectRequiresDefault => "E_MIDDLE_SELECT_REQUIRES_DEFAULT",
             Self::InvalidMatch { .. } => "E_MIDDLE_INVALID_MATCH",
             Self::UnsafeResetDrive { .. } => "E_MIDDLE_CDC_VIOLATION",
-            Self::LiteralOutOfRange { .. } => "E_MIDDLE_LITERAL_OUT_OF_RANGE",
+            Self::LiteralOutOfRange { .. } | Self::WideLiteralOutOfRange { .. } => {
+                "E_MIDDLE_LITERAL_OUT_OF_RANGE"
+            }
             Self::MatchRequiresArm => "E_MIDDLE_MATCH_REQUIRES_ARM",
             Self::DuplicateAggregateField { .. } => "E_MIDDLE_DUPLICATE_AGGREGATE_FIELD",
             Self::MissingAggregateField { .. } => "E_MIDDLE_MISSING_AGGREGATE_FIELD",
@@ -262,6 +266,12 @@ pub enum ConstEvalError {
     ConstArithmeticTypeMismatch,
     #[error("const evaluation exceeded sandbox limit of {limit} steps")]
     StepLimitExceeded { limit: usize },
+    #[error("constant evaluation requires {required} {resource}, exceeding the limit of {limit}")]
+    WordLimitExceeded {
+        resource: &'static str,
+        required: u64,
+        limit: u64,
+    },
 }
 
 impl ConstEvalError {
@@ -278,6 +288,7 @@ impl ConstEvalError {
             Self::ConstLogicalTypeMismatch => "E_MIDDLE_CONST_LOGICAL_TYPE_MISMATCH",
             Self::ConstArithmeticTypeMismatch => "E_MIDDLE_CONST_ARITH_TYPE_MISMATCH",
             Self::StepLimitExceeded { .. } => "E_MIDDLE_CONST_STEP_LIMIT",
+            Self::WordLimitExceeded { .. } => "E_MIDDLE_CONST_WORD_LIMIT",
         }
     }
 }

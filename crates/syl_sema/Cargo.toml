@@ -16,6 +16,7 @@ syl_syntax.workspace = true
 syl_span.workspace = true
 derive_builder.workspace = true
 getset.workspace = true
+num-bigint = "0.4"
 strum_macros.workspace = true
 thiserror.workspace = true
 

@@ -1,5 +1,5 @@
+mod arguments;
 mod call_eval;
-mod unique;
 mod values;
 
 use super::TypePhaseChecker;
@@ -27,8 +27,8 @@ pub(super) struct TirConstEnv {
     owner: DefId,
     bindings: BTreeMap<LocalId, TirConstBinding>,
     // Packed values are available to const MIR without becoming naturals.
-    pub(super) words: BTreeMap<LocalId, u64>,
-    overlapping_words: BTreeMap<LocalId, syl_span::Span>,
+    pub(super) words: BTreeMap<LocalId, TirConstValue>,
+    unavailable_words: BTreeMap<LocalId, arguments::WordFailure>,
     pub(super) visible: BTreeMap<String, LocalId>,
     visited: BTreeSet<DefId>,
     active_exprs: BTreeSet<(DefId, ExprId)>,
@@ -76,6 +76,7 @@ impl TirConstBinding {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum TirConstValue {
     Nat(u64),
+    Word(crate::ir::const_mir::ConstWord),
     Bool(bool),
     Struct(TirConstStructValue),
 }
@@ -96,7 +97,7 @@ impl TirConstEnv {
             owner,
             bindings: BTreeMap::new(),
             words: BTreeMap::new(),
-            overlapping_words: BTreeMap::new(),
+            unavailable_words: BTreeMap::new(),
             visible: BTreeMap::new(),
             visited: BTreeSet::new(),
             active_exprs: BTreeSet::new(),
@@ -702,7 +703,7 @@ impl TirConstValue {
         match self {
             Self::Nat(_) => Some(TirConstKind::Nat),
             Self::Bool(_) => Some(TirConstKind::Bool),
-            Self::Struct(_) => None,
+            Self::Word(_) | Self::Struct(_) => None,
         }
     }
 }

@@ -6,6 +6,7 @@ mod expr;
 mod fn_body;
 mod hardware;
 mod initializer;
+mod integer;
 mod memory;
 mod pattern;
 mod returns;
@@ -33,6 +34,7 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.record_def_binding(owner, BindingKind::Const);
+        let before = errors.len();
         let valid = self.check_const_initializer(&item.value, errors)?;
         let natural = match &item.ty {
             Some(ty) => ty.path_name() == Some("nat"),
@@ -40,7 +42,7 @@ impl TypePhaseChecker {
         };
         if valid {
             let env = TirConstEnv::from_generics(owner, &[], self);
-            Self::record_recoverable(errors, env.check_unique_arguments(&item.value, self));
+            Self::record_recoverable(errors, env.check_constant_arguments(&item.value, self));
             if natural {
                 // A global that folds in const MIR never builds a selector tree.
                 // Bound only expressions that could actually be emitted.
@@ -69,6 +71,24 @@ impl TypePhaseChecker {
                 self.record_const_type(&item.value, &inferred)?;
             }
             self.record_binding_type(BindingRef::Def(owner), inferred);
+        }
+        if errors.len() == before
+            && let Some(ty) = self
+                .expr_types
+                .get(&item.value.id())
+                .and_then(|id| self.type_table.get(*id))
+            && let Some(width @ 65..) = self.hardware_width(ty)
+        {
+            let env = TirConstEnv::from_generics(owner, &[], self);
+            Self::record_recoverable(
+                errors,
+                env.check_wide_argument(
+                    &item.value,
+                    self,
+                    width,
+                    matches!(ty, super::TirType::SInt { .. }),
+                ),
+            );
         }
         Self::record_recoverable(errors, self.record_phase(&item.value, Phase::Const));
         Ok(())

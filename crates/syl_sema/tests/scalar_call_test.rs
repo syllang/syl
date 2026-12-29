@@ -99,7 +99,7 @@ fn range_check_uses_the_same_branch_as_the_folded_comparison() {
 }
 
 #[test]
-fn wide_hardware_is_legal_but_unrepresentable_const_arguments_are_diagnosed() {
+fn signed_wide_arguments_preserve_the_complete_word() {
     let prefix = r#"
         fn wide(a:SInt<80>)->SInt<80>{a}
         const V:SInt<80> = 0-1
@@ -107,19 +107,35 @@ fn wide_hardware_is_legal_but_unrepresentable_const_arguments_are_diagnosed() {
         const Small = wide(P)
         cell Top()->q:SInt<80>{q:=V}
     "#;
-    let file = SourceParser::new(prefix).parse_file().unwrap();
-    assert!(SemanticSession::new(&[file]).diagnostics().is_empty());
     for arg in ["V", "0-1", "-1"] {
-        let source = format!("{prefix} const Bad=wide({arg})");
-        let file = SourceParser::new(&source).parse_file().unwrap();
-        let diagnostics = SemanticSession::new(&[file]).diagnostics();
-        let [error] = diagnostics.as_slice() else {
-            panic!("{source}\n{diagnostics:?}");
-        };
-        assert_eq!(error.code.as_deref(), Some("E_MIDDLE_TYPE_MISMATCH"));
-        assert!(error.message.contains("64 bits"), "{error:?}");
-        assert_eq!(error.span.start, source.rfind(arg).unwrap());
-        assert_eq!(&source[error.span.start..error.span.end], arg);
+        let source = format!("{prefix} const Result=wide({arg})");
+        let files = [SourceParser::new(&source).parse_file().unwrap()];
+        let session = SemanticSession::new(&files);
+        let checked = session.check();
+        assert!(
+            checked.diagnostics().is_empty(),
+            "{source} {:?}",
+            checked.diagnostics()
+        );
+        let tir = checked.tir().unwrap().design();
+        let builder = ConstMirBuilder::new(tir);
+        let program = builder.build().unwrap();
+        let mut evaluator = program.evaluator();
+        for (&def, item) in tir.hir().consts() {
+            let expr = builder.lower_const_expr(def, &item.value);
+            let mut env = ConstEvalEnv::with_owner(Some(def));
+            let ConstValue::Word(word) = evaluator.expr_value(&expr, &mut env).unwrap() else {
+                panic!("expected a complete word for {}", item.name);
+            };
+            assert!(word.is_signed());
+            assert_eq!(word.width(), 80);
+            let bits = match item.name.as_str() {
+                "Small" | "P" => [3, 0],
+                "V" | "Result" => [u64::MAX, 0xffff],
+                _ => panic!("unexpected constant {}", item.name),
+            };
+            assert_eq!(word.limbs(), &bits);
+        }
     }
 }
 

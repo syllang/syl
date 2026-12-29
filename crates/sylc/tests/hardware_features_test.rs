@@ -255,6 +255,12 @@ fn array_index_proofs_use_exclusive_loop_upper_bound() {
 
 #[test]
 fn memory_depth_mask_and_image_diagnostics() {
+    // A wide declaration can hold values that the u128 inline image cannot.
+    reject(
+        "const One:UInt<256> = 1 const High:UInt<256> = One << 200
+         cell Bad(){mem m:[2] UInt<256> = [High,0]}",
+        "128-bit inline memory image",
+    );
     reject(
         "const N:nat=3 cell Bad()->q:UInt<8>{mem m:[N+1] UInt<8> q:=mem_read_comb(m,4)}",
         "memory address below",

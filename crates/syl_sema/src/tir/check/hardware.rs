@@ -27,7 +27,7 @@ impl TypePhaseChecker {
         n: i128,
         span: Span,
     ) -> Result<(), CompileError> {
-        // Literal arithmetic is checked in i128 before comparison.
+        // This fast path receives literal values that fit an i128.
         let signed = matches!(ty, TirType::SInt { .. });
         let fits = if !signed && n < 0 {
             false
@@ -82,9 +82,10 @@ impl TypePhaseChecker {
             }
             _ => {}
         }
-        // The positive half of a 128-bit unsigned vector exceeds i128.
+        // A raw u128 token can also appear in a narrow or symbolic context.
         if let HirExprNode::Int(n) = expr.node
             && n > u128::from(u64::MAX)
+            && self.hardware_width(expected).is_none_or(|w| w <= 64)
             && matches!(
                 expected,
                 TirType::Bit | TirType::UInt { .. } | TirType::Bits { .. } | TirType::SInt { .. }
@@ -113,9 +114,9 @@ impl TypePhaseChecker {
             expected,
             TirType::Bit | TirType::UInt { .. } | TirType::SInt { .. } | TirType::Bits { .. }
         ) && matches!(actual, TirType::Nat)
-            && let Some(n) = self.hardware_integer(expr)?
+            && self.check_integer_range(expected, expr)?
         {
-            return self.check_range(expected, n, expr.span());
+            return Ok(());
         }
         if !self.hardware_value_compatible(owner, expected, &actual, expr) {
             if matches!(expected, TirType::Reset { .. }) && !matches!(actual, TirType::Reset { .. })

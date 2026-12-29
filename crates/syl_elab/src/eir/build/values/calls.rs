@@ -10,7 +10,7 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use syl_hir::DefId;
-use syl_sema::ir::const_mir::{ConstExprKind, ConstStmt, Terminator};
+use syl_sema::ir::const_mir::{ConstConversion, ConstExprKind, ConstStmt, Terminator};
 
 use super::{
     EirBuilder, Env,
@@ -215,6 +215,9 @@ where
         let Some(x) = args.first().cloned() else {
             return EirExpr::unsupported("missing bit operand");
         };
+        // A symbolic target width keeps the conversion in hardware. Its
+        // source may be an inlined global with no type at the use site.
+        let signed = signed || matches!(x, EirExpr::Unary { op: Signed, .. });
         match name {
             "$part_select" => EirExpr::call(name, args),
             "mem_read_comb" if args.len() == 2 => EirExpr::index(x, args[1].clone()),
@@ -258,6 +261,38 @@ where
                 .or_else(|| self.symbolic_named_local(local.name(), env)),
             ConstExprKind::Unknown(_) => None,
             ConstExprKind::Nat(value) => Some(SymbolicConstValue::Scalar(EirExpr::Int(*value))),
+            ConstExprKind::Integer(value) => {
+                Some(SymbolicConstValue::Scalar(EirExpr::integer(*value)))
+            }
+            ConstExprKind::Word(word) => {
+                Some(SymbolicConstValue::Scalar(EirExpr::constant_word(word)))
+            }
+            ConstExprKind::Conversion { op, width, value } => {
+                let name = match (op, width) {
+                    (ConstConversion::Unsigned, None) => "as_uint",
+                    (ConstConversion::Signed, None) => "as_sint",
+                    (ConstConversion::Unsigned, _) => "UInt",
+                    (ConstConversion::Signed, _) => "SInt",
+                    (ConstConversion::Resize, _) => "resize",
+                    (ConstConversion::SignExtend, _) => "sext",
+                    (ConstConversion::ZeroExtend, _) => "zext",
+                    (ConstConversion::Truncate, _) => "truncate",
+                    _ => return None,
+                };
+                let arg = self
+                    .symbolic_const_value(value, env, locals)?
+                    .into_scalar()?;
+                let signed = matches!(value.kind(), ConstExprKind::Local(local)
+                        if env.var(local.name()).is_some_and(|v| v.ty.type_name() == Some("SInt")));
+                let ty = width
+                    .map(|n| crate::mir::MirTypeRef::path_type(vec![n.to_string()], expr.span()));
+                Some(SymbolicConstValue::Scalar(self.bit_builtin(
+                    (name, ty.as_ref()),
+                    vec![arg],
+                    signed,
+                    env,
+                )))
+            }
             ConstExprKind::Bool(value) => Some(SymbolicConstValue::Scalar(EirExpr::Bool(*value))),
             ConstExprKind::Aggregate { fields, .. } => Some(SymbolicConstValue::Struct(
                 fields

@@ -136,10 +136,7 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
     fn lower_node(&self, expr: &ElabExpr) -> Result<ConstExpr, CompileError> {
         match &expr.node {
             ElabExprNode::Ident(name) => self.ident_expr(expr, name),
-            ElabExprNode::Int(value) => Ok(ConstExpr::nat(
-                u64::try_from(*value).map_err(|_| self.invalid(expr))?,
-                expr.span(),
-            )),
+            ElabExprNode::Int(value) => Ok(ConstExpr::integer(*value, expr.span())),
             ElabExprNode::Bool(value) => Ok(ConstExpr::bool_value(*value, expr.span())),
             ElabExprNode::Group(expr) | ElabExprNode::GenericApp { callee: expr, .. } => {
                 self.lower(expr)
@@ -160,6 +157,9 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
                 let key = self.scalar_value(target)?;
                 for arm in arms {
                     let matched = match (&key, &arm.pattern) {
+                        (ConstValue::Word(word), pattern) => word
+                            .matches_pattern(pattern)
+                            .ok_or_else(|| self.invalid(target))?,
                         (ConstValue::Nat(a), MirPattern::Int(b, _)) => a == b,
                         (ConstValue::Nat(bits), MirPattern::NegativeInt(n, _)) => {
                             let Some(TirType::SInt {
@@ -197,6 +197,7 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
                     let matched = match self.scalar_value(&arm.pattern)? {
                         ConstValue::Bool(value) => value,
                         ConstValue::Nat(value) => value != 0,
+                        ConstValue::Word(word) => !word.is_zero(),
                         // An unresolved guard may hide a later arm or default.
                         _ => return Err(self.invalid(&arm.pattern)),
                     };
@@ -237,6 +238,7 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
         if value.wire_name().is_some() {
             match self.scalar_value(value)? {
                 ConstValue::Nat(n) => return Ok(ConstExpr::nat(n, value.span())),
+                ConstValue::Word(word) => return Ok(ConstExpr::word(word, value.span())),
                 ConstValue::Bool(b) => return Ok(ConstExpr::bool_value(b, value.span())),
                 _ => {}
             }
@@ -416,6 +418,28 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
                     expr.span(),
                 ));
             }
+            if let [arg] = args
+                && syl_hir::math::is_bit_builtin(&name)
+                && name != "unpack"
+            {
+                let width = match &callee.node {
+                    ElabExprNode::GenericApp { args, .. } => {
+                        let [width] = args.as_slice() else {
+                            return Err(self.invalid(callee));
+                        };
+                        Some(
+                            self.conversion_width(expr, width)
+                                .ok_or_else(|| self.invalid(callee))?,
+                        )
+                    }
+                    _ => None,
+                };
+                if let Some(converted) =
+                    ConstExpr::conversion(&name, width, self.lower(&arg.value)?, expr.span())
+                {
+                    return Ok(converted);
+                }
+            }
             return Err(CompileError::lowering_at(
                 ConstEvalError::UnknownElaborationIdentifier {
                     name: CalleeName::new(callee).resolve(),
@@ -446,6 +470,25 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
             .map(|value| self.lower(value))
             .collect::<Result<_, _>>()?;
         Ok(ConstExpr::call(def, values, expr.span()))
+    }
+
+    fn conversion_width(&self, expr: &ElabExpr, arg: &MirTypeRef) -> Option<u64> {
+        if let Some(n) = arg.path_name().and_then(|name| name.parse().ok()) {
+            return Some(n);
+        }
+        // The checker already resolved local widths in the conversion's
+        // declaration scope, including nested type arguments such as max(1,W).
+        if let Some(TirType::UInt { width } | TirType::SInt { width } | TirType::Bits { width }) =
+            self.program.expr_type(self.owner?, expr)
+            && let TirConstTerm::NatLiteral(width) = width
+        {
+            return Some(*width);
+        }
+        // A width argument can name a package constant or a symbolic
+        // generic. Use the same resolution as a packed type declaration.
+        let bits = MirTypeRef::path_type(vec!["Bits".into()], arg.span());
+        let ty = MirTypeRef::generic_type(bits, vec![arg.clone()], arg.span());
+        self.const_mir.packed_width(self.owner?, &ty)
     }
 
     fn const_function_def(&self, callee: &ElabExpr) -> Option<DefId> {

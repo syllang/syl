@@ -131,6 +131,7 @@ impl TypePhaseChecker {
                             self.record_const_type(value, &explicit_ty),
                         );
                     }
+                    let before = errors.len();
                     let valid = self.check_const_initializer(value, errors)?;
                     let natural = if let Some(ty) = ty {
                         if valid {
@@ -148,7 +149,7 @@ impl TypePhaseChecker {
                     };
                     self.check_static_expansion(value, natural)?;
                     if valid {
-                        Self::record_recoverable(errors, env.check_unique_arguments(value, self));
+                        Self::record_recoverable(errors, env.check_constant_arguments(value, self));
                     }
                     if valid && natural {
                         Self::record_recoverable(errors, self.check_natural_value(value, &env));
@@ -161,8 +162,8 @@ impl TypePhaseChecker {
                             .and_then(|id| self.type_table.get(*id))
                         && crate::tir::ScalarDomain::of(ty).is_some()
                     {
-                        if valid {
-                            env.record_word(id, value, self);
+                        if errors.len() == before {
+                            Self::record_recoverable(errors, env.record_word(id, value, self));
                         }
                         continue;
                     }
@@ -280,7 +281,7 @@ impl TypePhaseChecker {
                     }
                 }
                 HirStmt::Mem { .. } => {
-                    self.check_memory_decl(stmt, errors)?;
+                    self.check_memory_decl(stmt, &env, errors)?;
                 }
                 HirStmt::Reg {
                     id,

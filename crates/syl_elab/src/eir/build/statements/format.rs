@@ -145,6 +145,11 @@ fn format_const(
             width: None,
             style: scalar_style(spec, "nat"),
         }),
+        (ConstValue::Word(word), _) => out.push(FormatPiece::Value {
+            expr: EirExpr::constant_word(word),
+            width: Some(word.width().to_string()),
+            style: scalar_style(spec, if word.is_signed() { "SInt" } else { "UInt" }),
+        }),
         (ConstValue::Bool(b), _) => out.push(FormatPiece::Value {
             expr: EirExpr::Bool(*b),
             width: Some("1".into()),

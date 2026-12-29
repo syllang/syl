@@ -10,12 +10,19 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+fn is_word_failure(error: &CompileError) -> bool {
+    matches!(
+        error.kind(),
+        LoweringError::Const(ConstEvalError::WordLimitExceeded { .. })
+    )
+}
+
 impl TirConstEnv {
-    pub(in crate::tir) fn word_bits(
+    pub(super) fn word_value(
         &self,
         expr: &HirBodyExpr,
         checker: &TypePhaseChecker,
-    ) -> Option<u64> {
+    ) -> Result<Option<TirConstValue>, CompileError> {
         // Forwarding a local word needs no new copy of the const program.
         let mut value = expr;
         while let HirExprNode::Group(inner) = &value.node {
@@ -25,12 +32,16 @@ impl TirConstEnv {
             checker.hir.expr_resolutions().get(&value.id())
             && let Some(bits) = self.words.get(id)
         {
-            return Some(*bits);
+            return Ok(Some(bits.clone()));
         }
-        let TirConstValue::Nat(bits) = self.const_mir_value(expr, checker)? else {
-            return None;
-        };
-        Some(bits)
+        // Standalone operands of a static guard may have no contextual
+        // declaration. Use the inferred hardware type in that case.
+        let domain = crate::tir::ScalarDomain::of(&checker.infer_expr_type(self.owner, expr));
+        match self.evaluate_mir_in(expr, checker, domain) {
+            Ok(Some(value @ (TirConstValue::Nat(_) | TirConstValue::Word(_)))) => Ok(Some(value)),
+            Err(error) if is_word_failure(&error) => Err(error),
+            _ => Ok(None),
+        }
     }
 
     pub(in crate::tir) fn const_mir_value(
@@ -99,8 +110,7 @@ impl TirConstEnv {
         self.evaluate_mir_in(expr, checker, None)
     }
 
-    // A wide port is legal. Only an actual that cannot be represented by
-    // the const evaluator needs a diagnostic at the call boundary.
+    // The width bound applies to materialized values, not runtime ports.
     pub(in crate::tir) fn check_wide_argument(
         &self,
         expr: &HirBodyExpr,
@@ -108,17 +118,25 @@ impl TirConstEnv {
         width: u64,
         signed: bool,
     ) -> Result<(), CompileError> {
+        // Literal bounds were checked by the type checker. Forwarding a
+        // declaration or a checked literal cannot add arithmetic work.
+        let mut value = expr;
+        while let HirExprNode::Group(inner) = &value.node {
+            value = inner;
+        }
+        if width <= crate::ir::const_mir::MAX_WORD_BITS
+            && matches!(value.node, HirExprNode::Int(_) | HirExprNode::Ident(_))
+        {
+            return Ok(());
+        }
         let domain = crate::tir::ScalarDomain::Word {
             width: Some(width),
             signed,
         };
         if let Err(error) = self.evaluate_mir_in(expr, checker, Some(domain))
-            && matches!(
-                error.kind(),
-                LoweringError::Tir(crate::TirError::TypeMismatch { .. })
-            )
+            && is_word_failure(&error)
         {
-            return Err(CompileError::lowering_at(error.kind().clone(), expr.span()));
+            return Err(error);
         }
         Ok(())
     }
@@ -156,8 +174,8 @@ impl TirConstEnv {
             env.bind(local.name.clone(), value);
         }
         for (name, id) in &self.visible {
-            if let Some(bits) = self.words.get(id) {
-                env.bind(name.clone(), ConstValue::Nat(*bits));
+            if let Some(bits) = self.words.get(id).and_then(|word| word.to_const(&program)) {
+                env.bind(name.clone(), bits);
             }
         }
         let lowered = lowering.lower_const_expr_in(self.owner, expr, &program, &env);
@@ -172,6 +190,7 @@ impl TirConstValue {
     fn from_const(value: ConstValue) -> Option<Self> {
         match value {
             ConstValue::Nat(value) => Some(Self::Nat(value)),
+            ConstValue::Word(value) => Some(Self::Word(value)),
             ConstValue::Bool(value) => Some(Self::Bool(value)),
             ConstValue::Struct(value) => Some(Self::Struct(TirConstStructValue {
                 def: value.kind().def(),
@@ -193,6 +212,7 @@ impl TirConstValue {
     fn to_const(&self, program: &ConstMirProgram) -> Option<ConstValue> {
         match self {
             Self::Nat(value) => Some(ConstValue::Nat(*value)),
+            Self::Word(value) => Some(ConstValue::Word(value.clone())),
             Self::Bool(value) => Some(ConstValue::Bool(*value)),
             Self::Struct(value) => Some(ConstValue::Struct(ConstStructValue::new(
                 program.struct_kind(value.def)?,

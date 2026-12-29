@@ -1,4 +1,5 @@
 use super::super::{BuiltinIntrinsic, BuiltinResolver, Phase, TirType, TypePhaseChecker};
+use crate::tir::consts::{TirConstEnv, TirConstValue};
 use crate::{CompileError, EirError, TirError, hir::view::HirDesignViewExt};
 use syl_hir::{
     HirBodyExpr, HirExprNode, HirLocal, HirLocalKind, HirStmt, resolution::HirResolution,
@@ -67,6 +68,7 @@ impl TypePhaseChecker {
     pub(super) fn check_memory_decl(
         &mut self,
         stmt: &HirStmt,
+        env: &TirConstEnv,
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         let HirStmt::Mem {
@@ -114,11 +116,39 @@ impl TypePhaseChecker {
                     ) => (expr.as_ref(), true),
                     _ => (e, false),
                 };
+                let owner = self.current_owner()?;
                 let n = match &magnitude.node {
                     HirExprNode::Int(n) => Some(*n),
-                    _ => self
-                        .nat_value(self.current_owner()?, magnitude)
-                        .map(u128::from),
+                    // Memory images currently store packed u128 words. A wide
+                    // constant is usable only when no high bits would be lost.
+                    _ if self
+                        .hardware_width(&self.infer_expr_type(owner, magnitude))
+                        .is_some_and(|width| width > 64) =>
+                    {
+                        match env.const_mir_value(magnitude, self) {
+                            Some(TirConstValue::Word(word)) => {
+                                let Some(n) = word.to_u128() else {
+                                    errors.push(CompileError::lowering_at(
+                                        TirError::TypeMismatch {
+                                            expected:
+                                                "a constant fitting the 128-bit inline memory image"
+                                                    .into(),
+                                            actual: format!(
+                                                "{} with nonzero bits above bit 127",
+                                                self.infer_expr_type(owner, e).label()
+                                            ),
+                                        },
+                                        e.span(),
+                                    ));
+                                    continue;
+                                };
+                                Some(n)
+                            }
+                            Some(TirConstValue::Nat(n)) => Some(n.into()),
+                            _ => None,
+                        }
+                    }
+                    _ => self.nat_value(owner, magnitude).map(u128::from),
                 };
                 let valid = n.is_some_and(|n| {
                     self.packed_width(elem).is_none_or(|w| {

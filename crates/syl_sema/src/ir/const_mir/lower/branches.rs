@@ -15,6 +15,7 @@ impl ExprLowerer<'_> {
                     let matched = match (&arm.pattern, &target) {
                         (MirPattern::Bool(b, _), ConstValue::Bool(value)) => b == value,
                         (MirPattern::Int(n, _), ConstValue::Nat(value)) => n == value,
+                        (pattern, ConstValue::Word(value)) => value.matches_pattern(pattern)?,
                         (MirPattern::NegativeInt(n, _), ConstValue::Nat(value)) => {
                             let ty = self.ctx.expr_type(self.owner, expr)?;
                             ScalarDomain::negative_pattern(ty, *n)? == *value
@@ -41,6 +42,7 @@ impl ExprLowerer<'_> {
                     let matched = match evaluate(&self.lower_expr(&arm.pattern))? {
                         ConstValue::Bool(value) => value,
                         ConstValue::Nat(value) => value != 0,
+                        ConstValue::Word(value) => !value.is_zero(),
                         _ => return None,
                     };
                     if matched {
@@ -69,6 +71,7 @@ impl ExprLowerer<'_> {
             match evaluate(&value)? {
                 ConstValue::Nat(n) => ConstExpr::nat(n, arm.span()),
                 ConstValue::Bool(b) => ConstExpr::bool_value(b, arm.span()),
+                ConstValue::Word(word) => ConstExpr::word(word, arm.span()),
                 ConstValue::Unknown(_) | ConstValue::Struct(_) => value,
             }
         } else {

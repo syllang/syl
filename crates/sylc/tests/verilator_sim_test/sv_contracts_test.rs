@@ -5,6 +5,7 @@ use syl_sim::{ExternModel, SimDesign, Simulator, Value};
 
 mod constants_test;
 mod scalar_call_test;
+mod wide_constant_test;
 
 /// Use the same Syl source for native elaboration and SV emission.
 fn design(work: &SimulationDir, source: &str) -> SimDesign {

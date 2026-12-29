@@ -1,6 +1,7 @@
 use super::{EirBuilder, Env};
 use crate::{
     CompileError, EirError,
+    const_eval::ConstValue,
     eir::{EirExpr, EirItem, EirPlace},
     program::{ElabExpr, ElabExprNode},
 };
@@ -43,12 +44,13 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                 let value = if let ElabExprNode::Int(n) = magnitude.node {
                     n
                 } else {
-                    let crate::const_eval::ConstValue::Nat(n) =
-                        self.elab_const_value(magnitude, env)?
-                    else {
-                        return Err(invalid());
-                    };
-                    u128::from(n)
+                    match self.elab_const_value(magnitude, env)? {
+                        ConstValue::Nat(n) => u128::from(n),
+                        // Inline images store u128. A wider word can still
+                        // initialize memory if all of its high bits are zero.
+                        ConstValue::Word(word) => word.to_u128().ok_or_else(invalid)?,
+                        _ => return Err(invalid()),
+                    }
                 };
                 if !negative {
                     return Ok(value);
