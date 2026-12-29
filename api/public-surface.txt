@@ -965,6 +965,11 @@ syl_hw|method|syl_hw::parametric::ParametricHwModule::with_extern|fn(self: Self,
 syl_hw|method|syl_hw::parametric::ParametricHwModule::with_origin|fn(self: Self, origin: Option<HwOrigin>) -> Self
 syl_hw|method|syl_hw::place::HwPlace::display|fn(self: &Self) -> String
 syl_hw|method|syl_hw::place::HwPlaceExpr::display|fn(self: &Self) -> String
+syl_hw|method|syl_hw::reset::HwPortDomain::is_clock|fn(self: &Self) -> bool
+syl_hw|method|syl_hw::reset::HwPortDomain::is_reset|fn(self: &Self) -> bool
+syl_hw|method|syl_hw::reset::HwPortDomain::name|fn(self: &Self) -> Option<&str>
+syl_hw|method|syl_hw::reset::HwPortDomain::reset|fn(self: &Self) -> Option<(HwResetMode, HwResetPolarity)>
+syl_hw|method|syl_hw::selection::HwSelection::memory_init_files|fn(self: &Self) -> &[&str]
 syl_hw|method|syl_hw::selection::HwSelection::modules|fn(self: &Self) -> &[&ParametricHwModule]
 syl_hw|method|syl_hw::selection::HwSelection::target|fn(self: &Self, instance: &HwInstance) -> Result<&ParametricHwModule, HwSelectionError>
 syl_hw|method|syl_hw::selection::HwSelection::top|fn(self: &Self) -> &ParametricHwModule

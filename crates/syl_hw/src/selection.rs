@@ -1,4 +1,4 @@
-use crate::{HwInstance, HwItem, ParametricHwDesign, ParametricHwItem, ParametricHwModule};
+use crate::{HwInstance, HwItem, ParametricHwDesign, ParametricHwModule};
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
@@ -16,6 +16,7 @@ pub struct HwSelection<'a> {
     top: &'a ParametricHwModule,
     modules: Vec<&'a ParametricHwModule>,
     names: Modules<'a>,
+    memory_init_files: Vec<&'a str>,
 }
 
 impl<'a> HwSelection<'a> {
@@ -28,6 +29,13 @@ impl<'a> HwSelection<'a> {
     /// generated modules appear once, regardless of parameter specialization.
     pub fn modules(&self) -> &[&'a ParametricHwModule] {
         &self.modules
+    }
+
+    /// Unique memory image paths in lexical order, exactly as declared.
+    /// Includes every generated branch in the selected RTL, even when a later
+    /// parameter specialization disables some memories. Does not open any files.
+    pub fn memory_init_files(&self) -> &[&'a str] {
+        &self.memory_init_files
     }
 
     /// Resolve an instance within the selection, checking its canonical identity.
@@ -97,6 +105,7 @@ impl ParametricHwDesign {
         let mut names = Modules::new();
         let mut modules = Vec::new();
         let mut discovered = BTreeSet::new();
+        let mut images = BTreeSet::new();
         let mut pending = vec![(top, false)];
         while let Some((module, visited)) = pending.pop() {
             if visited {
@@ -104,14 +113,22 @@ impl ParametricHwDesign {
                 modules.push(module);
             } else if discovered.insert(module.name()) {
                 pending.push((module, true));
-                let children = dependencies(&index, module)?;
-                pending.extend(children.into_values().rev().map(|child| (child, false)));
+                let dependencies = dependencies(&index, module)?;
+                images.extend(dependencies.images);
+                pending.extend(
+                    dependencies
+                        .children
+                        .into_values()
+                        .rev()
+                        .map(|child| (child, false)),
+                );
             }
         }
         Ok(HwSelection {
             top,
             modules,
             names,
+            memory_init_files: images.into_iter().collect(),
         })
     }
 
@@ -123,6 +140,7 @@ impl ParametricHwDesign {
         for module in self.modules() {
             children.extend(
                 dependencies(&index, module)?
+                    .children
                     .into_keys()
                     .filter(|child| *child != module.name()),
             );
@@ -176,46 +194,33 @@ fn resolve<'a>(
     Ok(target)
 }
 
+#[derive(Default)]
+struct Dependencies<'a> {
+    children: Modules<'a>,
+    images: BTreeSet<&'a str>,
+}
+
 fn dependencies<'a>(
     names: &Modules<'a>,
     module: &'a ParametricHwModule,
-) -> Result<Modules<'a>, HwSelectionError> {
-    let mut children = Modules::new();
-    let mut pending = module.items().iter().collect::<Vec<_>>();
-    let mut core = Vec::new();
-    while let Some(item) = pending.pop() {
+) -> Result<Dependencies<'a>, HwSelectionError> {
+    let mut found = Dependencies::default();
+    for item in module.leaf_items() {
         match item {
-            ParametricHwItem::StaticIf {
-                then_items,
-                else_items,
-                ..
-            } => {
-                pending.extend(then_items);
-                pending.extend(else_items);
-            }
-            ParametricHwItem::StaticFor { items, .. } => pending.extend(items),
-            ParametricHwItem::Core { item, .. } => core.push(item),
-        }
-    }
-    while let Some(item) = core.pop() {
-        match item {
-            HwItem::StaticIf {
-                then_items,
-                else_items,
-                ..
-            } => {
-                core.extend(then_items);
-                core.extend(else_items);
-            }
-            HwItem::StaticFor { items, .. } => core.extend(items),
             HwItem::Instance(instance) => {
                 let target = resolve(names, instance)?;
-                children.insert(target.name(), target);
+                found.children.insert(target.name(), target);
+            }
+            HwItem::MemoryDecl {
+                init_file: Some(file),
+                ..
+            } => {
+                found.images.insert(file);
             }
             _ => {}
         }
     }
-    Ok(children)
+    Ok(found)
 }
 
 /// Failure to identify an unambiguous top or follow its instance edges.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{HwExpr, HwOrigin};
+use crate::{HwExpr, HwOrigin, ParametricHwItem};
 
 fn module(path: &str, name: &str, items: Vec<ParametricHwItem>) -> ParametricHwModule {
     ParametricHwModule::new(name, vec![], vec![], items)
@@ -202,4 +202,53 @@ fn recursive_generated_implementations_are_linked_only_once() {
         ["Register", "Delay"]
     );
     assert_eq!(design.root_modules().unwrap()[0].name(), "Delay");
+}
+
+#[test]
+fn selected_images_cover_both_generate_arms_and_nested_dependencies_once() {
+    let image = |path: &str| {
+        ParametricHwItem::core(
+            HwItem::MemoryDecl {
+                name: "words".into(),
+                init: vec![],
+                init_file: Some(path.into()),
+                elem_width: "8".into(),
+                depth: "4".into(),
+            },
+            origin(),
+        )
+    };
+    let design = ParametricHwDesign::new(vec![
+        module("a.Unused", "Unused", vec![image("other.hex")]),
+        module("a.Leaf", "Leaf", vec![image("shared.hex")]),
+        module(
+            "a.Top",
+            "Top",
+            vec![
+                child("Leaf"),
+                ParametricHwItem::StaticIf {
+                    cond: HwExpr::Ident("ENABLED".into()),
+                    label: "choice".into(),
+                    origin: origin(),
+                    then_items: vec![image("shared.hex")],
+                    else_items: vec![ParametricHwItem::StaticFor {
+                        index: "i".into(),
+                        start: HwExpr::Int(0),
+                        end: HwExpr::Int(2),
+                        label: "replicas".into(),
+                        origin: origin(),
+                        items: vec![image("backup.hex")],
+                    }],
+                },
+            ],
+        ),
+    ]);
+    assert_eq!(
+        design.select_top("Top").unwrap().memory_init_files(),
+        ["backup.hex", "shared.hex"]
+    );
+    assert_eq!(
+        design.select_top("Leaf").unwrap().memory_init_files(),
+        ["shared.hex"]
+    );
 }

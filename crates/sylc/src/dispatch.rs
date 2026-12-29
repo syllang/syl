@@ -1,7 +1,7 @@
 //! Each command chooses the least expensive project stage it needs.
 
 use crate::{
-    Report,
+    Report, build,
     cli::{CliInvocation, RunMode},
     emit, import_sv,
     project::{ResolvedProject, missing_graph},
@@ -37,6 +37,13 @@ pub(crate) fn run(
             workflow::format(project.require_inputs()?, check)
         }
         RunMode::Check => resolve()?.with_analysis(report, |_, _| Ok(())),
+        RunMode::Report(options) => build::report(&options),
+        RunMode::Build(options) => resolve()?.with_analysis(report, |analysis, _| {
+            build::run(&analysis.snapshot, &options, analysis.protected())
+        }),
+        RunMode::Synth(options) => resolve()?.with_analysis(report, |analysis, _| {
+            build::synthesize(&analysis.snapshot, &options, analysis.protected())
+        }),
         RunMode::Emit(output) => {
             resolve()?.with_analysis(report, |analysis, _| emit::run(analysis, output))
         }

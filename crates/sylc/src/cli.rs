@@ -1,4 +1,5 @@
 //! Clap declarations and the normalized commands accepted by the driver.
+use crate::build::{BuildOptions, ReportOptions, SynthOptions};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
@@ -76,6 +77,22 @@ pub(crate) enum SylcCommand {
     },
     /// Simulate a single trace or a deterministic batch.
     Sim(SimArgs),
+    /// Build a dependency-ordered RTL bundle and document its top-level interface.
+    Build {
+        #[command(flatten)]
+        options: BuildOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Synthesize one reachable top with Yosys and report mapped primitives.
+    Synth {
+        #[command(flatten)]
+        options: SynthOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Read a saved hardware report without loading a project.
+    Report(ReportOptions),
     /// Check and emit SystemVerilog to stdout or --out.
     Emit(EmitArgs),
 }
@@ -196,6 +213,9 @@ pub(crate) enum RunMode {
     Check,
     Emit(OutputArgs),
     Sim(Box<SimArgs>),
+    Build(BuildOptions),
+    Synth(SynthOptions),
+    Report(ReportOptions),
 }
 #[derive(Debug)]
 pub(crate) struct CliInvocation {
