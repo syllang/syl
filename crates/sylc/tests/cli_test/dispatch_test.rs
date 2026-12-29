@@ -51,6 +51,14 @@ fn every_analyzed_command_reports_the_same_source_errors_before_writing() {
             &["emit", "top.syl", "--out-dir", "generated"],
             &["sim", "top.syl", "--top", "Top", "--vcd", "previous.vcd"],
             &["test", "top.syl", "--json"],
+            &[
+                "test",
+                "top.syl",
+                "--plan",
+                "missing.json",
+                "--replay",
+                "previous.sv",
+            ],
         ] {
             assert_eq!(run(command), check, "{command:?}");
         }

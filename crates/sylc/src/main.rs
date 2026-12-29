@@ -7,6 +7,7 @@ mod import_sv;
 mod inspect;
 mod invocation;
 mod output;
+mod plan;
 mod project;
 mod runner;
 mod sim;

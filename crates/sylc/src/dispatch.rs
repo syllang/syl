@@ -3,7 +3,7 @@
 use crate::{
     Report, build,
     cli::{CliInvocation, RunMode},
-    emit, import_sv, inspect,
+    emit, import_sv, inspect, plan,
     project::{ResolvedProject, missing_graph},
     runner, sim, trace, workflow,
 };
@@ -57,6 +57,9 @@ pub(crate) fn run(
             resolve()?.with_analysis(report, |analysis, _| emit::run(analysis, output))
         }
         RunMode::Test(options) => resolve()?.with_analysis(report, |analysis, _| {
+            if let Some(path) = options.bench.plan.as_deref() {
+                return plan::run(analysis, &options, path);
+            }
             let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
             runner::run(
                 &options,
