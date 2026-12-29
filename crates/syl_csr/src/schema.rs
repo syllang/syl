@@ -68,7 +68,7 @@ pub(super) fn parse(file: &SourceFile) -> Result<RegisterMap, Vec<Diagnostic>> {
             e.message(),
         )]
     })?;
-    let mut check = Check {
+    let check = Check {
         source: file.id(),
         diagnostics: vec![],
         stems: HashMap::new(),
@@ -99,7 +99,7 @@ impl Check {
             .push(error(self.span(value), code, message));
     }
 
-    fn map(&mut self, input: Input) -> Result<RegisterMap, Vec<Diagnostic>> {
+    fn map(mut self, input: Input) -> Result<RegisterMap, Vec<Diagnostic>> {
         if *input.schema_version.get_ref() != 1 {
             self.reject(
                 &input.schema_version,
@@ -138,7 +138,7 @@ impl Check {
             );
         }
         if !self.diagnostics.is_empty() {
-            return Err(std::mem::take(&mut self.diagnostics));
+            return Err(self.diagnostics);
         }
 
         let mut registers = Vec::new();
@@ -146,8 +146,8 @@ impl Check {
         let mut offsets = BTreeMap::new();
         let bytes = data / 8;
         for raw in input.registers {
-            self.identifier(&raw.name, false);
-            self.unique(&mut names, &raw.name, "register");
+            let valid_name =
+                self.identifier(&raw.name, false) && self.unique(&mut names, &raw.name, "register");
             let offset = *raw.offset.get_ref();
             if !(0..=(1_i64 << address) - bytes).contains(&offset) {
                 self.reject(
@@ -170,6 +170,11 @@ impl Check {
                 }
                 offsets.entry(offset).or_insert(span);
             }
+            // Avoid constructing a separate flattened name for every child of
+            // an invalid (possibly very long) or duplicate register.
+            if !valid_name {
+                continue;
+            }
             let fields = self.fields(&raw.name, raw.fields, data);
             registers.push(Register {
                 name: raw.name.into_inner(),
@@ -180,7 +185,7 @@ impl Check {
         }
         let description = self.description(input.description);
         if !self.diagnostics.is_empty() {
-            return Err(std::mem::take(&mut self.diagnostics));
+            return Err(self.diagnostics);
         }
         registers.sort_by_key(|r| r.offset);
         Ok(RegisterMap {
@@ -204,30 +209,10 @@ impl Check {
         let mut occupied = Vec::new();
         let mut fields = Vec::new();
         for raw in input {
-            self.identifier(&raw.name, false);
-            if self.unique(&mut names, &raw.name, "field") {
-                // Flat ports and uppercased software symbols share this namespace.
-                let stem = format!("{}_{}", reg.get_ref(), raw.name.get_ref()).to_ascii_uppercase();
-                let span = self.span(&raw.name);
-                match self.stems.entry(stem) {
-                    Entry::Vacant(slot) => {
-                        slot.insert(span);
-                    }
-                    Entry::Occupied(slot) => {
-                        self.diagnostics.push(
-                            error(
-                                span,
-                                "E_CSR_NAME_COLLISION",
-                                format!("generated field name {} collides", slot.key()),
-                            )
-                            .with_related(DiagnosticRelatedInfo::new(
-                                *slot.get(),
-                                "first field with this generated name",
-                            )),
-                        );
-                    }
-                }
+            if !self.identifier(&raw.name, false) || !self.unique(&mut names, &raw.name, "field") {
+                continue;
             }
+            self.check_stem(reg.get_ref(), &raw.name);
             let width = *raw.width.get_ref();
             let lsb = *raw.lsb.get_ref();
             if !(1..=data).contains(&width) {
@@ -312,6 +297,30 @@ impl Check {
         fields
     }
 
+    // Flat ports and uppercased software symbols share this namespace.
+    fn check_stem(&mut self, reg: &str, field: &Spanned<String>) {
+        let stem = format!("{reg}_{}", field.get_ref()).to_ascii_uppercase();
+        let span = self.span(field);
+        match self.stems.entry(stem) {
+            Entry::Vacant(slot) => {
+                slot.insert(span);
+            }
+            Entry::Occupied(slot) => {
+                self.diagnostics.push(
+                    error(
+                        span,
+                        "E_CSR_NAME_COLLISION",
+                        format!("generated field name {} collides", slot.key()),
+                    )
+                    .with_related(DiagnosticRelatedInfo::new(
+                        *slot.get(),
+                        "first field with this generated name",
+                    )),
+                );
+            }
+        }
+    }
+
     fn overlap(&mut self, here: Span, prior: Span, message: &str) {
         self.diagnostics.push(
             error(here, "E_CSR_OVERLAP", message)
@@ -345,7 +354,7 @@ impl Check {
         }
     }
 
-    fn identifier(&mut self, input: &Spanned<String>, cell: bool) {
+    fn identifier(&mut self, input: &Spanned<String>, cell: bool) -> bool {
         let name = input.get_ref().as_str();
         let first = name.as_bytes().first();
         let valid = first.is_some_and(u8::is_ascii_alphabetic)
@@ -355,7 +364,7 @@ impl Check {
             && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
         if !valid {
             self.reject(input, "E_CSR_NAME", "expected 1–64 ASCII letters, digits or single internal underscores, beginning with a letter");
-            return;
+            return false;
         }
         // Only the cell name is emitted verbatim as a SystemVerilog identifier.
         // An uppercase initial excludes every SV keyword; other names get prefixes.
@@ -384,12 +393,16 @@ impl Check {
             && (matches!(name, "SimpleBus" | "D") || reserved_file_name(name)));
         if reserved {
             self.reject(input, "E_CSR_NAME", "reserved identifier");
+            false
         } else if cell && !first.is_some_and(u8::is_ascii_uppercase) {
             self.reject(
                 input,
                 "E_CSR_NAME",
                 "cell name must start with an uppercase letter",
             );
+            false
+        } else {
+            true
         }
     }
 

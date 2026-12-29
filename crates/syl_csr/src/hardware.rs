@@ -38,7 +38,7 @@ impl RegisterMap {
         }
         self.response(&mut out);
         out.push_str("}\n");
-        out
+        syl_syntax::format_source(&out)
     }
 
     fn bus(&self, out: &mut String) {

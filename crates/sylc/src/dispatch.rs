@@ -3,7 +3,7 @@
 use crate::{
     Report, build,
     cli::{CliInvocation, RunMode},
-    emit, formal, import_sv, inspect, plan,
+    csr, emit, formal, import_sv, inspect, plan,
     project::{ResolvedProject, missing_graph},
     runner, sim, trace, workflow,
 };
@@ -23,6 +23,7 @@ pub(crate) fn run(
     } = invocation;
     let resolve = || ResolvedProject::resolve(&common, inputs, cwd);
     match mode {
+        RunMode::Csr(args) => csr::run(&args, report, resolve()?.protected()),
         RunMode::Init(path) => workflow::init(&path),
         RunMode::ImportSv(options) => {
             let project = resolve()?;

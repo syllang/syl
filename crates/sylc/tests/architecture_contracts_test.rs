@@ -382,9 +382,17 @@ fn crate_contracts() -> &'static [CrateContract] {
             ],
         },
         CrateContract {
+            name: "syl_csr",
+            rank: 2,
+            dependencies: &["syl_span", "syl_syntax"],
+            dev_dependencies: &[],
+            readme_mentions: &["syl_span", "syl_syntax", "SimpleBus", "schema_version"],
+        },
+        CrateContract {
             name: "sylc",
             rank: 9,
             dependencies: &[
+                "syl_csr",
                 "syl_emit",
                 "syl_session",
                 "syl_sim",
@@ -394,6 +402,7 @@ fn crate_contracts() -> &'static [CrateContract] {
             ],
             dev_dependencies: &["syl_elab", "syl_hw", "syl_query", "syl_sema"],
             readme_mentions: &[
+                "syl_csr",
                 "syl_session",
                 "syl_emit",
                 "syl_elab",

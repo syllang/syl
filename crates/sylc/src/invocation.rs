@@ -73,6 +73,10 @@ impl SylcApp {
     pub(crate) fn into_invocation(self) -> Result<CliInvocation, String> {
         self.validate_legacy_arguments()?;
         let (mode, inputs) = match self.command {
+            Some(SylcCommand::Csr(args)) => {
+                let inputs = vec![args.map.clone()];
+                (RunMode::Csr(args), inputs)
+            }
             Some(SylcCommand::Init { path } | SylcCommand::New { path }) => {
                 (RunMode::Init(path), Vec::new())
             }

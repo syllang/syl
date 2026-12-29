@@ -45,6 +45,8 @@ pub(crate) struct SylcApp {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum SylcCommand {
+    /// Validate a TOML register map or generate a SimpleBus cell, C, Rust and Markdown.
+    Csr(crate::csr::CsrArgs),
     /// Type-check and run elaboration DRC without emitting SystemVerilog.
     Check(CheckArgs),
     /// Bind a SystemVerilog module to an extern cell using Verilator.
@@ -249,6 +251,7 @@ pub(crate) struct OutputArgs {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RunMode {
     ImportSv(crate::import_sv::Options),
+    Csr(crate::csr::CsrArgs),
     Init(PathBuf),
     Fmt(bool),
     Test(TestOptions),
