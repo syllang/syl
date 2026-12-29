@@ -10,14 +10,14 @@ use std::time::{Duration, Instant};
 
 use crate::{AnalysisHost, AnalysisSnapshot, CancellationToken, DocumentUri, ProjectConfig};
 
+#[path = "perf_support_test.rs"]
+mod perf_support_test;
 #[path = "scale_fixture_tests.rs"]
 mod scale_fixture_tests;
 
 use super::TempTree;
+use perf_support_test::{IDE_SAMPLES, SAMPLES, stats, workspace_root};
 use scale_fixture_tests::ScaleFixture;
-
-const SAMPLES: usize = 7;
-const IDE_SAMPLES: usize = 21;
 
 #[test]
 #[ignore = "prints SYL_PERF_SESSION json; not part of the quality gate"]
@@ -55,8 +55,9 @@ fn cold_pair() -> Duration {
     let fixture = Pair::new();
     let started = Instant::now();
     let snapshot = fixture.snapshot();
-    let _ = snapshot.semantic_diagnostics();
-    let _ = snapshot.hwir();
+    let diagnostics = snapshot.semantic_diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    snapshot.hwir().expect("benchmark HWIR");
     started.elapsed()
 }
 
@@ -67,13 +68,14 @@ fn cold_mvp() -> Duration {
     let snapshot = host
         .load(&[workspace.join("examples/mvp")])
         .expect("mvp snapshot");
-    let _ = snapshot.semantic_diagnostics();
-    let _ = snapshot.hwir();
+    let diagnostics = snapshot.semantic_diagnostics();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    snapshot.hwir().expect("benchmark HWIR");
     started.elapsed()
 }
 
 struct IdeSample {
-    times: Vec<u128>,
+    times: Vec<Duration>,
 }
 
 fn repeat_ide() -> IdeSample {
@@ -97,16 +99,16 @@ fn repeat_ide() -> IdeSample {
             .expect("diagnostics")
             .expect("stages");
         let _ = snapshot.file_by_uri(&uri).expect("symbols").ast();
-        times.push(elapsed_us(started.elapsed()));
+        times.push(started.elapsed());
     }
     IdeSample { times }
 }
 
 fn stage_samples() -> String {
-    let mut parse_us = Vec::with_capacity(SAMPLES);
-    let mut hir_us = Vec::with_capacity(SAMPLES);
-    let mut tir_us = Vec::with_capacity(SAMPLES);
-    let mut elab_us = Vec::with_capacity(SAMPLES);
+    let mut parse_times = Vec::with_capacity(SAMPLES);
+    let mut hir_times = Vec::with_capacity(SAMPLES);
+    let mut tir_times = Vec::with_capacity(SAMPLES);
+    let mut elab_times = Vec::with_capacity(SAMPLES);
     let mut counts = StageCounts::default();
     for _ in 0..SAMPLES {
         let fixture = Pair::new();
@@ -119,22 +121,22 @@ fn stage_samples() -> String {
         let elab_before = snapshot.execution_count("workspace_elaboration(");
         let started = Instant::now();
         let _ = snapshot.file_by_uri(&uri).expect("file").ast();
-        parse_us.push(elapsed_us(started.elapsed()));
+        parse_times.push(started.elapsed());
         let started = Instant::now();
         snapshot
             .hir_analysis_for_uri_with_token(&uri, &token)
             .expect("hir")
             .expect("hir stage");
-        hir_us.push(elapsed_us(started.elapsed()));
+        hir_times.push(started.elapsed());
         let started = Instant::now();
         snapshot
             .tir_analysis_for_uri_with_token(&uri, &token)
             .expect("tir")
             .expect("tir stage");
-        tir_us.push(elapsed_us(started.elapsed()));
+        tir_times.push(started.elapsed());
         let started = Instant::now();
-        let _ = snapshot.hwir();
-        elab_us.push(elapsed_us(started.elapsed()));
+        snapshot.hwir().expect("benchmark HWIR");
+        elab_times.push(started.elapsed());
         counts = StageCounts {
             snapshot_parse: parsed_before,
             post_snapshot_parse: snapshot.execution_count("parsed_file(") - parsed_before,
@@ -147,10 +149,10 @@ fn stage_samples() -> String {
     }
     format!(
         "{{\"n\":{SAMPLES},\"parse_us\":{},\"hir_us\":{},\"tir_us\":{},\"elab_us\":{},\"snapshot_parse_count\":{},\"post_snapshot_parse_count\":{},\"hir_count\":{},\"tir_count\":{},\"elab_count\":{}}}",
-        stats(&parse_us),
-        stats(&hir_us),
-        stats(&tir_us),
-        stats(&elab_us),
+        stats(&parse_times),
+        stats(&hir_times),
+        stats(&tir_times),
+        stats(&elab_times),
         counts.snapshot_parse,
         counts.post_snapshot_parse,
         counts.hir,
@@ -179,7 +181,7 @@ fn app_uri(snapshot: &AnalysisSnapshot) -> DocumentUri {
 }
 
 struct EditSample {
-    times: Vec<u128>,
+    times: Vec<Duration>,
     module_delta: usize,
     design_delta: usize,
 }
@@ -192,7 +194,7 @@ fn edit_samples(signature: bool) -> EditSample {
         let fixture = Pair::new();
         let mut host = fixture.host();
         let older = host.snapshot().expect("baseline");
-        let _ = older.hwir();
+        older.hwir().expect("baseline HWIR");
         let modules = older.execution_count("owner_module_eir(");
         let designs = older.execution_count("workspace_elaboration(");
         if signature {
@@ -202,8 +204,8 @@ fn edit_samples(signature: bool) -> EditSample {
         }
         let started = Instant::now();
         let newer = host.snapshot().expect("edited snapshot");
-        let _ = newer.hwir();
-        times.push(elapsed_us(started.elapsed()));
+        newer.hwir().expect("edited HWIR");
+        times.push(started.elapsed());
         module_delta = newer.execution_count("owner_module_eir(") - modules;
         design_delta = newer.execution_count("workspace_elaboration(") - designs;
     }
@@ -223,7 +225,7 @@ fn four_snapshots() -> (u64, u64) {
         let snapshot = host
             .load(&[workspace.join("examples/mvp")])
             .expect("mvp snapshot");
-        let _ = snapshot.hwir();
+        snapshot.hwir().expect("benchmark HWIR");
         hosts.push(host);
         snapshots.push(snapshot);
     }
@@ -234,25 +236,8 @@ fn four_snapshots() -> (u64, u64) {
     (rss, hwm)
 }
 
-fn samples(count: usize, measure: fn() -> Duration) -> Vec<u128> {
-    (0..count).map(|_| elapsed_us(measure())).collect()
-}
-
-fn elapsed_us(duration: Duration) -> u128 {
-    duration.as_micros()
-}
-
-fn stats(samples: &[u128]) -> String {
-    let mut ordered = samples.to_vec();
-    ordered.sort_unstable();
-    let p50 = rank(&ordered, 0.50);
-    let p95 = rank(&ordered, 0.95);
-    format!("{{\"n\":{},\"p50\":{p50},\"p95\":{p95}}}", ordered.len())
-}
-
-fn rank(ordered: &[u128], fraction: f64) -> u128 {
-    let index = ((ordered.len() - 1) as f64 * fraction).round() as usize;
-    ordered[index]
+fn samples(count: usize, measure: fn() -> Duration) -> Vec<Duration> {
+    (0..count).map(|_| measure()).collect()
 }
 
 fn vm_kb(label: &str) -> u64 {
@@ -263,13 +248,6 @@ fn vm_kb(label: &str) -> u64 {
         .and_then(|rest| rest.split_whitespace().next())
         .and_then(|value| value.parse().ok())
         .expect("memory counter")
-}
-
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("workspace root")
 }
 
 fn mvp_config(workspace: &Path) -> ProjectConfig {
@@ -284,18 +262,12 @@ struct Pair {
 
 impl Pair {
     fn new() -> Self {
-        let root = TempTree::new();
-        fs::write(
-            root.path.join("lib.syl"),
-            "fn width() -> nat { return 1 }\ncell Alpha(y: out UInt<width>) { y := 1 }\n",
-        )
-        .unwrap();
-        fs::write(
-            root.path.join("app.syl"),
-            "use lib.Alpha\ncell Beta(y: out Bit) { y := 1 }\n",
-        )
-        .unwrap();
-        Self { root }
+        let pair = Self {
+            root: TempTree::new(),
+        };
+        pair.write_width_return("return 1");
+        pair.write_beta_body("y := 1");
+        pair
     }
 
     fn host(&self) -> AnalysisHost {
@@ -322,11 +294,35 @@ impl Pair {
         fs::write(
             self.root.path.join("lib.syl"),
             format!(
-                "fn width() -> nat {{ {returned} }}\ncell Alpha(y: out UInt<width>) {{ y := 1 }}\n"
+                "fn width() -> nat {{ {returned} }}\nconst W: nat = width()\ncell Alpha(y: out UInt<W>) {{ y := 1 }}\n"
             ),
         )
         .unwrap();
     }
+}
+
+#[test]
+fn benchmark_pair_edits_reach_valid_hardware() {
+    let pair = Pair::new();
+    let mut host = pair.host();
+    let mut check = |width: &str| {
+        let snapshot = host.snapshot().expect("pair snapshot");
+        assert!(snapshot.diagnostics().is_empty());
+        assert!(snapshot.semantic_diagnostics().is_empty());
+        let design = snapshot.hwir().expect("pair HWIR");
+        assert_eq!(design.modules().len(), 2);
+        let alpha = design
+            .modules()
+            .iter()
+            .find(|m| m.name() == "Alpha")
+            .unwrap();
+        assert_eq!(alpha.ports()[0].width().to_string(), width);
+    };
+    check("1");
+    pair.write_beta_body("y := 0");
+    check("1");
+    pair.write_width_return("return 2");
+    check("2");
 }
 
 #[test]
@@ -341,7 +337,7 @@ fn scale_workspace_measurements() {
                 .snapshot()
                 .expect("cold scale snapshot");
             assert_scale_hwir(&snapshot, file_count);
-            cold.push(started.elapsed().as_micros());
+            cold.push(started.elapsed());
             assert_eq!(snapshot.execution_count("parsed_file("), file_count);
         }
         let ide = scale_edits(file_count, ScaleEdit::BodyIde);
@@ -396,7 +392,7 @@ enum ScaleEdit {
 }
 
 struct ScaleEditSamples {
-    times: Vec<u128>,
+    times: Vec<Duration>,
     counts: String,
 }
 
@@ -430,7 +426,7 @@ fn scale_edits(file_count: usize, edit: ScaleEdit) -> ScaleEditSamples {
         } else {
             assert_scale_hwir(&newer, file_count);
         }
-        times.push(started.elapsed().as_micros());
+        times.push(started.elapsed());
         let after = scale_counts(&newer);
         let delta: Vec<_> = after.iter().zip(before).map(|(a, b)| a - b).collect();
         assert_eq!(delta[0], 1, "an edit parses exactly one file");
