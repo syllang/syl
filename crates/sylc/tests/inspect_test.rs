@@ -1,3 +1,6 @@
+#[path = "support/installed_test.rs"]
+mod installed_test;
+
 #[path = "inspect_test/stream_test.rs"]
 mod stream_test;
 
@@ -494,8 +497,7 @@ fn initialization_and_masked_writes_match_the_json_schema() {
 fn standalone_inspection_uses_stable_embedded_uris_even_in_paths_and_contracts() {
     let dir = tempdir().unwrap();
     let root = dir.path();
-    let binary = root.join(format!("sylc{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_sylc"), &binary).unwrap();
+    let installed = installed_test::Compiler::new(root);
     fs::write(
         root.join("design.syl"),
         "use std.cdc.TwoStageBitSync
@@ -506,21 +508,16 @@ fn standalone_inspection_uses_stable_embedded_uris_even_in_paths_and_contracts()
     )
     .unwrap();
     let query = || {
-        Command::new(&binary)
-            .current_dir(root)
-            .env_remove("SYL_STD_ROOT")
-            .args([
-                "inspect",
-                "design.syl",
-                "--top",
-                "Top",
-                "--signal",
-                "sync.stage1",
-                "--json",
-                "--diagnostics-format=json",
-            ])
-            .output()
-            .unwrap()
+        installed.run(&[
+            "inspect",
+            "design.syl",
+            "--top",
+            "Top",
+            "--signal",
+            "sync.stage1",
+            "--json",
+            "--diagnostics-format=json",
+        ])
     };
     let first = query();
     let data = report(&first);
