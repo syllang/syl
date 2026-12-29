@@ -1,6 +1,9 @@
 //! The direct compiler and incremental module queries have different inputs,
 //! but they must agree on the design and on every completed stage.
 
+#[path = "pipeline_contract_test/erased_callback_test.rs"]
+mod erased_callback_test;
+
 use std::cell::Cell;
 
 use syl_elab::{EirBuildStage, ElaborationOutput, HardwareCompiler};
