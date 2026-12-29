@@ -2320,6 +2320,7 @@ syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::InvalidElaboration
 syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::NotElaborationTimeExpression|{ context: String, source: Box<LoweringError> }
 syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::StepLimitExceeded|{ limit: usize }
 syl_sema|variant|syl_sema::diagnostic::error::ConstEvalError::UnknownElaborationIdentifier|{ name: String }
+syl_sema|variant|syl_sema::diagnostic::error::DriverError::BoundsUnresolved|{ place: String, root: String, reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::CdcViolation|{ source_domain: String, target_domain: String, signal: String, target: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::CombinationalCycle|{ module: String, chain: String }
 syl_sema|variant|syl_sema::diagnostic::error::DriverError::ContinuousDriveTargetIsReg|{ name: String }
