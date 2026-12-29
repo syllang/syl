@@ -203,30 +203,10 @@ impl<'a> Concrete<'a> {
                 parameters: Cow::Borrowed(instance.parameters()),
             });
         }
-        let mut parameters = parse_parameters(params).map_err(|e| cli_error(parse_code, e))?;
-        if !parameters.is_empty() {
-            let hw = analysis
-                .snapshot
-                .hwir()
-                .ok_or_else(crate::project::missing_graph)?;
-            // Inspection without a selector infers a unique project root.
-            // Preserve the consumer's own diagnostics for ambiguous selectors
-            // and its support for simulating externally modeled tops.
-            let selected = top.or_else(|| match hw.root_modules().ok()?.as_slice() {
-                [module] => Some(module.name()),
-                _ => None,
-            });
-            if let Some(name) = selected
-                && hw.select_top(name).is_ok()
-            {
-                (parameters, _) =
-                    syl_session::instance::specialize(&analysis.snapshot, name, &parameters)
-                        .map_err(|e| match e {
-                            InstanceError::Invalid(reason) => cli_error(invalid_code, reason),
-                            other => diagnostic(other),
-                        })?;
-            }
-        }
+        let overrides = parse_parameters(params).map_err(|e| cli_error(parse_code, e))?;
+        let parameters = analysis
+            .specialize_overrides(top, &overrides, invalid_code)?
+            .unwrap_or(overrides);
         Ok(Self {
             top,
             parameters: Cow::Owned(parameters),
@@ -236,5 +216,38 @@ impl<'a> Concrete<'a> {
     pub(crate) fn top(&self) -> Result<&'a str> {
         self.top
             .ok_or_else(|| cli_error("E_CLI", "expected --top or --instance"))
+    }
+}
+
+impl Analysis<'_> {
+    /// Check explicit overrides on this snapshot. Leave ambiguous selectors
+    /// and externally modeled tops to the consumer's own resolution path.
+    pub(super) fn specialize_overrides(
+        &self,
+        top: Option<&str>,
+        overrides: &Bindings,
+        invalid_code: &str,
+    ) -> Result<Option<Bindings>> {
+        if overrides.is_empty() {
+            return Ok(None);
+        }
+        let hw = self
+            .snapshot
+            .hwir()
+            .ok_or_else(crate::project::missing_graph)?;
+        // Only inspection can omit the selector and infer a unique root.
+        let selected = top.or_else(|| match hw.root_modules().ok()?.as_slice() {
+            [module] => Some(module.name()),
+            _ => None,
+        });
+        let Some(name) = selected.filter(|name| hw.select_top(name).is_ok()) else {
+            return Ok(None);
+        };
+        let (parameters, _) = syl_session::instance::specialize(&self.snapshot, name, overrides)
+            .map_err(|e| match e {
+                InstanceError::Invalid(reason) => cli_error(invalid_code, reason),
+                other => diagnostic(other),
+            })?;
+        Ok(Some(parameters))
     }
 }
