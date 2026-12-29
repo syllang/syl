@@ -1,14 +1,15 @@
 use super::super::{BuiltinIntrinsic, BuiltinResolver, Phase, TirType, TypePhaseChecker};
 use crate::{CompileError, EirError, TirError, hir::view::HirDesignViewExt};
-use syl_hir::{HirBodyExpr, HirExprNode, HirLocalKind, HirStmt, resolution::HirResolution};
+use syl_hir::{
+    HirBodyExpr, HirExprNode, HirLocal, HirLocalKind, HirStmt, resolution::HirResolution,
+};
 
 impl TypePhaseChecker {
     pub(in crate::tir) fn is_memory_reference(&self, mut expr: &HirBodyExpr) -> bool {
         while let HirExprNode::Group(inner) = &expr.node {
             expr = inner;
         }
-        matches!(expr.node, HirExprNode::Ident(_))
-            && self.root_has_kind(expr, |kind| matches!(kind, HirLocalKind::Mem))
+        matches!(expr.node, HirExprNode::Ident(_)) && self.is_memory_place(expr)
     }
 
     // A memory is an unpacked declaration. Only an address operation or a
@@ -268,24 +269,22 @@ impl TypePhaseChecker {
         Ok(())
     }
 
-    pub(in crate::tir) fn root_has_kind(
-        &self,
-        expr: &HirBodyExpr,
-        predicate: impl Fn(HirLocalKind) -> bool,
-    ) -> bool {
-        let Some(owner) = self.current_owner else {
-            return false;
-        };
-        let mut root = expr;
+    pub(super) fn is_memory_place(&self, expr: &HirBodyExpr) -> bool {
+        self.place_root_local(expr)
+            .is_some_and(|local| matches!(local.kind, HirLocalKind::Mem))
+    }
+
+    pub(super) fn place_root_local(&self, mut expr: &HirBodyExpr) -> Option<&HirLocal> {
+        let owner = self.current_owner?;
         while let HirExprNode::Field { base, .. }
         | HirExprNode::Index { base, .. }
-        | HirExprNode::Group(base) = &root.node
+        | HirExprNode::Group(base) = &expr.node
         {
-            root = base;
+            expr = base;
         }
-        let Ok(Some(HirResolution::Local(id))) = self.hir.expr_resolution(owner, root) else {
-            return false;
+        let Ok(Some(HirResolution::Local(id))) = self.hir.expr_resolution(owner, expr) else {
+            return None;
         };
-        self.hir.local(id).is_some_and(|l| predicate(l.kind))
+        self.hir.local(id)
     }
 }

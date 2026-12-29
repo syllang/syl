@@ -1,4 +1,5 @@
 use super::*;
+use crate::hir::{resolve::HirResolution, view::HirDesignViewExt};
 use syl_hir::{FormatPart, FormatSpec, HirDefKind};
 
 fn invalid(message: impl Into<String>, span: Span) -> CompileError {

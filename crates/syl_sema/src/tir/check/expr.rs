@@ -159,7 +159,7 @@ impl TypePhaseChecker {
         use super::super::TirType as T;
         let owner = self.current_owner()?;
         if matches!(self.infer_expr_type(owner, base), T::Array { .. })
-            && !self.root_has_kind(base, |k| matches!(k, syl_hir::HirLocalKind::Mem))
+            && !self.is_memory_place(base)
         {
             let ty = self.infer_expr_type(owner, index);
             if !matches!(ty, T::UInt { .. } | T::Bit | T::Nat | T::Unknown) {
