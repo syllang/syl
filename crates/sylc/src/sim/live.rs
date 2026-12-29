@@ -104,7 +104,20 @@ impl<'d> Session<'d> {
     }
 
     fn observe_memory(&self, id: MemId, range: std::ops::Range<u32>) -> Json {
-        let memory = &self.sim.design().memories[id.0];
+        let design = self.sim.design();
+        let memory = &design.memories[id.0];
+        let top = &design.instances[0];
+        // Family.module uses the same canonical Syl name as Instance::top.
+        // Retain the actual instance chain, independent of the requested alias.
+        let Some(relative) = memory
+            .source
+            .path
+            .strip_prefix(&top.source.path)
+            .and_then(|s| s.strip_prefix('.'))
+        else {
+            return self.rejected("memory path is outside the selected top".into());
+        };
+        let root = design.families[top.template.0].module.join(".");
         let address = range.start;
         let words: Option<Vec<_>> = range
             .map(|i| self.sim.memory(id, i).map(Value::to_binary))
@@ -114,7 +127,8 @@ impl<'d> Session<'d> {
         };
         json!({
             "ok":true, "step":self.step, "cycle":self.sim.cycle(),
-            "path":memory.source.path, "width":memory.width, "depth":memory.depth,
+            "path":memory.source.path, "canonical_path":format!("{root}.{relative}"),
+            "width":memory.width, "depth":memory.depth,
             "address":address, "words":words,
         })
     }

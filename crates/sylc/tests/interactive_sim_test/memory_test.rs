@@ -22,7 +22,7 @@ fn inspect_fifo_after_a_write_without_clocks_or_implicit_settle() {
     assert_eq!(r[1]["step"], 0);
     assert_eq!(
         r[4],
-        json!({"ok":true,"path":"SyncFifo.storage","width":8,"depth":4,
+        json!({"ok":true,"path":"SyncFifo.storage","canonical_path":"dut_test.SyncFifo.storage","width":8,"depth":4,
         "address":0,"words":["00010001","xxxxxxxx","xxxxxxxx","xxxxxxxx"],"cycle":2,"step":2})
     );
     assert_eq!(r[5]["words"], json!(["xxxxxxxx"]));
@@ -33,6 +33,10 @@ fn inspect_fifo_after_a_write_without_clocks_or_implicit_settle() {
     );
     assert_eq!(r[8]["words"], json!(["00010001", "x10z0101"]));
     assert_eq!(r[8]["cycle"], 3);
+    for reply in [&r[4], &r[5], &r[8]] {
+        assert_eq!(reply["path"], "SyncFifo.storage");
+        assert_eq!(reply["canonical_path"], "dut_test.SyncFifo.storage");
+    }
 }
 
 #[test]
@@ -90,4 +94,27 @@ fn memory_limits_cover_words_and_total_binary_characters() {
     assert_eq!(r[3]["error"]["code"], "invalid");
     assert_eq!(r[4]["words"].as_array().unwrap().len(), 256);
     assert_eq!(r[4]["step"], 1);
+}
+
+#[test]
+fn memory_replies_preserve_both_the_selected_and_canonical_hierarchy() {
+    let source = "cell Leaf()->q:UInt<8> { mem bank:[1] UInt<8>=[23] q:=mem_read_comb(bank,0) }
+                  cell Top()->q:UInt<8> { let nested=place Leaf() q:=nested }";
+    for top in ["Top", "dut_test.Top"] {
+        let r = run(
+            source,
+            top,
+            &[],
+            r#"{"op":"step"}
+{"op":"memory","path":"nested.bank","address":0}
+{"op":"memory","path":"dut_test.Top.nested.bank","address":0}
+{"op":"memory","path":"other.Top.nested.bank","address":0}"#,
+            true,
+        );
+        assert_eq!(r[2], r[3]);
+        assert_eq!(r[2]["path"], format!("{top}.nested.bank"));
+        assert_eq!(r[2]["canonical_path"], "dut_test.Top.nested.bank");
+        assert_eq!(r[2]["words"], json!(["00010111"]));
+        assert_eq!(r[4]["error"]["code"], "invalid");
+    }
 }
