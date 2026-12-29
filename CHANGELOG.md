@@ -9,6 +9,8 @@ See the [simulator changelog](crates/syl_sim/CHANGELOG.md) for `syl_sim`.
 
 ## [Unreleased]
 
+See the [upgrade guide](docs/upgrade.md) for migration steps and example checks.
+
 ## `sylc` - [0.1.0](https://github.com/syllang/syl/releases/tag/sylc-v0.1.0) - 2026-12-27
 
 ### Added

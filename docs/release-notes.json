@@ -1,0 +1,212 @@
+{
+  "schema_version": 1,
+  "version": "0.1.0",
+  "tasks": [
+    {
+      "task": "Check concrete parameters before RTL emission",
+      "change": "Concrete parameter checks now expose illegal indices that defaults hid and add an endpoint proof for adjacent lane reads.",
+      "limitation": "The new endpoint proof covers only unit offsets in matching static loops.",
+      "action": "Run `sylc check design.syl --top Top --param N=4` for each intended configuration, including the smallest supported array.",
+      "packages": [
+        "syl_elab",
+        "sylc"
+      ],
+      "prs": [
+        168,
+        169,
+        170,
+        178,
+        180
+      ]
+    },
+    {
+      "task": "Verify packed field array driver coordinates",
+      "change": "Packed field drivers can now cover a generic array.",
+      "limitation": "Overlapping projected writes across iterations can still collide under distinct conditions, and nonlinear cases may remain unresolved.",
+      "action": "Check destination coordinates and verify whether complementary tristate enables refer to the same bit to prevent write collisions.",
+      "packages": [
+        "syl_elab"
+      ],
+      "prs": [
+        171,
+        172,
+        173,
+        181
+      ]
+    },
+    {
+      "task": "Test wide signed constant evaluation paths",
+      "change": "Constant evaluation now carries wide signed words through calls and conversions.",
+      "limitation": "Signed destinations still require evaluated values to fit their declared range.",
+      "action": "Compare a boundary value passed directly with one passed through a helper, including a negative case, to catch range violations.",
+      "packages": [
+        "syl_sema",
+        "syl_elab"
+      ],
+      "prs": [
+        174,
+        175,
+        176,
+        182
+      ]
+    },
+    {
+      "task": "Emit and build saved concrete instances",
+      "change": "Emit and build commands now accept a saved concrete top from `sylc instance` through `--instance`.",
+      "limitation": "Without an instance binding, an ordinary build still produces a parameterized template.",
+      "action": "Pass `--instance skid8.json` alongside the source and check the reported port widths before handing off the RTL.",
+      "packages": [
+        "syl_session",
+        "syl_emit",
+        "syl_hw",
+        "sylc"
+      ],
+      "prs": [
+        177,
+        179
+      ],
+      "examples": [
+        "examples/std/skid.syl",
+        "examples/verification/skid_test.json"
+      ]
+    },
+    {
+      "task": "Verify relocated image bindings and digests",
+      "change": "Image bindings now record project-relative paths and verify digests.",
+      "limitation": "An explicit `--resource` path resolves from the current working directory and must still match a project pin.",
+      "action": "Move the project to a fresh directory and repeat the build using the saved instance.",
+      "packages": [
+        "syl_hw",
+        "syl_session",
+        "syl_sim",
+        "sylc"
+      ],
+      "prs": [
+        183
+      ],
+      "examples": [
+        "examples/rv32/soc_bus.syl"
+      ]
+    },
+    {
+      "task": "Replay and trace exported native failures",
+      "change": "Native plan failures exported with `test --case-out` now support reproduction through `replay --case` and waveform alignment through `trace --case`.",
+      "limitation": "A zero replay exit code means that the recorded failure recurred.",
+      "action": "Check the first divergence. An assertion can sample before the clock edge while an output expectation observes the completed pulse.",
+      "packages": [
+        "syl_sim",
+        "sylc"
+      ],
+      "prs": [
+        184,
+        185,
+        186
+      ],
+      "examples": [
+        "examples/verification/backpressure_test.syl",
+        "examples/verification/backpressure_test.json"
+      ]
+    },
+    {
+      "task": "Page through a signal’s connections",
+      "change": "The `inspect --signal ... --focus` command now returns a reduced graph with `--page-size` and `--cursor` pagination.",
+      "limitation": "The `--page-size` option limits only direct connections while paths enforce their own limits, and stale state invalidates an active cursor.",
+      "action": "Repeat the same query with the next cursor. Start over after editing the source.",
+      "packages": [
+        "syl_session",
+        "syl_lsp",
+        "sylc"
+      ],
+      "prs": [
+        187,
+        188
+      ],
+      "examples": [
+        "examples/benchmarks/wide_alu_array.syl"
+      ]
+    },
+    {
+      "task": "Adopt structured machine status output",
+      "change": "Passing `--machine` writes structured status to `stderr`, and native test reports now distinguish `NO_TESTS` from `FAIL` and `PASS`.",
+      "limitation": "Structured status requires opting in with `--machine`, and ordinary invocations retain previous report formats.",
+      "action": "Read the status and exit code together. Treat an empty selection as a separate outcome when reporting test failures.",
+      "packages": [
+        "sylc"
+      ],
+      "prs": [
+        189
+      ]
+    },
+    {
+      "task": "Preview and verify redundant drive removals",
+      "change": "The `sylc fix` command now previews removal of a redundant output drive and tests the edit with `--verify` and `--plan`.",
+      "limitation": "The CLI writes no source files, and a passing `--plan` covers only its sampled behavior.",
+      "action": "Run `sylc fix` with `--verify` and `--plan` before applying the edit manually, and review coverage outside the sampled plan to avoid removing a required drive.",
+      "packages": [
+        "syl_session",
+        "syl_lsp",
+        "sylc"
+      ],
+      "prs": [
+        190
+      ],
+      "examples": [
+        "examples/agent/diagnose.py"
+      ]
+    },
+    {
+      "task": "Audit DMA datapaths for registered stages",
+      "change": "Read-only taps let monitors observe live protocol traffic. `std.pipeline.RegisteredMap` handles the handshake for a registered transform.",
+      "limitation": "Each registered stage costs one cycle without stalls.",
+      "action": "Check reset, backpressure and sideband alignment when replacing hand-written pipeline logic.",
+      "packages": [
+        "syl_elab",
+        "syl_session"
+      ],
+      "prs": [
+        191,
+        192
+      ],
+      "examples": [
+        "examples/soc/serial_logger.syl",
+        "examples/std/pipeline.syl",
+        "examples/dma/adjust.syl"
+      ]
+    },
+    {
+      "task": "Leave unneeded pure outputs explicitly open",
+      "change": "Use an unbound `_` as a pure output argument in a `place` statement.",
+      "limitation": "Inputs, bidirectional pins, and nested directional views remain excluded from `_` bindings.",
+      "action": "Remove dummy signals only for unused outputs. Check for the corresponding empty named connections in emitted RTL.",
+      "packages": [
+        "syl_hw",
+        "syl_emit",
+        "syl_sema",
+        "syl_elab"
+      ],
+      "prs": [
+        193
+      ],
+      "examples": [
+        "examples/rv32/soc_pins.syl"
+      ]
+    },
+    {
+      "task": "Validate signed CSR codecs and wiring",
+      "change": "Signed CSR fields now carry signed reset values and typed codecs, and `sylc csr --wiring` with `--out-dir` generates optional wiring.",
+      "limitation": "Existing unsigned definitions retain unsigned behavior.",
+      "action": "Check signed extremes and neighboring fields against the existing bus layout.",
+      "packages": [
+        "syl_csr",
+        "sylc"
+      ],
+      "prs": [
+        194
+      ],
+      "examples": [
+        "examples/dma/registers.toml",
+        "examples/dma/driver.rs"
+      ]
+    }
+  ]
+}
