@@ -55,7 +55,7 @@ impl Calls {
                     "{}{}.{}{}",
                     path.detail,
                     local.detail,
-                    child.name(),
+                    child.source_name(),
                     arguments(params)
                 ),
                 pending: path.pending.or(local.pending),
@@ -139,7 +139,18 @@ pub(super) fn check(
                         continue;
                     }
                     for (&site, call) in &calls.0 {
-                        if site.is_none() && entry.is_none() && !concrete {
+                        // check_place has already reported invalid defaults.
+                        // Only deferred widths need a second look at an implicit root.
+                        if site.is_none()
+                            && entry.is_none()
+                            && (!concrete
+                                || check.bounds.root_width().is_some_and(|w| {
+                                    matches!(
+                                        w.projection(),
+                                        crate::eir::ProjectionWidth::Default(_)
+                                    )
+                                }))
+                        {
                             continue;
                         }
                         let reason = call.pending.or(guard.pending).or(width
@@ -173,7 +184,7 @@ pub(super) fn check(
         }
         findings
     };
-    let mut budget = selection::Budget::new(&modules);
+    let mut budget = selection::Budget::new(&modules, projections);
     let mut findings = check_contexts(&mut budget);
     if findings.values().any(|f| f.unresolved)
         && let Some(mut direct) = budget.direct_fallback()

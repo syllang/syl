@@ -42,7 +42,7 @@ impl Visit {
 
     fn extend(&self, detail: String, reason: Option<&'static str>) -> Self {
         Self {
-            detail: format!("{} {detail}", self.detail),
+            detail: format!("{}[{detail}]", self.detail),
             pending: self.pending.or(reason),
         }
     }

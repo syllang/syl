@@ -1,7 +1,10 @@
 //! Use a representative of each interval between static comparisons.
 //! Use direct offsets first, then split monotone comparisons by their
 //! exact transitions. Other dependencies may require individual visits.
+mod forward;
 mod partition;
+use crate::driver::drc::bounds::instances::Projection;
+use forward::Forward;
 
 use crate::{
     driver::place::DriverExpr,
@@ -27,19 +30,22 @@ pub(in crate::driver::drc::bounds::instances) struct Budget<'a> {
     limited: bool,
     offsets: Offsets,
     modules: &'a BTreeMap<&'a str, &'a EirModule>,
-    forwarded: BTreeMap<(String, String, u64, u64), BTreeSet<u64>>,
+    projections: &'a BTreeMap<&'a str, Vec<Projection<'a>>>,
+    forward_work: usize,
 }
 
 impl<'a> Budget<'a> {
     pub(in crate::driver::drc::bounds::instances) fn new(
         modules: &'a BTreeMap<&'a str, &'a EirModule>,
+        projections: &'a BTreeMap<&'a str, Vec<Projection<'a>>>,
     ) -> Self {
         Self {
             remaining: 10_000,
             limited: false,
             offsets: Offsets::Enabled,
             modules,
-            forwarded: BTreeMap::new(),
+            projections,
+            forward_work: 10_000,
         }
     }
 
@@ -49,7 +55,7 @@ impl<'a> Budget<'a> {
     pub(in crate::driver::drc::bounds::instances) fn direct_fallback(&self) -> Option<Self> {
         (self.limited && self.offsets == Offsets::Used).then(|| Self {
             offsets: Offsets::Disabled,
-            ..Self::new(self.modules)
+            ..Self::new(self.modules, self.projections)
         })
     }
 
@@ -75,7 +81,7 @@ impl<'a> Budget<'a> {
         }
         let mut plan = Plan::new(index, bindings, self.offsets, range.clone());
         plan.cuts.insert(range.start);
-        let simple = plan.scan(items);
+        let simple = plan.scan(items) & self.follow(&mut plan, 0);
         self.offsets = plan.offsets;
         if !simple {
             if self.reserve(extra, plan.cost) {
@@ -84,25 +90,6 @@ impl<'a> Budget<'a> {
             // Retain concrete witnesses at both ends and at recognized
             // guard boundaries. No inference is made for intervening values.
             plan.cuts.insert(range.end - 1);
-            // A directly forwarded index can select an arm in the child.
-            // Reuse only comparisons with constant limits, one level down.
-            for (module, param) in plan.forwarded {
-                let Some(child) = self.modules.get(module) else {
-                    continue;
-                };
-                // Monotone cuts are specific to this loop's domain.
-                let cuts = self
-                    .forwarded
-                    .entry((module.to_owned(), param.to_owned(), range.start, range.end))
-                    .or_insert_with(|| {
-                        let empty = Bindings::new();
-                        let mut child_plan = Plan::new(param, &empty, self.offsets, range.clone());
-                        child_plan.scan(child.items());
-                        self.offsets = child_plan.offsets;
-                        child_plan.cuts
-                    });
-                plan.cuts.extend(cuts.iter().copied());
-            }
         }
         plan.cuts.retain(|n| range.contains(n));
         if self.reserve((plan.cuts.len() - 1) as u64, plan.cost) {
@@ -121,47 +108,67 @@ impl<'a> Budget<'a> {
 struct Plan<'a> {
     offsets: Offsets,
     index: &'a str,
-    bindings: &'a Bindings,
+    bindings: Bindings,
+    refinements: u64,
     range: Range<u64>,
     cost: usize,
     cuts: BTreeSet<u64>,
-    forwarded: BTreeSet<(&'a str, &'a str)>,
+    forwarded: Vec<Forward<'a>>,
+    aliases: BTreeMap<String, u64>,
 }
 
 impl<'a> Plan<'a> {
-    fn new(index: &'a str, bindings: &'a Bindings, offsets: Offsets, range: Range<u64>) -> Self {
+    fn new(index: &'a str, bindings: &Bindings, offsets: Offsets, range: Range<u64>) -> Self {
         Self {
             offsets,
             index,
-            bindings,
+            bindings: bindings.clone(),
+            refinements: 64,
             range,
             cost: 1 + bindings.len(),
             cuts: BTreeSet::new(),
-            forwarded: BTreeSet::new(),
+            forwarded: vec![],
+            aliases: BTreeMap::new(),
         }
     }
 
     fn mentions_index(&self, text: &str) -> bool {
         text.split(|c: char| !c.is_alphanumeric() && c != '_')
-            .any(|word| word == self.index)
+            .any(|word| word == self.index || self.aliases.contains_key(word))
     }
 
     fn scan(&mut self, items: &'a [EirItem]) -> bool {
+        let original = self.aliases.clone();
         let mut simple = true;
         self.cost += items.len();
         for item in items {
             match item {
                 EirItem::CellExpansion(e) => simple &= self.scan(e.items()),
-                EirItem::StaticParam { value, .. } => {
-                    simple &= !self.mentions_index(&value.fact_key())
+                EirItem::StaticParam { name, value, .. } => {
+                    if let Some(offset) = self.index_offset(value) {
+                        self.aliases.insert(name.clone(), offset);
+                    } else {
+                        simple &= !self.mentions_index(&value.fact_key());
+                    }
                 }
                 EirItem::Instance(i) => {
                     self.cost += i.params().len();
                     for bind in i.params() {
-                        if bind.value() == self.index {
-                            self.forwarded.insert((i.module(), bind.name()));
+                        let offset = if bind.value() == self.index {
+                            Some(0)
+                        } else {
+                            self.aliases.get(bind.value()).copied()
+                        };
+                        if let Some(offset) = offset {
+                            self.forwarded.push(Forward {
+                                instance: i,
+                                parameter: bind.name(),
+                                offset,
+                                scope: self.bindings.clone(),
+                            });
+                        } else {
+                            simple &= !self.mentions_index(bind.value());
                         }
-                        simple &= !self.mentions_index(bind.value());
                     }
                 }
                 EirItem::SymbolicStaticIf {
@@ -175,21 +182,61 @@ impl<'a> Plan<'a> {
                     simple &= self.scan(else_items);
                 }
                 EirItem::SymbolicStaticFor {
-                    start, end, items, ..
+                    index,
+                    start,
+                    end,
+                    items,
+                    ..
                 } => {
-                    simple &= !self.mentions_index(&start.fact_key())
-                        && !self.mentions_index(&end.fact_key());
-                    simple &= self.scan(items);
+                    let start = start.fact_key();
+                    let end = end.fact_key();
+                    let range = number(&start, &self.bindings)
+                        .ok()
+                        .zip(number(&end, &self.bindings).ok());
+                    simple &= !self.mentions_index(&start) && !self.mentions_index(&end);
+                    simple &= self.nested(index, items, range);
                 }
                 _ => {}
             }
         }
+        self.aliases = original;
         simple
+    }
+
+    // If an inner counter occurs on the other side of a comparison,
+    // union the outer cuts for each inner value. Share a small allowance
+    // across all nested loops, including unsuccessful refinements.
+    fn nested(&mut self, index: &str, items: &'a [EirItem], limits: Option<(u64, u64)>) -> bool {
+        if limits.is_some_and(|(start, end)| start >= end) {
+            return true;
+        }
+        let edges = self.forwarded.len();
+        if self.scan(items) {
+            return true;
+        }
+        let Some((lo, hi)) = limits.filter(|(lo, hi)| hi - lo <= self.refinements) else {
+            return false;
+        };
+        self.refinements -= hi - lo;
+        self.forwarded.truncate(edges);
+        let cost = self.cost;
+        let mut exact = true;
+        for value in lo..hi {
+            self.bindings
+                .insert(index.to_owned(), ParamValue::Nat(value));
+            exact &= self.scan(items);
+            // Refinement changes the cuts, not the number of operations
+            // per visit of the enclosing replica.
+            self.cost = cost;
+        }
+        self.bindings.remove(index);
+        exact
     }
 
     fn index_offset(&self, expr: &EirExpr) -> Option<u64> {
         match expr {
             EirExpr::Ident(name) if name == self.index => Some(0),
+            EirExpr::Ident(name) => self.aliases.get(name).copied(),
             EirExpr::Binary { op: Op::Add, .. } if self.offsets != Offsets::Disabled => {
                 DriverExpr::from_eir_expr(expr)
                     .ok()?
@@ -220,7 +267,7 @@ impl<'a> Plan<'a> {
             } => {
                 for (index, limit) in [(left, right), (right, left)] {
                     if let Some(offset) = self.index_offset(index)
-                        && let Ok(limit) = number(&limit.fact_key(), self.bindings)
+                        && let Ok(limit) = number(&limit.fact_key(), &self.bindings)
                     {
                         if (self.range.end - 1).checked_add(offset).is_none() {
                             return false;
@@ -246,7 +293,7 @@ impl<'a> Plan<'a> {
                     left,
                     right,
                     self.index,
-                    self.bindings,
+                    &self.bindings,
                     self.range.clone(),
                 ) else {
                     return false;
