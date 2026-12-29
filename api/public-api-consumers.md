@@ -3824,6 +3824,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::jit_cpu::JitProgram::new|fn(design: &SimDesign) -> Result<Self, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::jit_cpu::JitProgram::run_trajectory|fn(self: &Self, seed: u64, lane: usize, cycles: u64) -> SingleTraceResult` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::jit_cpu::JitProgram::simulator|fn(self: &Self) -> JitCpuSimulator<'_>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::live::MemoryPaths::new|fn(design: &SimDesign) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::live::MemoryPaths::resolve|fn(self: &Self, path: &str) -> Result<MemId, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::live::SignalPaths::new|fn(design: &SimDesign) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::live::SignalPaths::resolve|fn(self: &Self, path: &str) -> Result<SignalId, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::clock|fn(self: &Self, name: &str) -> std::result::Result<DomainId, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3942,6 +3944,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::gpu_cuda::RunnerResult|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::jit_cpu::JitCpuSimulator|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::jit_cpu::JitProgram|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|struct|syl_sim::live::MemoryPaths|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::live::SignalPaths|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::runtime::AssertionFailure|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::runtime::Simulator|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.

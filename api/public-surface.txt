@@ -3736,6 +3736,8 @@ syl_sim|method|syl_sim::jit_cpu::JitCpuSimulator::run_trajectory|fn(self: &mut S
 syl_sim|method|syl_sim::jit_cpu::JitProgram::new|fn(design: &SimDesign) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::JitProgram::run_trajectory|fn(self: &Self, seed: u64, lane: usize, cycles: u64) -> SingleTraceResult
 syl_sim|method|syl_sim::jit_cpu::JitProgram::simulator|fn(self: &Self) -> JitCpuSimulator<'_>
+syl_sim|method|syl_sim::live::MemoryPaths::new|fn(design: &SimDesign) -> Self
+syl_sim|method|syl_sim::live::MemoryPaths::resolve|fn(self: &Self, path: &str) -> Result<MemId, String>
 syl_sim|method|syl_sim::live::SignalPaths::new|fn(design: &SimDesign) -> Self
 syl_sim|method|syl_sim::live::SignalPaths::resolve|fn(self: &Self, path: &str) -> Result<SignalId, String>
 syl_sim|method|syl_sim::runtime::Simulator::clock|fn(self: &Self, name: &str) -> std::result::Result<DomainId, RuntimeError>
@@ -3854,6 +3856,7 @@ syl_sim|struct|syl_sim::gpu_cuda::RunnerOptions|public
 syl_sim|struct|syl_sim::gpu_cuda::RunnerResult|public
 syl_sim|struct|syl_sim::jit_cpu::JitCpuSimulator|public
 syl_sim|struct|syl_sim::jit_cpu::JitProgram|public
+syl_sim|struct|syl_sim::live::MemoryPaths|public
 syl_sim|struct|syl_sim::live::SignalPaths|public
 syl_sim|struct|syl_sim::runtime::AssertionFailure|public
 syl_sim|struct|syl_sim::runtime::Simulator|public
