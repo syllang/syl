@@ -14,7 +14,7 @@ use syl_emit::{
 };
 use syl_session::{
     AnalysisSnapshot,
-    instance::{Instance, InstanceMode},
+    instance::{self, InstanceMode},
 };
 use syl_span::{Diagnostic, SourceFile as Text, SourceId, SourceMap, SourcePosition, Span};
 use url::Url;
@@ -153,15 +153,16 @@ impl RtlMap {
         let target = match self.mode {
             InstanceMode::Template => Target::template(top),
             InstanceMode::Concrete => {
-                let instance = Instance::resolve(
-                    snapshot,
-                    None,
-                    top.ok_or("a concrete map requires a top")?,
-                    &self.parameters,
-                    self.mode,
-                )
-                .map_err(|e| e.to_string())?;
-                Target::from(&instance)
+                let top = top.ok_or("a concrete map requires a top")?;
+                let (parameters, port_widths) =
+                    instance::specialize(snapshot, top, &self.parameters)
+                        .map_err(|e| e.to_string())?;
+                Target {
+                    top: Some(top.into()),
+                    mode: self.mode,
+                    parameters,
+                    port_widths,
+                }
             }
         };
         let backend = target.backend();
