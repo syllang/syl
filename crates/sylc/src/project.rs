@@ -9,6 +9,11 @@ use std::{
 use syl_session::{AnalysisHost, AnalysisSnapshot, FsVfs, ProjectConfig, ProjectManifest, Vfs};
 use syl_span::{Diagnostic, SourceId};
 
+pub(crate) enum InputKind {
+    Syl,
+    Ip,
+}
+
 pub(crate) struct ResolvedProject {
     pub(crate) inputs: Vec<PathBuf>,
     pub(crate) manifest: Option<ProjectManifest>,
@@ -20,8 +25,9 @@ impl ResolvedProject {
         common: &CommonArgs,
         mut inputs: Vec<PathBuf>,
         cwd: &Path,
+        kind: InputKind,
     ) -> Result<Self, Box<Diagnostic>> {
-        let manifest = resolve_manifest(common, &inputs, cwd)?;
+        let manifest = resolve_manifest(common, &inputs, cwd, kind)?;
         let config = manifest.as_ref().map_or_else(
             || ProjectConfig::new().with_workspace_root(cwd.into()),
             ProjectManifest::to_project_config,
@@ -162,10 +168,11 @@ pub(crate) fn missing_graph() -> Box<Diagnostic> {
     )
 }
 
-pub(crate) fn resolve_manifest(
+fn resolve_manifest(
     common: &CommonArgs,
     inputs: &[PathBuf],
     cwd: &Path,
+    kind: InputKind,
 ) -> Result<Option<ProjectManifest>, Box<Diagnostic>> {
     if let Some(path) = &common.manifest {
         return ProjectManifest::load(path).map(Some).map_err(project_error);
@@ -174,12 +181,22 @@ pub(crate) fn resolve_manifest(
         return ProjectManifest::discover_and_load(cwd).map_err(project_error);
     }
     let mut manifests = Vec::new();
+    let mut ip_inputs = Vec::new();
     for input in inputs {
-        if let Some(path) = ProjectManifest::discover(input).map_err(project_error)?
-            && !manifests.contains(&path)
-        {
+        let Some(path) = ProjectManifest::discover(input).map_err(project_error)? else {
+            continue;
+        };
+        if matches!(kind, InputKind::Ip) {
+            ip_inputs.push((input.as_path(), path.clone()));
+        }
+        if !manifests.contains(&path) {
             manifests.push(path);
         }
+    }
+    if !ip_inputs.is_empty()
+        && let Some(project) = ip_project(cwd, &ip_inputs, &manifests)?
+    {
+        return Ok(Some(project));
     }
     if manifests.len() > 1 {
         return Err(cli_error(
@@ -199,6 +216,69 @@ pub(crate) fn resolve_manifest(
         .map(|path| ProjectManifest::load(path))
         .transpose()
         .map_err(project_error)
+}
+
+/// A dependency's IP belongs to the consuming project's lock. A package
+/// opened directly still uses its own manifest. From outside a project, an
+/// enclosing manifest can own a nested package's inputs.
+fn ip_project(
+    cwd: &Path,
+    inputs: &[(&Path, PathBuf)],
+    manifests: &[PathBuf],
+) -> Result<Option<ProjectManifest>, Box<Diagnostic>> {
+    let discover = |path: &Path| ProjectManifest::discover(path).ok().flatten();
+    let current = discover(cwd);
+    if manifests.len() == 1 && current.as_ref() == manifests.first() {
+        return Ok(None);
+    }
+    // A local wrapper supplied alongside a sibling package also identifies
+    // the consumer when the command is launched from outside the project.
+    let companions = if manifests.len() > 1 { manifests } else { &[] };
+    let enclosing = manifests
+        .iter()
+        .filter_map(|path| discover(path.parent()?.parent()?));
+    let mut checked = BTreeSet::new();
+    for candidate in current
+        .into_iter()
+        .chain(companions.iter().cloned())
+        .chain(enclosing)
+    {
+        if !checked.insert(candidate.clone()) {
+            continue;
+        }
+        let mut claimed = false;
+        let mut unrelated = false;
+        let project = ProjectManifest::load_tracking_inputs(&candidate, |roots, files| {
+            for (input, nearest) in inputs {
+                if nearest == &candidate {
+                    continue;
+                }
+                if nearest
+                    .parent()
+                    .is_some_and(|dir| roots.iter().any(|root| root == dir))
+                    && input.canonicalize().is_ok_and(|path| files.contains(&path))
+                {
+                    claimed = true;
+                } else {
+                    unrelated = true;
+                }
+            }
+        });
+        // Only the declared owner can reject these inputs. An unrelated
+        // broken ancestor must not interfere with a standalone project.
+        if claimed && !unrelated {
+            return project.map(Some).map_err(project_error);
+        }
+        // Mixed manifests already require an explicit choice if no common
+        // owner is found. Do not silently fall back to a single vendor either.
+        if claimed && manifests.len() == 1 {
+            return Err(cli_error(
+                "E_CLI",
+                "only some inputs are declared as package IP; pass --manifest explicitly",
+            ));
+        }
+    }
+    Ok(None)
 }
 
 fn merged_roots(
