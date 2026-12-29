@@ -14,6 +14,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from scalar_cases_test import scalar_cases
+from wide_cases_test import wide_cases
 
 BENCH = """module tb;
   Top dut();
@@ -33,13 +34,19 @@ def tool(name):
     return str(Path(path).absolute())
 
 
+class ToolExit(ValueError):
+    def __init__(self, result, expected):
+        self.result = result
+        super().__init__(f"{result.args} exited {result.returncode}, expected {expected}. "
+                         f"{result.stderr[:800] or result.stdout[:800]}")
+
+
 def run(cwd, *command, status=0, timeout=30):
     env = {key: value for key, value in os.environ.items() if not key.startswith("SYL")}
     result = subprocess.run(command, cwd=cwd, env=env, timeout=timeout, capture_output=True,
                             encoding="utf-8", check=False)
     if result.returncode != status:
-        raise ValueError(f"{command} exited {result.returncode}, expected {status}. "
-                         f"{result.stderr[:800] or result.stdout[:800]}")
+        raise ToolExit(result, status)
     return result
 
 
@@ -66,7 +73,7 @@ def check_case(case, cwd, compiler, rtl):
     if case.code:
         if result.stdout:
             raise ValueError("Invalid program emitted RTL")
-        return "reject"
+        return "resource_limit" if case.group == "resource_limit" else "reject"
     if not result.stdout.strip():
         raise ValueError("No RTL emitted")
     native = run(cwd, compiler, "sim", "case_test.syl", "--top", "Top")
@@ -92,6 +99,8 @@ def replay(cases, compiler, rtl, jobs):
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         reports = list(pool.map(test, cases))
     counts = {key: reports.count(key) for key in ("pass", "reject", "failure")}
+    if "resource_limit" in reports:
+        counts["resource_limit"] = reports.count("resource_limit")
     print(json.dumps({"checked": len(cases), "icarus": bool(rtl), **counts}))
     return int(counts["failure"] > 0)
 
@@ -100,11 +109,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sylc", default=os.environ.get("SYLC", "sylc"), help="Compiler path or name")
     parser.add_argument("--rtl", action="store_true", help="Also compare every output with Icarus")
+    parser.add_argument("--wide", action="store_true", help="Use the word-width and resource corpus")
     parser.add_argument("--case", help="Only run this source id, case key or group")
     parser.add_argument("--dump", action="store_true", help="Print canonical JSONL without running tools")
     parser.add_argument("--jobs", type=int, choices=range(1, 9), default=2)
     args = parser.parse_args()
-    cases = scalar_cases()
+    cases = wide_cases() if args.wide else scalar_cases()
     if args.case is not None:
         cases = [row for row in cases if args.case in (row.id, row.key, row.group)]
         if not cases:
