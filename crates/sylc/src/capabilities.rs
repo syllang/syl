@@ -41,8 +41,8 @@ pub(crate) fn render(options: &Options) -> String {
             "instance_commands": INSTANCE_COMMANDS,
             "resource_commands": {
                 "with_instance": INSTANCE_COMMANDS,
-                "without_instance": ["build", "check", "instance", "sim", "synth", "test"],
-                "requires_without_instance": {"check": "--top", "test": "--plan"},
+                "without_instance": ["build", "check", "instance", "replay", "sim", "synth", "test"],
+                "requires_without_instance": {"check": "--top", "replay": "--case", "test": "--plan"},
             },
             "output_conditions": "all",
         },

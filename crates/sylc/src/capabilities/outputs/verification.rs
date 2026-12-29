@@ -28,7 +28,8 @@ pub(super) fn test() -> Value {
          "schema_version": 1, "type": "object", "schema_path": "api/test-case-v1.schema.json",
          "fields": ["schema_version", "instance", "instance_sha256", "memory_sha256", "top", "seed", "plan_sha256",
                     "kind", "original_steps", "replay_cycle", "expected", "stimulus", "sha256"],
-         "optional_fields": ["plan_json"], "kinds": ["pass", "plan_only", "assertion", "mismatch"]},
+         "optional_fields": ["plan_json"], "kinds": ["pass", "plan_only", "assertion", "mismatch"],
+         "consumer": ["replay", "--case"]},
         {"stream": "file", "format": "vcd", "path_arg": "--failure-vcd", "when_present": ["--failure-vcd"],
          "on": "plan_failure"},
     ])
@@ -104,14 +105,26 @@ pub(super) fn formal(cover: bool) -> Value {
 pub(super) fn replay() -> Value {
     json!([
         {"stream": "stdout", "format": "text", "when_absent": ["--json"], "on": "reproduced"},
-        {"stream": "stdout", "format": "json", "when_present": ["--json"], "schema_version": 1,
+        {"stream": "stdout", "format": "json", "when_present": ["--json"], "when_absent": ["--case"], "schema_version": 1,
          "fields": ["schema_version", "mode", "top", "status"],
          "success_statuses": ["reproduced"],
          "success_fields": ["failure", "sampled_ports", "witness_steps", "stimulus_steps", "ignored_symbolic_drivers"],
          "failure_fields": ["message"],
          "failure_diagnostics_by_status": {"mismatch": "E_REPLAY_MISMATCH", "invalid": "E_REPLAY_INPUT", "error": null}},
+        {"stream": "stdout", "format": "json", "when_present": ["--json", "--case"], "schema_version": 1,
+         "fields": ["schema_version", "mode", "status", "message", "top", "seed", "kind", "instance_sha256",
+                    "original_cycle", "replay_cycle", "expected", "observed"],
+         "success_statuses": ["reproduced"],
+         "failure_diagnostics_by_status": {
+              "input_mismatch": "E_REPLAY_MISMATCH", "passed": "E_REPLAY_MISMATCH",
+              "different_failure": "E_REPLAY_MISMATCH", "unreplayable": "E_REPLAY_MISMATCH",
+              "invalid": "E_REPLAY_INPUT", "error": null}},
         {"stream": "file", "format": "json", "path_arg": "--stimulus-out", "when_present": ["--stimulus-out"],
+         "when_absent": ["--case"],
          "on": "reproduced", "schema_version": null, "type": "array", "item_fields": ["drive", "clocks"],
+         "consumer": ["sim", "--stimulus"]},
+        {"stream": "file", "format": "json", "path_arg": "--stimulus-out", "when_present": ["--stimulus-out", "--case"],
+         "on": "reproduced", "schema_version": null, "type": "array", "optional_item_fields": ["drive", "clocks", "expect"],
          "consumer": ["sim", "--stimulus"]},
         {"stream": "file", "format": "vcd", "path_arg": "--vcd", "when_present": ["--vcd"], "on": "reproduced"},
     ])

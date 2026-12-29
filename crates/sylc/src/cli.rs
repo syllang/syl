@@ -131,10 +131,10 @@ pub(crate) enum SylcCommand {
         #[command(flatten)]
         files: CheckArgs,
     },
-    /// Reproduce the expected first assertion failure on the native simulator.
+    /// Verify the first failure in a native test case or formal witness.
     Replay {
         #[command(flatten)]
-        options: formal::ReplayOptions,
+        options: crate::case::ReplayArgs,
         #[command(flatten)]
         files: CheckArgs,
     },
@@ -301,6 +301,7 @@ pub(crate) enum RunMode {
     Init(PathBuf),
     Fmt(bool),
     Test(TestOptions),
+    Case(PathBuf, Box<crate::case::Options>),
     Formal(Box<formal::Command>),
     Check(crate::instance::CheckOptions),
     Instance(crate::instance::Export),

@@ -1,10 +1,14 @@
 //! Replay the exported operations on independent simulator state. Never
 //! infer reproducibility from the originating plan's verdict alone.
-use super::{PlanError, ReplayReport, StimulusStep, TestBench, TestFailure, TestReport};
+mod captured;
+use super::{
+    PlanError, ReplayFailure, ReplayReport, StimulusStep, TestBench, TestFailure, TestReport,
+};
 use crate::{
     AssertId, ClockEvent, HwResetPolarity, RuntimeError, Simulator, Value, VcdWriter,
     runtime::AssertionMode,
 };
+pub(super) use captured::captured;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write,
@@ -82,7 +86,7 @@ struct Player<'d, 'w> {
     sim: Simulator<'d>,
     vcd: Option<VcdWriter<&'w mut dyn Write>>,
     time: u64,
-    failure_cycle: Option<u64>,
+    index: usize,
     edges: Vec<ClockEvent>,
 }
 
@@ -90,16 +94,50 @@ fn invalid(e: impl ToString) -> PlanError {
     PlanError::new("replay", e.to_string())
 }
 
-impl Player<'_, '_> {
+fn wave_error(e: impl ToString) -> PlanError {
+    PlanError::new("vcd", e.to_string())
+}
+
+impl<'d, 'w> Player<'d, 'w> {
+    fn play<'a>(
+        mut sim: Simulator<'d>,
+        steps: impl Iterator<Item = &'a StimulusStep>,
+        out: Option<&'w mut dyn Write>,
+    ) -> Result<Option<ReplayFailure>> {
+        sim.set_log_sink(|_| {});
+        let mut player = Self {
+            vcd: out
+                .map(|w| VcdWriter::new(w, sim.design()))
+                .transpose()
+                .map_err(wave_error)?,
+            edges: Vec::new(),
+            sim,
+            time: 0,
+            index: 0,
+        };
+        let mut first = None;
+        for (index, step) in steps.enumerate() {
+            player.index = index;
+            first = player.step(step)?;
+            if first.is_some() {
+                break;
+            }
+        }
+        if let Some(vcd) = player.vcd {
+            vcd.finish().map_err(wave_error)?;
+        }
+        Ok(first)
+    }
+
     // A hardware assertion aborts its edge before commit. Record the actual
     // failing pin levels as well, including the high clock on a failed rise.
     fn sample(
         &mut self,
         phase: &'static str,
         result: std::result::Result<(), RuntimeError>,
-    ) -> Result<Option<Outcome>> {
+    ) -> Result<Option<ReplayFailure>> {
         if let Some(w) = &mut self.vcd {
-            w.sample(self.time, &self.sim).map_err(invalid)?;
+            w.sample(self.time, &self.sim).map_err(wave_error)?;
             self.time += 1;
         }
         Ok(match result {
@@ -110,19 +148,26 @@ impl Player<'_, '_> {
                     AssertionMode::Test { unknown: true, .. }
                 ) =>
             {
-                self.failure_cycle = Some(a.cycle);
-                Some(Outcome::Assertion {
-                    id: a.assert_id,
+                Some(ReplayFailure::Assertion {
+                    step: self.index,
                     phase,
-                    path: a.path,
-                    message: a.message,
+                    failure: a,
                 })
             }
-            Err(_) => Some(Outcome::PlanOnly),
+            Err(e) => Some(ReplayFailure::Runtime {
+                step: self.index,
+                phase,
+                cycle: match &e {
+                    RuntimeError::Assertion(a) => a.cycle,
+                    RuntimeError::UniqueOverlap(a) => a.cycle,
+                    RuntimeError::Invalid(_) => self.sim.cycle(),
+                },
+                message: e.to_string(),
+            }),
         })
     }
 
-    fn step(&mut self, step: &StimulusStep) -> Result<Outcome> {
+    fn step(&mut self, step: &StimulusStep) -> Result<Option<ReplayFailure>> {
         for (name, bits) in &step.drive {
             self.sim
                 .drive_named(name, bits.parse::<Value>().map_err(invalid)?)
@@ -130,7 +175,7 @@ impl Player<'_, '_> {
         }
         let result = self.sim.eval_comb();
         if let Some(end) = self.sample("drive", result)? {
-            return Ok(end);
+            return Ok(Some(end));
         }
         if !step.clocks.is_empty() {
             for (phase, rising) in [("rising", true), ("falling", false)] {
@@ -145,7 +190,7 @@ impl Player<'_, '_> {
                 }
                 let result = self.sim.step_clocks(&self.edges);
                 if let Some(end) = self.sample(phase, result)? {
-                    return Ok(end);
+                    return Ok(Some(end));
                 }
             }
         }
@@ -153,15 +198,18 @@ impl Player<'_, '_> {
             let port = self.sim.port(name).map_err(invalid)?;
             let observed = self.sim.read(port);
             if observed != &expected.parse::<Value>().map_err(invalid)? {
-                self.failure_cycle = Some(self.sim.cycle());
-                return Ok(Outcome::Mismatch {
-                    path: self.sim.design().signal(port).source.path.clone(),
+                let source = &self.sim.design().signal(port).source;
+                return Ok(Some(ReplayFailure::Mismatch {
+                    step: self.index,
+                    cycle: self.sim.cycle(),
+                    path: source.path.clone(),
+                    span: source.span(),
                     expected: expected.clone(),
                     observed: observed.to_binary(),
-                });
+                }));
             }
         }
-        Ok(Outcome::Pass)
+        Ok(None)
     }
 }
 
@@ -207,36 +255,39 @@ impl TestBench<'_> {
 
     fn play<'a>(
         &self,
-        steps: impl Iterator<Item = &'a StimulusStep>,
+        mut steps: impl Iterator<Item = &'a StimulusStep>,
         out: Option<&mut dyn Write>,
     ) -> Result<(Outcome, Option<u64>)> {
-        let mut sim = self.simulator()?;
-        sim.set_log_sink(|_| {});
-        let mut player = Player {
-            sim,
-            vcd: out
-                .map(|w| VcdWriter::new(w, self.design))
-                .transpose()
-                .map_err(invalid)?,
-            time: 0,
-            failure_cycle: None,
-            edges: Vec::with_capacity(self.clocks.len()),
-        };
-        let mut steps = steps.peekable();
-        let mut outcome = Outcome::Pass;
-        while let Some(step) = steps.next() {
-            outcome = player.step(step)?;
-            if outcome != Outcome::Pass {
-                if steps.peek().is_some() {
-                    outcome = Outcome::EarlierFailure;
-                }
-                break;
-            }
-        }
-        if let Some(vcd) = player.vcd {
-            vcd.finish().map_err(invalid)?;
-        }
-        Ok((outcome, player.failure_cycle))
+        // Reduction deliberately ignores the time and step of the failure,
+        // but it must preserve the same failure on the last retained step.
+        Ok(match Player::play(self.simulator()?, &mut steps, out)? {
+            None => (Outcome::Pass, None),
+            Some(_) if steps.next().is_some() => (Outcome::EarlierFailure, None),
+            Some(ReplayFailure::Assertion { phase, failure, .. }) => (
+                Outcome::Assertion {
+                    id: failure.assert_id,
+                    path: failure.path,
+                    message: failure.message,
+                    phase,
+                },
+                Some(failure.cycle),
+            ),
+            Some(ReplayFailure::Mismatch {
+                cycle,
+                path,
+                expected,
+                observed,
+                ..
+            }) => (
+                Outcome::Mismatch {
+                    path,
+                    expected,
+                    observed,
+                },
+                Some(cycle),
+            ),
+            Some(ReplayFailure::Runtime { .. }) => (Outcome::PlanOnly, None),
+        })
     }
 
     fn reset_anchors(&self, steps: &[StimulusStep]) -> Vec<bool> {

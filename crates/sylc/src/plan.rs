@@ -186,7 +186,7 @@ fn human(report: &TestReport) -> String {
 // Keep the full bundle in memory for shared destination preflight, but never
 // allocate unbounded waveform data from a long or wide failing test.
 #[derive(Default)]
-struct WaveBuffer(Vec<u8>);
+pub(crate) struct WaveBuffer(pub Vec<u8>);
 
 impl Write for WaveBuffer {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {

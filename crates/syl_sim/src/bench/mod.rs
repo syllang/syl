@@ -169,6 +169,44 @@ pub struct StimulusStep {
     pub expect: BTreeMap<String, String>,
 }
 
+/// First observation that stopped a concrete replay. The zero-based step
+/// indexes the exported sequence, which may split one tick around a pulse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplayFailure {
+    Assertion {
+        step: usize,
+        phase: &'static str,
+        failure: crate::AssertionFailure,
+    },
+    Mismatch {
+        step: usize,
+        cycle: u64,
+        path: String,
+        span: Span,
+        expected: String,
+        observed: String,
+    },
+    /// An unknown assertion, overlapping unique selector or evaluation error.
+    Runtime {
+        step: usize,
+        phase: &'static str,
+        cycle: u64,
+        message: String,
+    },
+}
+
+/// Check an entire captured sequence, then play it on fresh four-state
+/// simulator state. Stop at the first failure, sampling any requested VCD
+/// through the failing event. A clean prefix says nothing about observers
+/// or timeouts that require the original test plan.
+pub fn replay_stimulus(
+    design: &SimDesign,
+    steps: &[StimulusStep],
+    vcd: Option<&mut dyn std::io::Write>,
+) -> Result<Option<ReplayFailure>, PlanError> {
+    replay::captured(design, steps, vcd)
+}
+
 /// Step, iteration and tick are zero-based. `phase` distinguishes a pre-edge sample from
 /// the output after a pulse. A failing edge does not commit storage updates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

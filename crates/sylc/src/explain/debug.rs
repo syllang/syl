@@ -65,8 +65,8 @@ pub(super) static ENTRIES: &[Explanation] = &[
     },
     Explanation {
         code: "E_REPLAY_INPUT",
-        summary: "The native replay could not read or apply the counterexample.",
-        suggestion: "Use the complete counterexample.json from the failed formal job with its exact top, parameters and clock environment. A stimulus array belongs to sim --stimulus. Here restoring the witness reproduces the original failure.",
+        summary: "Native replay could not read or apply the case or formal witness.",
+        suggestion: "Use replay --case with a complete file from test --case-out. Use replay --witness with counterexample.json from a failed formal job and the original top, parameters and clock environment. A stimulus array belongs to sim --stimulus.",
         example: Example {
             args: REPLAY,
             file: "counterexample.json",
@@ -79,8 +79,8 @@ pub(super) static ENTRIES: &[Explanation] = &[
     },
     Explanation {
         code: "E_REPLAY_MISMATCH",
-        summary: "The first native assertion failure differs from the recorded witness.",
-        suggestion: "Compare the cycle, assertion path, message and source bytes with the original job. Reproduce against the archived source revision, then run its stimulus on the repaired design. An added comment here shifts the source range.",
+        summary: "Native replay could not reproduce the recorded first failure.",
+        suggestion: "Check the source revision, parameters, firmware, sample phase and first failure in replay --json. For a case, use --compare-source to test an edit. For plan_only, rerun the saved plan_json with its seed. Here a comment shifts the witness source range.",
         example: replay("// New revision\ncell Guard(clk: in Clock, d: in Bit) { assert(d) }\n"),
     },
     Explanation {

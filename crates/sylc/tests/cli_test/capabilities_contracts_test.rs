@@ -452,4 +452,11 @@ fn case_file_contract_matches_a_captured_mismatch() {
     verify(contract, &case);
     assert_eq!(case["kind"], "mismatch");
     assert_eq!(case["instance"]["mode"], "concrete");
+    let replay = checked(
+        &p,
+        &data,
+        &["replay", "dut_test.syl", "--case", "case_test.json"],
+    );
+    assert_eq!(replay["status"], "reproduced");
+    assert_eq!(replay["expected"], case["expected"]);
 }

@@ -105,23 +105,9 @@ struct Binder<'d> {
     budget: Budget,
 }
 
-pub(super) fn bind<'d>(doc: &schema::Document, design: &'d SimDesign) -> Result<TestBench<'d>> {
-    let top = design
-        .instances
-        .first()
-        .filter(|i| i.source.path == doc.top)
-        .ok_or_else(|| PlanError::new("top", "plan and design have different top cells"))?;
-    let family = design
-        .families
-        .get(top.template.0)
-        .ok_or_else(|| PlanError::new("top", "missing top specialization"))?;
-    for (key, value) in &doc.params {
-        if family.parameters.get(key) != Some(value) {
-            return Err(PlanError::new(
-                format!("params.{key}"),
-                "wrong design specialization",
-            ));
-        }
+pub(super) fn validate_design(design: &SimDesign) -> Result<()> {
+    if design.instances.is_empty() {
+        return Err(PlanError::new("top", "missing simulation top"));
     }
     if let Some(external) = design.externs.first() {
         let path = &design.instances[external.instance.0].source.path;
@@ -147,6 +133,28 @@ pub(super) fn bind<'d>(doc: &schema::Document, design: &'d SimDesign) -> Result<
             "design exceeds test simulator storage budget",
         ));
     }
+    Ok(())
+}
+
+pub(super) fn bind<'d>(doc: &schema::Document, design: &'d SimDesign) -> Result<TestBench<'d>> {
+    let top = design
+        .instances
+        .first()
+        .filter(|i| i.source.path == doc.top)
+        .ok_or_else(|| PlanError::new("top", "plan and design have different top cells"))?;
+    let family = design
+        .families
+        .get(top.template.0)
+        .ok_or_else(|| PlanError::new("top", "missing top specialization"))?;
+    for (key, value) in &doc.params {
+        if family.parameters.get(key) != Some(value) {
+            return Err(PlanError::new(
+                format!("params.{key}"),
+                "wrong design specialization",
+            ));
+        }
+    }
+    validate_design(design)?;
     let sources = runtime::clock_sources(design);
     let ports = design
         .top_ports()

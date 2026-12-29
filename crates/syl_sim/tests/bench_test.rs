@@ -1,5 +1,7 @@
 #[path = "../examples/fixtures/compile_test.rs"]
 mod fixture;
+#[path = "bench_test/import_test.rs"]
+mod import_test;
 #[path = "bench_test/observers_test.rs"]
 mod observers_test;
 #[path = "bench_test/replay_test.rs"]

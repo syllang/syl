@@ -1,8 +1,12 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+#[path = "case_replay_test.rs"]
+mod replay;
 #[path = "case_resource_test.rs"]
 mod resources;
+#[path = "case_read_test.rs"]
+mod strict;
 
 const DUT: &str = include_str!("../../../../examples/verification/backpressure_test.syl");
 const PLAN: &str = include_str!("../../../../examples/verification/backpressure_test.json");
@@ -126,6 +130,11 @@ fn identical_four_step_stimuli_have_distinct_pass_and_failure_cases() {
     assert_eq!(passed["instance"]["defaulted"], json!(["INJECT"]));
     assert_ne!(passed["instance_sha256"], failed["instance_sha256"]);
     assert_ne!(passed["sha256"], failed["sha256"]);
+    replay::playback(&p, &[], "reproduced");
+    fs::copy(p.0.join("pass_test.json"), p.0.join("case_test.json")).unwrap();
+    let result = replay::playback(&p, &[], "passed");
+    assert_eq!(result["expected"], Value::Null);
+    assert_eq!(result["observed"], Value::Null);
 }
 
 #[test]
@@ -156,6 +165,12 @@ fn exact_width_four_state_bits_and_dependent_parameter_defaults_survive_capture(
     assert_eq!(case["replay_cycle"], 0);
     assert_eq!(case["instance"]["parameters"], json!({"W":"3","N":"4"}));
     assert_eq!(case["instance"]["defaulted"], json!(["N"]));
+    let result = replay::playback(&p, &["--param", "N=4"], "reproduced");
+    assert_eq!(result["observed"]["expected"], "00zz");
+    assert_eq!(result["observed"]["observed"], "10xz");
+    assert_eq!(result["observed"]["phase"], "post");
+    assert_eq!(result["observed"]["cycle"], 0);
+    replay::playback(&p, &["--param", "N=3"], "input_mismatch");
 }
 
 #[test]
@@ -189,6 +204,15 @@ fn plan_only_keeps_exact_plan_seed_and_sample_phase_without_claiming_a_replay_cy
     assert_eq!(doc["expected"]["phase"], "post");
     assert_eq!(doc["expected"]["cycle"], 3);
     assert_eq!(doc["replay_cycle"], Value::Null);
+    let result = replay::playback(&p, &["--vcd", "untouched_test.vcd"], "unreplayable");
+    let help = result["message"].as_str().unwrap();
+    assert!(help.contains("plan_json"));
+    assert!(help.contains("--seed 18446744073709551615"));
+    assert_eq!(result["observed"], Value::Null);
+    assert!(!p.0.join("untouched_test.vcd").exists());
+    p.write("plan_test.json", doc["plan_json"].as_str().unwrap());
+    let rerun = run(&p, &["--seed", &doc["seed"].to_string()]);
+    assert_eq!(report(&rerun)["diagnostics"][0]["code"], "E_TEST_TIMEOUT");
 }
 
 #[test]

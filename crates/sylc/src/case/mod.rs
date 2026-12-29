@@ -1,7 +1,15 @@
 //! A test case records the instance and first failure alongside the actual
 //! stimulus. A raw simulator trace is intentionally still an array of steps.
+mod args;
+mod read;
+mod report;
+mod verify;
+pub(crate) use args::{Options, ReplayArgs};
+pub(crate) use report::run;
+pub(crate) use verify::Rejection;
+
 use crate::{cli_error, diagnostics::source_position, project::Analysis, source_map::sha256};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use syl_session::instance::{Instance, InstanceMode};
 use syl_sim::{
@@ -16,7 +24,8 @@ const VERSION: u32 = 1;
 // diagnostics and exact source of a 4 MiB plan that needs its own runner.
 const MAX_BYTES: usize = 96 * 1024 * 1024;
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct TestCase {
     schema_version: u32,
     pub instance: Instance,
@@ -26,18 +35,26 @@ pub(crate) struct TestCase {
     pub top: String,
     pub seed: u64,
     plan_sha256: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "read::text",
+        skip_serializing_if = "Option::is_none"
+    )]
     plan_json: Option<String>,
     pub kind: String,
     original_steps: usize,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub replay_cycle: Option<u64>,
+    #[serde(deserialize_with = "read::optional")]
     pub expected: Option<Failure>,
+    #[serde(deserialize_with = "read::stimulus")]
     pub stimulus: Vec<StimulusStep>,
     #[serde(skip_serializing_if = "String::is_empty")]
-    sha256: String,
+    pub sha256: String,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Failure {
     pub code: String,
     step: usize,
@@ -45,16 +62,23 @@ pub(crate) struct Failure {
     tick: u64,
     pub cycle: u64,
     pub phase: String,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub path: Option<String>,
     pub message: String,
+    #[serde(deserialize_with = "read::optional")]
     pub location: Option<Location>,
+    #[serde(deserialize_with = "Option::deserialize")]
     observer: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
     transaction: Option<usize>,
+    #[serde(deserialize_with = "Option::deserialize")]
     expected: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
     observed: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Location {
     pub module: String,
     pub byte_start: usize,
