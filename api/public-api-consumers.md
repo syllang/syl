@@ -3545,6 +3545,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::bench::Observation::tick|u64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::bench::Observation::value|String` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::bench::Observation::width|u32` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::bench::ObservedReport::observations|std::collections::BTreeMap<String, Observation>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::bench::ObservedReport::report|TestReport` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::bench::PlanError::field|String` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|field|syl_sim::bench::PlanError::message|String` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|field|syl_sim::bench::ReplayReport::attempts|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
@@ -3582,7 +3584,6 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::bench::TestReport::failure|Option<Box<TestFailure>>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::bench::TestReport::logs|Vec<String>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::bench::TestReport::monitors|std::collections::BTreeMap<String, u64>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
-- `syl_sim|field|syl_sim::bench::TestReport::observations|std::collections::BTreeMap<String, Observation>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::bench::TestReport::omitted_logs|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::bench::TestReport::params|std::collections::BTreeMap<String, crate::ParamValue>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::bench::TestReport::replay|Option<ReplayReport>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
@@ -3788,6 +3789,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::step_clocks|fn(self: &mut Self, events: &[ClockEvent]) -> Result<(), BatchFailure>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::tick|fn(self: &mut Self, clock: &str) -> Result<(), BatchFailure>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::with_mode|fn(design: &SimDesign, batch_size: usize, mode: StateMode) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::bench::TestBench::run_observed|fn(self: &Self, options: RunOptions, out: Option<&mut dyn std::io::Write>) -> Result<ObservedReport, PlanError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::bench::TestBench::run_with_failure_vcd|fn(self: &Self, options: RunOptions, out: &mut dyn std::io::Write) -> Result<TestReport, PlanError>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|method|syl_sim::bench::TestBench::run|fn(self: &Self, options: RunOptions) -> Result<TestReport, PlanError>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|method|syl_sim::bench::TestPlan::compile|fn(self: &Self, design: &SimDesign) -> Result<TestBench<'d>, PlanError>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
@@ -3896,6 +3898,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::batch_run::SingleTraceResult|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::bench::CoverageReport|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|struct|syl_sim::bench::Observation|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|struct|syl_sim::bench::ObservedReport|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::bench::PlanError|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|struct|syl_sim::bench::ReplayReport|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|struct|syl_sim::bench::RunOptions|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.

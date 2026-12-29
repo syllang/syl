@@ -3457,6 +3457,8 @@ syl_sim|field|syl_sim::bench::Observation::phase|&str
 syl_sim|field|syl_sim::bench::Observation::tick|u64
 syl_sim|field|syl_sim::bench::Observation::value|String
 syl_sim|field|syl_sim::bench::Observation::width|u32
+syl_sim|field|syl_sim::bench::ObservedReport::observations|std::collections::BTreeMap<String, Observation>
+syl_sim|field|syl_sim::bench::ObservedReport::report|TestReport
 syl_sim|field|syl_sim::bench::PlanError::field|String
 syl_sim|field|syl_sim::bench::PlanError::message|String
 syl_sim|field|syl_sim::bench::ReplayReport::attempts|usize
@@ -3494,7 +3496,6 @@ syl_sim|field|syl_sim::bench::TestReport::cycles|u64
 syl_sim|field|syl_sim::bench::TestReport::failure|Option<Box<TestFailure>>
 syl_sim|field|syl_sim::bench::TestReport::logs|Vec<String>
 syl_sim|field|syl_sim::bench::TestReport::monitors|std::collections::BTreeMap<String, u64>
-syl_sim|field|syl_sim::bench::TestReport::observations|std::collections::BTreeMap<String, Observation>
 syl_sim|field|syl_sim::bench::TestReport::omitted_logs|u64
 syl_sim|field|syl_sim::bench::TestReport::params|std::collections::BTreeMap<String, crate::ParamValue>
 syl_sim|field|syl_sim::bench::TestReport::replay|Option<ReplayReport>
@@ -3700,6 +3701,7 @@ syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::slot_count|fn(self: &Self)
 syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::step_clocks|fn(self: &mut Self, events: &[ClockEvent]) -> Result<(), BatchFailure>
 syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::tick|fn(self: &mut Self, clock: &str) -> Result<(), BatchFailure>
 syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::with_mode|fn(design: &SimDesign, batch_size: usize, mode: StateMode) -> Self
+syl_sim|method|syl_sim::bench::TestBench::run_observed|fn(self: &Self, options: RunOptions, out: Option<&mut dyn std::io::Write>) -> Result<ObservedReport, PlanError>
 syl_sim|method|syl_sim::bench::TestBench::run_with_failure_vcd|fn(self: &Self, options: RunOptions, out: &mut dyn std::io::Write) -> Result<TestReport, PlanError>
 syl_sim|method|syl_sim::bench::TestBench::run|fn(self: &Self, options: RunOptions) -> Result<TestReport, PlanError>
 syl_sim|method|syl_sim::bench::TestPlan::compile|fn(self: &Self, design: &SimDesign) -> Result<TestBench<'d>, PlanError>
@@ -3808,6 +3810,7 @@ syl_sim|struct|syl_sim::batch_run::FailureCoordinate|public
 syl_sim|struct|syl_sim::batch_run::SingleTraceResult|public
 syl_sim|struct|syl_sim::bench::CoverageReport|public
 syl_sim|struct|syl_sim::bench::Observation|public
+syl_sim|struct|syl_sim::bench::ObservedReport|public
 syl_sim|struct|syl_sim::bench::PlanError|public
 syl_sim|struct|syl_sim::bench::ReplayReport|public
 syl_sim|struct|syl_sim::bench::RunOptions|public
