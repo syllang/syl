@@ -438,3 +438,74 @@ fn computed_array_lengths_follow_cell_and_map_arguments_and_results() {
         cell Top(bus:in Bus<32>.sink)->y:[4] Bit { let r=place Read<32>(bus:bus) y:=r }",
     );
 }
+
+#[test]
+fn calls_in_static_branches_only_check_the_selected_specialization() {
+    for op in ["place", "inplace"] {
+        for call in [
+            format!("{op} Guard<0>()"),
+            format!("let x={op} Guard<0>()"),
+            format!("signal x:Bit:={op} Guard<0>()"),
+        ] {
+            let decl = format!(
+                r#"
+cell Guard<W:nat>() -> bit:Bit {{
+    if W == 0 {{ compile_error("zero width") }}
+    bit:=1
+}}
+cell Outer<ACTIVE:bool=true>() {{
+    if !ACTIVE {{ }} else {{ if true {{ {call} }} }}
+}}
+"#
+            );
+            accepts(&decl);
+            accepts(&format!("{decl} cell Top(){{place Outer<false>()}}"));
+            rejects(
+                &format!("{decl} cell Top(){{place Outer()}}"),
+                "E_MIDDLE_COMPILE_ERROR",
+            );
+        }
+    }
+}
+
+#[test]
+fn recursive_specializations_check_the_base_case_and_report_the_call_chain() {
+    let decl = r#"
+cell Down<N:nat, FAIL:bool=false>() {
+    if N > 1 {
+        const REST:nat = N - 1
+        place Down<REST,FAIL>()
+        place Down<REST,FAIL>()
+    } else {
+        if FAIL { compile_error("base case failed") }
+    }
+}
+cell Pair<N:nat, FAIL:bool>() {
+    place Down<N>()
+    place Down<N,FAIL>()
+}
+"#;
+    accepts(&format!("{decl} cell Top(){{place Pair<128,false>()}}"));
+    let src = format!("{decl} cell Top(){{place Pair<128,true>()}}");
+    let ds = diagnostics(&src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    let failure = &ds[0];
+    assert_eq!(failure.code.as_deref(), Some("E_MIDDLE_COMPILE_ERROR"));
+    assert!(failure.message.contains("base case failed"));
+    let calls: Vec<_> = failure
+        .related
+        .iter()
+        .map(|site| &src[site.span.start..site.span.end])
+        .collect();
+    assert_eq!(calls, ["Pair<128,true>", "Down<N,FAIL>", "Down<REST,FAIL>"]);
+}
+
+#[test]
+fn unbounded_specializations_report_the_existing_const_evaluation_limit() {
+    for source in [
+        "cell Grow<N:nat>() { const NEXT:nat=N+1 place Grow<NEXT>() } cell Top(){place Grow<1>()}",
+        "cell Grow<T>() { place Grow<[2]T>() } cell Top(){place Grow<Bit>()}",
+    ] {
+        rejects(source, "E_MIDDLE_CONST_STEP_LIMIT");
+    }
+}

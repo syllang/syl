@@ -181,15 +181,15 @@ fn callee_root(expr: &Expr) -> Option<&str> {
 /// Names a signature stub refers to. Generic parameters and undirected value
 /// parameters are skipped. Fields, results, variants, and directed ports do
 /// not hide a const used in a type.
-/// Also report whether checking defaults or local constants can require
-/// evaluating the bodies of referenced functions.
+/// Also report whether static control flow, defaults or local constants
+/// can require evaluating the bodies of referenced functions.
 pub(super) fn item_references(item: &Item) -> (Vec<String>, bool) {
     let binders = signature_binders(item);
     let mut refs = Refs {
         binders: &binders,
         names: Vec::new(),
         reads_constants: false,
-        in_generic_default: false,
+        in_const_expr: false,
     };
     refs.item(item);
     (refs.names, refs.reads_constants)
@@ -261,7 +261,7 @@ struct Refs<'a> {
     binders: &'a BTreeSet<String>,
     names: Vec<String>,
     reads_constants: bool,
-    in_generic_default: bool,
+    in_const_expr: bool,
 }
 
 impl Refs<'_> {
@@ -329,11 +329,15 @@ impl Refs<'_> {
         for generic in generics {
             self.ty_opt(generic.kind.as_ref());
             if let Some(default) = &generic.default {
-                self.in_generic_default = true;
-                self.expr(default);
-                self.in_generic_default = false;
+                self.const_expr(default);
             }
         }
+    }
+
+    fn const_expr(&mut self, expr: &Expr) {
+        let outer = std::mem::replace(&mut self.in_const_expr, true);
+        self.expr(expr);
+        self.in_const_expr = outer;
     }
 
     fn params(&mut self, params: &[Param]) {
@@ -400,9 +404,13 @@ impl Refs<'_> {
                 self.ty_opt(ty.as_ref());
                 self.expr(value);
             }
-            Stmt::Let { ty, value, .. }
-            | Stmt::Var { ty, value, .. }
-            | Stmt::Signal { ty, value, .. } => {
+            Stmt::Var { ty, value, .. } => {
+                self.ty_opt(ty.as_ref());
+                if let Some(value) = value {
+                    self.const_expr(value);
+                }
+            }
+            Stmt::Let { ty, value, .. } | Stmt::Signal { ty, value, .. } => {
                 if let Stmt::Signal { attrs, .. } = stmt {
                     self.attrs(attrs);
                 }
@@ -420,7 +428,11 @@ impl Refs<'_> {
                     self.reset(reset);
                 }
             }
-            Stmt::Assign { target, value, .. } | Stmt::Drive { target, value, .. } => {
+            Stmt::Assign { target, value, .. } => {
+                self.expr(target);
+                self.const_expr(value);
+            }
+            Stmt::Drive { target, value, .. } => {
                 self.expr(target);
                 self.expr(value);
             }
@@ -435,14 +447,14 @@ impl Refs<'_> {
                 else_block,
                 ..
             } => {
-                self.expr(cond);
+                self.const_expr(cond);
                 self.block(then_block);
                 if let Some(else_block) = else_block {
                     self.block(else_block);
                 }
             }
             Stmt::ElabFor { range, body, .. } => {
-                self.expr(range);
+                self.const_expr(range);
                 self.block(body);
             }
             Stmt::Expr(expr) => self.expr(expr),
@@ -497,7 +509,7 @@ impl Refs<'_> {
                 self.expr(right);
             }
             Expr::Call { callee, args, .. } | Expr::Place { callee, args, .. } => {
-                self.reads_constants |= self.in_generic_default;
+                self.reads_constants |= self.in_const_expr;
                 // A field is normally just a member of its base. In a call
                 // position it can name an extension method in this module.
                 let mut root = callee.as_ref();
@@ -541,7 +553,7 @@ impl Refs<'_> {
                 }
             }
             Expr::For { range, body, .. } => {
-                self.expr(range);
+                self.const_expr(range);
                 self.block(body);
             }
             Expr::CompileError { message, .. } => self.expr(message),

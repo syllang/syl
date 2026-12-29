@@ -16,6 +16,8 @@ mod eval;
 mod lower;
 mod metrics;
 
+pub(crate) const STEP_LIMIT: usize = 10_000;
+
 pub use eval::{ConstEvalEnv, ConstEvaluator};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

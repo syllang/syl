@@ -63,6 +63,8 @@ pub(crate) struct Env {
     scoped_names: HashMap<String, Option<String>>,
     control_aliases: HashMap<String, String>,
     vars_by_static_type: HashMap<String, Vec<String>>,
+    /// An enclosing generate condition or loop bound is still symbolic.
+    pub(super) deferred_guards: bool,
     pub(crate) expansion_stack: Vec<EirExpansion>,
     pub(crate) owner: Option<DefId>,
     pub(crate) prefix: Option<String>,
@@ -94,6 +96,7 @@ impl Env {
         Self {
             enclosing,
             captured_roots: Rc::clone(&self.captured_roots),
+            deferred_guards: self.deferred_guards,
             expansion_stack: self.expansion_stack.clone(),
             prefix: Some(prefix.into()),
             ..Self::default()

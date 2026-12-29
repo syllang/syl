@@ -701,6 +701,9 @@ mod cuda_cache_test;
 #[path = "cli_test/format_test.rs"]
 mod format_test;
 
+#[path = "cli_test/static_guards_test.rs"]
+mod static_guards_test;
+
 #[path = "cli_test/memory_image_test.rs"]
 mod memory_image_test;
 

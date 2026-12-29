@@ -10,6 +10,7 @@ mod enum_layout;
 mod extension_method;
 mod phase;
 mod return_type;
+mod specialization;
 #[cfg(test)]
 mod type_identity_tests;
 mod type_system;

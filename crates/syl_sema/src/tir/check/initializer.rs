@@ -9,7 +9,7 @@ use syl_syntax::{BinaryOp, UnaryOp};
 impl TypePhaseChecker {
     // Visit every alternative, even when elaboration can select one immediately.
     pub(super) fn check_const_initializer(
-        &self,
+        &mut self,
         expr: &HirBodyExpr,
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {

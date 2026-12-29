@@ -369,3 +369,30 @@ cell Top(x:in UInt<32>, fault:out Fault<32>, mapped:out Fault<32>) {
     }
     check_top_sv(&sv);
 }
+
+#[test]
+fn unselected_specializations_keep_their_generate_time_assertions() {
+    for branch in [
+        r#"inplace Guard<0>()"#,
+        r#"if true {compile_error("bad width")}"#,
+    ] {
+        let sv = emit(&format!(
+            r#"
+cell Guard<W:nat>() {{ if W == 0 {{ compile_error("bad width") }} }}
+cell Outer<ACTIVE:bool>() {{ if ACTIVE {{ {branch} }} }}
+cell Top() {{ place Outer<false>() }}
+"#
+        ));
+        let outer = sv
+            .split("module Outer")
+            .nth(1)
+            .unwrap()
+            .split("endmodule")
+            .next()
+            .unwrap();
+        assert!(
+            outer.contains("generate") && outer.contains(r#"$error("bad width")"#),
+            "{sv}"
+        );
+    }
+}

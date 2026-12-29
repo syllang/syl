@@ -1,4 +1,4 @@
-use super::super::{BuiltinIntrinsic, BuiltinResolver, Phase, TypePhaseChecker};
+use super::super::{BuiltinIntrinsic, BuiltinResolver, HardwareBlockMode, Phase, TypePhaseChecker};
 use crate::{
     CompileError, EirError, TirError,
     hir::resolve::HirResolution,
@@ -392,10 +392,11 @@ impl TypePhaseChecker {
         &mut self,
         callee: &HirBodyExpr,
         args: &[HirCallArg],
+        mode: HardwareBlockMode,
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.check_generator_args(args, errors)?;
-        Self::record_recoverable(errors, self.check_call_types(callee, args));
+        Self::record_recoverable(errors, self.check_call_types_in(callee, args, mode));
         if self.hardware_generator_name(callee).is_some() {
             Self::record_recoverable(errors, self.record_phase(callee, Phase::Hardware));
             return Ok(());
