@@ -38,7 +38,7 @@ Commit headers must follow Conventional Commits with an explicit scope:
 - `type(scope): subject`
 - `type(scope)!: subject`
 
-This repository enforces scope coverage with [`.commit-scope.json`](/home/midori/syllang/syl/.commit-scope.json).
+This repository enforces scope coverage with [`.commit-scope.json`](.commit-scope.json).
 The scope must be the narrowest valid responsibility boundary that covers the
 changed paths for each commit.
 
