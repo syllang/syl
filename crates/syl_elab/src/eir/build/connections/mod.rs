@@ -63,9 +63,15 @@ where
         };
         let width = self.width_bound(env.owner, spec.ty);
         ports.push(
-            EirPort::new(direction, width, spec.name, env.origin(spec.span))
-                .with_domain(self.port_domain(spec.ty))
-                .with_doc(spec.doc.map(ToOwned::to_owned)),
+            EirPort::new(
+                direction,
+                width,
+                spec.name,
+                env.origin(spec.span)
+                    .with_layout(self.packed_layout(env.owner, spec.ty)),
+            )
+            .with_domain(self.port_domain(spec.ty))
+            .with_doc(spec.doc.map(ToOwned::to_owned)),
         );
         env.insert(spec.name, EirExpr::ident(spec.name), spec.ty.clone());
         Ok(())
@@ -146,9 +152,18 @@ where
                     env_ty.clone(),
                 );
                 env.insert(&port_name, EirExpr::ident(&port_name), env_ty.clone());
-                let mut port = EirPort::new(direction, width, port_name, env.origin(spec.span))
-                    .with_domain(self.port_domain(&env_ty))
-                    .with_doc(spec.doc.map(ToOwned::to_owned));
+                let mut port = EirPort::new(
+                    direction,
+                    width,
+                    port_name,
+                    env.origin(spec.span).with_layout(self.packed_view_layout(
+                        env.owner,
+                        &env_ty,
+                        spec.array_len.is_some(),
+                    )),
+                )
+                .with_domain(self.port_domain(&env_ty))
+                .with_doc(spec.doc.map(ToOwned::to_owned));
                 port.source_name = Some(format!("{}.{}", spec.name, field.name));
                 ports.push(port);
             }
@@ -177,7 +192,7 @@ where
                 width: self.width_bound(env.owner, ty),
                 name: physical_prefix.to_owned(),
                 activity: EirSignalActivity::Optional,
-                origin,
+                origin: origin.with_layout(self.packed_layout(env.owner, ty)),
             }]
         })
     }
@@ -188,7 +203,7 @@ where
         env: &mut Env,
     ) -> Option<Vec<EirItem>> {
         let mut items = Vec::new();
-        if let Some((base, view, _)) = spec.ty.view_shape()
+        if let Some((base, view, array_len)) = spec.ty.view_shape()
             && let Some(interface) = self.interface_for_type(env.owner, base)
             && let Some(view_decl) = interface.views.iter().find(|decl| decl.name == *view)
         {
@@ -209,7 +224,12 @@ where
                         },
                         origin: env
                             .origin(spec.span)
-                            .with_field(format!("{}.{}", spec.binding, field.name)),
+                            .with_field(format!("{}.{}", spec.binding, field.name))
+                            .with_layout(self.packed_view_layout(
+                                env.owner,
+                                &field_ty,
+                                array_len.is_some(),
+                            )),
                     });
                     env.insert(&signal_name, EirExpr::ident(&signal_name), field_ty.clone());
                     env.insert(

@@ -1,3 +1,5 @@
+use crate::eir::layout::PackedLayout;
+use std::sync::Arc;
 use syl_span::Span;
 
 /// Source location origin for an EIR object, tracking how it was created.
@@ -26,6 +28,7 @@ use syl_span::Span;
 pub(crate) struct EirOrigin {
     pub(crate) attrs: Vec<(String, Option<String>)>,
     pub(crate) field: Option<String>,
+    pub(crate) layout: Option<Arc<PackedLayout>>,
     span: Span,
     expansion_stack: Vec<EirExpansion>,
 }
@@ -36,6 +39,7 @@ impl EirOrigin {
             span,
             attrs: vec![],
             field: None,
+            layout: None,
             expansion_stack,
         }
     }
@@ -60,6 +64,11 @@ impl EirOrigin {
             .collect();
         self
     }
+    pub(crate) fn with_layout(mut self, layout: Option<PackedLayout>) -> Self {
+        self.layout = layout.map(Arc::new);
+        self
+    }
+
     pub(crate) fn with_field(mut self, field: impl Into<String>) -> Self {
         self.field = Some(field.into());
         self

@@ -4,6 +4,7 @@ use super::{
     coverage::{DriverCompletenessChecker, DriverReadCompletenessChecker, SignalProofs},
     guard::DriverGuardSet,
     loop_bounds::separated_by_loop,
+    projection::PackedProjection,
     tristate::DriveConflict,
 };
 use crate::{
@@ -201,17 +202,27 @@ impl<'a> DriverDrcChecker<'a> {
                 && !separated_by_loop(claim, drive)
                 && DriveConflict::new(claim, drive).can_conflict()
         })?;
+        let mut related = conflict_related(
+            previous.origin(),
+            drive.origin(),
+            "previous driver claim",
+            "conflicting driver claim",
+        );
+        let name = match PackedProjection::conflict_field(
+            drive.target_place(),
+            previous.target_place(),
+            self.facts.objects(),
+        ) {
+            Some((name, span)) => {
+                push_related(&mut related, span, format!("field {name} declared here"));
+                name
+            }
+            None => drive.target_place().display(),
+        };
         Some(CompileError::driver_error_with_related(
-            DriverError::DuplicateHardwareDriver {
-                name: drive.target_place().display(),
-            },
+            DriverError::DuplicateHardwareDriver { name },
             drive.origin().span(),
-            conflict_related(
-                previous.origin(),
-                drive.origin(),
-                "previous driver claim",
-                "conflicting driver claim",
-            ),
+            related,
         ))
     }
 

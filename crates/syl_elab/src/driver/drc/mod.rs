@@ -9,6 +9,7 @@ mod guard_coverage;
 mod inout;
 mod loop_bounds;
 mod memory;
+mod projection;
 mod tristate;
 
 pub(crate) use bounds::check_instance;

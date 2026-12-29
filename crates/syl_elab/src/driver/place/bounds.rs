@@ -1,3 +1,5 @@
+pub(super) mod layout;
+
 use super::DriverExpr;
 use crate::eir::{EirBinaryOp, EirBound, EirExpr, EirUnaryOp, ProjectionWidth};
 use std::collections::BTreeMap;

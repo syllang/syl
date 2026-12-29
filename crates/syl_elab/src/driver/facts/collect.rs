@@ -66,11 +66,16 @@ impl<'a> DriverFactsCollector<'a> {
                 self.objects.mark_parameter(module.name(), param.name());
             }
             for port in module.ports() {
-                self.objects.intern_with_bound(
+                let id = self.objects.intern_with_bound(
                     module.name(),
                     port.name(),
                     port.width_bound(),
                     &EirGuard::root(),
+                );
+                self.objects.record_layout(
+                    id,
+                    port.source_name.as_deref().unwrap_or(port.name()),
+                    port.origin(),
                 );
             }
         }
@@ -88,6 +93,11 @@ impl<'a> DriverFactsCollector<'a> {
                 object.name(),
                 object.width_bound(),
                 object.guard(),
+            );
+            self.objects.record_layout(
+                object_id,
+                object.origin().field.as_deref().unwrap_or(object.name()),
+                object.origin(),
             );
             if matches!(kind, CreateKind::Memory) {
                 self.objects.mark_memory(object_id);

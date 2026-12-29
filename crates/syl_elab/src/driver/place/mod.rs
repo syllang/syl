@@ -5,6 +5,7 @@ use syl_hw::ObjectId;
 mod bounds;
 mod overlap;
 
+pub(crate) use bounds::layout::{DriverField, DriverLayout, LayoutKind};
 pub(crate) use bounds::{DriverBitRange, DriverBound, DriverStaticRange};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,6 +58,7 @@ pub(crate) struct DriverObjectTable {
     bounds: Vec<(String, DriverBound)>,
     memories: BTreeSet<ObjectId>,
     parameters: BTreeSet<(String, String)>,
+    layouts: BTreeMap<ObjectId, (String, DriverLayout)>,
     symbolic_arrays: BTreeMap<ObjectId, (DriverBound, DriverBound)>,
 }
 
@@ -67,6 +69,7 @@ impl DriverObjectTable {
             bounds: Vec::new(),
             memories: BTreeSet::new(),
             parameters: BTreeSet::new(),
+            layouts: BTreeMap::new(),
             symbolic_arrays: BTreeMap::new(),
         }
     }
@@ -105,6 +108,25 @@ impl DriverObjectTable {
             .push((module.to_owned(), DriverBound::from_eir_bound(width)));
         declarations.push((scope.clone(), id));
         id
+    }
+
+    pub(crate) fn record_layout(
+        &mut self,
+        id: ObjectId,
+        name: &str,
+        origin: &crate::eir::EirOrigin,
+    ) {
+        if let Some(layout) = origin.layout.as_deref()
+            && let Some(width) = self.width(id)
+            && let Some(layout) = DriverLayout::new(layout, width)
+        {
+            self.layouts.insert(id, (name.to_owned(), layout));
+        }
+    }
+
+    pub(crate) fn layout(&self, id: ObjectId) -> Option<(&str, &DriverLayout)> {
+        let (name, layout) = self.layouts.get(&id)?;
+        Some((name, layout))
     }
 
     pub(crate) fn width(&self, id: ObjectId) -> Option<&DriverBound> {
