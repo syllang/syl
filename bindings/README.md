@@ -111,3 +111,5 @@ The runner accepts multiple language flags and defaults to all three.
 integration tests and empty suites fail the check. The Scala runner uses
 [sbt 2.x `testFull`](https://www.scala-sbt.org/2.x/docs/en/reference/sbt.html)
 so a change to `sylc` alone still exercises the tests.
+
+After the default build, run `python3 -IB tests/bindings/interop_test.py --sylc "$PWD/target/debug/sylc"` to replay each SDK's passing and failing sessions in both other languages.

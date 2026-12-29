@@ -8,6 +8,7 @@ on:
       - bindings/**
       - scripts/test_bindings.py
       - tests/test_bindings_runner.py
+      - tests/bindings/interop_test.py
       - crates/syl_sim/src/**
       - crates/sylc/src/sim.rs
       - crates/sylc/src/sim/**
@@ -35,6 +36,7 @@ on:
       - bindings/**
       - scripts/test_bindings.py
       - tests/test_bindings_runner.py
+      - tests/bindings/interop_test.py
       - crates/syl_sim/src/**
       - crates/sylc/src/sim.rs
       - crates/sylc/src/sim/**
@@ -123,5 +125,7 @@ jobs:
         run: python3 -B -m unittest discover -s tests -p 'test_bindings_runner.py' -v
       - name: Run Python, Rust and Scala simulation and formal tests
         run: python3 -B scripts/test_bindings.py
+      - name: Replay sessions across Python, Rust and Scala
+        run: python3 -IB tests/bindings/interop_test.py --sylc "$PWD/target/debug/sylc"
       - name: Check for unexpected changes to tracked files
         run: git diff --exit-code HEAD
