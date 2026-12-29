@@ -1,4 +1,7 @@
+mod result;
+
 use crate::cli::DiagnosticsFormat;
+use result::{Outcome, Usage};
 use serde::Serialize;
 use std::{fmt::Write, path::Path};
 use syl_session::{DocumentUri, ProjectError};
@@ -10,6 +13,7 @@ pub(crate) const SCHEMA_VERSION: u32 = 1;
 pub(crate) struct Report {
     pub(crate) source_map: SourceMap,
     pub(crate) diagnostics: Vec<Diagnostic>,
+    usage: Option<Usage>,
 }
 impl Report {
     pub(crate) fn has_errors(&self) -> bool {
@@ -31,12 +35,18 @@ impl<'a> DiagnosticRenderer<'a> {
         }
     }
 
-    pub(crate) fn render(&self, format: DiagnosticsFormat, diagnostics: &[Diagnostic]) -> String {
-        match format {
-            DiagnosticsFormat::Human => self.human(diagnostics),
-            DiagnosticsFormat::Json => {
+    pub(crate) fn render(
+        &self,
+        format: DiagnosticsFormat,
+        diagnostics: &[Diagnostic],
+        outcome: Option<&Outcome<'_>>,
+    ) -> String {
+        match (format, outcome) {
+            (DiagnosticsFormat::Human, None) => self.human(diagnostics),
+            _ => {
                 let report = JsonReport {
                     schema_version: SCHEMA_VERSION,
+                    outcome,
                     diagnostics: diagnostics
                         .iter()
                         .map(|d| JsonDiagnostic {
@@ -303,6 +313,8 @@ pub(crate) fn project_error(error: ProjectError) -> Box<Diagnostic> {
 #[derive(Serialize)]
 struct JsonReport<'a> {
     schema_version: u32,
+    #[serde(flatten)]
+    outcome: Option<&'a Outcome<'a>>,
     diagnostics: Vec<JsonDiagnostic<'a>>,
 }
 #[derive(Serialize)]

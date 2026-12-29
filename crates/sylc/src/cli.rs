@@ -35,6 +35,9 @@ pub(crate) struct CommonArgs {
     /// Format compiler diagnostics on stderr.
     #[arg(long = "diagnostics-format", value_enum, default_value_t = DiagnosticsFormat::Human, global = true)]
     pub diagnostics_format: DiagnosticsFormat,
+    /// Write one JSON result to stderr, including usage errors. Overrides --diagnostics-format.
+    #[arg(long, global = true)]
+    pub machine: bool,
 }
 
 #[derive(Debug, Parser)]

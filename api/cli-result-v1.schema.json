@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl CLI result v1",
+  "description": "With --machine, stderr contains one JSON document, including on usage errors, help and version requests. Stdout follows the selected command and can contain a report on failure. Check the process exit code as well. A missing or incomplete result is never proof of success.",
+  "type": "object",
+  "required": ["schema_version", "status", "exit_code", "diagnostics"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "status": {"enum": ["success", "failure", "usage_error"]},
+    "exit_code": {"type": "integer", "enum": [0, 1, 2]},
+    "diagnostics": {"type": "array", "items": {"$ref": "#/$defs/diagnostic"}},
+    "usage": {"$ref": "#/$defs/usage"}
+  },
+  "oneOf": [
+    {
+      "description": "The command completed. Warnings may be present.",
+      "not": {"required": ["usage"]},
+      "properties": {
+        "status": {"const": "success"},
+        "exit_code": {"const": 0},
+        "diagnostics": {"not": {"contains": {"$ref": "#/$defs/error"}}}
+      }
+    },
+    {
+      "description": "A command failed after parsing, including argument validation, compilation and execution errors. Stdout may contain a command report.",
+      "not": {"required": ["usage"]},
+      "properties": {
+        "status": {"const": "failure"},
+        "exit_code": {"const": 1},
+        "diagnostics": {"contains": {"$ref": "#/$defs/error"}}
+      }
+    },
+    {
+      "description": "Parsing failed before dispatch. Stdout is empty.",
+      "required": ["usage"],
+      "properties": {
+        "status": {"const": "usage_error"},
+        "exit_code": {"const": 2},
+        "diagnostics": {
+          "minItems": 1, "maxItems": 1,
+          "items": {"properties": {
+            "code": {"const": "E_USAGE"}, "source": {"const": "sylc"},
+            "severity": {"const": "error"}, "location": {"type": "null"}
+          }}
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "strings": {"type": "array", "items": {"type": "string"}},
+    "usage": {
+      "description": "Branch on kind. Context arrays hold parser labels and values, with empty arrays for unavailable details. Labels may include value placeholders.",
+      "type": "object",
+      "required": ["kind", "arguments", "conflicts_with", "values", "valid_values"],
+      "properties": {
+        "kind": {"enum": ["unknown_argument", "invalid_subcommand", "missing_argument", "missing_subcommand", "argument_conflict", "invalid_value", "missing_equals", "value_count", "invalid_utf8", "other"]},
+        "arguments": {"$ref": "#/$defs/strings"},
+        "conflicts_with": {"$ref": "#/$defs/strings"},
+        "values": {"$ref": "#/$defs/strings"},
+        "valid_values": {"$ref": "#/$defs/strings"}
+      }
+    },
+    "error": {"properties": {"severity": {"const": "error"}}},
+    "diagnostic": {
+      "type": "object",
+      "required": ["severity", "code", "source", "message", "location", "related"],
+      "properties": {
+        "severity": {"enum": ["error", "warning", "information", "hint"]},
+        "code": {"type": ["string", "null"]},
+        "source": {"type": ["string", "null"]},
+        "message": {"type": "string"},
+        "location": {"$ref": "#/$defs/location"},
+        "related": {"type": "array", "items": {
+          "type": "object",
+          "required": ["message", "location"],
+          "properties": {"message": {"type": "string"}, "location": {"$ref": "#/$defs/location"}}
+        }}
+      }
+    },
+    "offset": {"type": "integer", "minimum": 0},
+    "position": {"type": "integer", "minimum": 1},
+    "location": {
+      "description": "Half-open UTF-8 byte offsets from zero. Lines and Unicode scalar columns count from one. Unavailable source locations are null.",
+      "type": ["object", "null"],
+      "required": ["file", "uri", "byte_start", "byte_end", "start_line", "start_column", "end_line", "end_column"],
+      "properties": {
+        "file": {"type": "string"},
+        "uri": {"type": "string"},
+        "byte_start": {"$ref": "#/$defs/offset"},
+        "byte_end": {"$ref": "#/$defs/offset"},
+        "start_line": {"$ref": "#/$defs/position"},
+        "start_column": {"$ref": "#/$defs/position"},
+        "end_line": {"$ref": "#/$defs/position"},
+        "end_column": {"$ref": "#/$defs/position"}
+      }
+    }
+  }
+}

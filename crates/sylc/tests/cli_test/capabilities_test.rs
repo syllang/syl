@@ -269,3 +269,6 @@ fn documented_streams_and_fields_match_actual_reports() {
 
 #[path = "capabilities_contracts_test.rs"]
 mod contracts;
+
+#[path = "machine_test.rs"]
+mod machine;

@@ -5,6 +5,7 @@ pub(super) const fn source(before: &'static str, after: &'static str) -> Example
         file: "top.syl",
         severity: "error",
         args: &["check", "--no-std", "top.syl"],
+        after_args: None,
         before,
         after,
         supporting_file: None,
@@ -17,6 +18,7 @@ const fn manifest(before: &'static str, after: &'static str) -> Example {
         file: "syl.toml",
         severity: "error",
         args: &["check", "--no-std", "--manifest", "syl.toml", "top.syl"],
+        after_args: None,
         additional_files: &[],
         before,
         after,
@@ -29,6 +31,35 @@ const fn manifest(before: &'static str, after: &'static str) -> Example {
 
 // Every entry is run before and after the change in the CLI integration tests.
 pub(super) static ENTRIES: &[Explanation] = &[
+    Explanation {
+        code: "E_USAGE",
+        summary: "The command line could not be parsed.",
+        suggestion: "Check the command's help for required arguments, allowed values and conflicts. A native test needs at least one cycle after reset.",
+        example: Example {
+            args: &[
+                "--machine",
+                "test",
+                "--no-std",
+                "top.syl",
+                "--json",
+                "--cycles",
+                "0",
+            ],
+            after_args: Some(&[
+                "--machine",
+                "test",
+                "--no-std",
+                "top.syl",
+                "--json",
+                "--cycles",
+                "1",
+            ]),
+            ..source(
+                "cell TestClock(clk: in Clock) {}\n",
+                "cell TestClock(clk: in Clock) {}\n",
+            )
+        },
+    },
     Explanation {
         code: "E_SYNTAX_PARSE",
         summary: "The parser expected another token or expression.",

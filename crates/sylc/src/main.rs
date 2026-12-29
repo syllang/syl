@@ -26,7 +26,7 @@ mod tool_workspace;
 mod trace;
 mod workflow;
 
-use cli::SylcApp;
+use cli::{DiagnosticsFormat, SylcApp};
 use diagnostics::{DiagnosticRenderer, Report, cli_error, project_error_io};
 use std::{
     env,
@@ -36,8 +36,16 @@ use std::{
 };
 
 fn main() -> ExitCode {
-    let app = SylcApp::parse();
+    let app = match SylcApp::try_parse_from(env::args_os()) {
+        Ok(app) => app,
+        Err(failure) if failure.machine => {
+            let report = Report::from_clap(failure.error);
+            return finish(report, Path::new("."), DiagnosticsFormat::Json, true);
+        }
+        Err(failure) => failure.error.exit(),
+    };
     let format = app.common.diagnostics_format;
+    let machine = app.common.machine;
     let cwd = env::current_dir();
     let display_base = cwd.as_deref().unwrap_or(Path::new("."));
     let mut report = Report::default();
@@ -53,12 +61,21 @@ fn main() -> ExitCode {
     if let Err(diagnostic) = result {
         report.diagnostics.push(*diagnostic);
     }
+    finish(report, display_base, format, machine)
+}
+
+fn finish(
+    report: Report,
+    display_base: &Path,
+    format: DiagnosticsFormat,
+    machine: bool,
+) -> ExitCode {
     let renderer = DiagnosticRenderer::new(&report.source_map, display_base);
-    let output = renderer.render(format, &report.diagnostics);
-    let write_failed = io::stderr().lock().write_all(output.as_bytes()).is_err();
-    if report.has_errors() || write_failed {
+    let outcome = report.outcome();
+    let output = renderer.render(format, &report.diagnostics, machine.then_some(&outcome));
+    if io::stderr().lock().write_all(output.as_bytes()).is_err() && outcome.exit_code == 0 {
         ExitCode::FAILURE
     } else {
-        ExitCode::SUCCESS
+        ExitCode::from(outcome.exit_code)
     }
 }
