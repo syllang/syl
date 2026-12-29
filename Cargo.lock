@@ -1505,7 +1505,6 @@ name = "sylc"
 version = "0.1.0"
 dependencies = [
  "clap",
- "same-file",
  "serde",
  "serde_json",
  "syl_elab",
@@ -1517,6 +1516,7 @@ dependencies = [
  "syl_sim",
  "syl_span",
  "syl_syntax",
+ "tempfile",
  "winapi-util",
 ]
 

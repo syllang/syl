@@ -1,0 +1,251 @@
+//! Shared output handling for generated files and command results.
+
+use crate::{cli_error, project_error_io};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt, fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+use syl_span::Diagnostic;
+
+pub(crate) fn write_stdout(text: &str) -> Result<(), Box<Diagnostic>> {
+    io::stdout()
+        .lock()
+        .write_all(text.as_bytes())
+        .map_err(|err| cli_error("E_IO", format!("failed to write stdout: {err}")))
+}
+
+/// Resolve an output destination even if its final file has yet to be created.
+fn output_target(path: &Path) -> io::Result<PathBuf> {
+    let mut destination = path.to_owned();
+    loop {
+        match fs::canonicalize(&destination) {
+            Ok(target) => return Ok(target),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+        let parent = destination
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let parent = fs::canonicalize(parent)?;
+        match fs::read_link(&destination) {
+            Ok(target) => destination = parent.join(target),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                // A trailing separator or "/." requires a directory. Do not
+                // silently strip it and create a file in its place.
+                let name = destination
+                    .file_name()
+                    .filter(|name| {
+                        destination
+                            .as_os_str()
+                            .as_encoded_bytes()
+                            .ends_with(name.as_encoded_bytes())
+                    })
+                    .ok_or(err)?;
+                return Ok(parent.join(name));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+#[cfg(any(unix, windows))]
+type FileIdentity = (u64, u64);
+#[cfg(not(any(unix, windows)))]
+type FileIdentity = PathBuf;
+
+/// Probe a path without reading its contents, or inspect the file we actually
+/// opened for writing. Only the identity value survives the probe.
+#[cfg(unix)]
+fn file_identity(path: &Path, opened: Option<&fs::File>) -> io::Result<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = match opened {
+        Some(file) => file.metadata()?,
+        None => fs::metadata(path)?,
+    };
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn file_identity(path: &Path, opened: Option<&fs::File>) -> io::Result<FileIdentity> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Request metadata access only, including for directory inputs.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let probe;
+    let file = match opened {
+        Some(file) => file,
+        None => {
+            probe = fs::File::options()
+                .access_mode(0)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)?;
+            &probe
+        }
+    };
+    let info = winapi_util::file::information(file)?;
+    Ok((info.volume_serial_number(), info.file_index()))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_identity(path: &Path, _opened: Option<&fs::File>) -> io::Result<FileIdentity> {
+    fs::canonicalize(path)
+}
+
+#[derive(Debug)]
+pub(crate) enum OutputError {
+    Input(PathBuf),
+    Changed(PathBuf),
+    Io(io::Error),
+}
+
+impl From<io::Error> for OutputError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl fmt::Display for OutputError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Input(path) => write!(f, "refusing to overwrite input {}", path.display()),
+            Self::Changed(path) => write!(f, "output changed during preflight: {}", path.display()),
+            Self::Io(error) => error.fmt(f),
+        }
+    }
+}
+
+impl OutputError {
+    fn diagnostic(self) -> Box<Diagnostic> {
+        match self {
+            Self::Io(error) => project_error_io(error),
+            _ => cli_error("E_CLI", self.to_string()),
+        }
+    }
+}
+
+/// Keep metadata only, even for projects with many more inputs than file descriptors.
+struct Inputs<'a> {
+    paths: HashSet<PathBuf>,
+    identities: HashMap<FileIdentity, &'a Path>,
+}
+
+impl<'a> Inputs<'a> {
+    fn collect(paths: impl Iterator<Item = &'a Path>) -> io::Result<Self> {
+        let mut inputs = Self {
+            paths: HashSet::new(),
+            identities: HashMap::new(),
+        };
+        for path in paths {
+            if inputs.paths.insert(fs::canonicalize(path)?) {
+                inputs.identities.insert(file_identity(path, None)?, path);
+            }
+        }
+        Ok(inputs)
+    }
+
+    fn resolve(&self, path: &Path) -> Result<Destination, OutputError> {
+        let target = output_target(path)?;
+        if self.paths.contains(&target) {
+            return Err(OutputError::Input(target));
+        }
+        let existing = match file_identity(&target, None) {
+            Ok(identity) => {
+                if let Some(input) = self.identities.get(&identity) {
+                    return Err(OutputError::Input(input.to_path_buf()));
+                }
+                if !fs::metadata(&target)?.is_file() {
+                    return Err(io::Error::other(format!(
+                        "output is not a regular file: {}",
+                        path.display()
+                    ))
+                    .into());
+                }
+                Some(identity)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Destination { target, existing })
+    }
+}
+
+/// A single, preflighted destination. Planning never creates or truncates a file.
+/// Streaming commands can defer opening until they actually have data to write.
+pub(crate) struct Destination {
+    target: PathBuf,
+    existing: Option<FileIdentity>,
+}
+
+impl Destination {
+    pub(crate) fn plan<'a>(
+        path: &Path,
+        protected: impl Iterator<Item = &'a Path>,
+    ) -> Result<Self, OutputError> {
+        Inputs::collect(protected)?.resolve(path)
+    }
+
+    pub(crate) fn open(self) -> Result<fs::File, OutputError> {
+        // New files require exclusive creation. For existing files, recheck the
+        // actual handle against the approved identity before any truncation.
+        let file = fs::File::options()
+            .write(true)
+            .create_new(self.existing.is_none())
+            .open(&self.target)?;
+        if let Some(expected) = self.existing {
+            if file_identity(&self.target, Some(&file))? != expected {
+                return Err(OutputError::Changed(self.target));
+            }
+            file.set_len(0)?;
+        }
+        Ok(file)
+    }
+}
+
+/// Check all inputs and output aliases before writing any part of a bundle.
+/// Open only one file at a time, without requiring read access to old outputs.
+pub(crate) fn write_outputs<'a>(
+    outputs: Vec<(PathBuf, &str)>,
+    protected: impl Iterator<Item = &'a Path>,
+) -> Result<(), Box<Diagnostic>> {
+    let inputs = Inputs::collect(protected).map_err(project_error_io)?;
+    let plan = outputs
+        .iter()
+        .map(|(path, _)| inputs.resolve(path))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(OutputError::diagnostic)?;
+    let mut targets = HashSet::new();
+    let mut identities = HashSet::new();
+    for ((path, _), destination) in outputs.iter().zip(&plan) {
+        if !targets.insert(&destination.target)
+            || destination
+                .existing
+                .as_ref()
+                .is_some_and(|id| !identities.insert(id))
+        {
+            return Err(cli_error(
+                "E_CLI",
+                format!(
+                    "output or filelist path collides with a generated module: {}",
+                    path.display()
+                ),
+            ));
+        }
+    }
+
+    for ((path, text), destination) in outputs.into_iter().zip(plan) {
+        let mut file = destination.open().map_err(OutputError::diagnostic)?;
+        file.write_all(text.as_bytes()).map_err(|error| {
+            cli_error(
+                "E_IO",
+                format!("failed to write {}: {error}", path.display()),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "output_tests.rs"]
+mod tests;

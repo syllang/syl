@@ -15,7 +15,6 @@ name = "sylc"
 path = "src/main.rs"
 
 [dependencies]
-same-file = "1"
 syl_sim.workspace = true
 clap.workspace = true
 serde.workspace = true
@@ -33,3 +32,4 @@ syl_elab.workspace = true
 syl_hw.workspace = true
 syl_query.workspace = true
 syl_sema.workspace = true
+tempfile = "3"

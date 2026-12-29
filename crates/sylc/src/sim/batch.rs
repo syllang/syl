@@ -24,13 +24,11 @@ pub(super) fn run(design: &SimDesign, args: &SimArgs, protected: &[&Path]) -> Re
     if trace && let Some(flag) = batch_option {
         return Err(error(format!("{flag} conflicts with --stimulus and --vcd")));
     }
-    if let Some(path) = &args.replay_vcd {
-        match same_file::Handle::from_path(path) {
-            Ok(dest) => ensure_safe_destination(path, &dest, protected)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(error(e)),
-        }
-    }
+    let replay = args
+        .replay_vcd
+        .as_deref()
+        .map(|path| wave_destination(path, protected))
+        .transpose()?;
 
     let batch = args.batch.unwrap_or(1);
     let reference_trace = trace || (args.backend.is_none() && batch_option.is_none());
@@ -81,11 +79,10 @@ pub(super) fn run(design: &SimDesign, args: &SimArgs, protected: &[&Path]) -> Re
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
     let result = plan
         .run_with_replay(seed, threads, || {
-            args.replay_vcd
-                .as_deref()
-                .map(|path| wave_file(path, protected).map(BufWriter::new))
+            replay
+                .map(|destination| destination.open().map(BufWriter::new))
                 .transpose()
-                .map_err(|e| RuntimeError::Invalid(e.message))
+                .map_err(|e| RuntimeError::Invalid(e.to_string()))
         })
         .map_err(runtime)?;
     for line in &result.replay_logs {

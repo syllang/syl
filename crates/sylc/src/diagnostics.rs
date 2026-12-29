@@ -4,6 +4,19 @@ use std::{fmt::Write, path::Path};
 use syl_session::{DocumentUri, ProjectError};
 use syl_span::{Diagnostic, DiagnosticSeverity, SourceFile, SourceMap, Span};
 
+#[derive(Default)]
+pub(crate) struct Report {
+    pub(crate) source_map: SourceMap,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+}
+impl Report {
+    pub(crate) fn has_errors(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|d| d.severity == DiagnosticSeverity::Error)
+    }
+}
+
 pub(crate) struct DiagnosticRenderer<'a> {
     sources: &'a SourceMap,
     display_base: &'a Path,
@@ -249,6 +262,18 @@ impl<'a> SourceRange<'a> {
         let line = self.text[self.starts[index]..end].trim_end_matches('\n');
         line.strip_suffix('\r').unwrap_or(line)
     }
+}
+
+pub(crate) fn cli_error(code: &str, message: impl Into<String>) -> Box<Diagnostic> {
+    Box::new(
+        Diagnostic::new(Span::default(), message)
+            .with_code(code)
+            .with_source("sylc"),
+    )
+}
+
+pub(crate) fn project_error_io(err: std::io::Error) -> Box<Diagnostic> {
+    cli_error("E_IO", err.to_string())
 }
 
 pub(crate) fn project_error(error: ProjectError) -> Box<Diagnostic> {

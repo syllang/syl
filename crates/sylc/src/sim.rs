@@ -1,5 +1,9 @@
 mod batch;
-use crate::{cli::SimArgs, cli_error};
+use crate::{
+    cli::SimArgs,
+    cli_error,
+    output::{Destination, OutputError},
+};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -33,6 +37,28 @@ fn runtime(e: RuntimeError) -> Box<Diagnostic> {
         RuntimeError::UniqueOverlap(v) => located(v.span, e),
         _ => error(e),
     }
+}
+/// Apply the overlays in command-line order, retaining every image as a protected input.
+pub(super) fn memory_images(
+    design: &mut SimDesign,
+    overlays: &[String],
+) -> Result<Vec<std::path::PathBuf>> {
+    use std::path::PathBuf;
+    let mut images: Vec<_> = design
+        .memories
+        .iter()
+        .filter_map(|memory| memory.init_file.as_ref().map(PathBuf::from))
+        .collect();
+    for spec in overlays {
+        let (path, file) = spec
+            .split_once('=')
+            .ok_or_else(|| error(format!("expected --mem-init MEMORY=FILE, got {spec}")))?;
+        let hex =
+            fs::read_to_string(file).map_err(|e| error(format!("cannot read {file}: {e}")))?;
+        design.load_memory_hex(path, &hex).map_err(design_error)?;
+        images.push(PathBuf::from(file));
+    }
+    Ok(images)
 }
 pub(super) fn parameters(args: &[String]) -> Result<BTreeMap<String, ParamValue>> {
     let mut out = BTreeMap::new();
@@ -132,7 +158,7 @@ pub(super) fn run<'a>(
             .vcd
             .as_ref()
             .map(|path| {
-                let f = wave_file(path, &protected)?;
+                let f = wave_destination(path, &protected)?.open().map_err(error)?;
                 VcdWriter::new(BufWriter::new(f), design).map_err(error)
             })
             .transpose()?,
@@ -267,35 +293,13 @@ pub(super) fn run<'a>(
     Ok(())
 }
 
-fn wave_file(path: &Path, protected: &[&Path]) -> Result<File> {
-    // Compare the identity of the open destination before truncating it.
-    // This includes hard links and keeps writes tied to the checked handle.
-    let file = File::options()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
-        .map_err(error)?;
-    let destination =
-        same_file::Handle::from_file(file.try_clone().map_err(error)?).map_err(error)?;
-    ensure_safe_destination(path, &destination, protected)?;
-    file.set_len(0).map_err(error)?;
-    Ok(file)
-}
-
-fn ensure_safe_destination(
-    path: &Path,
-    destination: &same_file::Handle,
-    protected: &[&Path],
-) -> Result<()> {
-    for input in protected {
-        if same_file::Handle::from_path(input).map_err(error)? == *destination {
-            return Err(error(format!(
-                "VCD destination {} refers to input {}",
-                path.display(),
-                input.display()
-            )));
-        }
-    }
-    Ok(())
+fn wave_destination(path: &Path, protected: &[&Path]) -> Result<Destination> {
+    Destination::plan(path, protected.iter().copied()).map_err(|err| match err {
+        OutputError::Input(input) => error(format!(
+            "VCD destination {} refers to input {}",
+            path.display(),
+            input.display()
+        )),
+        _ => error(err),
+    })
 }
