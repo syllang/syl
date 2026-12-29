@@ -29,6 +29,9 @@ pub(crate) fn run(
         RunMode::Capabilities(options) => {
             crate::output::write_stdout(&crate::capabilities::render(&options))
         }
+        RunMode::Explain(options) => {
+            crate::output::write_stdout(&crate::explain::render(&options)?)
+        }
         RunMode::Init(path) => workflow::init(&path),
         RunMode::ImportSv(options) => {
             let project = resolve()?;

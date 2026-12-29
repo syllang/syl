@@ -23,6 +23,15 @@ pub(super) fn describe(path: &[&str]) -> Value {
              "fields": ["schema_version", "name", "version", "default_command", "argument_rules",
                         "arguments", "global_arguments", "commands", "diagnostics", "exit_codes"]},
         ]),
+        ["explain"] => json!([
+            text(),
+            {"stream": "stdout", "format": "json", "when_present": ["--json"],
+             "schema_version": crate::explain::SCHEMA_VERSION,
+             "fields": ["schema_version", "code", "summary", "suggestion", "example"],
+             "example_fields": ["args", "file", "before", "after", "severity"],
+             "optional_example_fields": ["supporting_file", "additional_files"],
+             "supporting_file_fields": ["file", "contents"], "additional_files_type": "array"},
+        ]),
         ["csr"] => json!([
             {"stream": "directory", "format": "csr", "path_arg": "--out-dir",
              "when_present": ["--out-dir"], "files": ["<name>.syl", "<name>.h", "<name>.rs", "<name>.md"]},

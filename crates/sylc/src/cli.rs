@@ -55,6 +55,8 @@ pub(crate) enum SylcCommand {
     Deps(crate::deps::Options),
     /// List commands, flags and machine-readable outputs without loading a project.
     Capabilities(crate::capabilities::Options),
+    /// Explain a diagnostic code and show a checked example correction.
+    Explain(crate::explain::Options),
     /// Type-check and run elaboration DRC without emitting SystemVerilog.
     Check(CheckArgs),
     /// Bind a SystemVerilog module to an extern cell using Verilator.
@@ -269,6 +271,7 @@ pub(crate) enum RunMode {
     ImportSv(crate::import_sv::Options),
     Csr(crate::csr::CsrArgs),
     Capabilities(crate::capabilities::Options),
+    Explain(crate::explain::Options),
     Init(PathBuf),
     Fmt(bool),
     Test(TestOptions),

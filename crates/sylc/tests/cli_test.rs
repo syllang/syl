@@ -210,3 +210,6 @@ mod deps_git_test;
 
 #[path = "cli_test/capabilities_test.rs"]
 mod capabilities_test;
+
+#[path = "cli_test/explain_test.rs"]
+mod explain_test;

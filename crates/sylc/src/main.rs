@@ -6,6 +6,7 @@ mod deps;
 mod diagnostics;
 mod dispatch;
 mod emit;
+mod explain;
 mod file_identity;
 mod formal;
 mod import_sv;
