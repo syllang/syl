@@ -1,0 +1,29 @@
+// One job at a time. Cancellation wins over start and completion.
+// Unused one-hot encodings return to Idle at the next clock edge.
+@layout(onehot)
+enum Phase { Idle, Busy, Done }
+
+@fsm(phase)
+cell JobController<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, start: in Bit,
+    finish: in Bit, accept: in Bit, cancel: in Bit,
+) -> status: Phase {
+    reg phase: Phase reset(rst, Phase.Idle)
+    next phase := match phase {
+        .Idle => select priority {
+            start and not cancel => Phase.Busy,
+            default => phase,
+        },
+        .Busy => select priority {
+            cancel => Phase.Idle,
+            finish => Phase.Done,
+            default => phase,
+        },
+        .Done => select priority {
+            cancel or accept => Phase.Idle,
+            default => phase,
+        },
+        _ => Phase.Idle,
+    }
+    status := phase
+}

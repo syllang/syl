@@ -1501,6 +1501,15 @@ syl_sema|field|syl_sema::contract::SymbolKey::discriminator|u32
 syl_sema|field|syl_sema::contract::SymbolKey::kind|SymbolKind
 syl_sema|field|syl_sema::contract::SymbolKey::module|Vec<String>
 syl_sema|field|syl_sema::contract::SymbolKey::name|String
+syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::enumeration|syl_hir::DefId
+syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::owner|syl_hir::DefId
+syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::recovery|Option<String>
+syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::register|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::reset|String
+syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::transitions|Vec<StateTransition>
+syl_sema|field|syl_sema::tir::checked::fsm::StateTransition::from|String
+syl_sema|field|syl_sema::tir::checked::fsm::StateTransition::span|syl_span::Span
+syl_sema|field|syl_sema::tir::checked::fsm::StateTransition::to|String
 syl_sema|field|syl_sema::tir::type_system::id::TypeId::0|usize
 syl_sema|function|syl_sema::contract::declaration_contracts|fn(module: &[String], text: &str, file: &syl_syntax::AstFile) -> Vec<DeclarationContract>
 syl_sema|function|syl_sema::contract::file_symbol_keys|fn(module: &[String], file: &syl_syntax::AstFile) -> Vec<SymbolKey>
@@ -1906,6 +1915,7 @@ syl_sema|method|syl_sema::tir::design::TirDesign::expr_phases|fn(self: &Self) ->
 syl_sema|method|syl_sema::tir::design::TirDesign::expr_types|fn(self: &Self) -> &BTreeMap<ExprId, TypeId>
 syl_sema|method|syl_sema::tir::design::TirDesign::hir|fn(self: &Self) -> &HirDesign
 syl_sema|method|syl_sema::tir::design::TirDesign::known_type_label|fn(self: &Self, id: ExprId) -> Option<String>
+syl_sema|method|syl_sema::tir::design::TirDesign::state_machines|fn(self: &Self) -> Result<Vec<StateMachine>, CompileError>
 syl_sema|method|syl_sema::tir::design::TirDesign::type_count|fn(self: &Self) -> usize
 syl_sema|method|syl_sema::tir::design::TirDesign::type_table|fn(self: &Self) -> &TirTypeTable
 syl_sema|method|syl_sema::tir::type_system::TirType::definition|fn(self: &Self) -> Option<DefId>
@@ -1995,6 +2005,8 @@ syl_sema|struct|syl_sema::summary::opaque::model::SummaryViewField|public
 syl_sema|struct|syl_sema::summary::opaque::model::SummaryView|public
 syl_sema|struct|syl_sema::summary::opaque::table::OpaqueSummaryTable|public
 syl_sema|struct|syl_sema::tir::builtin::BuiltinResolver|public
+syl_sema|struct|syl_sema::tir::checked::fsm::StateMachine|public
+syl_sema|struct|syl_sema::tir::checked::fsm::StateTransition|public
 syl_sema|struct|syl_sema::tir::checker::TypePhaseChecker|public
 syl_sema|struct|syl_sema::tir::design::TirDesign|public
 syl_sema|struct|syl_sema::tir::type_system::id::TypeId|public
@@ -2149,6 +2161,10 @@ syl_sema|use|SemanticSourceFile|named|source=input::SemanticSourceFile
 syl_sema|use|SemanticSourceFile|named|source=pipeline::SemanticSourceFile
 syl_sema|use|StageOutput|named|source=output::StageOutput
 syl_sema|use|StageOutput|named|source=pipeline::StageOutput
+syl_sema|use|StateMachine|named|source=checked::StateMachine
+syl_sema|use|StateMachine|named|source=fsm::StateMachine
+syl_sema|use|StateTransition|named|source=checked::StateTransition
+syl_sema|use|StateTransition|named|source=fsm::StateTransition
 syl_sema|use|SummaryCapability|named|source=model::SummaryCapability
 syl_sema|use|SummaryCapability|named|source=opaque::SummaryCapability
 syl_sema|use|SummaryCapability|named|source=summary::opaque::SummaryCapability
@@ -2361,10 +2377,15 @@ syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateEnumDiscriminan
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ElaborationIfRequiresBool|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::EnumDiscriminantNotOneHot|{ enum_name: String, variant: String, value: u64 }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::EnumDiscriminantOutOfRange|{ enum_name: String, variant: String, value: u64, width: u64 }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmIllegalState|{ register: String, enumeration: String, role: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmMissingTransition|{ register: String, state: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmUnreachableState|{ register: String, state: String, reset: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmUnsupportedTransition|{ register: String, reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::HardwareStatementInFn|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ImmutableAssignment|{ name: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidCdcSyncAttribute|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidElaborationExpression|unit
+syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidFsm|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidMatch|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidResetQualifier|{ detail: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::LiteralOutOfRange|{ value: i128, ty: String }

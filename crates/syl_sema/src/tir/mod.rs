@@ -2,6 +2,7 @@ mod binding;
 mod bit_ops;
 mod builtin;
 mod check;
+mod checked;
 mod checker;
 mod consts;
 mod design;
@@ -17,6 +18,7 @@ mod type_system;
 
 pub use binding::{BindingKind, BindingRef};
 pub use builtin::{BuiltinIntrinsic, BuiltinResolver};
+pub use checked::{StateMachine, StateTransition};
 pub(crate) use checker::HardwareBlockMode;
 pub use checker::TypePhaseChecker;
 pub(crate) use design::RemappedTirTables;

@@ -133,6 +133,7 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         let owner = self.current_owner()?;
+        let before = errors.len();
         self.check_generics(owner, &item.generics, errors)?;
         self.check_params(owner, &item.params, errors)?;
         self.check_cdc_attrs(
@@ -146,6 +147,9 @@ impl TypePhaseChecker {
         }
         let env = TirConstEnv::from_generics(owner, &item.generics, self);
         self.check_hardware_block(&item.body, &env, HardwareBlockMode::Normal, errors)?;
+        if errors.len() == before {
+            self.check_annotations(owner, item, errors);
+        }
         Ok(())
     }
 

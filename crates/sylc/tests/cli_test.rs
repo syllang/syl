@@ -698,6 +698,9 @@ mod strict_assertion_test;
 #[path = "cli_test/cuda_cache_test.rs"]
 mod cuda_cache_test;
 
+#[path = "cli_test/checked_hardware_test.rs"]
+mod checked_hardware_test;
+
 #[path = "cli_test/format_test.rs"]
 mod format_test;
 
