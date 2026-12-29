@@ -2972,6 +2972,7 @@ syl_session|method|syl_session::instance::resources::ResourceInputs::new|fn(mani
 syl_session|method|syl_session::instance::resources::ResourceInputs::override_paths|fn(self: &Self) -> impl Iterator<Item = &Path>
 syl_session|method|syl_session::instance::resources::ResourceInputs::path|fn(self: &Self, declared: &str) -> PathBuf
 syl_session|method|syl_session::instance::resources::ResourceInputs::read|fn(self: &Self, declared: &str) -> Result<Arc<str>, String>
+syl_session|method|syl_session::instance::resources::ResourceInputs::source|fn(self: &Self, declared: &str) -> ResourceSource
 syl_session|method|syl_session::instance::resources::ResourceInputs::validate|fn(self: &Self, selection: &HwSelection<'_>) -> std::result::Result<(), InstanceError>
 syl_session|method|syl_session::instance::resources::ResourceInputs::with_overrides|fn(manifest: Option<&ProjectManifest>, cwd: &Path, entries: impl IntoIterator<Item = (String, PathBuf)>) -> std::result::Result<Self, InstanceError>
 syl_session|method|syl_session::manifest::ProjectManifest::dependency_inputs|fn(self: &Self) -> &[PathBuf]

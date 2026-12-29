@@ -137,6 +137,21 @@ impl<'a> ResourceInputs<'a> {
         Ok(())
     }
 
+    /// Determine whether the declaration has an explicit image selection,
+    /// even when it points to the same file as the default lookup.
+    pub fn source(&self, declared: &str) -> ResourceSource {
+        if self.overrides.contains_key(declared) {
+            ResourceSource::Override
+        } else if self
+            .manifest
+            .is_some_and(|m| m.resources.contains_key(declared))
+        {
+            ResourceSource::Manifest
+        } else {
+            ResourceSource::Declaration
+        }
+    }
+
     /// Location used for this declaration. No filesystem access is performed.
     pub fn path(&self, declared: &str) -> PathBuf {
         if let Some(path) = self.overrides.get(declared) {
@@ -202,14 +217,8 @@ impl<'a> ResourceInputs<'a> {
                 "instance resource must be a portable relative path: {declared}"
             ));
         }
-        let source = if self.overrides.contains_key(declared) {
-            ResourceSource::Override
-        } else if self
-            .manifest
-            .is_some_and(|m| m.resources.contains_key(declared))
-        {
-            ResourceSource::Manifest
-        } else {
+        let source = self.source(declared);
+        if source == ResourceSource::Declaration {
             return Ok(InstanceResource {
                 declared: declared.into(),
                 source: ResourceSource::Declaration,
