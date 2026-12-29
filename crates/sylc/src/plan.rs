@@ -22,6 +22,7 @@ type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 #[command(group(clap::ArgGroup::new("capture").args(["replay", "case_out"]).multiple(true)))]
 pub(crate) struct PlanArgs {
     /// Run a version 1 JSON test plan (see examples/verification/skid_test.json).
+    /// With --instance, require the same top and effective parameter values.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["cycles", "reset_cycles", "filter"])]
     pub plan: Option<PathBuf>,
     /// Override the test plan's random seed.
@@ -50,9 +51,13 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
     let error = |e| cli_error("E_TEST_PLAN", format!("{}: {e}", path.display()));
     let plan = TestPlan::parse(&bytes).map_err(error)?;
     let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
-    analysis.validate_resources(plan.top())?;
-    // Keep the plan's top spelling and explicit overrides for binding and case export.
-    analysis.specialize_overrides(Some(plan.top()), plan.parameters(), "E_SIM")?;
+    if let Some(saved) = analysis.concrete_instance()? {
+        verify_selection(analysis, &plan, saved, path)?;
+    } else {
+        analysis.validate_resources(plan.top())?;
+        analysis.specialize_overrides(Some(plan.top()), plan.parameters(), "E_SIM")?;
+    }
+    // Keep the plan's own top spelling and explicit choices for binding and case export.
     let design = plan
         .design_with_images(hwir, |d| analysis.read_image(d))
         .map_err(|e| analysis.load_error(e))?;
@@ -111,6 +116,51 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
                 .with_code(f.code)
                 .with_source("sylc"),
         ));
+    }
+    Ok(())
+}
+
+/// The project has already verified the saved instance and its resource pins.
+/// Use the plan's own defaults, even if the saved instance overrides them.
+fn verify_selection(
+    analysis: &Analysis,
+    plan: &TestPlan,
+    saved: &syl_session::instance::Instance,
+    path: &Path,
+) -> Result<()> {
+    let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
+    let selected = hwir
+        .select_top(plan.top())
+        .map_err(|e| cli_error("E_SIM", e.to_string()))?;
+    let mismatch =
+        |message: String| cli_error("E_TEST_PLAN", format!("{}: {message}", path.display()));
+    // HWIR names are unique within this verified snapshot, including when
+    // two different modules share a Syl short name.
+    if selected.top().name() != saved.module() {
+        return Err(mismatch(format!(
+            "plan top {} differs from saved instance top {}",
+            plan.top(),
+            saved.top()
+        )));
+    }
+    let effective = analysis.specialize_selected(plan.top(), plan.parameters(), "E_SIM")?;
+    if &effective != saved.parameters() {
+        let show = |values: &syl_session::hardware::Bindings| {
+            values
+                .iter()
+                .map(|(name, value)| match value {
+                    syl_session::hardware::ParamValue::Nat(n) => format!("{name}={n}"),
+                    syl_session::hardware::ParamValue::Bool(b) => format!("{name}={b}"),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        return Err(mismatch(format!(
+            "effective plan parameters ({}) differ from saved instance {} ({})",
+            show(&effective),
+            saved.top(),
+            show(saved.parameters())
+        )));
     }
     Ok(())
 }

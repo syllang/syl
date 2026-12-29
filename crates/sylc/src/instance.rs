@@ -191,13 +191,7 @@ impl<'a> Concrete<'a> {
         parse_code: &str,
         invalid_code: &str,
     ) -> Result<Self> {
-        if let Some(instance) = analysis.instance() {
-            if instance.mode() == InstanceMode::Template {
-                return Err(cli_error(
-                    "E_CLI",
-                    "this command requires a concrete instance. Export it without --template",
-                ));
-            }
+        if let Some(instance) = analysis.concrete_instance()? {
             return Ok(Self {
                 top: Some(instance.top()),
                 parameters: Cow::Borrowed(instance.parameters()),
@@ -220,6 +214,16 @@ impl<'a> Concrete<'a> {
 }
 
 impl Analysis<'_> {
+    pub(super) fn concrete_instance(&self) -> Result<Option<&Instance>> {
+        match self.instance() {
+            Some(instance) if instance.mode() == InstanceMode::Template => Err(cli_error(
+                "E_CLI",
+                "this command requires a concrete instance. Export it without --template",
+            )),
+            instance => Ok(instance),
+        }
+    }
+
     /// Check explicit overrides on this snapshot. Leave ambiguous selectors
     /// and externally modeled tops to the consumer's own resolution path.
     pub(super) fn specialize_overrides(
@@ -243,11 +247,22 @@ impl Analysis<'_> {
         let Some(name) = selected.filter(|name| hw.select_top(name).is_ok()) else {
             return Ok(None);
         };
+        self.specialize_selected(name, overrides, invalid_code)
+            .map(Some)
+    }
+
+    /// Evaluate a selected module's complete parameter set, including defaults.
+    pub(super) fn specialize_selected(
+        &self,
+        name: &str,
+        overrides: &Bindings,
+        invalid_code: &str,
+    ) -> Result<Bindings> {
         let (parameters, _) = syl_session::instance::specialize(&self.snapshot, name, overrides)
             .map_err(|e| match e {
                 InstanceError::Invalid(reason) => cli_error(invalid_code, reason),
                 other => diagnostic(other),
             })?;
-        Ok(Some(parameters))
+        Ok(parameters)
     }
 }
