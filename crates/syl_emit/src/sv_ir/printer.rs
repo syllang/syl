@@ -4,6 +4,10 @@ use super::{
     SvExpr, SvInstance, SvItem, SvModule, SvParam, SvParamDefault, SvResetMode, SvResetPolarity,
     SvWireKind,
 };
+use crate::{
+    SvSymbol,
+    symbols::{Recorder, else_label},
+};
 
 /// Owns the output buffer while rendering backend IR.
 ///
@@ -12,6 +16,7 @@ use super::{
 /// textual spelling of nested expressions.
 struct SvPrinter<'a> {
     out: &'a mut String,
+    recorder: Option<&'a mut Recorder>,
     parameter_default: bool,
     uses_hex: bool,
     failure_groups: usize,
@@ -19,10 +24,11 @@ struct SvPrinter<'a> {
     next_select: usize,
 }
 
-pub(crate) fn text(modules: &[SvModule], header: bool) -> String {
+pub(crate) fn text(modules: &[SvModule], header: bool, recorder: Option<&mut Recorder>) -> String {
     let mut out = String::new();
     SvPrinter {
         out: &mut out,
+        recorder,
         uses_hex: false,
         parameter_default: false,
         failure_groups: 0,
@@ -43,6 +49,7 @@ fn render_expression(expr: &SvExpr, parameter_default: bool) -> String {
     let mut out = String::new();
     SvPrinter {
         out: &mut out,
+        recorder: None,
         uses_hex: false,
         parameter_default,
         failure_groups: 0,
@@ -86,11 +93,22 @@ impl<'a> SvPrinter<'a> {
             self.out.push_str(" *)\n");
         }
     }
+    fn identifier(&mut self, kind: &'static str, name: &str, decorate: impl FnOnce(&mut SvSymbol)) {
+        if let Some(recorder) = &mut self.recorder {
+            recorder.declare(kind, name, self.out.len(), decorate);
+        }
+        self.out.push_str(name);
+    }
+
     fn module(&mut self, module: &SvModule) {
+        if let Some(recorder) = &mut self.recorder {
+            recorder.module(module);
+        }
         self.failure_groups = 0;
         self.doc(0, module.doc.as_deref());
         self.attrs("", &module.attrs);
-        self.out.push_str(&format!("module {}", module.name));
+        self.out.push_str("module ");
+        self.identifier("module", &module.name, |_| {});
         if !module.params.is_empty() {
             self.out.push_str(" #(\n");
             for (idx, param) in module.params.iter().enumerate() {
@@ -114,13 +132,15 @@ impl<'a> SvPrinter<'a> {
                     ","
                 };
                 self.doc(4, port.doc.as_deref());
-                self.out.push_str(&format!(
-                    "    {} {}{}{}\n",
-                    <&'static str>::from(port.direction),
-                    range_prefix(&port.width),
-                    port.name,
-                    comma
-                ));
+                let direction = <&'static str>::from(port.direction);
+                self.out
+                    .push_str(&format!("    {direction} {}", range_prefix(&port.width)));
+                self.identifier("port", &port.name, |symbol| {
+                    symbol.width = Some(port.width.clone());
+                    symbol.direction = Some(direction);
+                });
+                self.out.push_str(comma);
+                self.out.push('\n');
             }
             self.out.push_str(");\n");
         }
@@ -140,7 +160,14 @@ impl<'a> SvPrinter<'a> {
             SvParamDefault::String(text) => {
                 self.doc(4, param.doc.as_deref());
                 // Yosys infers the type from the string literal.
-                self.out.push_str(&format!("    `ifdef YOSYS\n    parameter {} = {text}{comma}\n    `else\n    parameter string {} = {text}{comma}\n    `endif\n",param.name,param.name));
+                self.out.push_str("    `ifdef YOSYS\n    parameter ");
+                self.identifier("parameter", &param.name, |_| {});
+                self.out.push_str(&format!(
+                    " = {text}{comma}\n    `else\n    parameter string "
+                ));
+                self.identifier("parameter", &param.name, |_| {});
+                self.out
+                    .push_str(&format!(" = {text}{comma}\n    `endif\n"));
                 return;
             }
             SvParamDefault::ComputedNat(expr) => {
@@ -156,10 +183,9 @@ impl<'a> SvPrinter<'a> {
             }
         };
         self.doc(4, param.doc.as_deref());
-        self.out.push_str(&format!(
-            "    parameter {} = {default}{comma}\n",
-            param.name
-        ));
+        self.out.push_str("    parameter ");
+        self.identifier("parameter", &param.name, |_| {});
+        self.out.push_str(&format!(" = {default}{comma}\n"));
     }
 
     fn doc(&mut self, indent: usize, doc: Option<&str>) {
@@ -176,6 +202,20 @@ impl<'a> SvPrinter<'a> {
         }
     }
 
+    fn generate_body(&mut self, label: &str, items: &[SvItem], indent: usize) {
+        self.identifier("generate", label, |_| {});
+        self.out.push('\n');
+        if let Some(recorder) = &mut self.recorder {
+            recorder.scope.push(label.into());
+        }
+        for item in items {
+            self.item(item, indent, true);
+        }
+        if let Some(recorder) = &mut self.recorder {
+            recorder.scope.pop();
+        }
+    }
+
     fn item(&mut self, item: &SvItem, indent: usize, in_generate: bool) {
         // Keep temporaries in their generate block, after any declarations
         // referenced by the receiver and before the item that uses them.
@@ -184,6 +224,9 @@ impl<'a> SvPrinter<'a> {
         self.render_item(item, indent, in_generate);
         if self.select_wires.len() > wires {
             self.out.insert_str(start, &self.select_wires[wires..]);
+            if let Some(recorder) = &mut self.recorder {
+                recorder.prepend_wires(start, wires..self.select_wires.len());
+            }
             self.select_wires.truncate(wires);
         }
     }
@@ -191,7 +234,9 @@ impl<'a> SvPrinter<'a> {
     fn render_item(&mut self, item: &SvItem, indent: usize, in_generate: bool) {
         let mut pad = " ".repeat(indent);
         if let SvItem::GenerateFor { genvar, .. } = item {
-            self.out.push_str(&format!("{pad}genvar {genvar};\n"));
+            self.out.push_str(&format!("{pad}genvar "));
+            self.identifier("genvar", genvar, |_| {});
+            self.out.push_str(";\n");
         }
         // Nested conditional and loop constructs share the enclosing SV
         // generate region. Only a module-level construct opens a new region.
@@ -204,7 +249,9 @@ impl<'a> SvPrinter<'a> {
         match item {
             SvItem::Source(comment) => self.doc(indent, Some(comment)),
             SvItem::LocalParam { name, value } => {
-                self.out.push_str(&format!("{pad}localparam {name} = "));
+                self.out.push_str(&format!("{pad}localparam "));
+                self.identifier("localparam", name, |_| {});
+                self.out.push_str(" = ");
                 self.expr(value);
                 self.out.push_str(";\n");
             }
@@ -220,12 +267,20 @@ impl<'a> SvPrinter<'a> {
                 } else {
                     ""
                 };
-                self.out
-                    .push_str(&format!("{pad}wire {range}{name}{hint};\n"));
+                self.out.push_str(&format!("{pad}wire {range}"));
+                let kind = if *kind == SvWireKind::IndexBase {
+                    "temporary"
+                } else {
+                    "signal"
+                };
+                self.identifier(kind, name, |s| s.width = Some(width.clone()));
+                self.out.push_str(&format!("{hint};\n"));
             }
             SvItem::Reg { width, name } => {
                 self.out
-                    .push_str(&format!("{pad}reg {}{};\n", range_prefix(width), name));
+                    .push_str(&format!("{pad}reg {}", range_prefix(width)));
+                self.identifier("register", name, |s| s.width = Some(width.clone()));
+                self.out.push_str(";\n");
             }
             SvItem::Attributes(attrs) => self.attrs(&pad, attrs),
             SvItem::MemoryDecl {
@@ -241,10 +296,13 @@ impl<'a> SvPrinter<'a> {
                     .filter(|d| *d > 0)
                     .map(|d| (d - 1).to_string())
                     .unwrap_or_else(|| format!("({depth})-1"));
-                self.out.push_str(&format!(
-                    "{pad}reg {}{name} [0:{last}];\n",
-                    range_prefix(elem_width)
-                ));
+                self.out
+                    .push_str(&format!("{pad}reg {}", range_prefix(elem_width)));
+                self.identifier("memory", name, |symbol| {
+                    symbol.width = Some(elem_width.clone());
+                    symbol.depth = Some(depth.clone());
+                });
+                self.out.push_str(&format!(" [0:{last}];\n"));
                 if let Some(file) = init_file {
                     self.out
                         .push_str(&format!("{pad}initial $readmemh({file:?}, {name});\n"));
@@ -409,16 +467,11 @@ impl<'a> SvPrinter<'a> {
             } => {
                 self.out.push_str(&format!("{pad}if ("));
                 self.out.push_str(&parameter_expression(cond));
-                self.out.push_str(&format!(") begin : {label}\n"));
-                for item in then_items {
-                    self.item(item, pad.len() + 2, true);
-                }
+                self.out.push_str(") begin : ");
+                self.generate_body(label, then_items, pad.len() + 2);
                 if !else_items.is_empty() {
-                    self.out
-                        .push_str(&format!("{pad}end else begin : {label}_else\n"));
-                    for item in else_items {
-                        self.item(item, pad.len() + 2, true);
-                    }
+                    self.out.push_str(&format!("{pad}end else begin : "));
+                    self.generate_body(&else_label(label), else_items, pad.len() + 2);
                 }
                 self.out.push_str(&format!("{pad}end\n"));
             }
@@ -434,10 +487,8 @@ impl<'a> SvPrinter<'a> {
                 self.out.push_str(&format!("; {genvar} < "));
                 self.expr(end);
                 self.out
-                    .push_str(&format!("; {genvar} = {genvar} + 1) begin : {label}\n"));
-                for item in items {
-                    self.item(item, pad.len() + 2, true);
-                }
+                    .push_str(&format!("; {genvar} = {genvar} + 1) begin : "));
+                self.generate_body(label, items, pad.len() + 2);
                 self.out.push_str(&format!("{pad}end\n"));
             }
             SvItem::InitialError { message } => {
@@ -465,7 +516,11 @@ impl<'a> SvPrinter<'a> {
                 .join(", ");
             self.out.push_str(&format!(" #({params})"));
         }
-        self.out.push_str(&format!(" {} (", instance.name));
+        self.out.push(' ');
+        self.identifier("instance", &instance.name, |s| {
+            s.target = Some(instance.module.clone())
+        });
+        self.out.push_str(" (");
         for (idx, connection) in instance.connections.iter().enumerate() {
             if idx > 0 {
                 self.out.push_str(", ");

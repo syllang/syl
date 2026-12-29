@@ -186,8 +186,13 @@ impl SvPrinter<'_> {
                 let width = self.render_operand(&args[2]);
                 let wire = format!("syl$part{}", self.next_select);
                 self.next_select += 1;
+                let bits = format!("$bits($unsigned({source}))+({width})");
+                self.select_wires.push_str(&format!("  wire [{bits}-1:0] "));
+                if let Some(recorder) = &mut self.recorder {
+                    recorder.wire(&wire, self.select_wires.len(), bits);
+                }
                 self.select_wires.push_str(&format!(
-                    "  wire [$bits($unsigned({source}))+({width})-1:0] {wire} = {{{{{width}{{1'bx}}}}, $unsigned({source})}};\n"
+                    "{wire} = {{{{{width}{{1'bx}}}}, $unsigned({source})}};\n"
                 ));
                 self.out.push_str(&format!(
                     "((32'($unsigned({base})) >= $bits({wire})-({width}) || |($unsigned({base}) >> 32)) ? {{{width}{{1'bx}}}} : {wire}[$clog2($bits({wire}))'({base}) +: {width}])"

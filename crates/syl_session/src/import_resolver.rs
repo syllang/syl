@@ -50,6 +50,13 @@ impl<V: Vfs> ImportResolver<V> {
             .chain(self.default_std.path())
     }
 
+    pub(crate) fn embedded_source(
+        &self,
+        document: &crate::SourceDocument,
+    ) -> Option<&'static crate::stdlib::EmbeddedSource> {
+        self.default_std.embedded_source(document)
+    }
+
     pub fn resolve_use<F>(&self, parts: &[String], mut overlay_exists: F) -> Option<PathBuf>
     where
         F: FnMut(&Path) -> bool,

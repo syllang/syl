@@ -6,10 +6,14 @@ use crate::{
     output::{write_outputs, write_stdout},
     project::{Analysis, missing_graph},
     project_error_io,
+    source_map::{Artifact, SourceLookup},
 };
-use std::{fs, path::Path};
-use syl_emit::{EmitOptions, SourceLocation, SourceLocationLookup, SystemVerilogBackend};
-use syl_span::{Diagnostic, SourceMap, Span};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use syl_emit::{EmitOptions, SystemVerilogBackend};
+use syl_span::Diagnostic;
 
 pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Diagnostic>> {
     let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
@@ -48,17 +52,58 @@ pub(crate) fn run(analysis: &Analysis, output: OutputArgs) -> Result<(), Box<Dia
                 &filelist
             },
         ));
+        let map;
+        if let Some(path) = output.source_map {
+            map = Artifact::Split(&bundle).json(
+                analysis.snapshot.source_map(),
+                Some(&directory),
+                output.top.is_some(),
+                output.source_comments,
+            )?;
+            outputs.push((path, &map));
+        }
         return write_outputs(outputs, analysis.protected());
+    }
+    if let Some(path) = output.source_map {
+        let mapped = backend
+            .emit_mapped_with_options(hwir, output.top.as_deref(), &options, Some(&lookup))
+            .map_err(emit_error)?;
+        let map = Artifact::Combined(&mapped).json(
+            analysis.snapshot.source_map(),
+            output.out_path.as_deref(),
+            output.top.is_some(),
+            output.source_comments,
+        )?;
+        return write_source(
+            analysis,
+            output.out_path,
+            mapped.content(),
+            Some((path, &map)),
+        );
     }
     let verilog = match output.top.as_deref() {
         Some(top) => backend.emit_top_with_options(hwir, top, &options, Some(&lookup)),
         None => backend.emit_with_options(hwir, &options, Some(&lookup)),
     }
     .map_err(emit_error)?;
-    if let Some(path) = output.out_path {
-        write_outputs(vec![(path, &verilog)], analysis.protected())
+    write_source(analysis, output.out_path, &verilog, None)
+}
+
+fn write_source(
+    analysis: &Analysis,
+    output: Option<PathBuf>,
+    verilog: &str,
+    map: Option<(PathBuf, &str)>,
+) -> Result<(), Box<Diagnostic>> {
+    if let Some(path) = output {
+        let mut files = vec![(path, verilog)];
+        files.extend(map);
+        write_outputs(files, analysis.protected())
     } else {
-        write_stdout(&verilog)
+        if let Some(map) = map {
+            write_outputs(vec![map], analysis.protected())?;
+        }
+        write_stdout(verilog)
     }
 }
 
@@ -105,14 +150,4 @@ fn emit_error(error: syl_emit::CompileError) -> Box<Diagnostic> {
         _ => "E_EMIT",
     };
     cli_error(code, error.to_string())
-}
-
-struct SourceLookup<'a>(&'a SourceMap);
-impl SourceLocationLookup for SourceLookup<'_> {
-    fn lookup(&self, index: usize, offset: usize) -> Option<SourceLocation> {
-        let id = syl_span::SourceId::new(index);
-        let file = self.0.file(id)?;
-        let position = file.utf16_range(Span::new_in(id, offset, offset))?.start;
-        Some(SourceLocation::new(file.uri(), position.line + 1))
-    }
 }

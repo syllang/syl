@@ -180,6 +180,7 @@ fn multi_file_options_require_emission_and_consistent_destinations() {
         vec!["--out-dir", "dir"],
         vec!["--filelist", "list"],
         vec!["--source-comments"],
+        vec!["--source-map", "map.json"],
     ] {
         for before in [true, false] {
             let mut args = vec!["sylc"];
@@ -197,6 +198,14 @@ fn multi_file_options_require_emission_and_consistent_destinations() {
         vec!["sylc", "--out", "one", "emit", "--out-dir", "many"],
         vec!["sylc", "emit", "--out", "one", "--out-dir", "many"],
         vec!["sylc", "--filelist", "list"],
+        vec![
+            "sylc",
+            "--source-map",
+            "a.json",
+            "emit",
+            "--source-map",
+            "b.json",
+        ],
     ] {
         assert!(parse(&args).is_err(), "{args:?}");
     }

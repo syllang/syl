@@ -5,6 +5,8 @@ pub use files::{
 };
 mod lower;
 mod sv_ir;
+mod symbols;
+pub use symbols::{EmittedSvSource, SvModuleMap, SvSymbol};
 mod temporaries;
 
 use syl_hw::{HwNormalizer, ParametricHwDesign};
@@ -121,7 +123,7 @@ impl SystemVerilogBackend {
 
     /// Emits a debug dump of the generated SV module structure.
     pub fn debug_dump(&self, hwir: &ParametricHwDesign) -> Result<String, CompileError> {
-        let design = self.compile_sv_design(hwir, None, false, None)?;
+        let design = Self::compile_sv_design(hwir, None, false, None)?;
         Ok(design.debug_dump())
     }
 
@@ -137,7 +139,7 @@ impl SystemVerilogBackend {
         options: &EmitOptions,
         lookup: Option<&dyn SourceLocationLookup>,
     ) -> Result<String, CompileError> {
-        self.emit_text(hwir, None, options, lookup)
+        Self::emit_text(hwir, None, options, lookup, None)
     }
 
     /// Emit one non-external top and its dependencies, in dependency order.
@@ -149,25 +151,24 @@ impl SystemVerilogBackend {
         options: &EmitOptions,
         lookup: Option<&dyn SourceLocationLookup>,
     ) -> Result<String, CompileError> {
-        self.emit_text(hwir, Some(top), options, lookup)
+        Self::emit_text(hwir, Some(top), options, lookup, None)
     }
 
     fn emit_text(
-        &self,
         hwir: &ParametricHwDesign,
         top: Option<&str>,
         options: &EmitOptions,
         lookup: Option<&dyn SourceLocationLookup>,
+        recorder: Option<&mut symbols::Recorder>,
     ) -> Result<String, CompileError> {
-        let design = self.compile_sv_design(hwir, top, options.source_comments, lookup)?;
-        let text = sv_ir::printer::text(&design.modules, options.header_comment);
+        let design = Self::compile_sv_design(hwir, top, options.source_comments, lookup)?;
+        let text = sv_ir::printer::text(&design.modules, options.header_comment, recorder);
         check::SvBackendValidator::new(&design).validate()?;
         check::SvSourceValidator::new().validate(&text)?;
         Ok(text)
     }
 
     fn compile_sv_design(
-        &self,
         hwir: &ParametricHwDesign,
         top: Option<&str>,
         source_comments: bool,
