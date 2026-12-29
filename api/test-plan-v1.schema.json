@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl native test plan v1",
+  "description": "Input to sylc test --plan. The compiler checks signal directions, aliases, clocks, resets, widths, budget and scheduling rules against the concrete design.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "top", "steps"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "top": {"type": "string", "pattern": "\\S"},
+    "params": {
+      "type": "object",
+      "additionalProperties": {"oneOf": [{"$ref": "#/$defs/unsigned"}, {"type": "boolean"}]}
+    },
+    "seed": {"$ref": "#/$defs/unsigned", "default": 0},
+    "clocks": {"type": "object", "additionalProperties": {"$ref": "#/$defs/clock"}},
+    "resets": {"type": "object", "additionalProperties": {"$ref": "#/$defs/reset"}},
+    "observe": {
+      "type": "object",
+      "description": "Define read-only aliases by name. Refer to an alias as @name in a read position.",
+      "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+      "additionalProperties": {"$ref": "#/$defs/name"}
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 65536,
+      "items": {"$ref": "#/$defs/step"}
+    },
+    "monitors": {"type": "object", "additionalProperties": {"$ref": "#/$defs/monitor"}},
+    "scoreboards": {"type": "object", "additionalProperties": {"$ref": "#/$defs/scoreboard"}},
+    "coverage": {"type": "object", "additionalProperties": {"$ref": "#/$defs/bin"}}
+  },
+  "$defs": {
+    "name": {"type": "string", "minLength": 1},
+    "unsigned": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+    "duration": {"type": "integer", "minimum": 1, "maximum": 1000000},
+    "literal": {
+      "oneOf": [
+        {"$ref": "#/$defs/unsigned"},
+        {"type": "boolean"},
+        {"type": "string", "pattern": "^(0b)?[01xzXZ]+$", "description": "Exact-width binary literal."}
+      ]
+    },
+    "values": {"type": "object", "additionalProperties": {"$ref": "#/$defs/literal"}},
+    "clock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["period"],
+      "properties": {
+        "period": {"$ref": "#/$defs/unsigned", "minimum": 1},
+        "phase": {"$ref": "#/$defs/unsigned", "default": 0}
+      }
+    },
+    "reset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ticks"],
+      "properties": {"ticks": {"$ref": "#/$defs/duration"}}
+    },
+    "random": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "max"],
+      "properties": {
+        "min": {"$ref": "#/$defs/unsigned"},
+        "max": {"$ref": "#/$defs/unsigned"},
+        "hold": {"type": "boolean", "default": false}
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "drive": {"$ref": "#/$defs/values", "propertyNames": {"pattern": "^[^@]"}},
+        "random": {"type": "object", "propertyNames": {"pattern": "^[^@]"}, "additionalProperties": {"$ref": "#/$defs/random"}},
+        "repeat": {"$ref": "#/$defs/duration", "default": 1},
+        "ticks": {"$ref": "#/$defs/duration", "default": 1},
+        "wait": {"$ref": "#/$defs/wait"},
+        "handshake": {"$ref": "#/$defs/handshake"},
+        "expect": {"$ref": "#/$defs/values"}
+      },
+      "anyOf": [
+        {"required": ["ticks"]},
+        {"required": ["wait"]},
+        {"required": ["handshake"]},
+        {"required": ["drive"], "properties": {"drive": {"minProperties": 1}}},
+        {"required": ["random"], "properties": {"random": {"minProperties": 1}}},
+        {"required": ["expect"], "properties": {"expect": {"minProperties": 1}}}
+      ],
+      "dependentSchemas": {
+        "ticks": {"not": {"anyOf": [{"required": ["wait"]}, {"required": ["handshake"]}]}},
+        "wait": {"not": {"required": ["handshake"]}}
+      }
+    },
+    "wait": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["until", "timeout"],
+      "properties": {
+        "until": {"$ref": "#/$defs/values", "minProperties": 1},
+        "timeout": {"$ref": "#/$defs/duration"}
+      }
+    },
+    "handshake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clock", "valid", "ready", "timeout"],
+      "properties": {
+        "clock": {"$ref": "#/$defs/name"},
+        "valid": {"$ref": "#/$defs/name"},
+        "ready": {"$ref": "#/$defs/name"},
+        "timeout": {"$ref": "#/$defs/duration"}
+      }
+    },
+    "monitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expect"],
+      "properties": {
+        "clock": {"$ref": "#/$defs/name"},
+        "when": {"$ref": "#/$defs/values"},
+        "expect": {"$ref": "#/$defs/values", "minProperties": 1}
+      }
+    },
+    "scoreboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "expected"],
+      "properties": {
+        "clock": {"$ref": "#/$defs/name"},
+        "when": {"$ref": "#/$defs/values"},
+        "port": {"$ref": "#/$defs/name"},
+        "expected": {"type": "array", "minItems": 1, "maxItems": 65536, "items": {"$ref": "#/$defs/literal"}}
+      }
+    },
+    "bin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["when"],
+      "properties": {
+        "clock": {"$ref": "#/$defs/name"},
+        "when": {"$ref": "#/$defs/values", "minProperties": 1},
+        "min_hits": {"type": "integer", "minimum": 0, "maximum": 1000000, "default": 1}
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 //! Test verdicts and formal results can accompany nonzero exits. Exported
 //! stimulus arrays are inputs for sim, distinct from standalone witnesses.
-use super::text;
+use super::{super::protocols, text};
 use serde_json::{Value, json};
 
 pub(super) fn test() -> Value {
@@ -28,6 +28,9 @@ pub(super) fn test() -> Value {
          "schema_version": 1,
          "fields": ["schema_version", "top", "params", "seed", "status", "ticks", "cycles", "checks",
                     "assertions", "monitors", "scoreboards", "coverage", "logs", "omitted_logs", "failure", "replay"],
+         "optional_fields": ["observations"],
+         "observation_fields": ["path", "width", "value", "tick", "cycle", "phase"],
+         "observation_phases": ["drive", "pre", "rising", "falling", "post"],
          "statuses": ["PASS", "FAIL"], "nullable": ["failure", "replay"],
          "failure_fields": ["code", "step", "iteration", "tick", "cycle", "phase", "message", "path",
                             "observer", "transaction", "expected", "observed"],
@@ -51,7 +54,9 @@ pub(super) fn test() -> Value {
 
 pub(super) fn sim() -> Value {
     json!([
-        {"stream": "stdout", "format": "text"},
+        {"stream": "stdout", "format": "text", "when_absent": ["--interactive"]},
+        {"stream": "stdout", "format": "jsonl", "when_present": ["--interactive"],
+         "schema_version": 1, "schema_path": protocols::SIM_RESPONSE},
         {"stream": "file", "format": "vcd", "path_arg": "--vcd", "when_present": ["--vcd"]},
         {"stream": "file", "format": "vcd", "path_arg": "--replay-vcd",
          "when_present": ["--replay-vcd"], "on": "batch_assertion_failure"},
@@ -79,16 +84,14 @@ pub(super) fn formal(cover: bool) -> Value {
                    "environment", "assertions", "goal", "depth", "solver_depth", "solver", "timeout_seconds",
                    "status", "message"],
         "environment_fields": ["clock", "synchronous_reset", "hold_valid_and_payload_after_stall"],
-        "optional_fields": ["solver_witness", "native_replay"],
+        "optional_fields": ["solver_witness", "native_replay", "properties", "properties_sha256"],
         "native_replay_statuses": ["reproduced", "unavailable"],
         "success_statuses": success, "failure_diagnostics_by_status": failures,
     });
     if cover {
-        result["optional_fields"] = json!([
-            "solver_witness",
-            "native_replay",
-            "cover_cycle",
-            "unspecified_initial_memory_bits"
+        result["optional_fields"].as_array_mut().unwrap().extend([
+            json!("cover_cycle"),
+            json!("unspecified_initial_memory_bits"),
         ]);
     }
     let mut file = result.clone();
@@ -106,9 +109,13 @@ pub(super) fn formal(cover: bool) -> Value {
         {"stream": "directory", "format": "sby", "path_arg": "--out-dir", "must_be_new": true,
          "default": "target/syl-formal/<module>-<mode>-<index>",
          "files": ["design.sv", "harness.sv", "formal.sby"], "optional_files": ["sby.log", "sby-version.log", "run/"]},
+        {"stream": "file", "format": "json", "path_arg": "--out-dir", "filename": "properties.json",
+         "when_present": ["--properties"], "schema_version": 1, "schema_path": protocols::PROPERTIES,
+         "fields": ["schema_version", "properties"]},
         {"stream": "file", "format": "json", "path_arg": "--out-dir", "filename": "counterexample.json",
          "on": "native_replay_reproduced", "schema_version": 1,
          "fields": ["schema_version", "top", "parameters", "environment", "expected", "witness"],
+         "optional_fields": ["properties"],
          "consumer": ["replay", "--witness"]},
         {"stream": "file", "format": "json", "path_arg": "--out-dir", "filename": "stimulus.json",
          "on": "native_replay_reproduced", "schema_version": null, "type": "array",

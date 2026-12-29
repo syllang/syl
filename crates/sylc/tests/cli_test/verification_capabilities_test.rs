@@ -1,0 +1,302 @@
+//! Exercise the public protocol examples directly against the built compiler.
+use super::*;
+use std::{io::Write, process::Stdio};
+
+const SKID: &str = include_str!("../../../../examples/formal/checked_skid.syl");
+
+fn guide_block(lang: &str, needle: &str) -> &'static str {
+    include_str!("../../../../docs/verification-protocol.md")
+        .split("```")
+        .skip(1)
+        .step_by(2)
+        .filter_map(|block| block.split_once('\n'))
+        .find_map(|(tag, body)| (tag == lang && body.contains(needle)).then_some(body))
+        .unwrap_or_else(|| panic!("missing {lang} example containing {needle}"))
+}
+
+fn schema(path: &Value) -> Value {
+    read(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(path.as_str().unwrap()),
+    )
+}
+
+fn interactive(p: &TestProject, args: &[&str], input: &str) -> Vec<Value> {
+    let mut proc = Command::new(env!("CARGO_BIN_EXE_sylc"))
+        .current_dir(&p.0)
+        .args(["sim", "--interactive", JSON])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    proc.stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = proc.wait_with_output().unwrap();
+    success(&out);
+    assert_eq!(report(&out)["diagnostics"], json!([]));
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn session_inventory_and_wire_examples_agree() {
+    let p = TestProject::new();
+    let data = inventory(&p);
+    let sim = named(&data["commands"], "sim");
+    let spec = &sim["interactive_protocol"];
+    assert_eq!(spec["option"], "--interactive");
+    assert_eq!(spec["transport"], "stdio");
+    assert_eq!(spec["format"], "jsonl");
+    assert_eq!(spec["max_in_flight"], 1);
+    assert_eq!(spec["max_request_bytes"], 1024 * 1024);
+    let outputs: Vec<_> = sim["outputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["stream"] == "stdout")
+        .collect();
+    assert_eq!(outputs.len(), 2);
+    let ordinary = outputs.iter().find(|o| o["format"] == "text").unwrap();
+    assert_eq!(ordinary["when_absent"], json!(["--interactive"]));
+    let stream = outputs.iter().find(|o| o["format"] == "jsonl").unwrap();
+    assert_eq!(stream["when_present"], json!(["--interactive"]));
+    assert_eq!(stream["schema_version"], spec["version"]);
+    assert_eq!(stream["schema_path"], spec["response_schema_path"]);
+    let requests = schema(&spec["request_schema_path"]);
+    let responses = schema(&spec["response_schema_path"]);
+    let example = guide_block("jsonl", "buffered.head");
+    let ops: BTreeSet<String> = example
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<Value>(line).unwrap()["op"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(ops.len(), spec["operations"].as_array().unwrap().len());
+    for op in &ops {
+        assert!(spec["operations"].as_array().unwrap().contains(&json!(op)));
+        assert_eq!(
+            requests["$defs"][op.as_str()]["properties"]["op"]["const"],
+            *op
+        );
+    }
+    p.write("skid_test.syl", SKID);
+    let lines = interactive(&p, &["skid_test.syl", "--top", "CheckedSkid"], example);
+    assert_eq!(lines.len(), example.lines().count() + 1);
+    let ready = &lines[0];
+    assert_eq!(ready["event"], spec["first_event"]);
+    assert_eq!(ready["schema_version"], spec["version"]);
+    assert_fields(ready, &responses["$defs"]["ready"]["required"]);
+    assert_fields(&ready["ports"][0], &responses["$defs"]["port"]["required"]);
+    assert_eq!(lines[1]["signals"].as_array().unwrap().len(), 4);
+    assert!(lines[1]["next_offset"].is_number());
+    assert_eq!(lines[2]["signals"][0]["path"], "CheckedSkid.buffered.head");
+    assert_fields(
+        &lines[2]["signals"][0],
+        &responses["$defs"]["signal"]["required"],
+    );
+    assert_fields(
+        &lines[2]["signals"][0]["source"],
+        &responses["$defs"]["source"]["required"],
+    );
+    assert_eq!(lines[2]["signals"][1]["path"], "CheckedSkid.down.payload");
+    assert_eq!(
+        lines[5]["values"],
+        json!({"buffered.full":"0","buffered.push":"1"})
+    );
+    assert_eq!(lines[6]["ok"], true);
+    let sample: Value = serde_json::from_str(guide_block("json", "\"values\"")).unwrap();
+    assert_fields(&sample, &responses["$defs"]["sample"]["required"]);
+    assert_eq!(lines[7], sample);
+    assert_eq!(lines[8], json!({"ok":true}));
+}
+
+#[test]
+fn interactive_flag_constraints_hold_before_the_greeting() {
+    let p = TestProject::new();
+    let data = inventory(&p);
+    let sim = named(&data["commands"], "sim");
+    let flag = named(&sim["arguments"], "--interactive");
+    let base = ["sim", "--top", "Top", "dut_test.syl", "--interactive"];
+    p.write("dut_test.syl", CLEAN);
+    let conflicts = sim["runtime_constraints"]["conflicts"].as_array().unwrap();
+    assert!(conflicts.contains(&json!([["--interactive"], ["--machine"]])));
+    for args in [
+        [&["--machine"][..], &base].concat(),
+        [&base[..], &["--machine"]].concat(),
+    ] {
+        let out = p.run("", &args);
+        failure(&out);
+        assert_eq!(report(&out)["diagnostics"][0]["code"], "E_CLI");
+    }
+    let incompatible = [
+        ("--backend", "auto"),
+        ("--batch", "1"),
+        ("--cpu-mode", "auto"),
+        ("--cycles", "1"),
+        ("--extern-model", "Top.ip=model.py"),
+        ("--gpu-cache-dir", "cache"),
+        ("--gpu-mode", "batch"),
+        ("--model-timeout-ms", "1"),
+        ("--no-gpu-cache", ""),
+        ("--reference-model", "ref.py"),
+        ("--replay-vcd", "wave.vcd"),
+        ("--seed", "1"),
+        ("--stimulus", "in.json"),
+        ("--threads", "1"),
+        ("--vcd", "out.vcd"),
+    ];
+    assert_eq!(
+        flag["conflicts_with"],
+        json!(incompatible.map(|(name, _)| name))
+    );
+    for (name, value) in incompatible {
+        let mut args = base.to_vec();
+        args.push(name);
+        if !value.is_empty() {
+            args.push(value);
+        }
+        let out = p.run("", &args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn saved_instance_and_direct_sessions_use_the_same_image_before_the_first_step() {
+    let p = TestProject::new();
+    p.write(
+        "rom_test.syl",
+        r#"cell Rom(clk:in Clock) -> q: UInt<8> {
+        @mem_init_file("fw.hex")
+        mem words: [4] UInt<8>
+        q := mem_read_comb(words,2)
+    }"#,
+    );
+    p.write("fw.hex", "@2 00\n");
+    p.write("loaded_test.hex", "@2 5a\n");
+    let load = ["rom_test.syl", "--resource", "fw.hex=loaded_test.hex"];
+    success(
+        &p.run(
+            "",
+            &[
+                &["instance", "--top", "Rom", "--out", "instance_test.json"][..],
+                &load,
+            ]
+            .concat(),
+        ),
+    );
+    for selection in [["--instance", "instance_test.json"], ["--top", "Rom"]] {
+        let records = interactive(
+            &p,
+            &[&load[..], &selection].concat(),
+            "{\"op\":\"step\",\"read\":[\"q\"]}\n{\"op\":\"close\"}\n",
+        );
+        assert_eq!(records[1]["values"]["q"], "01011010");
+    }
+}
+
+#[test]
+fn observations_are_optional_and_distinct_from_plan_checks() {
+    let p = TestProject::new();
+    let data = inventory(&p);
+    let command = named(&data["commands"], "test");
+    let spec = &command["plan_input"];
+    assert_eq!(spec["option"], "--plan");
+    let schema = schema(&spec["schema_path"]);
+    assert_eq!(
+        schema["properties"]["schema_version"]["const"],
+        spec["schema_version"]
+    );
+    assert_eq!(schema["properties"]["observe"]["type"], "object");
+    p.write("skid_test.syl", SKID);
+    p.write("skid_plan_test.json", guide_block("json", "\"observe\""));
+    let args = ["test", "skid_test.syl", "--plan", "skid_plan_test.json"];
+    let doc = checked(&p, &data, &args);
+    let contract = output(&data, "test", "stdout", &args);
+    let first = &doc["observations"]["first"];
+    assert_fields(first, &contract["observation_fields"]);
+    assert_eq!(
+        first,
+        &json!({
+            "path":"CheckedSkid.buffered.head","width":8,"value":"00010001",
+            "tick":2,"cycle":3,"phase":"post"
+        })
+    );
+    assert!(
+        contract["observation_phases"]
+            .as_array()
+            .unwrap()
+            .contains(&first["phase"])
+    );
+    assert_eq!(doc["checks"], 4);
+}
+
+#[test]
+fn host_properties_are_in_the_inventory_and_reproducible_job() {
+    let p = TestProject::new();
+    let data = inventory(&p);
+    p.write("register_test.syl", guide_block("syl", "cell Register"));
+    p.write("delay_test.json", guide_block("json", "\"properties\""));
+    for mode in ["prove", "cover"] {
+        let command = named(&data["commands"], mode);
+        let spec = &command["properties_input"];
+        assert_eq!(spec["option"], "--properties");
+        let schema = schema(&spec["schema_path"]);
+        assert_eq!(
+            schema["properties"]["schema_version"]["const"],
+            spec["schema_version"]
+        );
+        assert_eq!(
+            spec["kinds"].as_array().unwrap().contains(&json!("cover")),
+            mode == "cover"
+        );
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_sylc"));
+        cmd.current_dir(&p.0).env("PATH", &p.0).args([
+            mode,
+            "register_test.syl",
+            "--top",
+            "Register",
+            "--properties",
+            "delay_test.json",
+            "--out-dir",
+            mode,
+            "--json",
+            JSON,
+        ]);
+        if mode == "cover" {
+            cmd.args(["--goal", "q"]);
+            assert_eq!(
+                command["runtime_constraints"]["exactly_one_goal"]["file_arg"],
+                "--properties"
+            );
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        verify(output(&data, mode, "stdout", &["--properties"]), &doc);
+        let dir = p.0.join(mode);
+        let properties = read(&dir.join("properties.json"));
+        let file = output(&data, mode, "file", &["--properties", "properties.json"]);
+        assert_eq!(file["schema_path"], spec["schema_path"]);
+        verify(file, &properties);
+        verify(
+            output(&data, mode, "file", &["--properties", "result.json"]),
+            &read(&dir.join("result.json")),
+        );
+        assert_eq!(doc["status"], "missing_tool");
+        assert_eq!(doc["properties"], properties);
+        assert_eq!(doc["properties_sha256"].as_str().unwrap().len(), 64);
+    }
+}

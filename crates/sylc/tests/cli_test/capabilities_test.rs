@@ -157,7 +157,7 @@ fn inventory_distinguishes_globals_flags_positional_arity_and_command_defaults()
     );
     assert_eq!(
         named(args("sim"), "--stimulus")["conflicts_with"],
-        json!(["--cycles"])
+        json!(["--cycles", "--interactive"])
     );
 }
 

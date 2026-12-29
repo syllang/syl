@@ -1,5 +1,6 @@
 //! Describe the built Clap tree. No project, filesystem, or tool probes.
 mod outputs;
+mod protocols;
 mod rules;
 
 use crate::{cli::SylcApp, diagnostics, explain};
@@ -112,6 +113,7 @@ fn commands<'a>(parent: &'a Command, path: &[&'a str]) -> Vec<Value> {
                 "outputs": outputs::describe(&path),
             });
             rules::describe(&path, command, &mut info);
+            protocols::describe(&path, &mut info);
             // Global options are listed once, on the command declaring them.
             let globals = arguments(command, |arg| {
                 arg.is_global_set() && !parent.get_arguments().any(|a| a.get_id() == arg.get_id())

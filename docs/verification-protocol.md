@@ -1,0 +1,314 @@
+# Verification from a host language
+
+A test program can keep one four-state simulation open, inspect internal signals and
+choose the next inputs from the results. Use a test plan for a repeatable schedule with
+monitors or scoreboards. To ask whether a predicate holds for every input allowed by
+the assumptions, run a separate formal job.
+
+Run `sylc capabilities --json` to check the installed compiler. The entries under
+`commands` describe each command's flags and output conditions. Look for
+`sim.interactive_protocol`, `test.plan_input` and `prove.properties_input` or
+`cover.properties_input` on the corresponding command objects. Schema paths are
+relative to the Syl source tree.
+
+## Run a simulation over standard I/O
+
+From the repository root, start one child process with its own stdin, stdout and
+stderr pipes. Pass arguments individually. The design in this example has a child
+called `buffered` and no extra debug ports.
+
+```sh
+sylc sim examples/formal/checked_skid.syl --top CheckedSkid --interactive
+```
+
+Read the first stdout line. Expect an object with `"schema_version":1`,
+`"event":"ready"`, `top` and `ports`. The actual `top` is the root of all signal paths.
+Each port has a physical `name`, a bit `width`, a `direction` of `in`, `out` or `inout`,
+a `clock` boolean and a `reset` polarity of `high`, `low` or `null`. The initial clock
+levels are low. The client is responsible for reset and the other inputs.
+
+The greeting also identifies the configuration. `source_sha256` covers the source
+modules, selected top and parameter values. `memory_sha256` identifies initialized
+memories after loading images and overlays. Both are 64 lowercase hex digits.
+`strict_unique` and `fail_on_x` are booleans.
+
+Send these records **one at a time**. Write a UTF-8 JSON object followed by LF,
+flush, then read one complete reply line before sending the next request. Keep
+stderr separate and drain it concurrently or send it to a file.
+
+```jsonl
+{"op":"signals","prefix":"buffered.","limit":4}
+{"op":"describe","paths":["buffered.head","down_payload"]}
+{"op":"step","drive":{"rst":"1","up_valid":"0","up_payload":"0","down_ready":"0"},"clocks":["clk"]}
+{"op":"step","drive":{"rst":"0","up_valid":"1","up_payload":"10001"},"clocks":["clk"]}
+{"op":"step","drive":{"up_payload":"100010"},"read":["buffered.full","buffered.push"]}
+{"op":"step","clocks":["clk"],"expect":{"buffered.full":"1","down_payload":"10001"}}
+{"op":"peek","read":["buffered.head","buffered.tail","buffered.full","buffered.push"]}
+{"op":"close"}
+```
+
+The fifth request applies the second byte without an explicit clock pulse. It
+returns `buffered.full=0` and `buffered.push=1`. The sixth request pulses the clock
+and checks the buffered output. The next `peek` reads the same settled state.
+
+```json
+{"ok":true,"step":4,"cycle":3,"values":{"buffered.head":"00010001","buffered.tail":"00100010","buffered.full":"1","buffered.push":"0"}}
+```
+
+The [request schema](../api/sim-interactive-request-v1.schema.json) describes each
+client line. The [response schema](../api/sim-interactive-response-v1.schema.json)
+covers the greeting, replies and errors. A client should ignore additional response
+fields. Use a fresh process to start a new trajectory.
+
+### Find and sample signals
+
+| Operation | Request | Successful reply |
+|---|---|---|
+| `signals` | Optional `prefix`, `offset` and `limit` | Array `signals` in design order, plus `next_offset` |
+| `describe` | `paths` array | Resolved `signals` in request order |
+| `step` | Optional `drive`, `clocks`, `repeat`, `read` and `expect` | `step`, `cycle` and `values` keyed by the requested names |
+| `peek` | `read` array after a completed step | Same fields as a step, with unchanged counters |
+| `close` | Only `op` | `{"ok":true}` and process exit |
+
+Each signal entry includes the full `path`, `width`, `kind` (`port`, `register` or
+`signal`) and `source`. A source has a URI, half-open UTF-8 byte offsets
+`byte_start` and `byte_end`, and a half-open `range`. Its `start` and `end` use
+zero-based `line` and UTF-16 `character` coordinates. An unavailable source is null.
+
+A prefix can start at the root or just below it. By default, `signals` starts at
+offset 0 and returns up to 128 entries. Use a limit of 1 to 256. Pass the
+returned `next_offset` unchanged
+with the same prefix to continue. A null cursor ends the list. Discovery and
+description work before the first step.
+
+For `read`, `expect` and `describe`, use a full path such as `CheckedSkid.buffered.head`,
+a top-relative path such as `buffered.head`, or a physical top port such as
+`down_payload`. The resolver rejects ambiguous paths. For example,
+`buffered.valid` and `buffered.$local.valid` can refer to different signals.
+Resolve names again after changing top, parameters or source. Use `drive` only
+for physical top inputs and inouts other than clocks. Drive clocks through
+`clocks`. Internal signals are read-only.
+
+- Use nonempty strings over `01xz`, most significant bit first. Short known values
+  are zero-extended. Values containing `x` or `z` require exact width. Expectations
+  compare all four states literally. A client converting to an integer should
+  reject unknown bits or explicitly choose how to handle them.
+- Each iteration applies all drives together, settles combinational logic, then
+  pulses the selected clocks together through a rising and falling edge. Inputs
+  keep their values until driven again. Omitted `clocks` means no explicit pulse.
+  Settling may still activate an asynchronous reset or generated clock.
+- `repeat` defaults to 1 and accepts 1 through 100,000. DUT assertions run throughout.
+  `expect` and `read` sample only the final settled state. Use `peek` for a pure read.
+  An empty `step` still requests a settle.
+- `step` counts attempted iterations starting at one. `cycle` counts committed groups
+  with a rising edge, including generated-clock activity. An assertion can fail
+  before the attempted edge commits. Read its `error.attempted_cycle` when present.
+- A request may be at most 1 MiB before LF. Each name list or value map has at most
+  4,096 entries. The sum of the bound widths of drives, reads and expectations is at
+  most 8,388,608 bits per request. Use each name once per field and each signal at
+  most once in `expect`. Reject duplicate object keys when constructing requests.
+- A step with DUT log output also returns `logs` and `logs_truncated`, even on a
+  terminal failure. The simulator retains a prefix of complete log entries per
+  request across repeats, up to 128 entries and 64 KiB.
+
+### Handle failures and shutdown
+
+Inspect `ok` on every reply. A negative reply contains `terminal`, `step`, `cycle` and
+an `error` object with `code`, `phase` and `message`. A rejected request returns
+`invalid` in the `validate` phase with `terminal=false`. Correct the request and
+continue from the same state. A runtime error, DUT assertion or expectation
+mismatch returns `runtime`, `assertion` or `mismatch` with `terminal=true`.
+Preserve the first failing request and reply. A mismatch includes `path`,
+`expected` and `actual`. When available, `error.location` gives a source URI,
+half-open UTF-8 byte offsets and one-based `line` and `column`. Error columns
+count Unicode scalar values. Interactive source and error URIs identify modules
+with the `syl-module:` scheme. Use stderr diagnostics for local file paths.
+
+On a terminal error the process exits nonzero. On `close` or clean EOF it exits
+normally. Check the exit status even after the last response. A startup failure
+can produce only a diagnostic on stderr. If a response is lost, replay the
+accepted prefix and the failing request in a fresh process with the same inputs,
+parameters and images. Retrying a pulse in place could advance the circuit twice.
+
+Use `--diagnostics-format json` for final diagnostics on stderr. Interactive mode
+rejects `--machine`, fixed cycle counts, stimulus files, waveforms, batch controls,
+explicit backends and external models. A saved instance can replace `--top` and
+`--param`. Project resources and memory overlays apply before the session opens.
+
+## Record and verify a session
+
+The [Python, Rust and Scala clients](../bindings/README.md) share a JSON Lines
+format. Select the same design explicitly when recording and verifying. For
+example, use `examples/formal/checked_skid.syl` with top `CheckedSkid` in both
+processes. Choose a new file when opening the recording session and close the
+session after the last check. Existing files are never replaced.
+
+Write one UTF-8 object per line with an LF after every object, including the
+last. Use exactly these records in order.
+
+1. The header has `"kind":"syltest.session"`, `"schema_version":1` and `ready`
+   containing the entire greeting, including any extra fields.
+2. Each accepted interaction has `request` and `reply` containing the full wire
+   objects. Omit `close` and recoverable rejections. A terminal failure, if
+   present, must be the last exchange.
+3. The footer has just `end`, the number of exchanges including any terminal
+   one. Zero exchanges are valid. No bytes may follow this line.
+
+To verify a recording, start a fresh process with the caller's chosen arguments.
+Require an exact greeting match, then send each recorded request and compare the
+whole reply before continuing. Compare JSON values, ignoring object member
+order and preserving types (`false` differs from `0`). A terminal failure must
+recur exactly. Check the exchange count, final LF and clean end of file.
+Truncated data, an altered observation or a missing failure invalidate the run.
+Verification covers the recorded interactions. Run the original program again
+to execute its callbacks and host-side assertions.
+
+## Put a read into a test plan
+
+Save this [plan](../api/test-plan-v1.schema.json) as `skid_plan_test.json`.
+The `observe` entries introduce read-only names for this test. The port check
+verifies the visible output alongside the internal state.
+
+```json
+{
+  "schema_version": 1,
+  "top": "CheckedSkid",
+  "clocks": {"clk": {"period": 1}},
+  "resets": {"rst": {"ticks": 1}},
+  "observe": {"first": "buffered.head", "second": "buffered.tail", "full": "buffered.full"},
+  "steps": [
+    {"drive": {"up_valid": 0, "up_payload": 0, "down_ready": 0}},
+    {"drive": {"up_valid": 1, "up_payload": 17}},
+    {"drive": {"up_payload": 34}, "expect": {"@first": 17, "@second": 34, "@full": 1, "down_payload": 17}}
+  ]
+}
+```
+
+```sh
+sylc test examples/formal/checked_skid.syl --plan skid_plan_test.json --json
+```
+
+A passing run returns `observations.first.value` equal to `00010001` at zero-based
+tick 2, cycle 3, phase `post`. Each observation holds the full path, width, value,
+tick, cycle and phase at completion or the first failure. The field is omitted
+when no aliases are declared.
+
+For Rust callers, `syl_sim::bench::TestReport` has a new `observations` map.
+Initialize it with `Default::default()` in existing struct literals. Destructuring
+patterns can name the new field or use `..`. Plans without observations retain
+their previous JSON shape.
+
+Choose an ASCII identifier for each alias. Use `@name` in a step expectation,
+`wait.until`, a monitor expectation, a scoreboard's `port` or an observer's `when`
+condition. An alias of a top input can be observed or used in a condition. It
+cannot serve as the value being checked. Declaring an observation alone does
+not count as a check. Use ordinary top ports for drives, random inputs, clock
+and reset schedules and handshakes.
+
+Clocked monitors, scoreboards and coverage sample before a scheduled rising
+edge. Unclocked observers sample after settling. Step expectations run at the
+end of each completed iteration. Plans accept fitting unsigned integers,
+booleans for a single bit and exact-width bit strings.
+
+For an internal mismatch, use `--case-out case_test.json` to retain the complete
+plan. A `plan_only` case requires rerunning its `plan_json` with the recorded
+`seed` and project inputs. A `--replay` stimulus array can carry the drives and
+clock pulses but cannot check that internal predicate.
+
+## Check a property without editing the circuit
+
+Run the following example in a fresh directory with `sylc`, SymbiYosys, Yosys
+and Yices on PATH. Add `--solver z3` to select Z3. Save the circuit as
+`register_test.syl`.
+
+```syl
+cell Register(clk: in Clock, rst: in Reset, d: in Bit) -> q: Bit {
+    reg held: Bit reset(rst, 0)
+    next held := d
+    q := held
+}
+```
+
+Save the [property document](../api/formal-properties-v1.schema.json) as
+`delay_test.json`. It checks that the output equals the preceding sample of `d`.
+
+```json
+{
+  "schema_version": 1,
+  "properties": [
+    {"name": "delay", "kind": "assert", "expr": {"eq": [{"port": "q"}, {"past": {"port": "d"}}]}}
+  ]
+}
+```
+
+```sh
+sylc prove register_test.syl --top Register --properties delay_test.json --depth 6 --json --out-dir proof
+sylc prove register_test.syl --top Register --properties delay_test.json --depth 6 --bmc --json --out-dir bounded
+sylc cover register_test.syl --top Register --properties delay_test.json --goal q --depth 6 --json --out-dir cover
+```
+
+The three results are `proved`, `bounded` and `covered` respectively. The first is
+an induction proof under the given assumptions. The second checks six sampled
+edges, including reset. The third finds a trace that reaches `q=1`. Give every
+job a new output directory.
+
+### Build an expression
+
+The formal engine uses one clock and at most one synchronous reset. It samples
+properties before each rising edge after reset. Any property containing `past`
+skips the first active edge and needs at least two active samples. Every
+expression is an object with exactly one key.
+
+| Form | Meaning |
+|---|---|
+| `{"port":"q"}` | Physical top port other than a clock or reset |
+| `{"bits":"101"}` | Three-bit constant, most significant bit first |
+| `{"past":a}` | Value of expression `a` on the preceding active edge |
+| `{"not":a}` | Boolean negation |
+| `{"eq":[a,b]}`, `{"neq":[a,b]}` | Equality or inequality of equally wide operands |
+| `{"and":[a,b]}`, `{"or":[a,b]}`, `{"implies":[a,b]}` | Boolean operations on one-bit operands |
+
+Replace `a` and `b` with expression objects. Nested `past` is invalid. The final
+`expr` and optional `enable` must each be one bit. `enable` gates evaluation of
+the property. An `assume` may read only inputs, including in its enable condition.
+A proof checks assertions from the selected circuit and the file. A cover job
+requires exactly one goal across `--goal`, `--cover-stream` and a property of
+kind `cover`. Proof and bounded jobs reject cover properties.
+
+Assumptions restrict the input traces the solver may consider. A disabled
+assertion can pass vacuously. For a conditional check, also run a cover job
+under the same assumptions to confirm the enabling condition is reachable.
+
+Use 1 to 64 unique names matching `[A-Za-z_][A-Za-z0-9_]{0,63}`. The document
+is limited to 64 KiB. Every value has 1 to 4,096 bits. An expression has at
+most 32 levels, counting the root. The file may contain 1,024 expression nodes
+in total, including enable expressions.
+
+### Reproduce an intentional failure
+
+Change `"eq"` to `"neq"` in a copy called `wrong_test.json`. The first command
+should exit 1 with `failed` on the third rising edge. Run the second command
+separately after checking `native_replay.status` is `reproduced`.
+
+```sh
+sylc prove register_test.syl --top Register --properties wrong_test.json --depth 6 --bmc --json --out-dir bad
+sylc replay register_test.syl --top Register --witness bad/counterexample.json --json
+```
+
+The second command exits 0 if the same failure recurs. The witness includes
+the property document. The report's `properties_sha256` covers the exact bytes
+of the job's canonical `properties.json`, compact UTF-8 without a trailing
+newline. The document uses field order `schema_version`, `properties` and each
+property uses `name`, `kind`, `expr`, then `enable` if present.
+A host assertion reports a path such as
+`property.delay` and a byte range in that canonical file. Replaying only
+`stimulus.json` through `sim` drives the circuit without checking the host
+property. A waveform from `replay --vcd` can be inspected with `trace`.
+Comparing witnesses against a Syl assertion location requires an assertion in
+the Syl source.
+
+Always read the JSON report when one is present, including on failure.
+`unreached` means a cover goal was missed within the bound. `unknown`,
+`timeout`, `missing_tool` and `error` do not establish a design verdict.
+A solver failure with `native_replay.status=unavailable` has no confirmed native
+reproduction. Invalid input can stop the command before a report is available.

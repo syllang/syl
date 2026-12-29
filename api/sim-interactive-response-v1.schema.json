@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl interactive simulation response v1",
+  "description": "One line from sylc sim --interactive. A ready event precedes the first request. After that, interpret each line as the reply to the single outstanding request. Ignore additional response fields.",
+  "oneOf": [
+    {"$ref": "#/$defs/ready"},
+    {"$ref": "#/$defs/sample"},
+    {"$ref": "#/$defs/description"},
+    {"$ref": "#/$defs/closed"},
+    {"$ref": "#/$defs/failure"}
+  ],
+  "$defs": {
+    "ready": {
+      "type": "object",
+      "required": ["schema_version", "event", "top", "ports", "source_sha256", "memory_sha256", "strict_unique", "fail_on_x"],
+      "properties": {
+        "schema_version": {"const": 1},
+        "event": {"const": "ready"},
+        "top": {"type": "string", "minLength": 1},
+        "ports": {"type": "array", "items": {"$ref": "#/$defs/port"}},
+        "source_sha256": {"$ref": "#/$defs/digest"},
+        "memory_sha256": {"$ref": "#/$defs/digest"},
+        "strict_unique": {"type": "boolean"},
+        "fail_on_x": {"type": "boolean"}
+      }
+    },
+    "port": {
+      "type": "object",
+      "required": ["name", "width", "direction", "clock", "reset"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "width": {"type": "integer", "minimum": 1},
+        "direction": {"enum": ["in", "out", "inout"]},
+        "clock": {"type": "boolean"},
+        "reset": {"enum": ["high", "low", null]}
+      }
+    },
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "counter": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+    "bits": {"type": "string", "pattern": "^[01xz]+$"},
+    "logs": {"type": "array", "maxItems": 128, "items": {"type": "string"}},
+    "sample": {
+      "type": "object",
+      "required": ["ok", "step", "cycle", "values"],
+      "properties": {
+        "ok": {"const": true},
+        "step": {"$ref": "#/$defs/counter"},
+        "cycle": {"$ref": "#/$defs/counter"},
+        "values": {"type": "object", "additionalProperties": {"$ref": "#/$defs/bits"}},
+        "logs": {"$ref": "#/$defs/logs"},
+        "logs_truncated": {"type": "boolean"}
+      },
+      "dependentRequired": {"logs": ["logs_truncated"], "logs_truncated": ["logs"]}
+    },
+    "description": {
+      "type": "object",
+      "required": ["ok", "signals"],
+      "properties": {
+        "ok": {"const": true},
+        "signals": {"type": "array", "items": {"$ref": "#/$defs/signal"}},
+        "next_offset": {"type": ["integer", "null"], "minimum": 0, "description": "Present for signals. A null value ends pagination."}
+      }
+    },
+    "signal": {
+      "type": "object",
+      "required": ["path", "width", "kind", "source"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "width": {"type": "integer", "minimum": 1},
+        "kind": {"enum": ["port", "register", "signal"]},
+        "source": {"$ref": "#/$defs/source"}
+      }
+    },
+    "source": {
+      "type": ["object", "null"],
+      "description": "Half-open UTF-8 byte offsets and zero-based UTF-16 range, or null if unavailable.",
+      "required": ["uri", "range", "byte_start", "byte_end"],
+      "properties": {
+        "uri": {"type": "string"},
+        "byte_start": {"$ref": "#/$defs/counter"},
+        "byte_end": {"$ref": "#/$defs/counter"},
+        "range": {
+          "type": "object",
+          "required": ["start", "end"],
+          "properties": {
+            "start": {"$ref": "#/$defs/position"},
+            "end": {"$ref": "#/$defs/position"}
+          }
+        }
+      }
+    },
+    "position": {
+      "type": "object",
+      "required": ["line", "character"],
+      "properties": {
+        "line": {"$ref": "#/$defs/counter"},
+        "character": {"$ref": "#/$defs/counter"}
+      }
+    },
+    "closed": {
+      "type": "object",
+      "required": ["ok"],
+      "properties": {"ok": {"const": true}, "step": false, "cycle": false, "signals": false, "values": false, "error": false}
+    },
+    "failure": {
+      "type": "object",
+      "required": ["ok", "terminal", "step", "cycle", "error"],
+      "properties": {
+        "ok": {"const": false},
+        "terminal": {"type": "boolean"},
+        "step": {"$ref": "#/$defs/counter"},
+        "cycle": {"$ref": "#/$defs/counter"},
+        "error": {"$ref": "#/$defs/error"},
+        "logs": {"$ref": "#/$defs/logs"},
+        "logs_truncated": {"type": "boolean"}
+      },
+      "dependentRequired": {"logs": ["logs_truncated"], "logs_truncated": ["logs"]},
+      "if": {"properties": {"terminal": {"const": false}}},
+      "then": {"properties": {"error": {"properties": {"code": {"const": "invalid"}, "phase": {"const": "validate"}}}}},
+      "else": {"properties": {"error": {"properties": {"code": {"enum": ["runtime", "assertion", "mismatch"]}, "phase": {"enum": ["drive", "rising", "falling", "expect"]}}}}}
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "phase", "message"],
+      "properties": {
+        "code": {"enum": ["invalid", "runtime", "assertion", "mismatch"]},
+        "phase": {"enum": ["validate", "drive", "rising", "falling", "expect"]},
+        "message": {"type": "string"},
+        "path": {"type": "string"},
+        "attempted_cycle": {"$ref": "#/$defs/counter"},
+        "expected": {"$ref": "#/$defs/bits"},
+        "actual": {"$ref": "#/$defs/bits"},
+        "location": {
+          "type": "object",
+          "required": ["uri", "line", "column", "byte_start", "byte_end"],
+          "properties": {
+            "uri": {"type": "string"},
+            "line": {"type": "integer", "minimum": 1},
+            "column": {"type": "integer", "minimum": 1},
+            "byte_start": {"$ref": "#/$defs/counter"},
+            "byte_end": {"$ref": "#/$defs/counter"}
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"code": {"const": "mismatch"}}},
+          "then": {"required": ["path", "expected", "actual"], "properties": {"phase": {"const": "expect"}}}
+        },
+        {
+          "if": {"properties": {"code": {"const": "assertion"}}},
+          "then": {"required": ["path", "attempted_cycle"]}
+        }
+      ]
+    }
+  }
+}
