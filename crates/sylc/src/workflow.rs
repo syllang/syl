@@ -28,7 +28,10 @@ pub(super) fn init(path: &Path) -> Result<(), Box<Diagnostic>> {
             "syl.toml",
             "[project]\nname = \"counter\"\n\n[paths]\nworkspace_roots = [\"src\"]\n",
         ),
-        (".gitignore", "/build/\n/.syl/deps/\n*.vcd\n"),
+        (
+            ".gitignore",
+            "/build/\n/.syl/deps/\n**/target/syl-formal/\n*.vcd\n",
+        ),
         ("src/top.syl", STARTER),
     ];
     for (name, _) in files {
