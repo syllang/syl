@@ -84,8 +84,10 @@ impl<'a> PublishStaging<'a> {
             let text_changed = existing.text(db) != &spec.text;
             let source_changed = *existing.source_id(db) != spec.source_id;
             let module_changed = existing.module_path(db) != &spec.module_path;
+            let scope_changed = existing.scope(db) != &spec.scope;
             let version_changed = *existing.version(db) != spec.version;
-            if text_changed || source_changed || module_changed || version_changed {
+            if text_changed || source_changed || module_changed || scope_changed || version_changed
+            {
                 self.mark_changed();
                 let db = &mut self.generation.db;
                 if text_changed {
@@ -96,6 +98,9 @@ impl<'a> PublishStaging<'a> {
                 }
                 if module_changed {
                     existing.set_module_path(db).to(spec.module_path.clone());
+                }
+                if scope_changed {
+                    existing.set_scope(db).to(spec.scope.clone());
                 }
                 if version_changed {
                     existing.set_version(db).to(spec.version);
@@ -110,6 +115,7 @@ impl<'a> PublishStaging<'a> {
                 spec.text.clone(),
                 spec.source_id,
                 spec.module_path.clone(),
+                spec.scope.clone(),
                 spec.version,
             );
             self.generation.inputs.insert(spec.uri.clone(), created);

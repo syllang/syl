@@ -25,7 +25,10 @@ pub use document::{DocumentOrigin, DocumentVersion, SourceDocument};
 pub use error::ProjectError;
 pub use host::AnalysisHost;
 pub use import_resolver::ImportResolver;
-pub use manifest::{MANIFEST_FILE_NAME, ProjectManifest};
+pub use manifest::{
+    DependencyLock, GitDependency, LOCK_FILE_NAME, LockedPackage, MANIFEST_FILE_NAME,
+    ProjectManifest,
+};
 pub use resolver::ProjectResolver;
 pub use snapshot::{
     AnalysisFile, AnalysisSnapshot, PackageGraph, PackageImport, PackageStageDiagnostics, Project,

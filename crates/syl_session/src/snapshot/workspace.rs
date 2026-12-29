@@ -206,9 +206,15 @@ impl<'a> WorkspaceSnapshotBuilder<'a> {
             package.documents.push(file.uri().clone());
             package
                 .imports
-                .extend(file.ast().items.iter().filter_map(|item| match item {
-                    Item::Use(item) => Some(PackageImport::new(item.path.clone())),
-                    _ => None,
+                .extend(file.ast().items.iter().filter_map(|item| {
+                    match item {
+                        Item::Use(item) => file
+                            .scope
+                            .canonical(&item.path)
+                            .ok()
+                            .map(PackageImport::new),
+                        _ => None,
+                    }
                 }));
         }
 

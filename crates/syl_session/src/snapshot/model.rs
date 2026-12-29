@@ -1,3 +1,4 @@
+use crate::manifest::ImportScope;
 use crate::query::{
     FileSpec, Generation, ParsedFileOutput, RevisionInput, SylDatabase, catch_query, ide_hir_query,
     ide_tir_query, make_unit, merged_opaque_query, package_diagnostics_query,
@@ -94,6 +95,7 @@ pub struct AnalysisFile {
     version: DocumentVersion,
     origin: DocumentOrigin,
     module_path: Vec<String>,
+    pub(super) scope: ImportScope,
     parsed: Arc<ParsedFileOutput>,
 }
 
@@ -106,6 +108,7 @@ pub(crate) struct AnalysisFileInput {
     pub(crate) version: DocumentVersion,
     pub(crate) origin: DocumentOrigin,
     pub(crate) module_path: Vec<String>,
+    pub(crate) scope: ImportScope,
     pub(crate) parsed: Arc<ParsedFileOutput>,
 }
 
@@ -118,6 +121,7 @@ impl AnalysisFile {
             version,
             origin,
             module_path,
+            scope,
             parsed,
         } = input;
         Self {
@@ -127,6 +131,7 @@ impl AnalysisFile {
             version,
             origin,
             module_path,
+            scope,
             parsed,
         }
     }
@@ -157,6 +162,22 @@ impl AnalysisFile {
 
     pub fn module_path(&self) -> &[String] {
         &self.module_path
+    }
+
+    /// Direct dependency modules available for import, using this file's aliases.
+    pub fn dependency_modules(&self) -> &[Vec<String>] {
+        self.scope.visible_modules()
+    }
+
+    /// Verified snapshot text for an exported module, using this file's alias.
+    /// Prefer a loaded file at the returned path when an editor overlay exists.
+    pub fn dependency_source(&self, module: &[String]) -> Option<(&Path, &str)> {
+        self.scope.dependency_source(module)
+    }
+
+    /// A stable spelling for a visible module. Uses the first alias in lexical order.
+    pub fn import_path_for(&self, target: &Self) -> Option<Vec<String>> {
+        self.scope.visible_path(target.module_path(), &target.scope)
     }
 
     pub fn ast(&self) -> &AstFile {
@@ -641,6 +662,7 @@ impl AnalysisSnapshot {
                     text,
                     source_id: file.source_id().get() as u32,
                     module_path: file.module_path().to_vec(),
+                    scope: file.scope.clone(),
                     version: file.version().get(),
                 }
             })
