@@ -60,24 +60,7 @@ pub(super) fn apply_memory_overlays<'a>(
     Ok(images)
 }
 pub(super) fn parameters(args: &[String]) -> Result<BTreeMap<String, ParamValue>> {
-    let mut out = BTreeMap::new();
-    for p in args {
-        let (k, v) = p
-            .split_once('=')
-            .ok_or_else(|| error(format!("expected --param K=V, got {p}")))?;
-        let value = match v {
-            "true" => ParamValue::Bool(true),
-            "false" => ParamValue::Bool(false),
-            _ => ParamValue::Nat(
-                v.parse()
-                    .map_err(|_| error(format!("invalid parameter {p}")))?,
-            ),
-        };
-        if out.insert(k.to_owned(), value).is_some() {
-            return Err(error(format!("duplicate parameter {k}")));
-        }
-    }
-    Ok(out)
+    syl_session::instance::parse_parameters(args).map_err(error)
 }
 struct Waves {
     models: models::Models,

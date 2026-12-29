@@ -11,6 +11,7 @@ mod file_identity;
 mod formal;
 mod import_sv;
 mod inspect;
+mod instance;
 mod invocation;
 mod output;
 mod plan;

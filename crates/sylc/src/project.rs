@@ -1,7 +1,7 @@
 //! Resolve project inputs once. Commands that need Syl semantics share the same
 //! snapshot, diagnostic order and complete set of files to protect from writes.
 
-use crate::{Report, cli::CommonArgs, cli_error, diagnostics::project_error};
+use crate::{Report, cli::CommonArgs, cli_error, diagnostics::project_error, instance};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -18,6 +18,7 @@ pub(crate) struct ResolvedProject {
     pub(crate) inputs: Vec<PathBuf>,
     pub(crate) manifest: Option<ProjectManifest>,
     config: ProjectConfig,
+    instance: Option<instance::Saved>,
 }
 
 impl ResolvedProject {
@@ -46,6 +47,11 @@ impl ResolvedProject {
             inputs,
             manifest,
             config,
+            instance: common
+                .instance
+                .as_deref()
+                .map(instance::Saved::load)
+                .transpose()?,
         })
     }
 
@@ -64,6 +70,7 @@ impl ResolvedProject {
             .iter()
             .map(PathBuf::as_path)
             .chain(self.metadata_inputs())
+            .chain(self.instance.as_ref().map(|saved| saved.path()))
     }
 
     /// Include inputs even when the module was never imported by a design.
@@ -108,7 +115,9 @@ impl ResolvedProject {
         let result = if report.has_errors() {
             Ok(())
         } else {
-            command(&analysis, &mut report.diagnostics)
+            analysis
+                .verify_instance()
+                .and_then(|()| command(&analysis, &mut report.diagnostics))
         };
         // The normal success path can render an empty report without copying
         // the text of every source file and its line index.
@@ -125,6 +134,23 @@ pub(crate) struct Analysis {
 }
 
 impl Analysis {
+    /// The project verifies the selected instance before invoking any command.
+    pub(crate) fn instance(&self) -> Option<&syl_session::instance::Instance> {
+        self.project
+            .instance
+            .as_ref()
+            .map(|saved| saved.description())
+    }
+
+    fn verify_instance(&self) -> Result<(), Box<Diagnostic>> {
+        if let Some(saved) = self.instance() {
+            saved
+                .verify(&self.snapshot, self.project.manifest.as_ref())
+                .map_err(instance::diagnostic)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn dependency_sources(&self) -> BTreeSet<SourceId> {
         let roots = self
             .project

@@ -8,6 +8,28 @@ use serde_json::{Value, json};
 pub(super) fn describe(path: &[&str]) -> Value {
     match path {
         ["check"] => json!([]),
+        ["instance"] => {
+            let fields = [
+                "schema_version",
+                "tool_version",
+                "mode",
+                "top",
+                "module",
+                "parameters",
+                "defaulted",
+                "port_widths",
+                "inputs",
+                "resources",
+            ];
+            let version = syl_session::instance::SCHEMA_VERSION;
+            let schema = "api/instance-v1.schema.json";
+            json!([
+                {"stream": "stdout", "format": "json", "when_absent": ["--out"],
+                 "schema_version": version, "schema_path": schema, "fields": fields},
+                {"stream": "file", "format": "json", "path_arg": "--out", "when_present": ["--out"],
+                 "schema_version": version, "schema_path": schema, "fields": fields},
+            ])
+        }
         ["init" | "new"] => json!([
             {"stream": "directory", "format": "project", "path_arg": "PATH",
              "files": ["syl.toml", ".gitignore", "src/top.syl"]},

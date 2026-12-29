@@ -53,7 +53,7 @@ fn legacy_and_subcommand_invocations_share_global_options() {
         "json",
     ])
     .unwrap();
-    assert_eq!(check.mode, RunMode::Check);
+    assert_eq!(check.mode, RunMode::Check(Default::default()));
     assert_eq!(
         check.common.std_roots,
         [PathBuf::from("first"), PathBuf::from("second")]
@@ -341,7 +341,7 @@ fn option_values_cannot_swallow_a_flag_or_an_end_of_options_marker() {
 }
 
 #[test]
-fn top_selection_is_explicit_and_confined_to_emit_arguments() {
+fn top_selection_is_explicit_and_confined_to_its_command() {
     for mode in ["emit", "check", "sim", "test"] {
         let invocation = parse(&["sylc", "--top", mode, "emit", "file.syl"]).unwrap();
         assert!(
@@ -351,9 +351,64 @@ fn top_selection_is_explicit_and_confined_to_emit_arguments() {
     for args in [
         vec!["sylc", "--top", "A", "emit", "--top", "B", "file.syl"],
         vec!["sylc", "--top", "A", "check", "file.syl"],
-        vec!["sylc", "check", "--top", "A", "file.syl"],
+        vec!["sylc", "fmt", "--top", "A", "file.syl"],
+        vec!["sylc", "check", "--param", "K=1", "file.syl"],
+        vec![
+            "sylc",
+            "--instance",
+            "a.json",
+            "check",
+            "--instance",
+            "b.json",
+        ],
+        vec![
+            "sylc",
+            "check",
+            "--instance",
+            "a.json",
+            "--top",
+            "A",
+            "file.syl",
+        ],
+        vec![
+            "sylc",
+            "--instance",
+            "a.json",
+            "check",
+            "--top",
+            "A",
+            "file.syl",
+        ],
+        vec![
+            "sylc",
+            "check",
+            "--param",
+            "K=1",
+            "--instance",
+            "a.json",
+            "file.syl",
+        ],
+        vec!["sylc", "check", "--top", "A", "--top", "B", "file.syl"],
+        vec![
+            "sylc",
+            "instance",
+            "--top",
+            "A",
+            "--param",
+            "K=1",
+            "--template",
+        ],
+        vec!["sylc", "test", "--instance", "a.json", "file.syl"],
         vec!["sylc", "--top", "A", "sim", "file.syl", "--top", "B"],
     ] {
         assert!(parse(&args).is_err(), "accepted {args:?}");
+    }
+    for args in [
+        vec!["sylc", "check", "--top", "A", "file.syl"],
+        vec!["sylc", "check", "--top", "A", "--param", "K=1", "file.syl"],
+        vec!["sylc", "check", "--instance", "a.json", "file.syl"],
+        vec!["sylc", "--instance", "a.json", "check", "file.syl"],
+    ] {
+        assert!(parse(&args).is_ok(), "rejected {args:?}");
     }
 }

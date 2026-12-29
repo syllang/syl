@@ -33,6 +33,7 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
     // Clap exposes conflicts and groups, but not Arg::requires. The parser
     // tests exercise each declared dependency in both directions.
     let requires = match path {
+        ["check"] => json!({"--param": "--top"}),
         ["test"] => json!({
             "--seed": "--plan", "--replay": "--plan", "--failure-vcd": "--plan",
             "--minimize": "--replay",

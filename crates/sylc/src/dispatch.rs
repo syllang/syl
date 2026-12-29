@@ -55,7 +55,12 @@ pub(crate) fn run(
             }),
             None => trace::raw(&args, &common),
         },
-        RunMode::Check => resolve()?.with_analysis(report, |_, _| Ok(())),
+        RunMode::Check(options) => {
+            resolve()?.with_analysis(report, |analysis, _| options.run(analysis))
+        }
+        RunMode::Instance(options) => {
+            resolve()?.with_analysis(report, |analysis, _| options.run(analysis))
+        }
         RunMode::Report(options) => build::report(&options),
         RunMode::Build(options) => resolve()?.with_analysis(report, |analysis, _| {
             build::run(&analysis.snapshot, &options, analysis.protected())
