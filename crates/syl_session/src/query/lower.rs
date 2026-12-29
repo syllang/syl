@@ -1,11 +1,10 @@
 //! HIR assembly and contract reads for the tracked queries in the parent module.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::Arc;
 
 use syl_sema::{
     ContractProvider, DeclarationContract, HardwareContract, HirAnalysisOutput, SemanticSourceFile,
-    StageOutput, SymbolKey, SymbolKind, TirAnalysis,
+    SymbolKey, SymbolKind,
 };
 use syl_syntax::{AstFile, Item};
 
@@ -30,66 +29,6 @@ pub(super) fn diagnostics_from(
     elaboration
         .map(|output| output.diagnostics().to_vec())
         .unwrap_or_default()
-}
-
-/// One owner returns that owner's HIR. Several owners are remapped by `SymbolKey`
-/// into the aggregate arena; the package façade does not lower the files again.
-pub(super) fn analysis_for_symbols<'db>(
-    db: &'db dyn SylDb,
-    revision: RevisionInput,
-    symbols: &[SymbolId<'db>],
-) -> Arc<HirAnalysisOutput> {
-    let extra = duplicate_module_diagnostics(db, revision).clone();
-    if let [symbol] = symbols {
-        let hir = Arc::clone(super::anchors::located_hir(db, revision, *symbol));
-        if extra.is_empty() {
-            return hir;
-        }
-        return Arc::new(
-            syl_sema::aggregate_owner_hir(&[(key_from_symbol(db, *symbol), hir.as_ref())])
-                .with_extra_diagnostics(extra),
-        );
-    }
-    let owners = symbols
-        .iter()
-        .copied()
-        .map(|symbol| {
-            (
-                key_from_symbol(db, symbol),
-                Arc::clone(super::anchors::located_hir(db, revision, symbol)),
-            )
-        })
-        .collect::<Vec<_>>();
-    let refs = owners
-        .iter()
-        .map(|(key, hir)| (key.clone(), hir.as_ref()))
-        .collect::<Vec<_>>();
-    Arc::new(syl_sema::aggregate_owner_hir(&refs).with_extra_diagnostics(extra))
-}
-
-pub(super) fn tir_for_symbols<'db>(
-    db: &'db dyn SylDb,
-    revision: RevisionInput,
-    symbols: &[SymbolId<'db>],
-) -> Arc<StageOutput<TirAnalysis>> {
-    if let [symbol] = symbols {
-        return Arc::clone(super::anchors::located_tir(db, revision, *symbol));
-    }
-    let owners = symbols
-        .iter()
-        .copied()
-        .map(|symbol| {
-            (
-                key_from_symbol(db, symbol),
-                Arc::clone(super::anchors::located_tir(db, revision, symbol)),
-            )
-        })
-        .collect::<Vec<_>>();
-    let refs = owners
-        .iter()
-        .map(|(key, tir)| (key.clone(), tir.as_ref()))
-        .collect::<Vec<_>>();
-    Arc::new(syl_sema::aggregate_owner_tir(&refs))
 }
 
 pub(super) fn hir_from_sources(
@@ -125,11 +64,11 @@ pub(super) fn demanded_files(
     let mut resolver = DemandResolver::new(db, revision);
     resolver.seed(owner_file, owner, owner_item);
     resolver.resolve(!matches!(owner_item, Item::Use(_)));
-    // A hardware width can depend on the result of a const function. A
-    // signature alone cannot prove that two such widths are equal.
+    // A signature cannot establish a function's value. Both a width check
+    // and a range check on a global constant can depend on its body.
     if matches!(
         owner_item,
-        Item::Cell(_) | Item::Map(_) | Item::ExternCell(_)
+        Item::Cell(_) | Item::Map(_) | Item::ExternCell(_) | Item::Const(_)
     ) {
         resolver.expand_companion_bodies(owner, true);
     }
@@ -170,6 +109,7 @@ struct DemandResolver<'db> {
     walk: DemandWalk<'db>,
     inplace: BTreeSet<String>,
     scanned: HashSet<SymbolKey>,
+    observer_cells: HashSet<SymbolKey>,
     reads_constants: bool,
 }
 
@@ -186,6 +126,7 @@ impl<'db> DemandResolver<'db> {
             },
             inplace: BTreeSet::new(),
             scanned: HashSet::new(),
+            observer_cells: HashSet::new(),
             reads_constants: false,
         }
     }
@@ -210,6 +151,10 @@ impl<'db> DemandResolver<'db> {
             return;
         }
         self.demand(self.owner_module, owner.name(self.db));
+        // Signature stubs omit the owner's static predicates and loop bounds.
+        if matches!(owner_item, Item::Cell(_)) {
+            self.reads_constants |= super::refs::item_references(owner_item).1;
+        }
         let text = super::owner_item_text(self.db, owner_file, owner);
         for name in identifiers(text) {
             self.reads_constants |= name == "const";
@@ -304,13 +249,51 @@ impl<'db> DemandResolver<'db> {
             // and value expressions are. Tokenizing the signature text pulls
             // `const x` through `fn helper(x: nat)`.
             let signature = super::symbol_signature(self.db, self.revision, file, symbol);
-            for ident in super::refs::signature_references(&signature.item) {
+            let (references, reads_constants) = super::refs::item_references(&signature.item);
+            self.reads_constants |= reads_constants;
+            for ident in references {
                 self.demand_if_present(module, &ident);
             }
         }
     }
 
-    /// Pull full bodies of functions, maps, and `inplace` cells the owner expands.
+    // Input-only observers must have a visible implementation all the way
+    // down, including non-generic child placements. Track exact symbols so
+    // unrelated modules with a same-named cell remain independent.
+    fn observe_hierarchy(&mut self, module: &'db [String], name: &str) {
+        let mut pending = vec![(module, name.to_string())];
+        while let Some((module, name)) = pending.pop() {
+            let Some(file) = file_for_module(self.db, self.revision, module) else {
+                continue;
+            };
+            for hit in named_hits(self.db, file, &name) {
+                if !self.observer_cells.insert(hit.key.clone()) {
+                    continue;
+                }
+                let symbol = intern_symbol(self.db, &hit.key);
+                match hit.key.kind {
+                    SymbolKind::Use => {
+                        let contract = declaration_contract(self.db, self.revision, symbol);
+                        if let Some(path) = contract.use_path.as_ref()
+                            && let Some(target) = import_module(path)
+                            && let Some(leaf) = path.last()
+                        {
+                            pending.push((target, leaf.clone()));
+                        }
+                    }
+                    SymbolKind::Cell => {
+                        let item = super::owner_item(self.db, file, symbol);
+                        for child in super::refs::placement_callees(&item.0, false) {
+                            pending.push((module, child));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Pull full bodies needed by specialization, observer checks or elaboration.
     fn expand_companion_bodies(&mut self, owner: SymbolId, type_check: bool) {
         loop {
             let mut scanned_new = false;
@@ -327,8 +310,17 @@ impl<'db> DemandResolver<'db> {
                             let symbol = intern_symbol(self.db, &hit.key);
                             let sig = super::symbol_signature(self.db, self.revision, file, symbol);
                             match &sig.item {
-                                Item::Cell(c) => !c.generics.is_empty(),
-                                Item::Map(m) => !m.generics.is_empty(),
+                                Item::Cell(c) => {
+                                    if !same_symbol(self.db, owner, &hit.key)
+                                        && potential_observer(c)
+                                    {
+                                        self.observe_hierarchy(module, &name);
+                                    }
+                                    !c.generics.is_empty() || self.observer_cells.contains(&hit.key)
+                                }
+                                Item::Map(m) => {
+                                    !m.generics.is_empty() || m.params.iter().any(view_parameter)
+                                }
                                 _ => false,
                             }
                         }
@@ -351,8 +343,8 @@ impl<'db> DemandResolver<'db> {
                     let symbol = intern_symbol(self.db, &hit.key);
                     let item = super::owner_item(self.db, file, symbol);
                     let references = if type_check {
-                        let (names, has_local_const) = super::refs::item_references(&item.0);
-                        self.reads_constants |= has_local_const;
+                        let (names, reads_constants) = super::refs::item_references(&item.0);
+                        self.reads_constants |= reads_constants;
                         names
                     } else {
                         identifiers(super::owner_item_text(self.db, file, symbol))
@@ -448,6 +440,25 @@ impl<'db> DemandResolver<'db> {
             ));
         }
         files
+    }
+}
+
+fn potential_observer(cell: &syl_syntax::CallableItem) -> bool {
+    use syl_syntax::ParamDirection;
+    cell.result.is_none()
+        && cell
+            .params
+            .iter()
+            .all(|p| p.dir == Some(ParamDirection::In))
+        && cell.params.iter().any(view_parameter)
+}
+
+fn view_parameter(param: &syl_syntax::Param) -> bool {
+    use syl_syntax::TypeExpr;
+    match &param.ty {
+        TypeExpr::ViewSelect { .. } => true,
+        TypeExpr::Array { elem, .. } => matches!(elem.as_ref(), TypeExpr::ViewSelect { .. }),
+        _ => false,
     }
 }
 
@@ -633,7 +644,10 @@ fn modules(db: &dyn SylDb, revision: RevisionInput) -> BTreeMap<Vec<String>, Vec
 }
 
 #[salsa::tracked(returns(ref))]
-fn duplicate_module_diagnostics(db: &dyn SylDb, revision: RevisionInput) -> Vec<Diagnostic> {
+pub(super) fn duplicate_module_diagnostics(
+    db: &dyn SylDb,
+    revision: RevisionInput,
+) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for (path, files) in modules(db, revision)
         .iter()

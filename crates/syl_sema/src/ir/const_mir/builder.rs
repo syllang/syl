@@ -1,7 +1,7 @@
 use super::{
-    BasicBlock, BlockId, ConstExpr, ConstFunction, ConstFunctionParts, ConstLocal, ConstMirBuilder,
-    ConstMirLoweringContext, ConstMirProgram, ConstStmt, ConstStructDef, ConstStructFieldDef,
-    ConstStructKind, Terminator, lower::ExprLowerer,
+    BasicBlock, BlockId, ConstEvalEnv, ConstExpr, ConstFunction, ConstFunctionParts, ConstLocal,
+    ConstMirBuilder, ConstMirLoweringContext, ConstMirProgram, ConstStmt, ConstStructDef,
+    ConstStructFieldDef, ConstStructKind, Terminator, lower::ExprLowerer,
 };
 use crate::{
     CompileError,
@@ -13,12 +13,14 @@ use syl_hir::DefId;
 
 impl<'a> ConstMirBuilder<'a> {
     pub fn new(tir: &'a TirDesign) -> Self {
-        Self { ctx: tir }
+        Self::with_context(tir)
     }
 
-    #[cfg(test)]
     pub(crate) fn with_context(ctx: &'a dyn ConstMirLoweringContext) -> Self {
-        Self { ctx }
+        Self {
+            ctx,
+            aliases: Default::default(),
+        }
     }
 
     pub fn build(&self) -> Result<ConstMirProgram, CompileError> {
@@ -66,11 +68,32 @@ impl<'a> ConstMirBuilder<'a> {
     }
 
     fn lower_fn(&self, owner: DefId, item: &HirFnItem) -> ConstFunction {
-        FunctionLowerer::new(self.ctx, owner, item).lower()
+        FunctionLowerer::new(self, owner, item).lower()
     }
 
     pub fn lower_const_expr(&self, owner: DefId, expr: &HirBodyExpr) -> ConstExpr {
-        ExprLowerer::new(self.ctx, owner).lower_expr(expr)
+        // Build only if a guard actually requires evaluation. The normal
+        // checker and fact collector already have a program to reuse below.
+        let program = std::cell::OnceCell::new();
+        ExprLowerer::new(self, owner)
+            .with_guards(&|guard| {
+                let program = program.get_or_init(|| self.build().ok()).as_ref()?;
+                let mut env = ConstEvalEnv::with_owner(Some(owner));
+                program.evaluator().expr_value(guard, &mut env).ok()
+            })
+            .lower_expr(expr)
+    }
+
+    pub(crate) fn lower_const_expr_in(
+        &self,
+        owner: DefId,
+        expr: &HirBodyExpr,
+        program: &ConstMirProgram,
+        env: &ConstEvalEnv,
+    ) -> ConstExpr {
+        ExprLowerer::new(self, owner)
+            .with_guards(&|guard| program.evaluator().expr_value(guard, &mut env.clone()).ok())
+            .lower_expr(expr)
     }
 }
 
@@ -84,7 +107,7 @@ struct FunctionLowerer<'a, 'b> {
 }
 
 impl<'a, 'b> FunctionLowerer<'a, 'b> {
-    fn new(ctx: &'b dyn ConstMirLoweringContext, def: DefId, item: &'a HirFnItem) -> Self {
+    fn new(builder: &'b ConstMirBuilder<'_>, def: DefId, item: &'a HirFnItem) -> Self {
         let locals = item
             .params
             .iter()
@@ -95,7 +118,7 @@ impl<'a, 'b> FunctionLowerer<'a, 'b> {
             item,
             locals,
             blocks: Vec::new(),
-            exprs: ExprLowerer::new(ctx, def),
+            exprs: ExprLowerer::new(builder, def),
         }
     }
 

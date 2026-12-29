@@ -105,7 +105,7 @@ impl SvPrinter<'_> {
         for (i, (expr, width, _)) in fields.iter().enumerate() {
             write!(self.out, "{body}string syl$f{i};\n{body}logic [").unwrap();
             if let Some(w) = width {
-                write!(self.out, "({w})").unwrap();
+                write!(self.out, "({})", super::names::symbolic(w)).unwrap();
             } else {
                 self.out.push_str("$bits(");
                 self.expr(expr);

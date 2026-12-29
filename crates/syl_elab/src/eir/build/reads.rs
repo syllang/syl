@@ -4,7 +4,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-use super::{EirBuilder, Env};
+use super::{EirBuilder, Env, env::CapturedRoot};
 
 impl<'a, C> EirBuilder<'a, C>
 where
@@ -24,7 +24,7 @@ where
     ) {
         match &expr.node {
             ElabExprNode::Ident(_) | ElabExprNode::Field { .. } | ElabExprNode::Index { .. } => {
-                if self.is_hardware_read_place(expr, env) {
+                if self.needs_lowered_reads(expr, env) {
                     self.collect_eir_value_read_places(&self.elab_expr(expr, env), env, reads);
                 }
                 self.collect_elab_read_children(expr, env, reads);
@@ -33,9 +33,11 @@ where
         }
     }
 
-    fn is_hardware_read_place(&self, expr: &ElabExpr, env: &Env) -> bool {
+    fn needs_lowered_reads(&self, expr: &ElabExpr, env: &Env) -> bool {
         let Some(root) = self.read_place_root(expr) else {
-            return false;
+            // A computed base such as (select { ... })[i] has no single
+            // source identifier. Its lowered operands still carry reads.
+            return true;
         };
         let ElabExprNode::Ident(name) = &root.node else {
             return false;
@@ -174,29 +176,38 @@ where
         env: &Env,
         reads: &mut BTreeMap<String, EirExpr>,
     ) {
-        if EirPlace::try_from(expr).is_ok() {
-            let mut root = expr;
-            while let EirExpr::Index { value, .. }
-            | EirExpr::Slice { value, .. }
-            | EirExpr::IndexedPartSelect { value, .. } = root
+        if let Ok(mut place) = EirPlace::try_from(expr) {
+            let root = expr.projection_root();
+            let captured = match root {
+                EirExpr::Ident(name) => env.captured_roots.get(name),
+                _ => None,
+            };
+            if matches!(captured, Some(CapturedRoot::Static))
+                || env.vars.values().any(|v| {
+                    &v.code == root
+                        && (v.software_local
+                            || self.const_elaborator.kind_for_type(&v.ty).is_some())
+                })
             {
-                root = value;
-            }
-            if env.vars.values().any(|v| {
-                &v.code == root
-                    && (v.software_local || self.const_elaborator.kind_for_type(&v.ty).is_some())
-            }) {
                 return;
             }
-            // Let bindings inline their value. Recognize the expanded memory
-            // root so unpacked reads never use packed-vector bounds checks.
-            let read = if env.vars.values().any(|v| v.is_memory && &v.code == root) {
-                root
+            // Keep packed projections after selecting an unpacked word, just
+            // as for a direct instance connection.
+            let projected;
+            let read = if matches!(captured, Some(CapturedRoot::Memory))
+                || env.vars.values().any(|v| v.is_memory && &v.code == root)
+            {
+                place.remove_memory_address();
+                projected = place.to_expr();
+                &projected
             } else {
                 expr
             };
             reads.entry(read.fact_key()).or_insert_with(|| read.clone());
             self.collect_eir_projection_indices(expr, env, reads);
+            return;
+        }
+        if expr.visit_selected_reads(|part| self.collect_eir_value_read_places(part, env, reads)) {
             return;
         }
         match expr {
@@ -237,8 +248,8 @@ where
                 self.collect_eir_value_read_places(value, env, reads);
                 self.collect_eir_value_read_places(index, env, reads);
             }
-            EirExpr::Call { args, .. } => {
-                for arg in args {
+            EirExpr::Call { name, args } => {
+                for arg in EirExpr::call_data_args(name, args) {
                     self.collect_eir_value_read_places(arg, env, reads);
                 }
             }

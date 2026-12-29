@@ -1,0 +1,71 @@
+name: toolchain
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/toolchain.yml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/syl_lsp/src/main.rs
+      - crates/syl_lsp/src/lib.rs
+      - crates/syl_session/build.rs
+      - crates/syl_session/src/stdlib.rs
+      - editors/vscode/**
+      - examples/agent/diagnose.py
+      - examples/std/**
+      - scripts/package_toolchain.py
+      - scripts/toolchain/**
+      - tests/toolchain_*_test.*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: toolchain-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    name: Package and smoke test on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: "1.96.0"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.7"
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: "24.16.0"
+          package-manager-cache: false
+      - name: Install the release compiler
+        run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update
+      - name: Build native toolchain and VSIX from locked dependencies
+        run: python scripts/package_toolchain.py
+      - name: Repeat from local dependency caches
+        run: python scripts/package_toolchain.py --offline --output target/offline-dist
+      - name: Compare archive, VSIX, manifest and checksums
+        run: git diff --exit-code --no-index -- target/dist target/offline-dist
+      - name: Exercise an isolated installation and the packaged stdio transport
+        run: python tests/toolchain_install_test.py
+      - name: Check for unexpected changes to tracked sources
+        run: git diff --exit-code HEAD
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: syl-toolchain-${{ matrix.os }}-${{ runner.arch }}
+          path: target/dist/
+          if-no-files-found: error
+          compression-level: 0

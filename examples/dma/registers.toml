@@ -1,0 +1,74 @@
+schema_version = 1
+name = "DmaCsr"
+address_width = 8
+data_width = 32
+
+[[registers]]
+name = "command"
+offset = 0x00
+description = "Pulse start to capture source, destination, length and transform."
+fields = [
+    { name = "start", lsb = 0, width = 1, access = "pulse" },
+]
+
+[[registers]]
+name = "status"
+offset = 0x04
+description = "Clear sticky events with ones before submitting the next descriptor."
+fields = [
+    { name = "busy", lsb = 0, width = 1, access = "ro" },
+    { name = "done", lsb = 1, width = 1, access = "w1c", reset = 0 },
+    { name = "error", lsb = 2, width = 1, access = "w1c", reset = 0 },
+    { name = "rejected", lsb = 3, width = 1, access = "w1c", reset = 0, description = "Start ignored while busy." },
+    { name = "code", lsb = 4, width = 3, access = "ro", description = "0 success, 1 empty, 2 misaligned, 3 wrap, 4 overlap, 5 RRESP, 6 RLAST, 7 BRESP." },
+]
+
+[[registers]]
+name = "source"
+offset = 0x08
+description = "Word-aligned source byte address. Provide a readable full final word."
+fields = [
+    { name = "address", lsb = 0, width = 32, access = "rw", reset = 0 },
+]
+
+[[registers]]
+name = "destination"
+offset = 0x0c
+description = "Word-aligned destination byte address. Only exact in-place overlap is legal."
+fields = [
+    { name = "address", lsb = 0, width = 32, access = "rw", reset = 0 },
+]
+
+[[registers]]
+name = "length"
+offset = 0x10
+description = "Nonzero byte count. Write strobes protect a partial last word."
+fields = [
+    { name = "bytes", lsb = 0, width = 32, access = "rw", reset = 0 },
+]
+
+[[registers]]
+name = "transform"
+offset = 0x14
+description = "Round pixel times gain, add bias, saturate to one byte. Reset selects identity."
+fields = [
+    { name = "gain", lsb = 0, width = 8, access = "rw", reset = 128, description = "Unsigned Q1.7." },
+    { name = "bias", lsb = 8, width = 8, access = "rw", reset = 0, description = "Signed two's complement." },
+    { name = "irq_enable", lsb = 16, width = 1, access = "rw", reset = 0, description = "Live level interrupt on any sticky event." },
+]
+
+[[registers]]
+name = "completed"
+offset = 0x18
+description = "Bytes in bursts confirmed by successful write responses."
+fields = [
+    { name = "bytes", lsb = 0, width = 32, access = "ro" },
+]
+
+[[registers]]
+name = "fault"
+offset = 0x1c
+description = "Invalid base address, failed read beat address or failed write burst base."
+fields = [
+    { name = "address", lsb = 0, width = 32, access = "ro" },
+]

@@ -73,6 +73,7 @@ where
     ) -> Result<Vec<EirItem>, CompileError> {
         let index = env.unique_label(request.name, request.span);
         let mut loop_env = env.clone();
+        loop_env.declare_static_name(&index);
         loop_env.insert(
             request.name,
             EirExpr::ident(&index),
@@ -83,8 +84,9 @@ where
             env.unique_label(&format!("gen_{}", request.name), request.span),
             index
         ));
+        loop_env.deferred_guards = true;
         let body_items = self.emit_for_body(&request, &mut loop_env, &index, true)?;
-        self.merge_visible_software_locals_after_loop(&loop_env, env);
+        self.check_symbolic_loop_mutations(&loop_env, env, request.range_expr.span())?;
         Ok(vec![EirItem::SymbolicStaticFor {
             index,
             start: self.elab_expr(start, env),
@@ -102,9 +104,26 @@ where
         index: &str,
         symbolic: bool,
     ) -> Result<Vec<EirItem>, CompileError> {
+        // Keep generated bindings such as slots[j_0] in the source origin.
+        // Local declarations, inline temporaries and result connections must
+        // all see the same legal physical prefix.
+        if request.binding.is_some()
+            && let Some(prefix) = &env.prefix
+        {
+            let candidate = if symbolic {
+                self.sanitize(&format!("{prefix}[{index}]"))
+            } else {
+                prefix.clone()
+            };
+            env.prefix = Some(env.generated_binding(candidate, request.span));
+        }
         let mut filtered = request.body.clone();
-        let tail = filtered.tail.take();
-        let mut items = self.emit_body_impl(&filtered, env, symbolic)?;
+        // Only a placed result needs an indexed instance name. Ordinary
+        // tails, including compile_error, follow normal statement lowering.
+        let tail = filtered
+            .tail
+            .take_if(|expr| matches!(expr.node, ElabExprNode::Place { .. }));
+        let mut items = self.emit_body(&filtered, env)?;
         if let Some(tail) = tail
             && let ElabExprNode::Place {
                 callee,
@@ -114,8 +133,7 @@ where
         {
             let inst_name = env
                 .prefix
-                .as_deref()
-                .map(|prefix| prefix.replace(&format!("[{}]", request.name), &format!("[{index}]")))
+                .clone()
                 .unwrap_or_else(|| format!("place_{index}"));
             let element = request.binding.map(|name| format!("{name}[{index}]"));
             items.extend(self.emit_named_expr_place(

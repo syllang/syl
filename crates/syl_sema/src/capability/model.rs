@@ -14,14 +14,42 @@ pub(super) enum EndpointSide {
 #[non_exhaustive]
 pub(super) struct CapabilityScope {
     bindings: BTreeMap<LocalId, FieldCaps>,
-    local_drives: BTreeSet<PlaceKey>,
+    pub(super) drives: DriveFacts,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct DriveFacts {
+    local: BTreeSet<PlaceKey>,
+    connected: BTreeSet<PlaceKey>,
+}
+
+impl DriveFacts {
+    pub(super) fn mark_local(&mut self, place: &Place) {
+        self.local.insert(place.key());
+        self.mark_connected(place);
+    }
+
+    pub(super) fn mark_connected(&mut self, place: &Place) {
+        self.connected.insert(place.key());
+    }
+
+    pub(super) fn extend(&mut self, more: Self) {
+        self.local.extend(more.local);
+        self.connected.extend(more.connected);
+    }
+
+    pub(super) fn common(mut self, other: Self) -> Self {
+        self.local.retain(|key| other.local.contains(key));
+        self.connected.retain(|key| other.connected.contains(key));
+        self
+    }
 }
 
 impl CapabilityScope {
     pub(super) fn new() -> Self {
         Self {
             bindings: BTreeMap::new(),
-            local_drives: BTreeSet::new(),
+            drives: DriveFacts::default(),
         }
     }
 
@@ -30,7 +58,7 @@ impl CapabilityScope {
     }
 
     pub(super) fn can_read(&self, place: &Place) -> bool {
-        if self.local_drives.contains(&place.key())
+        if self.drives.local.contains(&place.key())
             && self
                 .bindings
                 .get(&place.root_id())
@@ -55,8 +83,17 @@ impl CapabilityScope {
             .unwrap_or(false)
     }
 
-    pub(super) fn mark_local_drive(&mut self, place: &Place) {
-        self.local_drives.insert(place.key());
+    pub(super) fn can_observe_driven_field(&self, place: &Place) -> bool {
+        // Only a declared view field can receive the additional permission.
+        // An output scalar or an untyped local is never an endpoint.
+        self.bindings.get(&place.root_id()).is_some_and(|caps| {
+            place
+                .field()
+                .is_some_and(|field| caps.drivable.contains(field))
+        }) && (self.drives.connected.contains(&place.key())
+            || place
+                .array_field_key()
+                .is_some_and(|key| self.drives.connected.contains(&key)))
     }
 }
 
@@ -132,6 +169,11 @@ impl FieldCaps {
 
     fn can_write(&self, field: Option<&str>) -> bool {
         self.whole_write || field.is_some_and(|field| self.drivable.contains(field))
+    }
+
+    /// An open inout is legal. A view needs a connection if any field is input-only.
+    pub(super) fn requires_input(&self) -> bool {
+        (self.whole_read && !self.whole_write) || !self.readable.is_subset(&self.drivable)
     }
 
     fn can_read_local_drive(&self) -> bool {

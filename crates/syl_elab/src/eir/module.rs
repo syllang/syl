@@ -1,6 +1,7 @@
 #[path = "disambiguate.rs"]
 mod disambiguate;
 use super::{EirBound, EirExpr, EirOrigin, EirPlace, EirReset, EirSignalActivity};
+use std::sync::Arc;
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub(crate) struct EirModule {
@@ -23,8 +24,16 @@ impl EirModule {
         self.cdc_crossings = crossings;
         self
     }
-    pub(crate) fn cdc_crossings(&self) -> &[syl_sema::SummaryCdcCrossing] {
-        &self.cdc_crossings
+    pub(crate) fn cdc_crossings<'a>(
+        &'a self,
+        opaque: &'a syl_sema::OpaqueSummaryTable,
+    ) -> &'a [syl_sema::SummaryCdcCrossing] {
+        opaque
+            .get(&self.canonical_path().join("."))
+            .or_else(|| opaque.get(self.name()))
+            .filter(|summary| !summary.cdc_crossings().is_empty())
+            .map(|summary| summary.cdc_crossings())
+            .unwrap_or(&self.cdc_crossings)
     }
     pub(crate) fn new(
         name: impl Into<String>,
@@ -380,7 +389,7 @@ pub(crate) struct EirInstance {
     params: Vec<EirParamBind>,
     name: String,
     source_name: String,
-    connections: Vec<EirConnection>,
+    connections: Arc<[EirConnection]>,
     origin: EirOrigin,
 }
 
@@ -400,7 +409,7 @@ impl EirInstance {
             params,
             name: name.into(),
             source_name: source_name.into(),
-            connections,
+            connections: connections.into(),
             origin,
         }
     }
@@ -423,6 +432,14 @@ impl EirInstance {
 
     pub(crate) fn connections(&self) -> &[EirConnection] {
         &self.connections
+    }
+
+    pub(crate) fn output(&self, port: &EirConnection) -> Arc<EirOutput> {
+        Arc::new(EirOutput {
+            module: self.module.clone(),
+            formal: port.formal().into(),
+            bindings: Arc::clone(&self.connections),
+        })
     }
 
     pub(crate) fn origin(&self) -> &EirOrigin {
@@ -483,4 +500,12 @@ impl EirConnection {
     pub(crate) fn actual(&self) -> &EirExpr {
         &self.actual
     }
+}
+
+/// Carry the actuals with each placed output so an alias of an input can
+/// be traced back to this instance without conflating sibling placements.
+pub(crate) struct EirOutput {
+    pub(crate) module: String,
+    pub(crate) formal: String,
+    pub(crate) bindings: Arc<[EirConnection]>,
 }

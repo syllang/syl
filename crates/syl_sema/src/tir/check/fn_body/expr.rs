@@ -13,6 +13,16 @@ impl TypePhaseChecker {
         env: &FnTypeEnv,
         errors: &mut Vec<CompileError>,
     ) -> Result<TirType, CompileError> {
+        self.check_fn_expr_in(expr, env, false, errors)
+    }
+
+    pub(super) fn check_fn_expr_in(
+        &mut self,
+        expr: &HirBodyExpr,
+        env: &FnTypeEnv,
+        returning: bool,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<TirType, CompileError> {
         let owner = self.current_owner()?;
         self.checked_exprs += 1;
         let ty = match &expr.node {
@@ -27,9 +37,8 @@ impl TypePhaseChecker {
                     .unwrap_or_else(|| self.infer_expr_type(owner, expr)),
                 _ => self.infer_expr_type(owner, expr),
             },
-            HirExprNode::Group(inner) | HirExprNode::GenericApp { callee: inner, .. } => {
-                self.check_fn_expr(inner, env, errors)?
-            }
+            HirExprNode::Group(inner) => self.check_fn_expr_in(inner, env, returning, errors)?,
+            HirExprNode::GenericApp { callee, .. } => self.check_fn_expr(callee, env, errors)?,
             HirExprNode::Unary { op, expr: inner } => {
                 let actual = self.check_fn_expr(inner, env, errors)?;
                 let expected = match op {
@@ -96,60 +105,16 @@ impl TypePhaseChecker {
                 let aggregate =
                     Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, ty))
                         .unwrap_or(TirType::Unknown);
-                let declarations = aggregate
-                    .definition()
-                    .and_then(|def| {
-                        self.hir
-                            .structs()
-                            .get(&def)
-                            .map(|item| &item.fields)
-                            .or_else(|| self.hir.bundles().get(&def).map(|item| &item.fields))
-                    })
-                    .cloned();
-                if let Some(declarations) = declarations {
-                    let mut seen = std::collections::BTreeSet::new();
-                    for field in fields {
-                        let actual = self.check_fn_expr(&field.value, env, errors)?;
-                        if !seen.insert(&field.name) {
-                            errors.push(CompileError::lowering_at(
-                                crate::EirError::DuplicateArgument {
-                                    name: field.name.clone(),
-                                },
-                                field.value.span(),
-                            ));
-                        }
-                        if let Some(expected) = self.field_type_for(&aggregate, &field.name) {
-                            self.check_fn_type(&expected, &actual, &field.value, errors);
-                        } else {
-                            errors.push(CompileError::lowering_at(
-                                TirError::UnknownAggregateField {
-                                    ty: aggregate.label(),
-                                    field: field.name.clone(),
-                                },
-                                field.value.span(),
-                            ));
-                        }
-                    }
-                    for field in declarations {
-                        if !fields.iter().any(|value| value.name == field.name) {
-                            errors.push(CompileError::lowering_at(
-                                TirError::MissingAggregateField {
-                                    ty: aggregate.label(),
-                                    field: field.name,
-                                },
-                                expr.span(),
-                            ));
-                        }
-                    }
-                } else {
-                    for field in fields {
-                        self.check_fn_expr(&field.value, env, errors)?;
-                    }
-                    if !matches!(aggregate, TirType::Unknown) {
-                        errors.push(CompileError::lowering_at(
-                            TirError::InvalidElaborationExpression,
-                            expr.span(),
-                        ));
+                let hir = self.hir.clone();
+                let declared =
+                    Self::check_aggregate_literal(&hir, &aggregate, fields, expr.span(), errors);
+                for field in fields {
+                    let actual = self.check_fn_expr(&field.value, env, errors)?;
+                    if let Some(expected) = declared
+                        .get(field.name.as_str())
+                        .and_then(|ty| self.field_type_from_decl(&aggregate, ty))
+                    {
+                        self.check_fn_type(&expected, &actual, &field.value, errors);
                     }
                 }
                 aggregate
@@ -174,7 +139,7 @@ impl TypePhaseChecker {
                 }
             }
             HirExprNode::Block(block) => {
-                self.check_fn_block(block, &mut env.clone(), errors)?;
+                self.check_fn_block_in(block, &mut env.clone(), returning, errors)?;
                 block
                     .tail
                     .as_ref()
@@ -185,9 +150,11 @@ impl TypePhaseChecker {
                 let target_ty = self.check_fn_expr(target, env, errors)?;
                 self.check_patterns(target, &target_ty, arms, errors);
                 for arm in arms {
-                    self.check_fn_expr(&arm.value, env, errors)?;
+                    self.check_fn_expr_in(&arm.value, env, returning, errors)?;
                 }
-                self.check_branch_types(arms.iter().map(|arm| &arm.value), errors);
+                if !returning || !arms.iter().any(|arm| Self::fn_arm_has_block(&arm.value)) {
+                    self.check_branch_types(arms.iter().map(|arm| &arm.value), errors);
+                }
                 self.infer_branch_type(owner, arms.iter().map(|arm| &arm.value))
             }
             HirExprNode::Place { callee, args, .. } => {

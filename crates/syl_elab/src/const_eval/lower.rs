@@ -1,13 +1,13 @@
-use std::collections::BTreeMap;
-
 use syl_hir::DefId;
+use syl_sema::ActualFormalBinder;
 use syl_sema::ir::const_mir::{ConstNamedExpr, ConstStructKind};
+use syl_sema::tir::{TirConstTerm, TirType};
 
 use super::{ConstEvalEnv, ConstKind, ConstValue, ConstValueElaborator};
 use crate::{
-    CompileError, ConstEvalError, EirError, TirError,
+    CompileError, ConstEvalError, TirError,
     const_mir::{ConstExpr, ConstFunction, ConstMirProgram},
-    mir::MirTypeRef,
+    mir::{MirPattern, MirSelectMode, MirTypeRef},
     program::{ElabCallArg, ElabExpr, ElabExprNode, ElabNamedExpr, ElabProgram, ElabResolution},
 };
 
@@ -123,16 +123,17 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
         }
     }
 
-    fn with_owner(&self, owner: DefId) -> Self {
-        Self {
-            const_mir: self.const_mir,
-            program: self.program,
-            env: self.env,
-            owner: Some(owner),
+    fn lower(&self, expr: &ElabExpr) -> Result<ConstExpr, CompileError> {
+        let lowered = self.lower_node(expr)?;
+        // A grouped name still names the declaration whose domain controls
+        // its initializer. Other expressions may carry a local annotation.
+        if matches!(expr.node, ElabExprNode::Group(_)) && expr.wire_name().is_some() {
+            return Ok(lowered);
         }
+        Ok(lowered.with_origin(expr.id()))
     }
 
-    fn lower(&self, expr: &ElabExpr) -> Result<ConstExpr, CompileError> {
+    fn lower_node(&self, expr: &ElabExpr) -> Result<ConstExpr, CompileError> {
         match &expr.node {
             ElabExprNode::Ident(name) => self.ident_expr(expr, name),
             ElabExprNode::Int(value) => Ok(ConstExpr::nat(
@@ -155,12 +156,67 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
             ElabExprNode::Call { callee, args } => self.call_expr(expr, callee, args),
             ElabExprNode::Aggregate { ty, fields } => self.aggregate_expr(expr, ty, fields),
             ElabExprNode::Field { base, field } => self.field_expr(expr, base, field),
+            ElabExprNode::Match { expr: target, arms } => {
+                let key = self.scalar_value(target)?;
+                for arm in arms {
+                    let matched = match (&key, &arm.pattern) {
+                        (ConstValue::Nat(a), MirPattern::Int(b, _)) => a == b,
+                        (ConstValue::Nat(bits), MirPattern::NegativeInt(n, _)) => {
+                            let Some(TirType::SInt {
+                                width: TirConstTerm::NatLiteral(width @ 1..=64),
+                            }) = self
+                                .owner
+                                .and_then(|owner| self.program.expr_type(owner, target))
+                            else {
+                                return Err(self.invalid(target));
+                            };
+                            // Const MIR carries the target's packed bits.
+                            *bits == n.wrapping_neg() & (u64::MAX >> (64 - width))
+                        }
+                        (ConstValue::Bool(a), MirPattern::Bool(b, _)) => a == b,
+                        (_, MirPattern::Wildcard(_)) => true,
+                        _ => return Err(self.invalid(target)),
+                    };
+                    if matched {
+                        return self.selected_value(&arm.value);
+                    }
+                }
+                Err(self.invalid(expr))
+            }
+            ElabExprNode::Select { mode, arms } => {
+                let mut selected = None;
+                let is_default = |v: &ElabExpr| matches!(&v.node, ElabExprNode::Ident(name) if name == "default");
+                let fallback = arms
+                    .iter()
+                    .rfind(|arm| is_default(&arm.pattern))
+                    .ok_or_else(|| self.invalid(expr))?;
+                for arm in arms {
+                    if is_default(&arm.pattern) {
+                        continue;
+                    }
+                    let matched = match self.scalar_value(&arm.pattern)? {
+                        ConstValue::Bool(value) => value,
+                        ConstValue::Nat(value) => value != 0,
+                        // An unresolved guard may hide a later arm or default.
+                        _ => return Err(self.invalid(&arm.pattern)),
+                    };
+                    if matched {
+                        if *mode == MirSelectMode::Priority {
+                            return self.selected_value(&arm.value);
+                        }
+                        // Leave overlapping unique guards in hardware so
+                        // the simulator can report the violation.
+                        if selected.replace(&arm.value).is_some() {
+                            return Err(self.invalid(expr));
+                        }
+                    }
+                }
+                self.selected_value(selected.unwrap_or(&fallback.value))
+            }
             ElabExprNode::Unsupported => Err(self.invalid(expr)),
             ElabExprNode::Str(_)
             | ElabExprNode::Index { .. }
             | ElabExprNode::Block(_)
-            | ElabExprNode::Match { .. }
-            | ElabExprNode::Select { .. }
             | ElabExprNode::Place { .. }
             | ElabExprNode::For { .. }
             | ElabExprNode::CompileError { .. }
@@ -168,22 +224,60 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
         }
     }
 
+    fn scalar_value(&self, expr: &ElabExpr) -> Result<ConstValue, CompileError> {
+        let lowered = self.lower(expr)?;
+        self.const_mir
+            .evaluator()
+            .expr_value(&lowered, &mut self.env.clone())
+    }
+
+    fn selected_value(&self, value: &ElabExpr) -> Result<ConstExpr, CompileError> {
+        // A name supplies the value of its own declaration. Preserve that
+        // boundary before the surrounding match/select supplies a new type.
+        if value.wire_name().is_some() {
+            match self.scalar_value(value)? {
+                ConstValue::Nat(n) => return Ok(ConstExpr::nat(n, value.span())),
+                ConstValue::Bool(b) => return Ok(ConstExpr::bool_value(b, value.span())),
+                _ => {}
+            }
+        }
+        self.lower(value)
+    }
+
     fn ident_expr(&self, expr: &ElabExpr, name: &str) -> Result<ConstExpr, CompileError> {
-        if let Some(value) = self.materialized_struct_local(expr, name) {
-            return Ok(value);
+        let mut scope = Self { ..*self };
+        let mut value = expr;
+        let mut local = name;
+        // Only the original owner can see the caller's locals. Once a
+        // global alias is followed, its initializer uses its own scope.
+        for _ in 0..=self.program.consts.len() {
+            if scope.owner == self.env.owner() {
+                if let Some(value) = scope.materialized_struct_local(value, local) {
+                    return Ok(value);
+                }
+                if self.env.value(local).is_some() {
+                    return Ok(ConstExpr::named_local(local, value.span()));
+                }
+            }
+            let Some((def, item)) = scope.resolved_const(value) else {
+                return Err(CompileError::lowering_at(
+                    ConstEvalError::UnknownElaborationIdentifier {
+                        name: local.to_string(),
+                    },
+                    value.span(),
+                ));
+            };
+            scope.owner = Some(def);
+            value = &item.value;
+            while let ElabExprNode::Group(inner) = &value.node {
+                value = inner;
+            }
+            let ElabExprNode::Ident(next) = &value.node else {
+                return scope.lower(value);
+            };
+            local = next;
         }
-        if self.env.value(name).is_some() {
-            return Ok(ConstExpr::named_local(name, expr.span()));
-        }
-        if let Some((owner, item)) = self.resolved_const(expr) {
-            return self.with_owner(owner).lower(&item.value);
-        }
-        Err(CompileError::lowering_at(
-            ConstEvalError::UnknownElaborationIdentifier {
-                name: name.to_string(),
-            },
-            expr.span(),
-        ))
+        Err(self.invalid(expr))
     }
 
     fn aggregate_expr(
@@ -283,7 +377,10 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
         Some(ConstExpr::aggregate(kind, fields, span))
     }
 
-    fn resolved_const(&self, expr: &ElabExpr) -> Option<(DefId, &crate::program::ElabConstItem)> {
+    fn resolved_const(
+        &self,
+        expr: &ElabExpr,
+    ) -> Option<(DefId, &'program crate::program::ElabConstItem)> {
         let owner = self.owner?;
         let Some(ElabResolution::Def(def)) = self.program.expr_resolution(owner, expr) else {
             return None;
@@ -338,26 +435,17 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
                 callee.span(),
             ));
         };
-        Ok(ConstExpr::call(
-            def,
-            self.call_args(function, args)?,
-            expr.span(),
-        ))
-    }
-
-    fn call_args(
-        &self,
-        function: &ConstFunction,
-        args: &[ElabCallArg],
-    ) -> Result<Vec<ConstExpr>, CompileError> {
-        let mut values = ElabConstArgBinder::new(self, function, args).bind()?;
-        let mut out = Vec::new();
-        for param in function.params() {
-            if let Some(value) = values.remove(param) {
-                out.push(value);
-            }
-        }
-        Ok(out)
+        let actuals = args
+            .iter()
+            .map(|arg| (arg.name.as_deref(), arg.span, &arg.value));
+        let ordered = ActualFormalBinder::new(function.params())
+            .bind_in_order(function.name(), actuals)?
+            .ok_or_else(|| self.invalid(expr))?;
+        let values = ordered
+            .into_iter()
+            .map(|value| self.lower(value))
+            .collect::<Result<_, _>>()?;
+        Ok(ConstExpr::call(def, values, expr.span()))
     }
 
     fn const_function_def(&self, callee: &ElabExpr) -> Option<DefId> {
@@ -390,72 +478,6 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
 
     fn invalid(&self, expr: &ElabExpr) -> CompileError {
         CompileError::lowering_at(ConstEvalError::InvalidElaborationExpression, expr.span())
-    }
-}
-
-#[non_exhaustive]
-struct ElabConstArgBinder<'program, 'env, 'args> {
-    lowerer: &'args ElabConstLowerer<'program, 'env>,
-    function: &'args ConstFunction,
-    args: &'args [ElabCallArg],
-    values: BTreeMap<String, ConstExpr>,
-    next_positional: usize,
-}
-
-impl<'program, 'env, 'args> ElabConstArgBinder<'program, 'env, 'args> {
-    fn new(
-        lowerer: &'args ElabConstLowerer<'program, 'env>,
-        function: &'args ConstFunction,
-        args: &'args [ElabCallArg],
-    ) -> Self {
-        Self {
-            lowerer,
-            function,
-            args,
-            values: BTreeMap::new(),
-            next_positional: 0,
-        }
-    }
-
-    fn bind(mut self) -> Result<BTreeMap<String, ConstExpr>, CompileError> {
-        for arg in self.args {
-            let param = self.resolve_param(arg)?.to_string();
-            self.values.insert(param, self.lowerer.lower(&arg.value)?);
-        }
-        Ok(self.values)
-    }
-
-    fn resolve_param(&mut self, arg: &ElabCallArg) -> Result<&str, CompileError> {
-        if let Some(name) = &arg.name {
-            return self
-                .function
-                .params()
-                .iter()
-                .find(|param| *param == name)
-                .map(String::as_str)
-                .ok_or_else(|| self.unknown_parameter(arg));
-        }
-        let param = self
-            .function
-            .params()
-            .get(self.next_positional)
-            .map(String::as_str)
-            .ok_or_else(|| self.unknown_parameter(arg))?;
-        self.next_positional += 1;
-        Ok(param)
-    }
-
-    fn unknown_parameter(&self, arg: &ElabCallArg) -> CompileError {
-        CompileError::lowering_at(
-            EirError::UnknownParameter {
-                name: arg
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| "<positional>".to_string()),
-                callable: self.function.name().to_string(),
-            },
-            arg.span,
-        )
     }
 }
 

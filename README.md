@@ -1,26 +1,10 @@
 # Syl
 
-Syl is an early-stage hardware description language focused on static
-analyzability. It compiles typed hardware descriptions into SystemVerilog and
-shares its analysis pipeline with a Language Server Protocol (LSP) server.
-The language and public APIs are still evolving.
+Syl is a typed hardware description language that compiles to SystemVerilog. Describe a circuit, simulate it, and follow a waveform back to the signal that drove it. The compiler and language server share an incremental analysis engine.
 
-## Core features
+Syl checks signal widths, interface directions and conflicting drivers. You can use generic cells, compile-time functions, static loops and conditional elaboration. The language and public APIs are still evolving.
 
-- Typed combinational and clocked hardware: `Bit`, `UInt<W>`, arrays, bundles,
-  enums, registers, and explicit next-state assignments.
-- Interfaces with directional views, checked read/write capabilities, and
-  field-level connection checking.
-- Compile-time functions and constants, generic type/value/domain parameters,
-  and static `if`/`for` elaboration.
-- Pure combinational `map` expressions, hierarchical `place` instantiation,
-  and `inplace` cell expansion.
-- Driver checks for conflicting assignments, overlapping bit projections,
-  undriven outputs, and uninitialized signal reads.
-- SystemVerilog emission, incremental analysis through Salsa, and editor
-  diagnostics, hover, definition, completion, and document symbols.
-
-For example, this cell describes an eight-bit combinational incrementer:
+This cell describes an eight-bit combinational incrementer.
 
 ```syl
 cell Increment(x: in UInt<8>, y: out UInt<8>) {
@@ -28,82 +12,73 @@ cell Increment(x: in UInt<8>, y: out UInt<8>) {
 }
 ```
 
-## Workspace architecture
-
-The table follows dependency order from shared data to application boundaries.
-Each crate's README describes its allowed dependencies and responsibilities.
-
-| Layer | Crates | Responsibility |
-| --- | --- | --- |
-| Source foundation | [`syl_span`](crates/syl_span) | Source identity, spans, coordinate mapping, structured diagnostics |
-| Syntax and hardware data | [`syl_syntax`](crates/syl_syntax), [`syl_hw`](crates/syl_hw) | Lexer/parser, lossless CST and AST; independently, backend-neutral HWIR and validation |
-| Semantic data and backend | [`syl_hir`](crates/syl_hir), [`syl_emit`](crates/syl_emit) | HIR data and stable IDs over syntax; independently, HWIR to SystemVerilog |
-| Semantic analysis | [`syl_sema`](crates/syl_sema) | Resolution, types, capabilities, const evaluation, TIR facts and Map IR |
-| Elaboration | [`syl_elab`](crates/syl_elab) | TIR to hardware, cell expansion, driver analysis and HWIR construction |
-| Workspace analysis | [`syl_session`](crates/syl_session) | Loading, imports, document snapshots and private Salsa query database |
-| Editor queries | [`syl_query`](crates/syl_query) | Protocol-neutral queries over session snapshots |
-| Application boundaries | [`syl`](crates/syl), [`sylc`](crates/sylc), [`syl_lsp`](crates/syl_lsp) | Embedder facade; compiler CLI via session/emitter; stdio LSP via session/query |
-| Quality tooling | [`syl_fuzz`](crates/syl_fuzz) | Private parser fuzz/smoke harness using syntax and span crates |
-
-The compilation path is syntax → HIR/TIR → elaboration → HWIR → SystemVerilog.
-The session coordinates compiler stages; editor queries read session snapshots.
-The emitter consumes HWIR without depending on the frontend.
+Visit the [Syl documentation](https://syllang.com) for the language guide and use the examples in this checkout with the matching compiler.
 
 ## Quick start
 
-Install Rust via rustup (MSRV 1.88; `rust-toolchain.toml` selects stable).
-Run these commands from the repository root:
+Install Rust with `rustup`. The minimum supported version is 1.88. These commands use a Unix shell, the repository root and Cargo's default target directory. They run entirely on the native simulator.
+
+The example is a two-entry skid buffer. When the receiver pauses, the buffer must hold the first item and preserve the order of both items.
 
 ```sh
-cargo build --workspace
-
-# Compile a self-contained design to SystemVerilog.
-cargo run -p sylc -- --out target/comb_alu.sv examples/mvp/comb_alu.syl
-
-# Compile a directory, resolving std.* imports from the example library.
-cargo run -p sylc -- --std-root examples/std --out target/mvp.sv examples/mvp
-
-# Start the language server on stdin/stdout (normally launched by your editor).
-cargo run -p syl_lsp
+cargo build --locked -p sylc
+mkdir -p target/tour
+target/debug/sylc check examples/std/skid.syl
+target/debug/sylc test examples/std/skid.syl --plan examples/verification/skid_test.json --replay target/tour/skid.json
+target/debug/sylc sim examples/std/skid.syl --top SkidBuffer --param T_WIDTH=8 --stimulus target/tour/skid.json --vcd target/tour/skid.vcd
+target/debug/sylc trace examples/std/skid.syl --top SkidBuffer --param T_WIDTH=8 --vcd target/tour/skid.vcd --signal SkidBuffer.down.payload --changes
+target/debug/sylc emit examples/std/skid.syl --top SkidBuffer --out target/tour/skid.sv --source-map target/tour/skid.map.json
 ```
 
-`sylc` accepts one or more files/directories; omit `--out` to write SystemVerilog
-to stdout. For editor integration, configure an LSP client to launch the built
-`target/debug/syl_lsp` executable with stdio transport.
+The plan uses seed `42`. Over seven rising edges the scoreboard matches both payloads in order, and the coverage report counts two stalled samples and two transfers. The replay contains ten steps, including input changes between edges.
 
-The full quality gate also requires Python 3, Bash, ripgrep, Verilator, GNU Make,
-and a C++ compiler:
+The trace links `SkidBuffer.down.payload` to its Syl source. Look for `00010001` at tick `#4` and `00100010` at `#15`. Those timestamps mark changes in the data. A transfer requires both `valid` and `ready` on the active clock edge.
 
-```sh
-QUALITY_GATE_DIFF_BASE=origin/main bash scripts/quality_gate.sh
+Simulation and trace use `T_WIDTH=8`. The generated `skid.sv` stays parameterized with a default width of `1`. Override `T_WIDTH` to `8` when instantiating it to match this run. The [source map](crates/sylc/src/source_map.rs) relates generated RTL names to Syl declarations.
+
+## Automation and diagnostics
+
+```bash
+target/debug/sylc capabilities --json
+target/debug/sylc explain E_MIDDLE_DUPLICATE_HARDWARE_DRIVER --json
+python3 -I -B -O examples/agent/diagnose.py --sylc target/debug/sylc
 ```
 
-It checks formatting, clippy, workspace tests (including functional Verilator
-simulation when its tools are available), parser fuzz smoke, example compilation
-and Verilator lint, documentation syntax, public API snapshots, and Rust docs.
-The example smoke gate requires Verilator; it fails if Verilator is absent.
+`capabilities --json` describes the commands and outputs of the installed compiler. `explain` gives a cause, a suggested correction and an example for a known diagnostic. Use `--diagnostics-format json` to collect a versioned diagnostic report on stderr separately from command output. Argument parsing errors can still be plain text.
 
-## Examples and conformance
+The optional [Python 3 example](examples/agent/diagnose.py) checks the source locations of a duplicate driver before editing its own disposable project. It tests the result and checks the waveform and RTL mapping. It needs no model service.
 
-- [`examples/minimal_features.syl`](examples/minimal_features.syl) is an annotated
-  language tour.
-- [`examples/mvp`](examples/mvp) contains a combinational ALU, clocked counters,
-  a buffered stream pipeline, and a replicated lane array.
-- [`examples/std`](examples/std), [`examples/std_user`](examples/std_user), and
-  [`examples/pipeline_user.syl`](examples/pipeline_user.syl) demonstrate ordinary
-  Syl library code and imports.
-- [`conformance`](conformance/README.md) contains file-driven parse, semantic,
-  elaboration, and backend suites with stable diagnostic expectations and SV
-  snapshots.
+## Examples, verification, and editor support
 
-```sh
-cargo test -p sylc --test conformance_test
-cargo test -p sylc --test verilator_sim_test -- --nocapture
-bash scripts/check_examples.sh
-python3 scripts/check_docs_syl.py
-```
+In a project with versioned dependencies, `sylc deps check --offline` verifies the locked sources and IP files. Only explicit `deps update` or `deps fetch` commands can acquire Git dependencies. See the [CLI guide](crates/sylc/README.md) for command details.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution and commit scope rules.
+- [`examples/std`](examples/std), [`examples/mvp`](examples/mvp), and [`examples/minimal_features.syl`](examples/minimal_features.syl) cover standard library modules and core language features.
+- [Verification plans](examples/verification), [formal properties](examples/formal) and [Python and RTL models](examples/models) exercise complementary checks. The [conformance suite](conformance/README.md) records compiler expectations.
+- [`examples/csr`](examples/csr), [`examples/dsp`](examples/dsp), and [`examples/dma`](examples/dma) provide register blocks, DSP pipelines, and a single-ID AXI DMA design.
+- The [iCEBreaker serial logger](examples/boards/icebreaker) and [five-stage RV32IM SoC](examples/rv32) include FPGA build and simulation checks. The core halts on traps and omits privileged execution and interrupts.
+- Build the server with `cargo build --locked -p syl_lsp` and connect an editor to `target/debug/syl_lsp` over stdio. The [VS Code extension](editors/vscode) also supports signal and RTL navigation.
+- [`scripts/hardware_gate.py`](scripts/hardware_gate.py) and [`scripts/quality_gate.sh`](scripts/quality_gate.sh) drive external EDA, formal, and repository validation checks.
 
-The project is licensed under the Apache License, Version 2.0. See
-[LICENSE](LICENSE).
+The quality gate needs Python 3, Bash, ripgrep, Verilator, GNU Make and a C++ compiler in addition to Rust. Use `python3 scripts/hardware_gate.py --help` to select hardware checks. A selected group requires all its tools. The [hardware workflow](.github/workflows/hardware.yml) shows the pinned Linux toolchain, including Yosys, Icarus, SymbiYosys, solvers, nextpnr and LLVM.
+
+## Workspace architecture
+
+The workspace follows a one-way dependency order from shared foundation crates to application boundaries.
+
+| Layer | Crates | Responsibility |
+| --- | --- | --- |
+| Foundation | [`syl_span`](crates/syl_span), [`syl_sv_names`](crates/syl_sv_names) | Source spans, coordinates, diagnostics, and SystemVerilog naming rules |
+| Syntax | [`syl_syntax`](crates/syl_syntax) | Lexer, parser, error recovery, and lossless CST/AST |
+| HIR and CSR | [`syl_hir`](crates/syl_hir), [`syl_csr`](crates/syl_csr) | Stable HIR IDs and `SimpleBus` register-map CSR definitions |
+| Semantics and HWIR | [`syl_sema`](crates/syl_sema), [`syl_hw`](crates/syl_hw) | Resolution, types, capabilities, const evaluation, TIR, and backend-neutral HWIR |
+| Elaboration | [`syl_elab`](crates/syl_elab) | TIR elaboration, cell expansion, driver checks, and HWIR construction |
+| Backends | [`syl_emit`](crates/syl_emit), [`syl_sim`](crates/syl_sim) | HWIR-to-SystemVerilog emission and built-in hardware simulation |
+| Session and queries | [`syl_session`](crates/syl_session), [`syl_query`](crates/syl_query) | Workspace loading, Salsa snapshots, and protocol-neutral editor queries |
+| Applications | [`syl`](crates/syl), [`sylc`](crates/sylc), [`syl_lsp`](crates/syl_lsp) | Embedder facade, compiler CLI, and stdio LSP server |
+| Fuzzing | [`syl_fuzz`](crates/syl_fuzz) | Private fuzz and smoke harness exercising parsing and semantic analysis |
+
+Compilation flows from syntax through HIR, TIR, elaboration, and HWIR to SystemVerilog emission or built-in simulation. Each public crate README documents its allowed dependencies and public surface.
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution and commit scope rules. Syl is licensed under the Apache License, Version 2.0, as detailed in [LICENSE](LICENSE).

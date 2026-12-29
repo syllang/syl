@@ -212,7 +212,8 @@ impl<'a> Scanner<'a> {
         };
         let mut end = start;
         while let Some((i, ch)) = self.peek() {
-            if ch == '\n' {
+            // A CRLF belongs entirely to the whitespace following the comment.
+            if ch == '\n' || (ch == '\r' && self.peek_next('\n')) {
                 break;
             }
             end = i + ch.len_utf8();

@@ -30,3 +30,34 @@ pub enum HwPortDomain {
         polarity: HwResetPolarity,
     },
 }
+
+impl HwPortDomain {
+    /// Declared domain name, if any. A name does not imply a physical clock constraint.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Clock { name } | Self::Reset { name, .. } => name.as_deref(),
+            Self::Data => None,
+        }
+    }
+
+    /// True for a clock port, including clocks with an anonymous domain.
+    pub fn is_clock(&self) -> bool {
+        matches!(self, Self::Clock { .. })
+    }
+
+    /// True for a reset port, including resets with an anonymous domain.
+    pub fn is_reset(&self) -> bool {
+        matches!(self, Self::Reset { .. })
+    }
+
+    /// Reset sampling and assertion level, present only for reset ports.
+    pub fn reset(&self) -> Option<(HwResetMode, HwResetPolarity)> {
+        match self {
+            Self::Reset { mode, polarity, .. } => Some((*mode, *polarity)),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

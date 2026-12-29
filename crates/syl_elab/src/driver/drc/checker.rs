@@ -1,8 +1,9 @@
 use super::{
     activity::DriverSignalActivityChecker,
     bounds::DriverBoundsChecker,
-    coverage::{DriverCompletenessChecker, DriverReadCompletenessChecker},
+    coverage::{DriverCompletenessChecker, DriverReadCompletenessChecker, SignalProofs},
     guard::DriverGuardSet,
+    loop_bounds::separated_by_loop,
     tristate::DriveConflict,
 };
 use crate::{
@@ -52,6 +53,7 @@ impl DriverDrcReport {
 pub(crate) struct DriverDrcChecker<'a> {
     eir: &'a EirDesign,
     facts: &'a DriverFacts,
+    bounds: DriverBoundsChecker<'a>,
     opaque_summaries: &'a syl_sema::OpaqueSummaryTable,
     errors: Vec<CompileError>,
 }
@@ -65,6 +67,7 @@ impl<'a> DriverDrcChecker<'a> {
         Self {
             eir,
             facts,
+            bounds: DriverBoundsChecker::new(eir, facts.objects()),
             opaque_summaries,
             errors: Vec::new(),
         }
@@ -74,11 +77,11 @@ impl<'a> DriverDrcChecker<'a> {
         self.check_drive_facts();
         self.check_read_facts();
         self.collect_out_completeness();
-        self.collect_read_completeness();
-        self.collect_signal_activity();
+        self.collect_signal_coverage();
         self.errors.extend(super::comb::collect_errors(self.eir));
-        self.errors
-            .extend(super::memory::MemoryPortDrcChecker::new(self.eir).collect_errors());
+        self.errors.extend(
+            super::memory::MemoryPortDrcChecker::new(self.eir, self.facts).collect_errors(),
+        );
         self.errors.extend(
             super::cdc::CdcChecker::new(self.eir, self.facts, self.opaque_summaries)
                 .collect_errors(),
@@ -91,6 +94,7 @@ impl<'a> DriverDrcChecker<'a> {
 
     fn check_drive_facts(&mut self) {
         let mut accepted_nexts: Vec<&DriveFact> = Vec::new();
+        let mut pins = super::inout::Decoders::new(self.eir, self.facts);
         for (index, drive) in self.facts.drives().iter().enumerate() {
             if let Some(error) = self.check_next_target(drive, &accepted_nexts) {
                 self.errors.push(error);
@@ -101,6 +105,10 @@ impl<'a> DriverDrcChecker<'a> {
                 continue;
             }
             if let Some(error) = self.check_drive_bounds(drive) {
+                self.errors.push(error);
+                continue;
+            }
+            if let Some(error) = pins.check(drive) {
                 self.errors.push(error);
                 continue;
             }
@@ -120,6 +128,8 @@ impl<'a> DriverDrcChecker<'a> {
                 self.errors.push(error);
             }
         }
+        self.errors
+            .extend(DriverBoundsChecker::check_instances(self.eir, self.facts));
     }
 
     fn check_next_target(
@@ -178,8 +188,8 @@ impl<'a> DriverDrcChecker<'a> {
             DriveEffect::Continuous => drive.target_place(),
             DriveEffect::Next { storage_target } => storage_target,
         };
-        DriverBoundsChecker::new(self.facts.objects())
-            .check_place(target, drive.guard(), drive.origin())
+        self.bounds
+            .check_place(drive.module(), target, drive.guard(), drive.origin())
             .err()
     }
 
@@ -188,6 +198,7 @@ impl<'a> DriverDrcChecker<'a> {
             claim.module() == drive.module()
                 && claim.target_place().overlaps(drive.target_place())
                 && !DriverGuardSet::new(claim.guard(), drive.guard()).is_mutually_exclusive()
+                && !separated_by_loop(claim, drive)
                 && DriveConflict::new(claim, drive).can_conflict()
         })?;
         Some(CompileError::driver_error_with_related(
@@ -205,8 +216,17 @@ impl<'a> DriverDrcChecker<'a> {
     }
 
     fn check_read_bounds(&self, read: &ReadFact) -> Option<CompileError> {
-        DriverBoundsChecker::new(self.facts.objects())
-            .check_place(read.source_place(), read.guard(), read.origin())
+        // Memory addresses have already been separated from packed reads.
+        // Reading bit zero of a single-bit selection preserves that bit.
+        let mut source = read.source_place();
+        while let DriverPlace::Index { base, index } = source
+            && matches!(base.as_ref(), DriverPlace::Index { .. })
+            && index.as_int() == Some(0)
+        {
+            source = base;
+        }
+        self.bounds
+            .check_place(read.module(), source, read.guard(), read.origin())
             .err()
     }
 
@@ -216,24 +236,22 @@ impl<'a> DriverDrcChecker<'a> {
         self.errors.extend(checker.collect_errors());
     }
 
-    fn collect_read_completeness(&mut self) {
+    fn collect_signal_coverage(&mut self) {
+        let mut proofs = SignalProofs::default();
         let checker = DriverReadCompletenessChecker::new(
             self.facts.objects(),
             self.facts.drives(),
             self.facts.reads(),
             self.facts.creates(),
         );
-        self.errors.extend(checker.collect_errors());
-    }
-
-    fn collect_signal_activity(&mut self) {
+        self.errors.extend(checker.collect_errors(&mut proofs));
         self.errors.extend(
             DriverSignalActivityChecker::new(
                 self.facts.creates(),
                 self.facts.drives(),
                 self.facts.objects(),
             )
-            .collect_errors(),
+            .collect_errors(&mut proofs),
         );
     }
 

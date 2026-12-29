@@ -1,0 +1,28 @@
+[
+    {
+        "drive": {"rst": 1, "index": 0, "bus_req_ready": 0, "bus_rsp_valid": 0, "bus_rdata": 0, "bus_err": 0},
+        "clocks": ["clk"],
+        "expect": {"bus_req_valid": 0, "bus_addr": 0, "bus_rsp_ready": 0, "error_n": 1, "led_n": 1}
+    },
+    {"drive": {"rst": 0}, "clocks": ["clk"], "expect": {"bus_req_valid": 0}},
+    {"drive": {"index": 1}, "clocks": ["clk"], "expect": {"bus_req_valid": 1, "bus_addr": 0, "bus_write": 0}},
+    {"drive": {"bus_req_ready": 1}, "clocks": ["clk"], "expect": {"bus_req_valid": 0, "bus_rsp_ready": 1}},
+    {"drive": {"index": 2}, "clocks": ["clk"], "expect": {"bus_req_valid": 0, "bus_rsp_ready": 1}},
+    {
+        "drive": {"bus_rsp_valid": 1, "bus_rdata": "0000000001010011"},
+        "clocks": ["clk"],
+        "expect": {"bus_req_valid": 1, "bus_addr": 1, "bus_rsp_ready": 0, "error_n": 1}
+    },
+    {"drive": {"bus_rsp_valid": 0}, "clocks": ["clk"], "expect": {"bus_rsp_ready": 1}},
+    {"drive": {"bus_rsp_valid": 1, "bus_rdata": "1111111001011001"}, "clocks": ["clk"], "expect": {"error_n": 0}},
+    {"drive": {"index": 3, "bus_rsp_valid": 0}, "clocks": ["clk"], "expect": {"bus_rsp_ready": 1}},
+    {"drive": {"bus_rsp_valid": 1, "bus_rdata": 0}, "clocks": ["clk"], "expect": {"error_n": 0}},
+
+    {"drive": {"rst": 1, "bus_rsp_valid": 0}, "clocks": ["clk"], "expect": {"error_n": 1}},
+    {"drive": {"rst": 0, "index": 1}, "clocks": ["clk"], "expect": {"bus_rsp_ready": 1}},
+    {"drive": {"bus_rsp_valid": 1, "bus_rdata": 82}, "clocks": ["clk"], "expect": {"error_n": 0}},
+
+    {"drive": {"rst": 1, "bus_rsp_valid": 0}, "clocks": ["clk"], "expect": {"error_n": 1}},
+    {"drive": {"rst": 0}, "clocks": ["clk"], "expect": {"bus_rsp_ready": 1}},
+    {"drive": {"bus_rsp_valid": 1, "bus_rdata": 83, "bus_err": 1}, "clocks": ["clk"], "expect": {"error_n": 0}}
+]

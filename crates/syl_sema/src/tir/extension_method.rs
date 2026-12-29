@@ -131,7 +131,7 @@ impl TypePhaseChecker {
     }
 }
 
-fn method_callee(callee: &HirBodyExpr) -> Option<(&HirBodyExpr, &str)> {
+pub(super) fn method_callee(callee: &HirBodyExpr) -> Option<(&HirBodyExpr, &str)> {
     let mut current = callee;
     loop {
         match &current.node {

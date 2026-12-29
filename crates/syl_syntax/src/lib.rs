@@ -6,6 +6,7 @@
 //! - `parser`: parsing, diagnostics, and recovery
 //! - `lossless`: trivia-preserving syntax tree for formatter/LSP workflows
 
+mod angles;
 mod ast;
 mod build;
 mod dump;

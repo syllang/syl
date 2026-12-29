@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "top": "CheckedSkid",
+  "parameters": {},
+  "environment": {
+    "clock": "clk",
+    "synchronous_reset": {
+      "port": "rst",
+      "active_high": true,
+      "cycles": 1
+    },
+    "hold_valid_and_payload_after_stall": [
+      "up"
+    ]
+  },
+  "expected": {
+    "cycle": 4,
+    "path": "CheckedSkid.HoldOnStall_0.assert[1]",
+    "message": "payload changed during backpressure 0x80 -> 0x00",
+    "module": "design_test.HoldOnStall",
+    "byte_start": 470,
+    "byte_end": 575
+  },
+  "witness": {
+    "format": "Yosys Witness Trace",
+    "generator": "smtbmc",
+    "clocks": [
+      {
+        "path": [
+          "\\clk"
+        ],
+        "edge": "posedge",
+        "offset": 0
+      }
+    ],
+    "signals": [
+      {
+        "path": [
+          "\\clk"
+        ],
+        "width": 1,
+        "offset": 0,
+        "init_only": false
+      },
+      {
+        "path": [
+          "\\down_ready"
+        ],
+        "width": 1,
+        "offset": 0,
+        "init_only": false
+      },
+      {
+        "path": [
+          "\\up_payload"
+        ],
+        "width": 8,
+        "offset": 0,
+        "init_only": false
+      },
+      {
+        "path": [
+          "\\up_valid"
+        ],
+        "width": 1,
+        "offset": 0,
+        "init_only": false
+      },
+      {
+        "path": [
+          "\\_witness_",
+          "\\anyinit_procdff_132"
+        ],
+        "width": 8,
+        "offset": 0,
+        "init_only": true
+      },
+      {
+        "path": [
+          "\\syl$dut",
+          "\\HoldOnStall_0_inst",
+          "\\last"
+        ],
+        "width": 8,
+        "offset": 0,
+        "init_only": true
+      },
+      {
+        "path": [
+          "\\syl$dut",
+          "\\HoldOnStall_0_inst",
+          "\\waiting"
+        ],
+        "width": 1,
+        "offset": 0,
+        "init_only": true
+      },
+      {
+        "path": [
+          "\\syl$dut",
+          "\\buffered_inst",
+          "\\full"
+        ],
+        "width": 1,
+        "offset": 0,
+        "init_only": true
+      },
+      {
+        "path": [
+          "\\syl$dut",
+          "\\buffered_inst",
+          "\\head"
+        ],
+        "width": 8,
+        "offset": 0,
+        "init_only": true
+      },
+      {
+        "path": [
+          "\\syl$dut",
+          "\\buffered_inst",
+          "\\tail"
+        ],
+        "width": 8,
+        "offset": 0,
+        "init_only": true
+      },
+      {
+        "path": [
+          "\\syl$dut",
+          "\\buffered_inst",
+          "\\valid"
+        ],
+        "width": 1,
+        "offset": 0,
+        "init_only": true
+      }
+    ],
+    "steps": [
+      {
+        "bits": "0000000000000000000000000001000000000000000000"
+      },
+      {
+        "bits": "11000000000"
+      },
+      {
+        "bits": "10000000000"
+      },
+      {
+        "bits": "01000000000"
+      },
+      {
+        "bits": "00000000000"
+      }
+    ]
+  }
+}

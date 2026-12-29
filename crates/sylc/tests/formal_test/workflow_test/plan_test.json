@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "top": "Checked",
+  "seed": 5462348,
+  "clocks": {"clk": {"period": 1}},
+  "resets": {"rst": {"ticks": 1}},
+  "steps": [
+    {"drive": {"down_ready": 1}, "ticks": 8},
+    {"drive": {"down_ready": 0}, "ticks": 2},
+    {"random": {"down_ready": {"min": 0, "max": 1}}, "ticks": 96},
+    {"drive": {"down_ready": 1}, "ticks": 40, "expect": {"down_valid": 0}}
+  ],
+  "scoreboards": {
+    "words": {
+      "clock": "clk",
+      "when": {"down_valid": 1, "down_ready": 1},
+      "port": "down_payload",
+      "expected": [
+        85, 170, 85, 170, 85, 170, 85, 170,
+        8, 9, 10, 11, 12, 13, 14, 15,
+        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+      ]
+    }
+  },
+  "coverage": {
+    "stalled": {"clock": "clk", "when": {"rst": 0, "down_valid": 1, "down_ready": 0}, "min_hits": 2},
+    "moved": {"clock": "clk", "when": {"rst": 0, "down_valid": 1, "down_ready": 1}, "min_hits": 32}
+  }
+}

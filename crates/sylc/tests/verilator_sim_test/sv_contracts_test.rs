@@ -3,6 +3,9 @@ use std::{collections::BTreeMap, fmt::Write};
 use syl_session::{AnalysisHost, ProjectConfig};
 use syl_sim::{ExternModel, SimDesign, Simulator, Value};
 
+mod constants_test;
+mod scalar_call_test;
+
 /// Use the same Syl source for native elaboration and SV emission.
 fn design(work: &SimulationDir, source: &str) -> SimDesign {
     let path = work.0.join("top.syl");
@@ -390,4 +393,301 @@ fn oscillating_inout_drive_reports_the_extern_instance() {
         error.contains(&d.instances[id.0].source.path) && error.contains("did not settle"),
         "{error}"
     );
+}
+
+#[test]
+fn min_max_and_clog2_defaults_keep_natural_widths_under_sv_overrides() {
+    let work = SimulationDir::new("min_max");
+    let d = design(
+        &work,
+        "cell Top<A:nat=7,B:nat=3,Hi:nat=max(A,B),Lo:nat=min(A,B),
+            Nested:nat=max(min(A,B),clog2(A+B)), Span:nat=max(A,B)-min(A,B),
+            Fits:bool=(A == max(A,B)), Exact:bool=(clog2(A) == B),
+        >(hi:out UInt<8>,lo:out UInt<8>,nested:out UInt<8>,span:out UInt<8>,
+          fits:out Bit,exact:out Bit) {
+            hi:=UInt<8>(Hi)
+            lo:=UInt<8>(Lo)
+            nested:=UInt<8>(Nested)
+            span:=UInt<8>(Span)
+            if Fits { fits:=1 } else { fits:=0 }
+            if Exact { exact:=1 } else { exact:=0 }
+        }",
+    );
+    let mut sim = Simulator::new(&d);
+    sim.eval_comb().unwrap();
+    let native: Vec<_> = [
+        ("hi", 7),
+        ("lo", 3),
+        ("nested", 4),
+        ("span", 4),
+        ("fits", 1),
+        ("exact", 1),
+    ]
+    .into_iter()
+    .map(|(name, expected)| {
+        let value = sim.read_named(name).unwrap();
+        assert_eq!(value.as_u64(), Some(expected), "{name}");
+        value.to_binary()
+    })
+    .collect();
+    let bench = r#"module tb; wire [7:0] hi, lo, nested, span; wire fits, exact;
+        Top #(.A(7), .B(3)) dut(.*);
+        initial begin #1; $display("sample %b", hi); $display("sample %b", lo);
+        $display("sample %b", nested); $display("sample %b", span);
+        $display("sample %b", fits); $display("sample %b", exact); $finish; end endmodule"#;
+    compare_icarus(&work, bench, &native);
+    if tool_available("verilator") {
+        // Unsized -G arguments remain 32 bits, unlike widened nat results.
+        run(
+            Command::new("verilator").current_dir(&work.0).args([
+                "--lint-only",
+                "--sv",
+                "--top-module",
+                "Top",
+                "-GA=7",
+                "-GB=3",
+                "top.sv",
+            ]),
+            "Verilator parameter overrides",
+        );
+    }
+}
+
+#[test]
+fn wide_natural_operands_reach_synthesis_before_clog2() {
+    let work = SimulationDir::new("wide_natural_operands");
+    let design = design(
+        &work,
+        "cell Top<N:nat=17,W:nat=clog2((N<<34)+1)>(
+            x:in UInt<W>, y:out UInt<W>, z:out UInt<64>,
+            a:in [clog2((N<<34)+1)]Bit,
+            b:in [clog2(N*1073741824+1)]Bit,
+            c:in [clog2(N+4294967296)]Bit,
+            d:in [clog2(pow2(N+19))]Bit,
+            e:in [min(17,clog2((N<<34)+1))]Bit,
+        ){
+            const K:nat=clog2(N*1073741824+1)
+            signal v:UInt<K>:=not zero<UInt<K>>()
+            y:=x
+            z:=resize<64>(v)
+        }",
+    );
+    let mut sim = Simulator::new(&design);
+    let arrays = [("a", 39), ("b", 35), ("c", 33), ("d", 36), ("e", 17)];
+    for (name, width) in arrays {
+        assert_eq!(design.signal(sim.port(name).unwrap()).width as usize, width);
+    }
+    let x = Value::from_u64(39, u64::MAX);
+    sim.drive_named("x", x.clone()).unwrap();
+    sim.eval_comb().unwrap();
+    assert_eq!(sim.read_named("y").unwrap(), &x);
+    assert_eq!(
+        sim.read_named("z").unwrap().as_u64(),
+        Some((1u64 << 35) - 1)
+    );
+    compare_icarus(
+        &work,
+        r#"module tb;
+            wire [38:0] y; wire [63:0] z;
+            Top test(.x('1),.y(y),.z(z));
+            Top #(.N(1)) overridden();
+            initial begin #1;
+                $display("sample %0d %0d", $bits(test.x), $bits(test.v));
+                $display("sample %0d %0d %0d %0d %0d", $bits(test.a), $bits(test.b),
+                         $bits(test.c), $bits(test.d), $bits(test.e));
+                $display("sample %0d %0d %0d %0d %0d", $bits(overridden.a), $bits(overridden.b),
+                         $bits(overridden.c), $bits(overridden.d), $bits(overridden.e));
+                $finish;
+            end
+        endmodule"#,
+        &[
+            "39 35".into(),
+            "39 35 33 36 17".into(),
+            "35 31 33 20 17".into(),
+        ],
+    );
+    if tool_available("verilator") {
+        run(
+            Command::new("verilator").current_dir(&work.0).args([
+                "--lint-only",
+                "--top-module",
+                "Top",
+                "top.sv",
+            ]),
+            "wide natural operand lint",
+        );
+    }
+    if tool_available("yosys") {
+        run(
+            Command::new("yosys").current_dir(&work.0).args([
+                "-q", "-p",
+                "read_verilog -sv top.sv; hierarchy -check -top Top; proc; check -assert; write_json top.json",
+            ]),
+            "wide natural operand synthesis",
+        );
+        let data: serde_json::Value =
+            serde_json::from_slice(&fs::read(work.0.join("top.json")).unwrap()).unwrap();
+        let nets = &data["modules"]["Top"]["netnames"];
+        for (name, width) in [("x", 39), ("y", 39), ("v", 35)].into_iter().chain(arrays) {
+            assert_eq!(
+                nets[name]["bits"].as_array().unwrap().len(),
+                width,
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn computed_actuals_keep_their_value_width_in_hardware() {
+    for mode in ["place", "inplace"] {
+        let work = SimulationDir::new(&format!("computed_actual_{mode}"));
+        let source = "cell Add<K:nat=1>(x:in UInt<32>)->q:UInt<32>{q:=x+K}
+            cell Top<N:nat=13>(x:in UInt<32>, a:out UInt<32>, b:out UInt<32>){
+                let first=place Add<max(1,N)>(x:x)
+                let second=place Add<pow2(clog2(N))>(x:x)
+                a:=first b:=second
+            }"
+        .replace("place", mode);
+        let design = design(&work, &source);
+        let mut sim = Simulator::new(&design);
+        sim.drive_named("x", Value::from_u64(32, 100)).unwrap();
+        sim.eval_comb().unwrap();
+        assert_eq!(sim.read_named("a").unwrap().as_u64(), Some(113));
+        assert_eq!(sim.read_named("b").unwrap().as_u64(), Some(116));
+        compare_icarus(
+            &work,
+            r#"module tb;
+            wire [31:0] a,b,c,d;
+            Top t(.x(100),.a(a),.b(b));
+            Top #(.N(17)) u(.x(100),.a(c),.b(d));
+            initial begin #1; $display("sample %0d %0d %0d %0d",a,b,c,d); $finish; end
+        endmodule"#,
+            &["113 116 117 132".into()],
+        );
+        if tool_available("verilator") {
+            run(
+                Command::new("verilator").current_dir(&work.0).args([
+                    "--lint-only",
+                    "--top-module",
+                    "Top",
+                    "top.sv",
+                ]),
+                "natural value widths at call sites",
+            );
+        }
+    }
+}
+
+#[test]
+fn symbolic_localparams_keep_high_bits_inside_clog2() {
+    let work = SimulationDir::new("wide_localparams");
+    let design = design(
+        &work,
+        "cell Top<N:nat=1>()->z:UInt<64>{
+            const W:nat=clog2((N<<34)+1)
+            signal x:UInt<W> := not zero<UInt<W>>()
+            z:=resize<64>(x)
+        }",
+    );
+    let mut sim = Simulator::new(&design);
+    sim.eval_comb().unwrap();
+    assert_eq!(
+        sim.read_named("z").unwrap().as_u64(),
+        Some((1u64 << 35) - 1)
+    );
+    let bench = r#"module tb;
+        wire [63:0] a,b;
+        Top #(.N(1)) first(.z(a));
+        Top #(.N(17)) second(.z(b));
+        initial begin #1; $display("sample %b",a); $display("sample %b",b); $finish;end
+    endmodule"#;
+    compare_icarus(
+        &work,
+        bench,
+        &[
+            format!("{:064b}", (1u64 << 35) - 1),
+            format!("{:064b}", (1u64 << 39) - 1),
+        ],
+    );
+    if tool_available("verilator") {
+        run(
+            Command::new("verilator").current_dir(&work.0).args([
+                "--lint-only",
+                "--top-module",
+                "Top",
+                "-GN=17",
+                "top.sv",
+            ]),
+            "wide localparam lint",
+        );
+    }
+}
+
+#[test]
+fn natural_defaults_saturate_before_later_arithmetic_on_both_sides_of_a_call() {
+    fn expected(n: u64) -> Vec<String> {
+        let widths = [
+            n.saturating_sub(2) + 2,
+            4u64.saturating_sub(n) + 2,
+            n.saturating_sub(3) + 1,
+        ];
+        let mut outputs = widths.map(|w| format!("{:064b}", (1u64 << w) - 1)).to_vec();
+        outputs.push("1111".into());
+        outputs
+    }
+
+    for mode in ["place", "inplace"] {
+        let work = SimulationDir::new(&format!("nat_sub_{mode}"));
+        let source = "
+            cell Up<N:nat,W:nat=(N-2)+2>()->q:UInt<W>{q:=not zero<UInt<W>>()}
+            cell Down<N:nat,W:nat=(4-N)+2>()->q:UInt<W>{q:=not zero<UInt<W>>()}
+            cell Top<N:nat=1>(x:in UInt<4>, a:out UInt<64>, b:out UInt<64>, c:out UInt<64>, d:out UInt<4>){
+                let up=place Up<N,_>()
+                let down=place Down<N,_>()
+                const LOCAL:nat=N-2-1+1
+                signal local_bits:UInt<LOCAL>:=not zero<UInt<LOCAL>>()
+                a:=resize<64>(up)
+                b:=resize<64>(down)
+                c:=resize<64>(local_bits)
+                d:=x-UInt<4>(1)
+            }".replace("place", mode);
+        let design = design(&work, &source);
+        let mut sim = Simulator::new(&design);
+        sim.drive_named("x", Value::from_u64(4, 0)).unwrap();
+        sim.eval_comb().unwrap();
+        let native = ["a", "b", "c", "d"].map(|p| sim.read_named(p).unwrap().to_binary());
+        assert_eq!(native.as_slice(), expected(1));
+        let mut bench = String::from("module tb;\n");
+        let mut checks = String::new();
+        let mut results = Vec::new();
+        for n in [0u64, 1, 2, 3, 4, 5, 8, 13] {
+            writeln!(
+                bench,
+                "wire [63:0] a{n},b{n},c{n}; wire [3:0] d{n};
+              Top #(.N({n})) test{n}(.x(4'd0),.a(a{n}),.b(b{n}),.c(c{n}),.d(d{n}));"
+            )
+            .unwrap();
+            for p in ["a", "b", "c", "d"] {
+                writeln!(checks, "$display(\"sample %b\",{p}{n});").unwrap();
+            }
+            results.extend(expected(n));
+        }
+        writeln!(bench, "initial begin #1; {checks} $finish; end endmodule").unwrap();
+        compare_icarus(&work, &bench, &results);
+        if tool_available("verilator") {
+            for n in ["-GN=0", "-GN=13"] {
+                run(
+                    Command::new("verilator").current_dir(&work.0).args([
+                        "--lint-only",
+                        "--top-module",
+                        "Top",
+                        n,
+                        "top.sv",
+                    ]),
+                    "saturating nat lint",
+                );
+            }
+        }
+    }
 }

@@ -1,56 +1,71 @@
-use super::super::{TirGenericArg, TirType, TypePhaseChecker};
+use super::super::{BindingKind, BindingRef, TirGenericArg, TirType, TypePhaseChecker};
 use crate::{
     CompileError, TirError,
-    hir::{
-        HirConstItem, HirFieldDecl, HirSignatureGenericParam, HirStructItem, resolve::HirResolution,
-    },
+    hir::{HirFieldDecl, HirSignatureGenericParam, HirStructItem, resolve::HirResolution},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, VecDeque};
 use syl_hir::{DefId, LocalId};
 
-const MAX_TYPE_EXPANSION_DEPTH: usize = 64;
+pub(super) const MAX_TYPE_EXPANSION_DEPTH: usize = 64;
 type StructExpansionKey = (DefId, Vec<TirGenericArg>);
 
 impl TypePhaseChecker {
-    pub(super) fn check_const_cycle(
-        &self,
-        owner: DefId,
-        item: &HirConstItem,
-        errors: &mut Vec<CompileError>,
-    ) {
-        if self.const_dependency_cycle(owner, &mut BTreeSet::new(), &mut BTreeSet::new()) {
-            errors.push(CompileError::lowering_at(
-                TirError::ConstCycle {
-                    name: item.name.clone(),
-                },
-                item.value.span(),
-            ));
+    pub(in crate::tir) fn check_constants(&mut self, errors: &mut Vec<CompileError>) {
+        // Block locals in a forward reference must be typed before its users.
+        // Count edges once, including repeated references to the same constant.
+        let hir = self.hir.clone();
+        if hir.consts().is_empty() {
+            return;
         }
-    }
-
-    fn const_dependency_cycle(
-        &self,
-        def: DefId,
-        active: &mut BTreeSet<DefId>,
-        done: &mut BTreeSet<DefId>,
-    ) -> bool {
-        if done.contains(&def) {
-            return false;
-        }
-        if !active.insert(def) {
-            return true;
-        }
-        for expr in self.hir.exprs().iter().filter(|expr| expr.owner == def) {
-            if let Some(HirResolution::Def(dep)) = self.hir.expr_resolutions().get(&expr.id)
-                && self.hir.consts().contains_key(dep)
-                && self.const_dependency_cycle(*dep, active, done)
+        let mut remaining: BTreeMap<_, usize> = hir.consts().keys().map(|&id| (id, 0)).collect();
+        let mut users = BTreeMap::<DefId, Vec<DefId>>::new();
+        for expr in hir.exprs() {
+            if let Some(count) = remaining.get_mut(&expr.owner)
+                && let Some(HirResolution::Def(dep)) = hir.expr_resolutions().get(&expr.id)
+                && hir.consts().contains_key(dep)
             {
-                return true;
+                *count += 1;
+                users.entry(*dep).or_default().push(expr.owner);
             }
         }
-        active.remove(&def);
-        done.insert(def);
-        false
+        let mut ready: VecDeque<_> = remaining
+            .iter()
+            .filter_map(|(&id, &n)| (n == 0).then_some(id))
+            .collect();
+        let mut diagnostics = BTreeMap::<DefId, Vec<CompileError>>::new();
+        while let Some(owner) = ready.pop_front() {
+            self.current_owner = Some(owner);
+            self.current_owner_span = hir.defs().get(owner.get()).map(|def| def.span);
+            let item_errors = diagnostics.entry(owner).or_default();
+            if let Err(error) = self.check_const(owner, &hir.consts()[&owner], item_errors) {
+                item_errors.push(error);
+            }
+            for user in users.remove(&owner).unwrap_or_default() {
+                let count = remaining.get_mut(&user).expect("registered constant");
+                *count -= 1;
+                if *count == 0 {
+                    ready.push_back(user);
+                }
+            }
+        }
+        // Report in source order. Each remaining owner depends on a cycle.
+        for (&owner, item) in hir.consts() {
+            if let Some(item_errors) = diagnostics.remove(&owner) {
+                errors.extend(item_errors);
+            } else {
+                // Later users must not try to infer through a rejected alias cycle.
+                self.record_def_binding(owner, BindingKind::Const);
+                if item.ty.is_none() {
+                    self.record_binding_type(BindingRef::Def(owner), TirType::Unknown);
+                }
+                errors.push(CompileError::lowering_at(
+                    TirError::ConstCycle {
+                        name: item.name.clone(),
+                    },
+                    item.value.span(),
+                ));
+            }
+        }
     }
 
     pub(in crate::tir) fn check_struct(
@@ -60,9 +75,7 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.check_generics(owner, &item.generics, errors)?;
-        for field in &item.fields {
-            Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, &field.ty));
-        }
+        self.check_field_declarations(owner, &item.name, &item.fields, errors);
         self.check_value_type_recursion(
             owner,
             &item.fields,

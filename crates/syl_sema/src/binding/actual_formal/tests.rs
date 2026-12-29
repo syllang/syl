@@ -101,3 +101,32 @@ fn rejects_too_many_positional_arguments() {
         Some("E_MIDDLE_TOO_MANY_POSITIONAL_ARGS")
     );
 }
+
+#[test]
+fn ordered_arguments_preserve_slots_after_named_bindings() {
+    let formals = ["a".to_string(), "b".to_string(), "c".to_string()];
+    let args = [
+        (Some("b"), Span::new(10, 11), 2),
+        (None, Span::new(12, 13), 1),
+        (None, Span::new(14, 15), 3),
+    ];
+    assert_eq!(
+        ActualFormalBinder::new(&formals)
+            .bind_in_order("f", args)
+            .unwrap(),
+        Some(vec![1, 2, 3])
+    );
+    assert_eq!(
+        ActualFormalBinder::new(&formals)
+            .bind_in_order("f", [args[0]])
+            .unwrap(),
+        None,
+    );
+    let error = ActualFormalBinder::new(&formals)
+        .bind_in_order("f", [args[0], args[0]])
+        .unwrap_err();
+    assert_eq!(
+        error.to_diagnostic().code.as_deref(),
+        Some("E_MIDDLE_DUPLICATE_ARGUMENT")
+    );
+}

@@ -306,6 +306,7 @@ impl Parser {
     pub(super) fn parse_view_decl(&mut self) -> Result<ViewDecl, Vec<Diagnostic>> {
         let start = self.expect(TokenKind::KwView)?.span;
         let name = self.expect_ident()?;
+        let name_span = self.prev_span();
         self.expect(TokenKind::LBrace)?;
         let mut fields = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_eof() {
@@ -338,11 +339,14 @@ impl Parser {
             let field = self.expect_ident()?;
             let end = self.prev_span();
             let mut field = ViewField::new(dir, field, dir_span.join(end));
+            field.name_span = end;
             field.doc = doc;
             fields.push(field);
             self.consume(&TokenKind::Comma);
         }
         let end = self.expect(TokenKind::RBrace)?.span;
-        Ok(ViewDecl::new(name, fields, start.join(end)))
+        let mut view = ViewDecl::new(name, fields, start.join(end));
+        view.name_span = name_span;
+        Ok(view)
     }
 }

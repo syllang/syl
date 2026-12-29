@@ -73,8 +73,8 @@ fields! {
     HirExternCellItem => span,attrs,generics,params,ports,result;
     HirAttribute => span,args;
     HirFieldDecl => span,ty;
-    HirViewDecl => span,fields;
-    HirViewField => span;
+    HirViewDecl => span,name_span,fields;
+    HirViewField => span,name_span;
     HirPortDecl => span,ty;
     HirSignatureGenericParam => span,kind,default;
     HirSignatureParam => span,ty;
@@ -85,7 +85,7 @@ fields! {
     HirBodyExpr => span,node;
     HirMatchArm => pattern,value;
     HirSelectArm => pattern,value;
-    HirNamedExpr => value;
+    HirNamedExpr => span,value;
     MirTypeRef => span,kind;
     MirConstExpr => span,kind;
 }
@@ -157,7 +157,11 @@ impl Relocate for MirConstExprKind {
                 left.relocate(map);
                 right.relocate(map);
             }
-            Self::Ident(_) | Self::Bool(_) | Self::Nat(_) | Self::Unsupported => {}
+            Self::Ident(_)
+            | Self::BoundIdent(_)
+            | Self::Bool(_)
+            | Self::Nat(_)
+            | Self::Unsupported => {}
         }
     }
 }
@@ -172,6 +176,7 @@ impl Relocate for MirTypeKind {
                 base.relocate(map);
                 args.relocate(map);
             }
+            Self::NatExpr(expr) => expr.relocate(map),
             Self::ViewSelect { base, .. } => base.relocate(map),
             Self::Path(_) | Self::Unsupported => {}
         }

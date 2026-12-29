@@ -36,7 +36,6 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                     expr.span(),
                 )
             })?;
-        let ty = self.subst_type_vars(&ty, &env.type_replacements);
         self.format_declared((self.elab_expr(expr, env), &ty), spec, env, out)
     }
 
@@ -56,6 +55,10 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                 ty.span(),
             ));
         }
+        // Preserve the declaration's formatting shape across place/inplace.
+        // A generic payload stays packed, even for a concrete bundle actual.
+        // Only the bit widths and field offsets need call-site substitution.
+        let layout = self.subst_type_vars(ty, &env.type_replacements);
         if let Some(bundle) = self.bundle_for_type(env.owner, ty) {
             out.push(FormatPiece::Literal("{ ".into()));
             for (i, field) in bundle.fields.iter().enumerate() {
@@ -64,10 +67,20 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
                     if i == 0 { "" } else { ", " },
                     field.name
                 )));
-                let field_ty = self.subst_bundle_field_type(env.owner, ty, &field.ty);
+                let field_ty = self.subst_field_type(env.owner, ty, &field.ty);
                 let field_value = self
-                    .bundle_field_ref(env.owner, &value, ty, &field.name)
-                    .expect("field from this bundle");
+                    .bundle_field_ref(env.owner, &value, &layout, &field.name)
+                    .ok_or_else(|| {
+                        CompileError::lowering_at(
+                            EirError::InvalidFormat {
+                                message: format!(
+                                    "cannot resolve field {} in the formatted bundle",
+                                    field.name
+                                ),
+                            },
+                            ty.span(),
+                        )
+                    })?;
                 self.format_declared((field_value, &field_ty), spec, env, out)?;
             }
             out.push(FormatPiece::Literal(" }".into()));
@@ -95,7 +108,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         };
         out.push(FormatPiece::Value {
             expr: value,
-            width: (name != "nat").then(|| self.width(env.owner, ty)),
+            width: (name != "nat").then(|| self.width(env.owner, &layout)),
             style,
         });
         Ok(())
@@ -109,9 +122,9 @@ fn format_const(
     span: syl_span::Span,
     out: &mut Vec<FormatPiece<EirExpr>>,
 ) -> Result<(), CompileError> {
-    use crate::const_eval::ConstValue;
-    match value {
-        ConstValue::Struct(s) => {
+    use crate::const_eval::{ConstKind, ConstValue};
+    match (value, symbolic) {
+        (ConstValue::Struct(s), _) => {
             out.push(FormatPiece::Literal("{ ".into()));
             for (i, field) in s.fields().iter().enumerate() {
                 out.push(FormatPiece::Literal(format!(
@@ -127,24 +140,21 @@ fn format_const(
             }
             out.push(FormatPiece::Literal(" }".into()));
         }
-        ConstValue::Nat(n) => out.push(FormatPiece::Value {
+        (ConstValue::Nat(n), _) => out.push(FormatPiece::Value {
             expr: EirExpr::Int(*n),
             width: None,
             style: scalar_style(spec, "nat"),
         }),
-        ConstValue::Bool(b) => out.push(FormatPiece::Value {
+        (ConstValue::Bool(b), _) => out.push(FormatPiece::Value {
             expr: EirExpr::Bool(*b),
             width: Some("1".into()),
             style: scalar_style(spec, "bool"),
         }),
-        ConstValue::Unknown(kind)
-            if let Some(SymbolicConstValue::Scalar(expr)) = symbolic
-                && matches!(
-                    kind,
-                    crate::const_eval::ConstKind::Nat | crate::const_eval::ConstKind::Bool
-                ) =>
-        {
-            let boolean = matches!(kind, crate::const_eval::ConstKind::Bool);
+        (
+            ConstValue::Unknown(kind @ (ConstKind::Nat | ConstKind::Bool)),
+            Some(SymbolicConstValue::Scalar(expr)),
+        ) => {
+            let boolean = matches!(kind, ConstKind::Bool);
             out.push(FormatPiece::Value {
                 expr: expr.clone(),
                 width: boolean.then(|| "1".into()),

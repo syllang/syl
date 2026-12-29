@@ -23,7 +23,7 @@ impl SvDesign {
 
     #[cfg(test)]
     pub(super) fn emit_text(&self) -> String {
-        printer::text(&self.modules, true)
+        printer::text(&self.modules, true, None)
     }
 }
 
@@ -31,6 +31,7 @@ impl SvDesign {
 #[non_exhaustive]
 pub(super) struct SvModule {
     pub(super) attrs: Vec<(String, Option<String>)>,
+    pub(super) canonical_path: Vec<String>,
     pub(super) doc: Option<String>,
     pub(super) name: String,
     pub(super) params: Vec<SvParam>,
@@ -46,6 +47,7 @@ impl SvModule {
         items: Vec<SvItem>,
     ) -> Self {
         Self {
+            canonical_path: Vec::new(),
             doc: None,
             name: name.into(),
             params,
@@ -228,6 +230,7 @@ pub(super) enum SvItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub(super) enum SvExpr {
+    Dimension(String),
     Ident(String),
     Int(u64),
     Bool(bool),
@@ -329,6 +332,7 @@ pub(super) enum SvBinaryOp {
     OrOr,
     AndAnd,
     Eq,
+    CaseEq,
     NotEq,
     Lt,
     LtEq,
@@ -352,6 +356,7 @@ impl From<SvBinaryOp> for &'static str {
             SvBinaryOp::OrOr => "||",
             SvBinaryOp::AndAnd => "&&",
             SvBinaryOp::Eq => "==",
+            SvBinaryOp::CaseEq => "===",
             SvBinaryOp::NotEq => "!=",
             SvBinaryOp::Lt => "<",
             SvBinaryOp::LtEq => "<=",

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 pub(crate) struct DriverBound {
     source: String,
     value: Option<u64>,
+    default_width: Option<u64>,
     formula: Option<DriverBoundFormula>,
 }
 
@@ -28,17 +29,16 @@ impl DriverBound {
     }
 
     pub(crate) fn from_eir_bound(bound: &EirBound) -> Self {
-        match DriverBoundFormula::from_eir_expr(bound.expr()) {
+        let mut width = match DriverBoundFormula::from_eir_expr(bound.expr()) {
             Some(formula) => Self::from_formula(bound.source(), formula),
-            None => Self {
-                source: bound.source().into(),
-                formula: None,
-                value: bound.default_value,
-            },
+            None => Self::from_parts(bound.source().to_owned(), None),
+        };
+        if width.value.is_none() {
+            width.default_width = bound.default_value;
         }
+        width
     }
 
-    #[cfg(test)]
     pub(crate) fn from_eir_expr(expr: &EirExpr) -> Self {
         let source = expr.fact_key();
         match DriverBoundFormula::from_eir_expr(expr) {
@@ -54,6 +54,7 @@ impl DriverBound {
         Self {
             source,
             value,
+            default_width: None,
             formula,
         }
     }
@@ -62,8 +63,14 @@ impl DriverBound {
         &self.source
     }
 
+    /// Only a parameter-independent bound can prove full driver coverage.
     pub(crate) fn value(&self) -> Option<u64> {
         self.value
+    }
+
+    /// A concrete check of a projection with the declared parameter defaults.
+    pub(crate) fn default_width(&self) -> Option<u64> {
+        self.default_width
     }
 
     pub(crate) fn is_strictly_greater_than(&self, other: &Self) -> bool {
@@ -123,6 +130,43 @@ impl DriverBound {
         };
         let count = u64::try_from(a.checked_div(b)?).ok()?;
         (word.scale(i128::from(count))? == *total).then_some(count)
+    }
+
+    // Compare the exclusive end of a run of packed elements against the
+    // full object width. Equality is needed for coverage. Bounds alone
+    // allow slack when every coefficient of the difference is nonnegative.
+    fn remaining_bits(
+        &self,
+        end: &Self,
+        offset: u64,
+        element: Option<&Self>,
+    ) -> Option<DriverBoundFormula> {
+        let count = end
+            .formula
+            .as_ref()?
+            .add(&DriverBoundFormula::from_constant(offset))?;
+        let bits = match element {
+            Some(width) => count.multiply(width.formula.as_ref()?)?,
+            None => count,
+        };
+        self.formula.as_ref()?.subtract(&bits)
+    }
+
+    pub(crate) fn fits_elements(&self, end: &Self, offset: u64, element: Option<&Self>) -> bool {
+        self.remaining_bits(end, offset, element)
+            .is_some_and(|rest| {
+                rest.is_zero()
+                    || (rest.is_nonnegative()
+                        && end
+                            .formula
+                            .as_ref()
+                            .is_some_and(DriverBoundFormula::is_nonnegative))
+            })
+    }
+
+    pub(crate) fn ends_at(&self, end: &Self, offset: u64, element: Option<&Self>) -> bool {
+        self.remaining_bits(end, offset, element)
+            .is_some_and(|rest| rest.is_zero())
     }
 
     pub(crate) fn has_product_formula(&self, extent: &Self, width: &Self) -> bool {
@@ -227,8 +271,10 @@ impl DriverStaticRange {
     }
 
     pub(crate) fn from_indexed_part(index: &DriverExpr, width: &DriverBound) -> Option<Self> {
-        let index = index.as_int()?;
-        let width = width.value()?;
+        Self::element_at(index.constant_index()?, width.value()?)
+    }
+
+    pub(crate) fn element_at(index: u64, width: u64) -> Option<Self> {
         if width == 0 {
             return None;
         }
@@ -265,7 +311,7 @@ impl DriverStaticRange {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
 pub(crate) struct DriverBoundFormula {
-    terms: BTreeMap<String, i128>,
+    terms: BTreeMap<Vec<ProductFactor>, i128>,
     constant: i128,
 }
 
@@ -283,6 +329,30 @@ impl DriverBoundFormula {
                 | EirUnaryOp::Unsigned
                 | EirUnaryOp::BitNot => None,
             },
+            // The same intrinsic may appear in an array length and in a
+            // generate loop bound. Preserve its identity without substituting
+            // a parameter's default or assuming an affine expansion.
+            EirExpr::Call { name, args } if name == "$clog2" && args.len() == 1 => {
+                Some(Self::from_symbol(expr.fact_key()))
+            }
+            EirExpr::Binary {
+                op: EirBinaryOp::Shl,
+                left,
+                ..
+            } if matches!(left.as_ref(), EirExpr::Int(1)) => {
+                Some(Self::from_symbol(expr.fact_key()))
+            }
+            EirExpr::Mux {
+                cond,
+                then_value,
+                else_value,
+            } if matches!(cond.as_ref(),
+                EirExpr::Binary { op: EirBinaryOp::Lt | EirBinaryOp::Gt, left, right }
+                    if left == then_value && right == else_value
+            ) =>
+            {
+                Some(Self::from_symbol(expr.fact_key()))
+            }
             EirExpr::Binary { op, left, right } => {
                 let left = Self::from_eir_expr(left)?;
                 let right = Self::from_eir_expr(right)?;
@@ -342,7 +412,7 @@ impl DriverBoundFormula {
 
     fn from_symbol(source: impl Into<String>) -> Self {
         let mut terms = BTreeMap::new();
-        terms.insert(source.into(), 1);
+        terms.insert(vec![ProductFactor::Atom(source.into())], 1);
         Self { terms, constant: 0 }
     }
 
@@ -381,25 +451,50 @@ impl DriverBoundFormula {
         if let Some(value) = other.signed_constant() {
             return self.scale(value);
         }
-        Some(Self::from_symbol(
-            SymbolicProduct::new([self.canonical(), other.canonical()]).canonical(),
-        ))
+        // Sort the factors of a product for commutativity. A sum is one
+        // factor: splitting its terms would equate (A + B*C)*D and
+        // (A + B)*C*D. Keep it grouped without expanding a polynomial.
+        let (mut factors, left) = self.as_product();
+        let (other_factors, right) = other.as_product();
+        factors.extend(other_factors);
+        factors.sort();
+        Some(Self {
+            terms: BTreeMap::from([(factors, left.checked_mul(right)?)]),
+            constant: 0,
+        })
+    }
+
+    fn as_product(&self) -> (Vec<ProductFactor>, i128) {
+        if self.constant == 0
+            && self.terms.len() == 1
+            && let Some((factors, coefficient)) = self.terms.first_key_value()
+        {
+            return (factors.clone(), *coefficient);
+        }
+        (vec![ProductFactor::Sum(self.clone())], 1)
+    }
+
+    fn is_nonnegative(&self) -> bool {
+        self.constant >= 0
+            && self.terms.iter().all(|(factors, coeff)| {
+                *coeff >= 0 && factors.iter().all(ProductFactor::is_nonnegative)
+            })
     }
 
     fn is_strictly_greater_than(&self, other: &Self) -> bool {
         let Some(diff) = self.subtract(other) else {
             return false;
         };
-        diff.constant > 0 && diff.terms.values().all(|coeff| *coeff >= 0)
+        diff.constant > 0 && diff.is_nonnegative()
     }
 
-    fn add_term(&mut self, term: &str, coeff: i128) -> Option<()> {
+    fn add_term(&mut self, term: &[ProductFactor], coeff: i128) -> Option<()> {
         let current = self.terms.get(term).copied().unwrap_or(0);
         let next = current.checked_add(coeff)?;
         if next == 0 {
             self.terms.remove(term);
         } else {
-            self.terms.insert(term.to_string(), next);
+            self.terms.insert(term.to_vec(), next);
         }
         Some(())
     }
@@ -422,26 +517,23 @@ impl DriverBoundFormula {
         }
         Some(result)
     }
+}
 
-    fn canonical(&self) -> String {
-        let mut parts = Vec::new();
-        for (term, coeff) in &self.terms {
-            parts.push(Self::term_canonical(term, *coeff));
-        }
-        if self.constant != 0 || parts.is_empty() {
-            parts.push(self.constant.to_string());
-        }
-        parts.join("+")
-    }
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+enum ProductFactor {
+    Atom(String),
+    Sum(DriverBoundFormula),
+}
 
-    fn term_canonical(term: &str, coeff: i128) -> String {
-        if coeff == 1 {
-            return term.to_string();
+impl ProductFactor {
+    fn is_nonnegative(&self) -> bool {
+        match self {
+            // EIR may use a whole source expression as an opaque name.
+            // Only bare parameters can be assumed to be naturals.
+            Self::Atom(name) => name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            Self::Sum(formula) => formula.is_nonnegative(),
         }
-        if coeff == -1 {
-            return format!("-{term}");
-        }
-        format!("{coeff}*{term}")
     }
 }
 
@@ -549,38 +641,6 @@ impl<'a> DriverBoundExpression<'a> {
 }
 
 #[non_exhaustive]
-struct SymbolicProduct {
-    factors: Vec<String>,
-}
-
-impl SymbolicProduct {
-    fn new<const N: usize>(factors: [String; N]) -> Self {
-        let mut product = Self {
-            factors: Vec::new(),
-        };
-        for factor in factors {
-            product.extend(factor);
-        }
-        product.normalize();
-        product
-    }
-
-    fn canonical(&self) -> String {
-        self.factors.join("*")
-    }
-
-    fn extend(&mut self, factor: String) {
-        for nested in TopLevelProduct::new(&factor).factors() {
-            self.factors.push(nested);
-        }
-    }
-
-    fn normalize(&mut self) {
-        self.factors.sort();
-    }
-}
-
-#[non_exhaustive]
 struct SymbolicFactor<'a> {
     source: &'a str,
 }
@@ -616,40 +676,6 @@ impl<'a> SymbolicFactor<'a> {
             }
         }
         (depth == 0).then_some(&source[1..source.len().saturating_sub(1)])
-    }
-}
-
-#[non_exhaustive]
-struct TopLevelProduct<'a> {
-    source: &'a str,
-}
-
-impl<'a> TopLevelProduct<'a> {
-    fn new(source: &'a str) -> Self {
-        Self { source }
-    }
-
-    fn factors(&self) -> Vec<String> {
-        let mut factors = Vec::new();
-        let mut depth = 0usize;
-        let mut start = 0usize;
-        for (idx, byte) in self.source.bytes().enumerate() {
-            match byte {
-                b'(' => depth = depth.saturating_add(1),
-                b')' => {
-                    if let Some(next_depth) = depth.checked_sub(1) {
-                        depth = next_depth;
-                    }
-                }
-                b'*' if depth == 0 => {
-                    factors.push(self.source[start..idx].to_string());
-                    start = idx + 1;
-                }
-                _ => {}
-            }
-        }
-        factors.push(self.source[start..].to_string());
-        factors
     }
 }
 

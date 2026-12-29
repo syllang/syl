@@ -121,6 +121,7 @@ impl TypePhaseChecker {
             .as_ref()
             .and_then(MirTypeRef::path_name)
             .unwrap_or("type");
+        Self::check_dimension_expansion(arg)?;
         self.check_kind(owner, arg, expected)?;
         if matches!(expected, "nat" | "bool" | "string" | "Str") {
             Ok(TirGenericArg::Const(
@@ -156,14 +157,14 @@ impl TypePhaseChecker {
         } else if let Some(name) = name {
             let term = TirConstTermResolver::new(self, owner).resolve_mir_type_ref(arg);
             let value = match term {
-                TirConstTerm::NatLiteral(_) => Some(TirType::Nat),
+                TirConstTerm::NatLiteral(_)
+                | TirConstTerm::Binary { .. }
+                | TirConstTerm::Builtin { .. } => Some(TirType::Nat),
                 TirConstTerm::BoolLiteral(_) => Some(TirType::Bool),
                 TirConstTerm::Named {
                     resolution: Some(TirConstResolution::Def(def)),
                     ..
-                } if self.hir.consts().contains_key(&def) => {
-                    self.declared_def_type(def, &mut Default::default())
-                }
+                } if self.hir.consts().contains_key(&def) => self.declared_def_type(def),
                 TirConstTerm::Named {
                     resolution: Some(TirConstResolution::Local(id)),
                     ..

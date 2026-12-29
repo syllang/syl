@@ -74,12 +74,13 @@ impl TypePhaseChecker {
                 env.locals.insert(id, FnLocalInfo { ty, mutable: false });
             }
         }
-        let returns = self.check_fn_block(&item.body, &mut env, errors)?;
-        if let Some(expected) = &env.return_type {
-            let value_tail = item.body.tail.as_ref().filter(|tail| {
+        let returning = env.return_type.is_some()
+            && item.body.tail.as_ref().is_some_and(|tail| {
                 !Self::fn_expr_definitely_returns(tail) && !Self::fn_expr_has_void_tail_block(tail)
             });
-            if let Some(tail) = value_tail {
+        let returns = self.check_fn_block_in(&item.body, &mut env, returning, errors)?;
+        if let Some(expected) = &env.return_type {
+            if let Some(tail) = item.body.tail.as_ref().filter(|_| returning) {
                 let actual = self.fn_expr_type(tail);
                 self.check_fn_return(Some(expected), Some((tail, actual)), tail.span(), errors);
             } else if !returns {
@@ -100,7 +101,20 @@ impl TypePhaseChecker {
         Ok(())
     }
 
-    fn check_fn_block(
+    pub(super) fn check_const_block(
+        &mut self,
+        block: &HirBlock,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        self.check_fn_statements(block, &mut FnTypeEnv::default(), errors)?;
+        // The tail remains an initializer, including hardware values and select.
+        if let Some(tail) = &block.tail {
+            self.check_const_initializer(tail, errors)?;
+        }
+        Ok(())
+    }
+
+    fn check_fn_statements(
         &mut self,
         block: &HirBlock,
         env: &mut FnTypeEnv,
@@ -112,8 +126,28 @@ impl TypePhaseChecker {
             // Continue checking unreachable statements to retain IDE facts and diagnostics.
             returns |= self.check_fn_stmt(stmt, env, errors)?;
         }
+        Ok(returns)
+    }
+
+    fn check_fn_block(
+        &mut self,
+        block: &HirBlock,
+        env: &mut FnTypeEnv,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<bool, CompileError> {
+        self.check_fn_block_in(block, env, false, errors)
+    }
+
+    fn check_fn_block_in(
+        &mut self,
+        block: &HirBlock,
+        env: &mut FnTypeEnv,
+        returning: bool,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<bool, CompileError> {
+        let mut returns = self.check_fn_statements(block, env, errors)?;
         if let Some(tail) = &block.tail {
-            self.check_fn_expr(tail, env, errors)?;
+            self.check_fn_expr_in(tail, env, returning, errors)?;
             returns |= Self::fn_expr_definitely_returns(tail);
         }
         Ok(returns)
@@ -249,7 +283,10 @@ impl TypePhaseChecker {
             HirStmt::Return(value, span) => {
                 let actual = value
                     .as_ref()
-                    .map(|expr| self.check_fn_expr(expr, env, errors).map(|ty| (expr, ty)))
+                    .map(|expr| {
+                        self.check_fn_expr_in(expr, env, env.return_type.is_some(), errors)
+                            .map(|ty| (expr, ty))
+                    })
                     .transpose()?;
                 self.check_fn_return(env.return_type.as_ref(), actual, *span, errors);
                 return Ok(true);
@@ -333,48 +370,50 @@ impl TypePhaseChecker {
         span: Span,
         errors: &mut Vec<CompileError>,
     ) {
-        let compatible = match (expected, &actual) {
-            (Some(expected), Some((expr, _))) => self.fn_return_expr_compatible(expected, expr),
-            (None, None) => true,
-            _ => false,
-        };
-        if !compatible {
-            errors.push(CompileError::lowering_at(
-                TirError::ReturnTypeMismatch {
-                    expected: expected.map_or_else(|| "void".to_string(), TirType::label),
-                    actual: actual.as_ref().map_or_else(
-                        || "void".to_string(),
-                        |(expr, ty)| {
-                            if self.fn_expr_is_void(expr) {
-                                "void".to_string()
-                            } else {
-                                ty.label()
-                            }
-                        },
-                    ),
-                },
-                actual.map_or(span, |(expr, _)| expr.span()),
-            ));
-        }
-    }
-
-    fn fn_return_expr_compatible(&self, expected: &TirType, expr: &HirBodyExpr) -> bool {
-        if self.fn_expr_is_void(expr) {
-            return false;
-        }
-        match &expr.node {
-            HirExprNode::Group(inner) => self.fn_return_expr_compatible(expected, inner),
-            HirExprNode::Match { arms, .. } => arms
-                .iter()
-                .all(|arm| self.fn_return_expr_compatible(expected, &arm.value)),
-            HirExprNode::Block(block) if block.tail.is_some() => {
-                self.fn_return_expr_compatible(expected, block.tail.as_ref().unwrap())
+        match (expected, actual) {
+            (Some(expected), Some((expr, actual))) => {
+                if let HirExprNode::Match { arms, .. } = &Self::fn_tail_value(expr).node
+                    && arms.iter().any(|arm| Self::fn_arm_has_block(&arm.value))
+                {
+                    // A block contributes its tail to the declared return type.
+                    // Each sibling uses the same declaration as its context.
+                    for arm in arms {
+                        let value = Self::fn_tail_value(&arm.value);
+                        self.check_fn_return(
+                            Some(expected),
+                            Some((value, self.fn_expr_type(value))),
+                            value.span(),
+                            errors,
+                        );
+                    }
+                    return;
+                }
+                if let Some(invalid) =
+                    super::returns::first_mismatch(expr, Phase::Const, &|value| {
+                        !self.fn_expr_is_void(value)
+                            && self.types_compatible_for_return(
+                                expected,
+                                &self.fn_expr_type(value),
+                                is_int_literal(value),
+                            )
+                    })
+                {
+                    let ty = (!self.fn_expr_is_void(invalid)).then(|| self.fn_expr_type(invalid));
+                    self.report_return_mismatch(expected, (expr, actual), (invalid, ty), errors);
+                }
             }
-            _ => self.types_compatible_for_return(
-                expected,
-                &self.fn_expr_type(expr),
-                is_int_literal(expr),
-            ),
+            (None, None) => {}
+            (Some(expected), None) => {
+                errors.push(self.return_type_error(expected.label(), "void".into(), span));
+            }
+            (None, Some((expr, actual))) => {
+                let (expected, actual) = if self.fn_expr_is_void(expr) {
+                    ("a bare return".into(), "a void expression".into())
+                } else {
+                    ("void".into(), actual.label())
+                };
+                errors.push(self.return_type_error(expected, actual, expr.span()));
+            }
         }
     }
 

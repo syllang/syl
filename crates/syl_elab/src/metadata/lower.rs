@@ -23,15 +23,26 @@ impl<'a> HardwareMetadataLowerer<'a> {
 
     pub(crate) fn lower(
         &self,
-        opaque_summaries: &OpaqueSummaryTable,
+        design: &crate::eir::EirDesign,
+        opaque_summaries: OpaqueSummaryTable,
     ) -> Result<HardwareMetadata, CompileError> {
+        let crossings = design
+            .modules()
+            .iter()
+            .filter_map(|module| {
+                let crossings = module.cdc_crossings(&opaque_summaries);
+                (!crossings.is_empty())
+                    .then(|| (module.canonical_path().to_vec(), crossings.to_vec()))
+            })
+            .collect();
         Ok(HardwareMetadata::new(
             self.lower_driver_facts()?,
             self.lower_read_facts()?,
             self.lower_create_facts()?,
             self.lower_cell_summaries()?,
-            opaque_summaries.clone(),
-        ))
+            opaque_summaries,
+        )
+        .with_cdc_crossings(crossings))
     }
 
     fn lower_driver_facts(&self) -> Result<Vec<HardwareDriveFact>, CompileError> {

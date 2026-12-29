@@ -14,6 +14,7 @@ mod mir;
 mod pipeline;
 mod program;
 mod source;
+pub mod specialization;
 mod tir;
 
 pub use metadata::{

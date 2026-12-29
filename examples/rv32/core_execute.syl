@@ -1,0 +1,100 @@
+use examples.rv32.core_decode.Rv32Control
+
+// EX produces an ALU result or the byte address for MEM. Only the taken
+// path can raise an instruction-address-misaligned exception.
+cell Rv32Execute(
+    pc: in UInt<32>, ctrl: in Rv32Control,
+    lhs: in UInt<32>, rhs: in UInt<32>, md_result: in UInt<32>,
+    result: out UInt<32>, taken: out Bit, target: out UInt<32>,
+    trap: out Bit, cause: out UInt<4>,
+) {
+    signal f3: UInt<3> := ctrl.funct3
+    signal operand: UInt<32> := select priority { ctrl.op_imm => ctrl.imm, default => rhs, }
+    signal less_signed: Bit := as_sint(lhs) < as_sint(operand)
+    signal less_unsigned: Bit := lhs < operand
+    signal slt: UInt<32> := select priority { less_signed => 1, default => 0, }
+    signal sltu: UInt<32> := select priority { less_unsigned => 1, default => 0, }
+    signal shamt: UInt<32> := zext<32>(operand[4:0])
+    signal alu: UInt<32> := select priority {
+        (f3 eq 0) and ctrl.alt => lhs - operand,
+        f3 eq 0 => lhs + operand,
+        f3 eq 1 => lhs << shamt,
+        f3 eq 2 => slt,
+        f3 eq 3 => sltu,
+        f3 eq 4 => lhs xor operand,
+        (f3 eq 5) and ctrl.alt => lhs >>> shamt,
+        f3 eq 5 => lhs >> shamt,
+        f3 eq 6 => lhs or operand,
+        default => lhs and operand,
+    }
+
+    // The low bit of funct3 inverts BEQ, BLT or BLTU for BNE, BGE or BGEU.
+    signal condition: Bit := select priority {
+        f3[2:1] eq 0 => lhs eq rhs,
+        f3[2:1] eq 2 => less_signed,
+        default => less_unsigned,
+    }
+    signal jump: Bit := ctrl.jal or ctrl.jalr
+    signal transfer: Bit := jump or (ctrl.branch and (condition xor f3[0]))
+    signal relative: UInt<32> := pc + ctrl.imm
+    signal addr: UInt<32> := lhs + ctrl.imm
+    signal dest: UInt<32> := select priority {
+        ctrl.jalr => addr and UInt<32>(0xffff_fffe),
+        default => relative,
+    }
+    taken := transfer
+    target := dest
+
+    signal memory: Bit := ctrl.load or ctrl.store
+    signal bad_target: Bit := transfer and dest[1]
+    signal bad_addr: Bit := memory and
+        (((f3[1:0] eq 1) and addr[0]) or ((f3[1:0] eq 2) and (addr[1:0] != 0)))
+    trap := ctrl.trap or bad_target or bad_addr
+    cause := select priority {
+        ctrl.trap => ctrl.cause,
+        bad_addr and ctrl.load => 4,
+        bad_addr => 6,
+        default => 0,
+    }
+    result := select priority {
+        jump => pc + 4,
+        ctrl.lui => ctrl.imm,
+        ctrl.auipc => relative,
+        memory => addr,
+        ctrl.muldiv => md_result,
+        default => alu,
+    }
+}
+
+// Little-endian data lanes. The external read always returns the aligned
+// word and byte addresses retain the low two bits for peripherals.
+cell Rv32Load(word: in UInt<32>, offset: in UInt<2>, funct3: in UInt<3>) -> value: UInt<32> {
+    signal shamt: UInt<32> := zext<32>(offset) << 3
+    signal part: UInt<32> := word >> shamt
+    value := select priority {
+        funct3 eq 0 => sext<32>(part[7:0]),
+        funct3 eq 1 => sext<32>(part[15:0]),
+        funct3 eq 4 => zext<32>(part[7:0]),
+        funct3 eq 5 => zext<32>(part[15:0]),
+        default => word,
+    }
+}
+
+cell Rv32Store(
+    value: in UInt<32>, offset: in UInt<2>, funct3: in UInt<3>,
+    wdata: out UInt<32>, wstrb: out UInt<4>,
+) {
+    signal shamt: UInt<32> := zext<32>(offset) << 3
+    signal part: UInt<32> := select priority {
+        funct3 eq 0 => zext<32>(value[7:0]),
+        funct3 eq 1 => zext<32>(value[15:0]),
+        default => value,
+    }
+    signal mask: UInt<4> := select priority {
+        funct3 eq 0 => 1,
+        funct3 eq 1 => 3,
+        default => 15,
+    }
+    wdata := part << shamt
+    wstrb := mask << offset
+}

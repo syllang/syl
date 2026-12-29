@@ -68,6 +68,7 @@ impl TrajectoryState {
             log_lines: Vec::new(),
             log_sink: None,
             stimulus_step: None,
+            fail_on_unknown_assertion: false,
             strict_unique: false,
             unique_violations: Vec::new(),
         };

@@ -1,6 +1,7 @@
 use super::{
-    CompileError, SystemVerilogBackend, check,
+    CompileError, SvModuleMap, SvSymbol, SystemVerilogBackend, check,
     sv_ir::{self, SvItem, SvModule},
+    symbols,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use syl_hw::ParametricHwDesign;
@@ -61,8 +62,7 @@ pub trait SourceLocationLookup {
 #[non_exhaustive]
 pub struct EmittedSvFile {
     file_name: String,
-    module_name: String,
-    canonical_path: Vec<String>,
+    module: SvModuleMap,
     content: String,
 }
 impl EmittedSvFile {
@@ -70,10 +70,18 @@ impl EmittedSvFile {
         &self.file_name
     }
     pub fn module_name(&self) -> &str {
-        &self.module_name
+        self.module.module_name()
     }
     pub fn canonical_path(&self) -> &[String] {
-        &self.canonical_path
+        self.module.canonical_path()
+    }
+    /// Module and declaration offsets within this file.
+    pub fn module_map(&self) -> &SvModuleMap {
+        &self.module
+    }
+    /// Declarations in printed order, with offsets relative to this file.
+    pub fn symbols(&self) -> &[SvSymbol] {
+        self.module.symbols()
     }
     pub fn content(&self) -> &str {
         &self.content
@@ -107,27 +115,57 @@ impl SystemVerilogBackend {
         options: &EmitOptions,
         lookup: Option<&dyn SourceLocationLookup>,
     ) -> Result<EmittedSvBundle, CompileError> {
-        let design = self.compile_sv_design(hwir, options.source_comments, lookup)?;
+        self.emit_bundle(hwir, None, options, lookup)
+    }
+
+    /// Emit only the selected top and its transitive implementation files.
+    /// The filelist excludes external cells, which require separately linked RTL.
+    pub fn emit_top_files_with_options(
+        &self,
+        hwir: &ParametricHwDesign,
+        top: &str,
+        options: &EmitOptions,
+        lookup: Option<&dyn SourceLocationLookup>,
+    ) -> Result<EmittedSvBundle, CompileError> {
+        self.emit_bundle(hwir, Some(top), options, lookup)
+    }
+
+    fn emit_bundle(
+        &self,
+        hwir: &ParametricHwDesign,
+        top: Option<&str>,
+        options: &EmitOptions,
+        lookup: Option<&dyn SourceLocationLookup>,
+    ) -> Result<EmittedSvBundle, CompileError> {
+        let design = Self::compile_sv_design(hwir, top, options.source_comments, lookup)?;
         check::SvBackendValidator::new(&design).validate()?;
         let mut files = Vec::new();
         let mut filelist = String::new();
-        let emitted = hwir
-            .modules()
-            .iter()
-            .filter(|m| !m.is_extern())
-            .collect::<Vec<_>>();
-        for index in dependency_order(&design.modules) {
+        let hardware = symbols::by_name(hwir);
+        // A selected design is already in HWIR postorder. Re-sorting its SV
+        // edges can move a guarded recursive module behind an unrelated one.
+        let order = if top.is_some() {
+            (0..design.modules.len()).collect()
+        } else {
+            dependency_order(&design.modules)
+        };
+        for index in order {
             let module = &design.modules[index];
-            let content =
-                sv_ir::printer::text(std::slice::from_ref(module), options.header_comment);
+            let mut recorder = symbols::Recorder::default();
+            let content = sv_ir::printer::text(
+                std::slice::from_ref(module),
+                options.header_comment,
+                Some(&mut recorder),
+            );
+            let mut map = recorder.modules.pop().expect("single emitted module");
+            map.bind(&hardware);
             check::SvSourceValidator::new().validate(&content)?;
             let file_name = format!("{}.sv", module.name);
             filelist.push_str(&file_name);
             filelist.push('\n');
             files.push(EmittedSvFile {
                 file_name,
-                module_name: module.name.clone(),
-                canonical_path: emitted[index].canonical_path().to_vec(),
+                module: map,
                 content,
             });
         }

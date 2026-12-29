@@ -1,8 +1,162 @@
 //! Bounds checks that require the actual index after static expansion.
 use super::{EirBuilder, Env};
-use crate::{CompileError, eir::EirExpr};
+use crate::{CompileError, eir::EirExpr, mir::MirTypeRef};
 
 impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
+    // DRC checks the projected branches of a selection. For fills and
+    // selections with no place to project, use the declared shape here.
+    pub(in crate::eir::build) fn index_source(
+        &self,
+        value: EirExpr,
+        index: Option<&EirExpr>,
+        env: &Env,
+        types: impl FnOnce() -> (Option<MirTypeRef>, Option<MirTypeRef>),
+    ) -> EirExpr {
+        if !Self::is_fill(&value) && !Self::computed_selection(&value) {
+            return value;
+        }
+        let (Some(ty), index_ty) = types() else {
+            return EirExpr::unsupported("a computed projection needs a known packed type");
+        };
+        if let Some(index) = index {
+            let limit = match ty.array() {
+                Some((len, _)) => self.length_bound(env.owner, len),
+                None => self.width_bound(env.owner, &ty),
+            };
+            let size = Self::eval_local_nat_expr(limit.expr(), env);
+            let upper = self.computed_index_upper(index, index_ty.as_ref(), env);
+            if !matches!((upper, size), (Some(i), Some(n)) if i < n) {
+                self.bound_error.borrow_mut().get_or_insert_with(|| {
+                    CompileError::lowering_at(
+                        crate::TirError::TypeMismatch {
+                            expected: format!("index within bounds 0..{}", limit.source()),
+                            actual: format!("index {}", index.fact_key()),
+                        },
+                        ty.span(),
+                    )
+                });
+            }
+        }
+        if Self::needs_fill_context(&value) {
+            EirExpr::call("$resize", vec![self.width_expr(env.owner, &ty), value])
+        } else {
+            value
+        }
+    }
+
+    fn computed_index_upper(
+        &self,
+        index: &EirExpr,
+        ty: Option<&MirTypeRef>,
+        env: &Env,
+    ) -> Option<u64> {
+        use crate::eir::EirBinaryOp as B;
+        let mask = |w: u64| 1_u64.checked_shl(w.try_into().ok()?)?.checked_sub(1);
+        match index {
+            EirExpr::Int(i) => Some(*i),
+            EirExpr::Zero => Some(0),
+            // The same syntax can select one packed bit or a memory word.
+            EirExpr::Index { .. } => mask(Self::eval_local_nat_expr(
+                &self.width_expr(env.owner, ty?),
+                env,
+            )?),
+            EirExpr::IndexedPartSelect { width, .. } => {
+                mask(Self::eval_local_nat_expr(width.expr(), env)?)
+            }
+            EirExpr::Binary {
+                op: B::Lt | B::LtEq | B::Gt | B::GtEq | B::Eq | B::NotEq,
+                ..
+            } => Some(1),
+            EirExpr::Binary {
+                op: B::Shr,
+                left,
+                right,
+            } => {
+                let n = self.computed_index_upper(left, ty, env)?;
+                let shift = match **right {
+                    EirExpr::Int(shift) => shift.min(64) as u32,
+                    _ => 0,
+                };
+                Some(n.checked_shr(shift).unwrap_or(0))
+            }
+            EirExpr::Binary {
+                op: op @ (B::Add | B::Mul),
+                left,
+                right,
+            } => {
+                let lhs = self.computed_index_upper(left, None, env)?;
+                let rhs = self.computed_index_upper(right, None, env)?;
+                if *op == B::Add {
+                    lhs.checked_add(rhs)
+                } else {
+                    lhs.checked_mul(rhs)
+                }
+            }
+            _ => mask(self.fixed_width(index, env)?),
+        }
+    }
+
+    fn computed_selection(expr: &EirExpr) -> bool {
+        fn has_place(expr: &EirExpr) -> bool {
+            match expr.projection_root() {
+                EirExpr::Ident(_) => true,
+                EirExpr::Mux {
+                    then_value,
+                    else_value,
+                    ..
+                } => has_place(then_value) || has_place(else_value),
+                EirExpr::Select { arms, default, .. } => {
+                    has_place(default) || arms.iter().any(|arm| has_place(arm.value()))
+                }
+                _ => false,
+            }
+        }
+        matches!(
+            expr.projection_root(),
+            EirExpr::Select { .. } | EirExpr::Mux { .. }
+        ) && !has_place(expr)
+    }
+
+    pub(super) fn needs_fill_context(value: &EirExpr) -> bool {
+        match value {
+            EirExpr::Zero | EirExpr::HighZ => true,
+            EirExpr::Mux {
+                then_value,
+                else_value,
+                ..
+            } => Self::needs_fill_context(then_value) && Self::needs_fill_context(else_value),
+            EirExpr::Select { arms, default, .. } => {
+                Self::needs_fill_context(default)
+                    && arms.iter().all(|arm| Self::needs_fill_context(arm.value()))
+            }
+            _ => false,
+        }
+    }
+
+    pub(in crate::eir::build) fn size_part_source(
+        &self,
+        value: &mut EirExpr,
+        env: &Env,
+        ty: impl FnOnce() -> Option<crate::mir::MirTypeRef>,
+    ) {
+        if Self::needs_fill_context(value) {
+            let source = std::mem::replace(value, EirExpr::Zero);
+            *value = self.index_source(source, None, env, || (ty(), None));
+        }
+    }
+
+    fn is_fill(value: &EirExpr) -> bool {
+        match value {
+            EirExpr::Call { name, args } if name == "$resize" && args.len() == 2 => {
+                Self::is_fill(&args[1])
+            }
+            EirExpr::Index { value, .. }
+            | EirExpr::IndexedPartSelect { value, .. }
+            | EirExpr::Slice { value, .. } => Self::is_fill(value),
+            _ => Self::needs_fill_context(value),
+        }
+    }
+
     pub(in crate::eir::build) fn eval_local_nat_expr(expr: &EirExpr, env: &Env) -> Option<u64> {
         match expr {
             EirExpr::Int(value) => Some(*value),
@@ -31,6 +185,18 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
             } => {
                 let pred = Self::eval_local_nat_expr(cond, env)?;
                 Self::eval_local_nat_expr(if pred != 0 { then_value } else { else_value }, env)
+            }
+            EirExpr::Select { arms, default, .. } => {
+                for arm in arms {
+                    let selected = match arm.guard() {
+                        EirExpr::Bool(value) => *value,
+                        guard => Self::eval_local_nat_expr(guard, env)? != 0,
+                    };
+                    if selected {
+                        return Self::eval_local_nat_expr(arm.value(), env);
+                    }
+                }
+                Self::eval_local_nat_expr(default, env)
             }
             EirExpr::Ident(name) => env.var(name).and_then(|var| {
                 if matches!(&var.code, EirExpr::Ident(inner) if inner == name) {

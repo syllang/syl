@@ -1,14 +1,20 @@
 use super::*;
 use syl_sim::gpu_cuda::{CudaCache, KernelMode};
 
-pub(super) fn run(design: &SimDesign, args: &SimArgs, protected: &[&Path]) -> Result<bool> {
+pub(super) fn run(
+    snapshot: &syl_session::AnalysisSnapshot,
+    design: &SimDesign,
+    args: &SimArgs,
+    protected: &[&Path],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<bool> {
     if args.threads == Some(0) {
         return Err(error("--threads must be at least 1"));
     }
     if args.no_gpu_cache && args.gpu_cache_dir.is_some() {
         return Err(error("--gpu-cache-dir conflicts with --no-gpu-cache"));
     }
-    let trace = args.stimulus.is_some() || args.vcd.is_some();
+    let trace = args.stimulus.is_some() || args.vcd.is_some() || args.models.enabled();
     let batch_option = [
         (args.replay_vcd.is_some(), "--replay-vcd"),
         (args.seed.is_some(), "--seed"),
@@ -21,16 +27,22 @@ pub(super) fn run(design: &SimDesign, args: &SimArgs, protected: &[&Path]) -> Re
     ]
     .into_iter()
     .find_map(|(present, name)| present.then_some(name));
+    if args.models.enabled() {
+        if let Some(flag) = batch_option {
+            return Err(error(format!("{flag} conflicts with simulation models")));
+        }
+        if !matches!(args.backend.as_deref(), None | Some("auto" | "cpu-ref")) {
+            return Err(error("simulation models require --backend auto or cpu-ref"));
+        }
+    }
     if trace && let Some(flag) = batch_option {
         return Err(error(format!("{flag} conflicts with --stimulus and --vcd")));
     }
-    if let Some(path) = &args.replay_vcd {
-        match same_file::Handle::from_path(path) {
-            Ok(dest) => ensure_safe_destination(path, &dest, protected)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(error(e)),
-        }
-    }
+    let replay = args
+        .replay_vcd
+        .as_deref()
+        .map(|path| wave_destination(path, protected))
+        .transpose()?;
 
     let batch = args.batch.unwrap_or(1);
     let reference_trace = trace || (args.backend.is_none() && batch_option.is_none());
@@ -81,17 +93,22 @@ pub(super) fn run(design: &SimDesign, args: &SimArgs, protected: &[&Path]) -> Re
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
     let result = plan
         .run_with_replay(seed, threads, || {
-            args.replay_vcd
-                .as_deref()
-                .map(|path| wave_file(path, protected).map(BufWriter::new))
+            replay
+                .map(|destination| {
+                    let file = destination
+                        .open()
+                        .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+                    crate::trace::with_provenance(BufWriter::new(file), snapshot, design)
+                        .map_err(|e| RuntimeError::Invalid(e.to_string()))
+                })
                 .transpose()
-                .map_err(|e| RuntimeError::Invalid(e.message))
         })
         .map_err(runtime)?;
-    for line in &result.replay_logs {
-        println!("{line}");
-    }
+    let logs = result.replay_logs.iter().try_for_each(write_stdout_line);
     if let Some((coordinate, failure)) = result.failure {
+        if let Err(error) = logs {
+            diagnostics.push(*error);
+        }
         return Err(located(
             failure.span,
             format!(
@@ -100,6 +117,7 @@ pub(super) fn run(design: &SimDesign, args: &SimArgs, protected: &[&Path]) -> Re
             ),
         ));
     }
+    logs?;
     let backend = match plan.selection.backend {
         ResolvedBackend::CpuRef => "cpu-ref",
         ResolvedBackend::CpuJit => "cpu-jit",
@@ -112,9 +130,9 @@ pub(super) fn run(design: &SimDesign, args: &SimArgs, protected: &[&Path]) -> Re
         Some(false) => " cache=miss",
         None => "",
     };
-    println!(
+    write_stdout_line(format_args!(
         "{} backend={backend} batch={batch} cycles={} seed={seed} digest={}{cache}",
         args.top, args.cycles, result.digest
-    );
+    ))?;
     Ok(true)
 }

@@ -1,14 +1,14 @@
 use super::{
     guard_coverage::GuardCoverage,
-    loop_bounds::{DriverLoopBounds, DriverLoopGuard},
+    loop_bounds::{DriverLoopGuard, PackedElement},
 };
 use crate::{
     CompileError, DriverError,
     driver::place::{DriverBound, DriverExpr, DriverObjectTable, DriverPlace, DriverStaticRange},
     driver::{CreateFact, CreateKind, DriveFact, ReadFact},
-    eir::{EirBound, EirGuard},
-    eir::{EirDesign, EirDirection, EirPort},
+    eir::{EirDesign, EirDirection, EirGuard, EirPort},
 };
+use std::collections::BTreeMap;
 use syl_hw::ObjectId;
 
 #[non_exhaustive]
@@ -80,14 +80,14 @@ impl<'a> DriverReadCompletenessChecker<'a> {
         }
     }
 
-    pub(super) fn collect_errors(&self) -> Vec<CompileError> {
+    pub(super) fn collect_errors(&self, proofs: &mut SignalProofs<'a>) -> Vec<CompileError> {
         let mut errors = Vec::new();
         for read in self.reads {
             let Some(root) = ReadRoot::new(read.source_place()).local_signal(self.creates) else {
                 continue;
             };
-            let coverage = ReadCoverageChecker::new(root, read, self.objects, self.drives);
-            if !coverage.is_complete() {
+            let coverage = SignalCoverage::new(root, self.objects, self.drives);
+            if !coverage.is_read_complete(read, proofs) {
                 errors.push(CompileError::driver_error(
                     DriverError::UndrivenRead {
                         name: read.source_place().display(),
@@ -97,6 +97,29 @@ impl<'a> DriverReadCompletenessChecker<'a> {
             }
         }
         errors
+    }
+}
+
+#[derive(Default)]
+#[non_exhaustive]
+pub(super) struct SignalProofs<'a> {
+    results: BTreeMap<ObjectId, Vec<(&'a EirGuard, bool)>>,
+}
+
+impl<'a> SignalProofs<'a> {
+    fn lookup(
+        &mut self,
+        object: ObjectId,
+        guard: &'a EirGuard,
+        prove: impl FnOnce() -> bool,
+    ) -> bool {
+        let entries = self.results.entry(object).or_default();
+        if let Some((_, complete)) = entries.iter().find(|(context, _)| *context == guard) {
+            return *complete;
+        }
+        let complete = prove();
+        entries.push((guard, complete));
+        complete
     }
 }
 
@@ -124,13 +147,20 @@ impl<'a> PortCoverageChecker<'a> {
     }
 
     fn is_complete(&self) -> bool {
-        let root = CoverageRoot::new(self.objects.object_id(self.module, self.port.name()));
-        let Some(width) = DriverBound::from_eir_bound(self.port.width_bound()).value() else {
-            return self.whole_root_guards(root).covers_unconditionally()
-                || self.symbolic_loop_coverage(root).proves_complete()
-                || root.object_id.is_some_and(|id| {
-                    symbolic_elements_covered(id, self.module, self.objects, self.drives)
-                });
+        let root = CoverageRoot::new(self.objects.object_id(
+            self.module,
+            self.port.name(),
+            &EirGuard::root(),
+        ));
+        let bound = DriverBound::from_eir_bound(self.port.width_bound());
+        let Some(width) = bound.value() else {
+            let drives = self
+                .drives
+                .iter()
+                .filter(|drive| drive.module() == self.module);
+            let scope = EirGuard::root();
+            return SymbolicCoverage::new(self.port.name(), &bound, root, &scope)
+                .covers(drives, &scope);
         };
         if width == 0 {
             return false;
@@ -142,31 +172,6 @@ impl<'a> PortCoverageChecker<'a> {
         let mut claims = Vec::new();
         self.collect_static_claims(root, required, &mut claims);
         SegmentCoverage::new(required, claims).is_complete()
-    }
-
-    fn symbolic_loop_coverage(&self, root: CoverageRoot) -> SymbolicLoopCoverage<'a> {
-        let mut coverage =
-            SymbolicLoopCoverage::new(self.port.name(), self.port.width_bound(), root);
-        for drive in self.drives {
-            if drive.module() != self.module {
-                continue;
-            }
-            coverage.add_drive(drive.target_place(), drive.guard());
-        }
-        coverage
-    }
-
-    fn whole_root_guards(&self, root: CoverageRoot) -> GuardCoverage<'a> {
-        let mut guards = GuardCoverage::new();
-        for drive in self.drives {
-            if drive.module() != self.module {
-                continue;
-            }
-            if root.is_whole_root(drive.target_place(), self.port.name()) {
-                guards.add(drive.guard());
-            }
-        }
-        guards
     }
 
     fn collect_static_claims(
@@ -188,113 +193,91 @@ impl<'a> PortCoverageChecker<'a> {
 }
 
 #[non_exhaustive]
-struct ReadCoverageChecker<'a> {
+pub(super) struct SignalCoverage<'a> {
     root: &'a CreateFact,
-    read: &'a ReadFact,
     objects: &'a DriverObjectTable,
     drives: &'a [DriveFact],
 }
 
-impl<'a> ReadCoverageChecker<'a> {
-    fn new(
+impl<'a> SignalCoverage<'a> {
+    pub(super) fn new(
         root: &'a CreateFact,
-        read: &'a ReadFact,
         objects: &'a DriverObjectTable,
         drives: &'a [DriveFact],
     ) -> Self {
         Self {
             root,
-            read,
             objects,
             drives,
         }
     }
 
-    fn is_complete(&self) -> bool {
-        let root = CoverageRoot::new(Some(self.root.object_id()));
-        let Some(width) = self
-            .objects
-            .width(self.root.object_id())
-            .and_then(|width| width.value())
-        else {
-            return self.whole_root_guards(root).covers_under(self.read.guard())
-                || symbolic_elements_covered(
-                    self.root.object_id(),
-                    self.read.module(),
-                    self.objects,
-                    self.drives,
-                );
-        };
-        if width == 0 {
+    fn drivers(&self) -> impl Iterator<Item = &'a DriveFact> {
+        self.drives
+            .iter()
+            .filter(|drive| drive.module() == self.root.module())
+    }
+
+    pub(super) fn is_complete(&self, proofs: &mut SignalProofs<'a>) -> bool {
+        let scope = self.root.guard();
+        proofs.lookup(self.root.object_id(), scope, || {
+            self.is_complete_under(scope, None)
+        })
+    }
+
+    fn is_read_complete(&self, read: &'a ReadFact, proofs: &mut SignalProofs<'a>) -> bool {
+        let guard = read.guard();
+        if !guard.frames().starts_with(self.root.guard().frames()) {
             return false;
         }
-        let Some(required) = self.read_range(root, width) else {
+        // Coverage at the declaration suffices under any nested read guard,
+        // including a read in a different loop from the drivers.
+        if self.is_complete(proofs) {
+            return true;
+        }
+        // A narrower guard may still cover this read. A concrete projection
+        // depends on the bits read, so only cache whole-root proofs.
+        let object = self.root.object_id();
+        if self
+            .objects
+            .width(object)
+            .is_some_and(|width| width.value().is_none())
+        {
+            proofs.lookup(object, guard, || self.is_complete_under(guard, None))
+        } else {
+            self.is_complete_under(guard, Some(read.source_place()))
+        }
+    }
+
+    fn is_complete_under(&self, context: &EirGuard, read: Option<&DriverPlace>) -> bool {
+        let root = CoverageRoot::new(Some(self.root.object_id()));
+        let Some(bound) = self.objects.width(self.root.object_id()) else {
             return false;
         };
+        let Some(width) = bound.value() else {
+            return SymbolicCoverage::new(self.root.name(), bound, root, self.root.guard())
+                .covers(self.drivers(), context);
+        };
+        let Some(high) = width.checked_sub(1) else {
+            return false;
+        };
+        // Both the read and each drive are relative to the complete signal.
+        // Only clip to the required range after resolving their projections.
+        let whole = DriverStaticRange::new(0, high);
+        let extractor = CoverageExtractor::new(self.root.name(), root, whole);
+        // A dynamic read may reach more than one lane. Require every bit of
+        // the root under the read guard. Bounds are checked independently.
+        let required = read
+            .and_then(|place| extractor.range_for(place))
+            .unwrap_or(whole);
         let mut claims = Vec::new();
-        let extractor = CoverageExtractor::new(self.root.name(), root, required);
-        for drive in self.drives {
-            if drive.module() != self.read.module() {
-                continue;
-            }
+        for drive in self.drivers() {
             if let Some(range) = extractor.range_for(drive.target_place()) {
                 claims.push(CoverageClaim::new(range, drive.guard()));
             }
         }
-        SegmentCoverage::new(required, claims).is_complete_under(self.read.guard())
+        SegmentCoverage::new(required, claims).is_complete_under(context)
     }
-
-    fn read_range(&self, root: CoverageRoot, width: u64) -> Option<DriverStaticRange> {
-        let required = DriverStaticRange::new(0, width.checked_sub(1)?);
-        CoverageExtractor::new(self.root.name(), root, required).range_for(self.read.source_place())
-    }
-
-    fn whole_root_guards(&self, root: CoverageRoot) -> GuardCoverage<'a> {
-        let mut guards = GuardCoverage::new();
-        for drive in self.drives {
-            if drive.module() == self.read.module()
-                && root.is_whole_root(drive.target_place(), self.root.name())
-            {
-                guards.add(drive.guard());
-            }
-        }
-        guards
-    }
-}
-
-/// A fixed number of symbolic-width words can be checked by index without
-/// materializing bits. Every word needs a complete set of static guards.
-pub(super) fn symbolic_elements_covered(
-    id: ObjectId,
-    module: &str,
-    objects: &DriverObjectTable,
-    drives: &[DriveFact],
-) -> bool {
-    let Some(total) = objects.width(id) else {
-        return false;
-    };
-    let mut words = std::collections::BTreeMap::new();
-    let mut count = None;
-    for drive in drives.iter().filter(|d| d.module() == module) {
-        let DriverPlace::IndexedPartSelect { base, index, width } = drive.target_place() else {
-            continue;
-        };
-        if !matches!(base.as_ref(),DriverPlace::Object(obj) if obj.id()==id) {
-            continue;
-        }
-        if let (Some(i), Some(n)) = (index.as_int(), total.element_count(width))
-            && i < n
-        {
-            if *count.get_or_insert(n) != n {
-                return false;
-            }
-            words
-                .entry(i)
-                .or_insert_with(GuardCoverage::new)
-                .add(drive.guard());
-        }
-    }
-    count == Some(words.len() as u64) && words.values().all(GuardCoverage::covers_unconditionally)
 }
 
 #[derive(Clone, Copy)]
@@ -319,10 +302,6 @@ impl CoverageRoot {
             | DriverPlace::Index { .. }
             | DriverPlace::Expr(_) => false,
         }
-    }
-
-    fn is_whole_root(&self, place: &DriverPlace, fallback_name: &str) -> bool {
-        self.matches(place, fallback_name)
     }
 }
 
@@ -357,91 +336,118 @@ impl<'a> ReadRoot<'a> {
     }
 }
 
+#[derive(Default)]
 #[non_exhaustive]
-struct SymbolicLoopCoverage<'a> {
-    root_name: &'a str,
-    port_width: DriverBound,
-    root: CoverageRoot,
-    residual_guards: Vec<EirGuard>,
+struct LaneGuards {
+    fixed: BTreeMap<u64, Vec<EirGuard>>,
+    suffixes: BTreeMap<u64, Vec<EirGuard>>,
 }
 
-impl<'a> SymbolicLoopCoverage<'a> {
-    fn new(root_name: &'a str, port_width: &'a EirBound, root: CoverageRoot) -> Self {
+/// A symbolic root can be driven whole on one branch and by generated
+/// lanes on another. A shifted loop covers a suffix only if it reaches
+/// the exact end of the array. Its leading lanes need separate drivers.
+#[non_exhaustive]
+struct SymbolicCoverage<'a> {
+    root_name: &'a str,
+    width: &'a DriverBound,
+    root: CoverageRoot,
+    scope: &'a EirGuard,
+    full_guards: Vec<EirGuard>,
+    // Group by element width so different partitions of an object
+    // cannot fill each other's gaps.
+    words: BTreeMap<Option<&'a DriverBound>, LaneGuards>,
+}
+
+impl<'a> SymbolicCoverage<'a> {
+    fn new(
+        root_name: &'a str,
+        width: &'a DriverBound,
+        root: CoverageRoot,
+        scope: &'a EirGuard,
+    ) -> Self {
         Self {
             root_name,
-            port_width: DriverBound::from_eir_bound(port_width),
+            width,
             root,
-            residual_guards: Vec::new(),
+            scope,
+            full_guards: Vec::new(),
+            words: BTreeMap::new(),
         }
+    }
+
+    fn covers(mut self, drives: impl Iterator<Item = &'a DriveFact>, context: &EirGuard) -> bool {
+        for drive in drives {
+            self.add_drive(drive.target_place(), drive.guard());
+        }
+        self.proves_complete_under(context)
     }
 
     fn add_drive(&mut self, place: &'a DriverPlace, guard: &'a EirGuard) {
-        let Some(loop_context) = DriverLoopGuard::new(guard).single_loop_context() else {
+        if self.root.matches(place, self.root_name) {
+            self.full_guards.push(guard.clone());
+            return;
+        }
+        let Some(element) = PackedElement::new(place) else {
             return;
         };
-        if SymbolicLoopDrive::new(
-            place,
-            self.root_name,
-            self.root,
-            loop_context.bounds(),
-            &self.port_width,
-        )
-        .covers_port()
+        if !self.root.matches(element.base, self.root_name) {
+            return;
+        }
+        if let Some(i) = element.index.constant_index() {
+            self.words
+                .entry(element.word)
+                .or_default()
+                .fixed
+                .entry(i)
+                .or_default()
+                .push(guard.clone());
+            return;
+        }
+        let Some(loop_context) = DriverLoopGuard::new(guard).single_loop_after(self.scope) else {
+            return;
+        };
+        let bounds = loop_context.bounds();
+        if let Some(offset) = bounds.offset(element.index)
+            && self.width.ends_at(bounds.end(), offset, element.word)
         {
-            self.residual_guards
-                .push(loop_context.into_residual_guard());
-        }
-    }
-
-    fn proves_complete(&self) -> bool {
-        let mut coverage = GuardCoverage::new();
-        for guard in &self.residual_guards {
-            coverage.add(guard);
-        }
-        coverage.covers_unconditionally()
-    }
-}
-
-#[non_exhaustive]
-struct SymbolicLoopDrive<'a, 'bounds> {
-    place: &'a DriverPlace,
-    root_name: &'a str,
-    root: CoverageRoot,
-    loop_bounds: &'bounds DriverLoopBounds<'a>,
-    port_width: &'a DriverBound,
-}
-
-impl<'a, 'bounds> SymbolicLoopDrive<'a, 'bounds> {
-    fn new(
-        place: &'a DriverPlace,
-        root_name: &'a str,
-        root: CoverageRoot,
-        loop_bounds: &'bounds DriverLoopBounds<'a>,
-        port_width: &'a DriverBound,
-    ) -> Self {
-        Self {
-            place,
-            root_name,
-            root,
-            loop_bounds,
-            port_width,
-        }
-    }
-
-    fn covers_port(&self) -> bool {
-        match self.place {
-            DriverPlace::IndexedPartSelect { base, index, width } => {
-                self.root.matches(base, self.root_name)
-                    && self.loop_bounds.index_matches(index)
-                    && self.loop_bounds.covers_part_array(self.port_width, width)
+            let guard = loop_context.into_residual_guard();
+            if offset == 0 {
+                self.full_guards.push(guard);
+            } else {
+                self.words
+                    .entry(element.word)
+                    .or_default()
+                    .suffixes
+                    .entry(offset)
+                    .or_default()
+                    .push(guard);
             }
-            DriverPlace::Index { base, index } => {
-                self.root.matches(base, self.root_name)
-                    && self.loop_bounds.index_matches(index)
-                    && self.loop_bounds.covers_bit_array(self.port_width)
-            }
-            DriverPlace::Object(_) | DriverPlace::Slice { .. } | DriverPlace::Expr(_) => false,
         }
+    }
+
+    fn proves_complete_under(&self, context: &EirGuard) -> bool {
+        let covers = |extra: &[EirGuard]| {
+            let mut guards = GuardCoverage::new();
+            for guard in self.full_guards.iter().chain(extra) {
+                guards.add(guard);
+            }
+            guards.covers_under(context)
+        };
+        covers(&[])
+            || self.words.iter().any(|(word, lanes)| {
+                // Never iterate over a parameter value or an unbounded range.
+                let prefix = |count| {
+                    count <= lanes.fixed.len() as u64
+                        && (0..count)
+                            .all(|i| lanes.fixed.get(&i).is_some_and(|guards| covers(guards)))
+                };
+                word.and_then(|width| self.width.element_count(width))
+                    .is_some_and(prefix)
+                    || lanes
+                        .suffixes
+                        .iter()
+                        .any(|(&offset, guards)| covers(guards) && prefix(offset))
+            })
     }
 }
 
@@ -490,7 +496,7 @@ impl<'a> CoverageExtractor<'a> {
     }
 
     fn index_range(&self, index: &DriverExpr) -> Option<DriverStaticRange> {
-        let index = index.as_int()?;
+        let index = index.constant_index()?;
         Some(DriverStaticRange::new(index, index))
     }
 

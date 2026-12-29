@@ -1,11 +1,50 @@
 use super::{TirConstEnv, TirConstValue};
 use crate::{
     hir::{HirBodyExpr, HirExprNode},
-    tir::TypePhaseChecker,
+    tir::{ScalarDomain, TypePhaseChecker},
 };
+use syl_hir::{HirMatchArm, MirPattern};
 use syl_syntax::BinaryOp;
 
 impl TirConstEnv {
+    // Matching a scalar tests its stored bits. A negative signed constant
+    // must not become zero by evaluating its initializer as a natural.
+    pub(in crate::tir) fn condition_number(
+        &self,
+        expr: &HirBodyExpr,
+        checker: &TypePhaseChecker,
+    ) -> Option<u64> {
+        if ScalarDomain::of(&checker.infer_expr_type(self.owner, expr)).is_some() {
+            self.word_bits(expr, checker)
+        } else {
+            self.const_nat_value(expr, checker)
+        }
+    }
+
+    pub(in crate::tir) fn selected_match_value<'a>(
+        &self,
+        target: &HirBodyExpr,
+        arms: &'a [HirMatchArm],
+        checker: &TypePhaseChecker,
+    ) -> Option<&'a HirBodyExpr> {
+        for arm in arms {
+            let matched = match &arm.pattern {
+                MirPattern::Int(n, _) => self.condition_number(target, checker)? == *n,
+                MirPattern::NegativeInt(n, _) => {
+                    let ty = checker.infer_expr_type(self.owner, target);
+                    self.word_bits(target, checker)? == ScalarDomain::negative_pattern(&ty, *n)?
+                }
+                MirPattern::Bool(b, _) => self.const_bool_value(target, checker)? == *b,
+                MirPattern::Wildcard(_) => true,
+                _ => return None,
+            };
+            if matched {
+                return Some(&arm.value);
+            }
+        }
+        None
+    }
+
     pub(in crate::tir) fn const_bool_value(
         &self,
         expr: &HirBodyExpr,
@@ -37,7 +76,7 @@ impl TirConstEnv {
             {
                 None
             }
-            HirExprNode::Call { .. } => self.const_call_value(expr, checker).and_then(|value| {
+            HirExprNode::Call { .. } => self.const_mir_value(expr, checker).and_then(|value| {
                 if let TirConstValue::Bool(value) = value {
                     Some(value)
                 } else {
@@ -56,6 +95,27 @@ impl TirConstEnv {
                 op: syl_syntax::UnaryOp::Not | syl_syntax::UnaryOp::NotWord,
                 expr,
             } => self.const_bool_value(expr, checker).map(|value| !value),
+            HirExprNode::Binary { op, left, right }
+                if matches!(
+                    op,
+                    BinaryOp::EqEq
+                        | BinaryOp::EqWord
+                        | BinaryOp::NotEq
+                        | BinaryOp::Lt
+                        | BinaryOp::LtEq
+                        | BinaryOp::Gt
+                        | BinaryOp::GtEq
+                ) && [left, right].iter().any(|arg| {
+                    ScalarDomain::of(&checker.infer_expr_type(self.owner, arg)).is_some()
+                }) =>
+            {
+                // Compare hardware values through the same MIR path used by
+                // functions. The natural evaluator saturates subtraction.
+                match self.const_mir_value(expr, checker)? {
+                    TirConstValue::Bool(value) => Some(value),
+                    _ => None,
+                }
+            }
             HirExprNode::Binary {
                 op, left, right, ..
             } => self.const_binary_bool_value(*op, left, right, checker),
@@ -71,7 +131,7 @@ impl TirConstEnv {
         checker: &TypePhaseChecker,
     ) -> Option<bool> {
         match op {
-            BinaryOp::EqEq => {
+            BinaryOp::EqEq | BinaryOp::EqWord => {
                 if let (Some(lhs), Some(rhs)) = (
                     self.const_nat_value(left, checker),
                     self.const_nat_value(right, checker),
@@ -113,12 +173,18 @@ impl TirConstEnv {
             BinaryOp::GtEq => {
                 Some(self.const_nat_value(left, checker)? >= self.const_nat_value(right, checker)?)
             }
-            BinaryOp::AndAnd => Some(
-                self.const_bool_value(left, checker)? && self.const_bool_value(right, checker)?,
-            ),
-            BinaryOp::OrOr => Some(
-                self.const_bool_value(left, checker)? || self.const_bool_value(right, checker)?,
-            ),
+            BinaryOp::AndAnd | BinaryOp::OrOr => {
+                // A decisive left operand short-circuits. When it remains
+                // symbolic, a decisive right operand still fixes the result.
+                let decisive = op == BinaryOp::OrOr;
+                match self.const_bool_value(left, checker) {
+                    Some(b) if b == decisive => Some(b),
+                    Some(_) => self.const_bool_value(right, checker),
+                    None => self
+                        .const_bool_value(right, checker)
+                        .filter(|b| *b == decisive),
+                }
+            }
             _ => None,
         }
     }
@@ -148,6 +214,10 @@ impl TirConstEnv {
     fn const_nat_value_inner(&self, expr: &HirBodyExpr, checker: &TypePhaseChecker) -> Option<u64> {
         match &expr.node {
             HirExprNode::Int(value) => u64::try_from(*value).ok(),
+            HirExprNode::Unary {
+                op: syl_syntax::UnaryOp::Neg,
+                expr,
+            } => self.const_nat_value(expr, checker)?.checked_neg(),
             HirExprNode::Ident(_) => self
                 .local_binding(expr, checker)
                 .and_then(|binding| match &binding.value {
@@ -223,13 +293,31 @@ impl TirConstEnv {
                         .ok()?,
                 )
             }
-            HirExprNode::Call { .. } => self.const_call_value(expr, checker).and_then(|value| {
+            HirExprNode::Call { .. } => self.const_mir_value(expr, checker).and_then(|value| {
                 if let TirConstValue::Nat(value) = value {
                     Some(value)
                 } else {
                     None
                 }
             }),
+            HirExprNode::Match { expr, arms } => {
+                let value = self.selected_match_value(expr, arms, checker)?;
+                self.const_nat_value(value, checker)
+            }
+            HirExprNode::Select { arms, .. } => {
+                let mut fallback = None;
+                for arm in arms {
+                    if matches!(&arm.pattern.node, HirExprNode::Ident(name) if name == "default") {
+                        fallback = Some(&arm.value);
+                    } else if self
+                        .const_bool_value(&arm.pattern, checker)
+                        .or_else(|| self.condition_number(&arm.pattern, checker).map(|v| v != 0))?
+                    {
+                        return self.const_nat_value(&arm.value, checker);
+                    }
+                }
+                self.const_nat_value(fallback?, checker)
+            }
             HirExprNode::Group(expr) => self.const_nat_value(expr, checker),
             HirExprNode::Field { base, field } => self
                 .const_struct_value(base, checker)
@@ -263,7 +351,7 @@ impl TirConstEnv {
                         }
                         Some(lhs.checked_shr(rhs.min(64) as u32).unwrap_or(0))
                     }
-                    BinaryOp::Shl => lhs.checked_shl(rhs.try_into().ok()?),
+                    BinaryOp::Shl => syl_hir::MirBinaryOp::Shl.eval_nat(lhs, rhs),
                     _ => None,
                 }
             }

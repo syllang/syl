@@ -1,0 +1,96 @@
+//! Constraints that are not represented by the arity of a single option.
+use super::name;
+use clap::Command;
+use serde_json::{Value, json};
+
+pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
+    let mut groups = Vec::new();
+    for mut group in command.get_groups().cloned() {
+        if !group.is_required_set() && group.is_multiple() {
+            continue;
+        }
+        let names: Vec<_> = group
+            .get_args()
+            .filter_map(|id| {
+                command
+                    .get_arguments()
+                    .find(|a| a.get_id() == id && !a.is_hide_set())
+            })
+            .map(name)
+            .collect();
+        if !names.is_empty() {
+            groups.push(json!({
+                "arguments": names,
+                "required": group.is_required_set(),
+                "multiple": group.is_multiple(),
+            }));
+        }
+    }
+    if !groups.is_empty() {
+        info["argument_groups"] = json!(groups);
+    }
+
+    // Clap exposes conflicts and groups, but not Arg::requires. The parser
+    // tests exercise each declared dependency in both directions.
+    let requires = match path {
+        ["test"] => json!({
+            "--seed": "--plan", "--replay": "--plan", "--failure-vcd": "--plan",
+            "--minimize": "--replay",
+        }),
+        ["trace"] => json!({
+            "--param": "--top", "--source-map": "--top", "--changes": "--signal",
+            "--compare-scope": "--compare", "--by-tick": "--compare",
+            "--clock": "--compare", "--context": "--compare", "--edge": "--clock",
+        }),
+        _ => Value::Null,
+    };
+    if !requires.is_null() {
+        info["requires"] = requires;
+    }
+
+    // Keep usage errors (exit 2) distinct from checks in dispatch (exit 1).
+    let runtime = match path {
+        ["emit"] => json!({"requires": {"--filelist": "--out-dir"}}),
+        ["import-sv"] => json!({"requires": {"--domain": "--clock", "--reset": "--clock"}}),
+        ["synth"] => json!({"requires": {"--place-route": "--board"}}),
+        ["cover"] => json!({"required_one_of": ["--goal", "--cover-stream"]}),
+        ["trace"] => json!({"requires": {
+            "FILE_OR_DIR": "--top", "--manifest": "--top", "--no-std": "--top",
+            "--std-root": "--top", "--package-root": "--top",
+        }}),
+        ["sim"] => json!({
+            "requires_any": {"--model-timeout-ms": ["--extern-model", "--reference-model"]},
+            "conflicts": [
+                [["--gpu-cache-dir"], ["--no-gpu-cache"]],
+                [["--stimulus", "--vcd", "--extern-model", "--reference-model"],
+                 ["--replay-vcd", "--seed", "--batch", "--threads", "--cpu-mode",
+                  "--gpu-mode", "--gpu-cache-dir", "--no-gpu-cache"]],
+            ],
+            "value_restrictions": [{
+                "when_any": ["--extern-model", "--reference-model"],
+                "allowed_values": {"--backend": ["auto", "cpu-ref"]},
+            }],
+        }),
+        _ => Value::Null,
+    };
+    if !runtime.is_null() {
+        info["runtime_constraints"] = runtime;
+    }
+    // Model traffic uses private child pipes, independent of CLI stdout.
+    if path == ["sim"] {
+        info["model_protocol"] = json!({
+            "format": "jsonl", "version": 1, "transport": "child_stdio",
+            "roles": {"--extern-model": "extern", "--reference-model": "reference"},
+            "request_fields": ["version", "seq", "op"],
+            "operation_fields": {
+                "init": ["role", "path", "module", "parameters", "ports"],
+                "eval": ["inputs", "clock_changes"], "finish": [],
+            },
+            "reference_eval_fields": ["sample"],
+            "sample_fields": ["step", "phase", "cycle", "time"],
+            "reply_fields": ["version", "seq", "outputs"],
+            "error_reply_fields": ["version", "seq", "error"],
+            "bit_order": "msb_first", "digits": "01xz",
+        });
+    }
+}

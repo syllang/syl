@@ -17,6 +17,25 @@ fn match_is_exhaustive(arms: &[HirMatchArm]) -> bool {
 }
 
 impl TypePhaseChecker {
+    pub(super) fn fn_tail_value(expr: &HirBodyExpr) -> &HirBodyExpr {
+        match &expr.node {
+            HirExprNode::Group(inner) => Self::fn_tail_value(inner),
+            HirExprNode::Block(block) => block.tail.as_deref().map_or(expr, Self::fn_tail_value),
+            _ => expr,
+        }
+    }
+
+    pub(super) fn fn_arm_has_block(expr: &HirBodyExpr) -> bool {
+        match &expr.node {
+            HirExprNode::Group(inner) => Self::fn_arm_has_block(inner),
+            HirExprNode::Block(_) => true,
+            HirExprNode::Match { arms, .. } => {
+                arms.iter().any(|arm| Self::fn_arm_has_block(&arm.value))
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn fn_expr_definitely_returns(expr: &HirBodyExpr) -> bool {
         match &expr.node {
             HirExprNode::Group(inner) => Self::fn_expr_definitely_returns(inner),

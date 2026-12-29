@@ -14,12 +14,13 @@ use super::{
 pub(crate) struct ElabProgram {
     pub(crate) defs: Vec<ElabDef>,
     pub(crate) canonical_paths: BTreeMap<DefId, HirPath>,
-    pub(crate) visible_defs: BTreeMap<(DefId, String), DefId>,
+    pub(crate) visible_defs: BTreeMap<HirPath, BTreeMap<String, DefId>>,
     pub(crate) canonical_defs: BTreeMap<HirPath, DefId>,
     pub(crate) expr_resolutions_by_id: BTreeMap<(DefId, ExprId), ElabResolution>,
     pub(crate) extension_methods: HirExtensionMethodIndex,
     pub(crate) expr_types: BTreeMap<(DefId, ExprId), TirType>,
     pub(crate) local_types: BTreeMap<LocalId, TirType>,
+    pub(crate) map_return_types: BTreeMap<DefId, TirType>,
     pub(crate) local_kinds: BTreeMap<LocalId, ElabLocalKind>,
     pub(crate) consts: BTreeMap<DefId, ElabConstItem>,
     pub(crate) enums: BTreeMap<DefId, ElabEnumItem>,
@@ -67,7 +68,10 @@ impl ElabProgram {
     }
 
     pub(crate) fn resolve_def_id(&self, owner: DefId, name: &str) -> Option<DefId> {
-        self.visible_defs.get(&(owner, name.to_string())).copied()
+        self.visible_defs
+            .get(&self.canonical_path(owner)?.parent())?
+            .get(name)
+            .copied()
     }
 
     pub(crate) fn canonical_def_id(&self, path: &[String]) -> Option<DefId> {

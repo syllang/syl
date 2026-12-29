@@ -1,0 +1,21 @@
+// Put all fields with a common transaction lifetime in the same delay.
+use std.stage.Stage
+use std.pipeline.ElasticDelay
+
+bundle TaggedWord {
+    tag: UInt<4>,
+    data: UInt<16>,
+}
+
+cell TaggedDelay<LATENCY: nat = 3, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, up: in Stage<TaggedWord>.sink,
+    stall: in Bit, flush: in Bit,
+) -> down: Stage<TaggedWord>.source {
+    let delayed = place ElasticDelay<TaggedWord, LATENCY, D>(
+        clk: clk, rst: rst, up: up, stall: stall, flush: flush,
+    )
+    down.valid := delayed.valid
+    down.payload := delayed.payload
+    delayed.ready := down.ready
+    delayed.cancel := down.cancel
+}

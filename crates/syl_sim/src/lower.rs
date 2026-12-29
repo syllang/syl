@@ -1,37 +1,50 @@
+mod expand;
 mod expr;
 mod items;
 
 use crate::{
-    constant::{Bindings, Result, dimension, invalid, number},
+    constant::{Bindings, Result, dimension, invalid},
     design::*,
 };
+use expand::{Block, Budget};
 use std::collections::{BTreeMap, BTreeSet};
+use syl_elab::specialization::{self, Generate, SourceName};
 use syl_hw::{
-    HwDirection, HwInstance, HwOrigin, HwPortDomain, ParametricHwDesign, ParametricHwModule,
+    HwDirection, HwExpr, HwInstance, HwOrigin, HwPortDomain, HwSelection, ParametricHwDesign,
+    ParametricHwModule,
 };
 
 pub(crate) fn concretize(
     hw: &ParametricHwDesign,
     top: &str,
     params: &Bindings,
+    physical: Option<&mut PhysicalBindings>,
 ) -> Result<SimDesign> {
-    let module = hw
-        .modules()
-        .iter()
-        .find(|m| m.name() == top || m.canonical_path().join(".") == top)
-        .ok_or_else(|| SimError::Invalid(format!("unknown top module {top}")))?;
+    let selection = hw
+        .select_top_including_extern(top)
+        .map_err(|error| SimError::Invalid(error.to_string()))?;
+    let module = selection.top();
     let origin = module
         .origin()
         .ok_or_else(|| SimError::Invalid(format!("missing origin for {top}")))?;
     let mut lower = Lower {
-        hw,
+        selection,
         design: SimDesign::default(),
+        physical,
         active: BTreeSet::new(),
+        budget: Budget::default(),
+        templates: BTreeMap::new(),
         clocks: BTreeMap::new(),
         resets: BTreeMap::new(),
         paths: BTreeSet::new(),
     };
-    lower.instance(
+    if let Some(physical) = &mut lower.physical {
+        physical.instances.push(PhysicalBinding {
+            name: module.name().into(),
+            scopes: Vec::new(),
+        });
+    }
+    let root = lower.instance(
         module,
         Placement {
             parent: None,
@@ -42,14 +55,33 @@ pub(crate) fn concretize(
             connections: BTreeMap::new(),
         },
     )?;
-    lower.design.comb_eval_order = crate::schedule::order(&mut lower.design)?;
-    Ok(lower.design)
+    lower.expand(root)?;
+    let mut design = lower.design;
+    specialization::qualify_local_paths(
+        design
+            .signals
+            .iter_mut()
+            .map(|s| &mut s.source)
+            .chain(design.memories.iter_mut().map(|m| &mut m.source))
+            .map(|s| (&mut s.path, s.name.as_str(), Some(s.origin.span_start()))),
+    )
+    .map_err(SimError::Invalid)?;
+    for reg in &mut design.regs {
+        reg.source
+            .path
+            .clone_from(&design.signals[reg.signal.0].source.path);
+    }
+    design.comb_eval_order = crate::schedule::order(&mut design)?;
+    Ok(design)
 }
 
 struct Lower<'a> {
-    hw: &'a ParametricHwDesign,
+    selection: HwSelection<'a>,
     design: SimDesign,
-    active: BTreeSet<(String, Bindings)>,
+    physical: Option<&'a mut PhysicalBindings>,
+    active: BTreeSet<TemplateId>,
+    budget: Budget,
+    templates: BTreeMap<(&'a str, Bindings), TemplateId>,
     paths: BTreeSet<String>,
     clocks: BTreeMap<SignalId, DomainId>,
     resets: BTreeMap<SignalId, ResetId>,
@@ -70,77 +102,68 @@ struct Scope {
     path: String,
     params: Bindings,
     generates: Vec<Generate>,
+    physical_scopes: Option<Vec<GenerateScope>>,
+    declarations: BTreeSet<String>,
     signals: BTreeMap<String, SimTarget>,
     memories: BTreeMap<String, MemId>,
 }
 
-#[derive(Clone)]
-struct Generate {
-    label: String,
-    iteration: Option<(String, u64)>,
-}
-
 impl Scope {
-    fn source(&self, physical: &str, origin: &HwOrigin) -> SourceLocation {
-        let local = origin
-            .expansion_stack()
-            .last()
-            .and_then(|frame| physical.strip_prefix(frame.instance()))
-            .and_then(|suffix| suffix.strip_prefix('_'))
-            .unwrap_or(physical);
-        let field = origin.source_field().unwrap_or(local);
-        // A pre-expanded generate can add a unique prefix outside the in-place
-        // stack. Keep that prefix in the path while exposing the Syl field.
-        let leaf = if local.ends_with(field) && local != field {
-            local
-        } else {
-            field
-        };
-        self.location(leaf, field, origin)
+    // Inherited bindings remain visible until a local declaration shadows them.
+    // A duplicate in the same generate block remains an error.
+    fn nested(&self, generate: Generate, physical: impl FnOnce() -> GenerateScope) -> Self {
+        let mut nested = self.clone();
+        nested.generates.push(generate);
+        if let Some(scopes) = &mut nested.physical_scopes {
+            scopes.push(physical());
+        }
+        nested.declarations.clear();
+        nested
     }
 
-    fn location(&self, leaf: &str, field: &str, origin: &HwOrigin) -> SourceLocation {
-        let mut relative = String::new();
-        let mut prefix = String::new();
-        for frame in origin.expansion_stack() {
-            let instance = frame.instance();
-            relative.push('.');
-            relative.push_str(
-                frame
-                    .source_name()
-                    .unwrap_or_else(|| instance.strip_prefix(&prefix).unwrap_or(instance)),
-            );
-            prefix = format!("{instance}_");
+    fn physical_binding(&self, name: &str) -> PhysicalBinding {
+        PhysicalBinding {
+            name: name.to_owned(),
+            scopes: self
+                .physical_scopes
+                .as_ref()
+                .expect("physical capture enabled")
+                .clone(),
         }
-        if !leaf.is_empty() {
-            relative.push('.');
-            relative.push_str(leaf);
+    }
+
+    fn declare(&mut self, name: &str, kind: &str) -> Result<()> {
+        if !self.declarations.insert(name.into()) {
+            return invalid(format!("duplicate {kind} {}.{name}", self.path));
         }
-        let mut field = field.to_owned();
-        let mut path = self.path.clone();
-        for generate in &self.generates {
-            if let Some((index, value)) = &generate.iteration {
-                let symbolic = format!("[{index}]");
-                if relative.contains(&symbolic) {
-                    // A bound array element already names this iteration. Keep
-                    // any enclosing anonymous generate scopes for uniqueness.
-                    let concrete = format!("[{value}]");
-                    relative = relative.replace(&symbolic, &concrete);
-                    field = field.replace(&symbolic, &concrete);
-                    continue;
-                }
-            }
-            path.push('.');
-            path.push_str(&generate.label);
-        }
-        path.push_str(&relative);
+        self.signals.remove(name);
+        self.memories.remove(name);
+        Ok(())
+    }
+
+    fn source(&self, physical: &str, origin: &HwOrigin) -> SourceLocation {
+        self.location(
+            SourceName::from_physical(&self.path, &self.generates, physical, origin),
+            origin,
+        )
+    }
+
+    fn binding(&self, name: &str, origin: &HwOrigin) -> SourceLocation {
+        self.location(
+            SourceName::from_binding(&self.path, &self.generates, name, origin),
+            origin,
+        )
+    }
+
+    fn location(&self, name: SourceName, origin: &HwOrigin) -> SourceLocation {
         SourceLocation {
             instance: self.instance,
-            path,
-            name: field,
+            path: name.path,
+            name: name.name,
             origin: origin.clone(),
         }
     }
+
     fn memory(&self, name: &str) -> Result<MemId> {
         self.memories
             .get(name)
@@ -176,68 +199,46 @@ impl SimExpr {
     }
 }
 
-fn bindings(module: &ParametricHwModule, overrides: &Bindings) -> Result<Bindings> {
-    let mut out = Bindings::new();
-    for p in module.params() {
-        let value = if let Some(value) = overrides.get(p.name()) {
-            if matches!(value, ParamValue::Bool(_)) != p.is_bool() {
-                return invalid(format!(
-                    "wrong parameter type for {}.{}",
-                    module.name(),
-                    p.name()
-                ));
-            }
-            *value
-        } else {
-            let default = p.default_expr().ok_or_else(|| {
-                SimError::Invalid(format!("missing parameter {}.{}", module.name(), p.name()))
-            })?;
-            typed(crate::constant::eval(default, &out)?, p.is_bool())?
-        };
-        out.insert(p.name().into(), value);
-    }
-    if let Some(key) = overrides.keys().find(|k| !out.contains_key(*k)) {
-        return invalid(format!("unknown parameter {}.{key}", module.name()));
-    }
-    Ok(out)
-}
-
-fn typed(value: u64, boolean: bool) -> Result<ParamValue> {
-    if boolean {
-        if value > 1 {
-            return invalid(format!("invalid boolean value {value}"));
-        }
-        Ok(ParamValue::Bool(value != 0))
-    } else {
-        Ok(ParamValue::Nat(value))
-    }
-}
-
 impl<'a> Lower<'a> {
-    fn instance(&mut self, module: &'a ParametricHwModule, place: Placement<'_>) -> Result<()> {
-        let params = bindings(module, &place.params)?;
-        let key = (module.name().to_owned(), params.clone());
-        if !self.active.insert(key.clone()) {
+    fn template(&mut self, module: &'a ParametricHwModule, params: &Bindings) -> TemplateId {
+        // Selection guarantees unique emitted names, including older hand-built
+        // HWIR in which more than one module can have an empty canonical path.
+        let families = &mut self.design.families;
+        *self
+            .templates
+            .entry((module.name(), params.clone()))
+            .or_insert_with(|| {
+                let template = TemplateId(families.len());
+                families.push(InstanceFamily {
+                    module: if module.canonical_path().is_empty() {
+                        vec![module.name().to_owned()]
+                    } else {
+                        module.canonical_path().to_vec()
+                    },
+                    parameters: params.clone(),
+                    members: Vec::new(),
+                });
+                template
+            })
+    }
+
+    fn instance(
+        &mut self,
+        module: &'a ParametricHwModule,
+        place: Placement<'_>,
+    ) -> Result<Block<'a>> {
+        self.budget
+            .instance(self.active.len(), module, &place.path)?;
+        let params = specialization::bindings(module, &place.params).map_err(SimError::Invalid)?;
+        let template = self.template(module, &params);
+        if !self.active.insert(template) {
             return invalid(format!("recursive instance {}", place.path));
         }
         if !self.paths.insert(place.path.clone()) {
             return invalid(format!("duplicate instance {}", place.path));
         }
         let id = InstanceId(self.design.instances.len());
-        let family = self
-            .design
-            .families
-            .iter()
-            .position(|f| f.module == module.canonical_path() && f.parameters == params)
-            .unwrap_or_else(|| {
-                self.design.families.push(InstanceFamily {
-                    module: module.canonical_path().to_vec(),
-                    parameters: params.clone(),
-                    members: Vec::new(),
-                });
-                self.design.families.len() - 1
-            });
-        self.design.families[family].members.push(id);
+        self.design.families[template.0].members.push(id);
         let source = SourceLocation {
             instance: id,
             path: place.path.clone(),
@@ -247,7 +248,7 @@ impl<'a> Lower<'a> {
         self.design.instances.push(SimInstance {
             source,
             parent: place.parent,
-            template: TemplateId(family),
+            template,
             ports: Vec::new(),
         });
         let mut scope = Scope {
@@ -255,6 +256,8 @@ impl<'a> Lower<'a> {
             path: place.path,
             params,
             generates: Vec::new(),
+            physical_scopes: self.physical.as_ref().map(|_| Vec::new()),
+            declarations: BTreeSet::new(),
             signals: BTreeMap::new(),
             memories: BTreeMap::new(),
         };
@@ -299,7 +302,7 @@ impl<'a> Lower<'a> {
         if let Some(name) = connections.keys().next() {
             return invalid(format!("unknown formal {}.{name}", scope.path));
         }
-        if module.is_extern() {
+        let items = if module.is_extern() {
             self.design.externs.push(SimExternInstance {
                 clocks: self.design.instances[id.0]
                     .ports
@@ -310,11 +313,11 @@ impl<'a> Lower<'a> {
                 instance: id,
                 connections: extern_ports,
             });
+            &[]
         } else {
-            self.block(module.items(), &mut scope)?;
-        }
-        self.active.remove(&key);
-        Ok(())
+            module.items()
+        };
+        self.block(Some(template), items, scope)
     }
 
     fn declare(
@@ -325,12 +328,10 @@ impl<'a> Lower<'a> {
         source: SourceLocation,
     ) -> Result<SignalId> {
         let id = SignalId(self.design.signals.len());
-        if scope
-            .signals
-            .insert(physical.into(), SimTarget::whole(id))
-            .is_some()
-        {
-            return invalid(format!("duplicate signal {}.{physical}", scope.path));
+        scope.declare(physical, "signal")?;
+        scope.signals.insert(physical.into(), SimTarget::whole(id));
+        if let Some(bindings) = &mut self.physical {
+            bindings.signals.push(scope.physical_binding(physical));
         }
         self.design.signals.push(SimSignal {
             source,
@@ -388,41 +389,44 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
-    fn child(&mut self, instance: &HwInstance, origin: &HwOrigin, scope: &Scope) -> Result<()> {
+    fn child(
+        &mut self,
+        instance: &HwInstance,
+        origin: &HwOrigin,
+        scope: &Scope,
+    ) -> Result<Block<'a>> {
         let module = self
-            .hw
-            .modules()
-            .iter()
-            .find(|m| m.canonical_path() == instance.target_canonical_path())
-            .ok_or_else(|| {
-                SimError::Invalid(format!(
-                    "unknown instance target {:?}",
-                    instance.target_canonical_path()
-                ))
-            })?;
+            .selection
+            .target(instance)
+            .map_err(|error| SimError::Invalid(error.to_string()))?;
         let source = match origin.source_field() {
-            Some(binding) => scope.location(binding, binding, origin),
+            Some(binding) => scope.binding(binding, origin),
             None => scope.source(instance.source_name(), origin),
         };
         let path = source.path;
         let name = source.name;
-        let mut params = Bindings::new();
-        for bind in instance.params() {
-            let formal = module
-                .params()
-                .iter()
-                .find(|p| p.name() == bind.name())
-                .ok_or_else(|| {
-                    SimError::Invalid(format!("unknown parameter {path}.{}", bind.name()))
-                })?;
-            params.insert(
-                bind.name().into(),
-                typed(number(bind.value(), &scope.params)?, formal.is_bool())?,
-            );
-        }
+        let params = specialization::instance_parameters(module, instance, &scope.params, &path)
+            .map_err(SimError::Invalid)?;
         let mut connections = BTreeMap::new();
         for c in instance.connections() {
-            connections.insert(c.formal().into(), self.expression(c.actual(), scope)?);
+            let output = matches!(
+                c.actual(),
+                HwExpr::Index { .. } | HwExpr::IndexedPartSelect { .. } | HwExpr::Slice { .. }
+            ) && module
+                .ports()
+                .iter()
+                .any(|p| p.name() == c.formal() && p.direction() == HwDirection::Out);
+            let actual = if output {
+                self.destination(c.actual(), scope)?
+            } else {
+                self.expression(c.actual(), scope)?
+            };
+            connections.insert(c.formal().into(), actual);
+        }
+        if let Some(bindings) = &mut self.physical {
+            bindings
+                .instances
+                .push(scope.physical_binding(instance.name()));
         }
         self.instance(
             module,

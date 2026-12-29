@@ -9,6 +9,7 @@ run() {
     "$@"
 }
 
+run python3 -B -m unittest discover -s tests -p "test_*.py"
 run cargo fmt --all --check
 run cargo clippy --workspace --all-targets -- -D warnings
 run cargo test --workspace --all-targets --no-fail-fast

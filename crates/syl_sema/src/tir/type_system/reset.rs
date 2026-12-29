@@ -21,11 +21,11 @@ pub enum TirResetPolarity {
 }
 
 pub(super) fn label(
-    domain: Option<&TirType>,
+    domain: Option<String>,
     mode: TirResetMode,
     polarity: TirResetPolarity,
 ) -> String {
-    let mut args = domain.map(|d| vec![d.label()]).unwrap_or_default();
+    let mut args: Vec<_> = domain.into_iter().collect();
     if mode != TirResetMode::Sync || polarity != TirResetPolarity::ActiveHigh {
         args.push(format!("{mode:?}"));
         args.push(format!("{polarity:?}"));

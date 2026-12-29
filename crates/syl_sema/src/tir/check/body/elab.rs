@@ -49,6 +49,7 @@ impl TypePhaseChecker {
         context: HardwareCheckContext<'_>,
     ) -> Result<TirConstEnv, CompileError> {
         Self::record_recoverable(context.errors, self.record_phase(cond, Phase::Const));
+        self.check_const_initializer(cond, context.errors)?;
         Self::record_recoverable(context.errors, self.require_const_bool(cond, context.env));
         match context.env.const_bool_value(cond, self) {
             Some(true) => {
@@ -98,7 +99,9 @@ impl TypePhaseChecker {
             self.record_decl_local_type(loop_decl.name, loop_decl.id, loop_decl.span, TirType::Nat),
         );
         Self::record_recoverable(context.errors, self.record_phase(range, Phase::Const));
-        Self::record_recoverable(context.errors, self.require_const_range(range, context.env));
+        if self.check_const_initializer(range, context.errors)? {
+            Self::record_recoverable(context.errors, self.require_const_range(range, context.env));
+        }
         let loop_env = if let Some(loop_id) = loop_id {
             context
                 .env
@@ -106,14 +109,30 @@ impl TypePhaseChecker {
         } else {
             context.env.clone()
         };
-        match context.env.const_range_bounds(range, self) {
-            Some((start, end)) if start >= end => Ok(context.env.clone()),
-            Some(_) => {
+        match (
+            context.env.const_range_bounds(range, self),
+            loop_id,
+            context.mode,
+        ) {
+            (Some((start, end)), _, _) if start >= end => Ok(context.env.clone()),
+            (Some((start, end)), Some(id), HardwareBlockMode::Normal)
+                if super::iterations::checks_each_iteration(body) =>
+            {
+                // Record the canonical shape with a symbolic index. Concrete
+                // iterations use private tables so no single lane wins.
+                let prior = context.errors.len();
+                self.check_control_block(body, &loop_env, context.errors)?;
+                if context.errors.len() != prior {
+                    return Ok(context.env.clone());
+                }
+                self.check_iterations(id, start..end, body, context)
+            }
+            (Some(_), _, _) => {
                 let nested =
                     self.check_hardware_block(body, &loop_env, context.mode, context.errors)?;
                 Ok(context.env.apply_visible_mutations_from(&nested))
             }
-            None => {
+            (None, _, _) => {
                 let nested = self.check_control_block(body, &loop_env, context.errors)?;
                 Ok(context.env.merge_visible_mutations_from(&nested))
             }
@@ -191,6 +210,7 @@ impl TypePhaseChecker {
         }
         if let Some(expr) = stmt.value {
             Self::record_recoverable(errors, self.record_phase(expr, Phase::Const));
+            self.check_const_initializer(expr, errors)?;
             if let Some(kind) = scalar_kind {
                 self.require_const_expr_kind(expr, env, kind, errors);
             }
@@ -240,6 +260,7 @@ impl TypePhaseChecker {
         }
         Self::record_recoverable(errors, self.record_phase(stmt.target, Phase::Const));
         Self::record_recoverable(errors, self.record_phase(stmt.value, Phase::Const));
+        self.check_const_initializer(stmt.value, errors)?;
         match &stmt.target.node {
             HirExprNode::Ident(_) => {
                 let Some(kind) = env.kind_for_local(id) else {

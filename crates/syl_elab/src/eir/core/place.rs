@@ -25,6 +25,37 @@ pub(crate) enum EirPlace {
 pub(crate) struct EirPlaceError;
 
 impl EirPlace {
+    pub(crate) fn root_name(&self) -> &str {
+        let mut place = self;
+        loop {
+            match place {
+                Self::Ident(name) => return name,
+                Self::Slice { base, .. }
+                | Self::IndexedPartSelect { base, .. }
+                | Self::Index { base, .. } => place = base,
+            }
+        }
+    }
+
+    /// Memory objects are tracked by word width. The first index selects an
+    /// unpacked address, while subsequent projections still select packed bits.
+    /// Address dependencies are collected separately from the full expression.
+    pub(crate) fn remove_memory_address(&mut self) {
+        let mut place = self;
+        loop {
+            match place {
+                Self::Index { base, .. } if matches!(**base, Self::Ident(_)) => {
+                    *place = (**base).clone();
+                    return;
+                }
+                Self::Ident(_) => return,
+                Self::Slice { base, .. }
+                | Self::IndexedPartSelect { base, .. }
+                | Self::Index { base, .. } => place = base,
+            }
+        }
+    }
+
     pub(crate) fn to_expr(&self) -> EirExpr {
         match self {
             Self::Ident(name) => EirExpr::Ident(name.clone()),
@@ -71,6 +102,71 @@ impl TryFrom<&EirExpr> for EirPlace {
                 index: index.as_ref().clone(),
             }),
             _ => Err(EirPlaceError),
+        }
+    }
+}
+
+impl EirExpr {
+    pub(in crate::eir) fn projection_root(&self) -> &Self {
+        let mut root = self;
+        while let Self::Index { value, .. }
+        | Self::IndexedPartSelect { value, .. }
+        | Self::Slice { value, .. } = root
+        {
+            root = value;
+        }
+        root
+    }
+
+    /// A projected selection reads its guards and the same projection of
+    /// each branch. Keep the original expression for simulation and RTL.
+    pub(in crate::eir) fn visit_selected_reads(&self, mut visit: impl FnMut(&Self)) -> bool {
+        if !matches!(
+            self,
+            Self::Index { .. } | Self::IndexedPartSelect { .. } | Self::Slice { .. }
+        ) {
+            return false;
+        }
+        match self.projection_root() {
+            Self::Select { arms, default, .. } => {
+                for arm in arms {
+                    visit(arm.guard());
+                    visit(&self.project_onto(arm.value()));
+                }
+                visit(&self.project_onto(default));
+            }
+            Self::Mux {
+                cond,
+                then_value,
+                else_value,
+            } => {
+                visit(cond);
+                visit(&self.project_onto(then_value));
+                visit(&self.project_onto(else_value));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn project_onto(&self, branch: &Self) -> Self {
+        match self {
+            Self::Index { value, index } => {
+                Self::index(value.project_onto(branch), index.as_ref().clone())
+            }
+            Self::IndexedPartSelect {
+                value,
+                index,
+                width,
+            } => Self::indexed_part_select(
+                value.project_onto(branch),
+                index.as_ref().clone(),
+                width.clone(),
+            ),
+            Self::Slice { value, high, low } => {
+                Self::slice(value.project_onto(branch), high.clone(), low.clone())
+            }
+            _ => branch.clone(),
         }
     }
 }

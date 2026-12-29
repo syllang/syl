@@ -1,6 +1,8 @@
+//! Clap declarations and the normalized commands accepted by the driver.
+use crate::build::{BuildOptions, ReportOptions, SynthOptions};
+use crate::formal::args as formal;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use std::ffi::OsString;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
@@ -12,15 +14,19 @@ pub(crate) enum DiagnosticsFormat {
 
 #[derive(Debug, Args)]
 pub(crate) struct CommonArgs {
+    /// Use this project manifest instead of searching for syl.toml.
     #[arg(long = "manifest", value_name = "PATH", global = true)]
     pub manifest: Option<PathBuf>,
+    /// Search this standard library root before manifest roots.
     #[arg(long = "std-root", value_name = "PATH", global = true)]
     pub std_roots: Vec<PathBuf>,
     /// Disable implicit standard library discovery (explicit roots still work).
     #[arg(long, global = true)]
     pub no_std: bool,
+    /// Search this package root before manifest roots.
     #[arg(long = "package-root", value_name = "PATH", global = true)]
     pub package_roots: Vec<PathBuf>,
+    /// Format compiler diagnostics on stderr.
     #[arg(long = "diagnostics-format", value_enum, default_value_t = DiagnosticsFormat::Human, global = true)]
     pub diagnostics_format: DiagnosticsFormat,
 }
@@ -41,10 +47,36 @@ pub(crate) struct SylcApp {
     pub legacy: EmitArgs,
 }
 
+// Build arguments only for the requested command. The capabilities inventory
+// explicitly builds the complete tree before inspecting its arguments.
 #[derive(Debug, Subcommand)]
+#[command(defer = true)]
 pub(crate) enum SylcCommand {
+    /// Validate a TOML register map or generate a SimpleBus cell, C, Rust and Markdown.
+    Csr(crate::csr::CsrArgs),
+    /// Verify dependencies offline or explicitly refresh syl.lock.
+    Deps(crate::deps::Options),
+    /// List commands, flags and machine-readable outputs without loading a project.
+    Capabilities(crate::capabilities::Options),
+    /// Explain a diagnostic code and show a checked example correction.
+    Explain(crate::explain::Options),
     /// Type-check and run elaboration DRC without emitting SystemVerilog.
     Check(CheckArgs),
+    /// Bind a SystemVerilog module to an extern cell using Verilator.
+    ImportSv {
+        #[command(flatten)]
+        options: crate::import_sv::Options,
+        /// Standalone .v or .sv files in compilation order.
+        #[arg(required = true, value_name = "SOURCE")]
+        inputs: Vec<PathBuf>,
+    },
+    /// Inspect hierarchy, drivers, consumers, structural latency and clock crossings.
+    Inspect {
+        #[command(flatten)]
+        options: crate::inspect::Options,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
     /// Create a project in the current directory or at PATH.
     Init {
         #[arg(default_value = ".")]
@@ -54,35 +86,84 @@ pub(crate) enum SylcCommand {
     New { path: PathBuf },
     /// Format Syl sources recursively.
     Fmt {
+        /// Report files that need formatting without rewriting them.
         #[arg(long)]
         check: bool,
         #[command(flatten)]
         files: CheckArgs,
     },
-    /// Simulate self-contained Test* and test_* cells.
+    /// Run native Test* and test_* cells or a declarative test plan.
     Test {
         #[command(flatten)]
         options: TestOptions,
         #[command(flatten)]
         files: CheckArgs,
     },
+    /// Prove the selected top's Syl assertions by k-induction, or run bounded checks.
+    Prove {
+        #[command(flatten)]
+        options: formal::ProveOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Find a bounded witness for an explicit post-reset output or Stream goal.
+    Cover {
+        #[command(flatten)]
+        options: formal::CoverOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Reproduce the expected first assertion failure on the native simulator.
+    Replay {
+        #[command(flatten)]
+        options: formal::ReplayOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
     /// Simulate a single trace or a deterministic batch.
-    Sim(SimArgs),
+    Sim(Box<SimArgs>),
+    /// Build a dependency-ordered RTL bundle and document its top-level interface.
+    Build {
+        #[command(flatten)]
+        options: BuildOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Synthesize one reachable top with Yosys and report mapped primitives.
+    Synth {
+        #[command(flatten)]
+        options: SynthOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Read a saved hardware report without loading a project.
+    Report(ReportOptions),
+    /// Inspect four-state VCD signals or compare recordings with optional source links.
+    Trace {
+        #[command(flatten)]
+        options: crate::trace::TraceArgs,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
     /// Check and emit SystemVerilog to stdout or --out.
     Emit(EmitArgs),
 }
 #[derive(Debug, PartialEq, Eq, Args)]
 pub(crate) struct TestOptions {
-    /// Clock cycles after reset.
+    /// Clock cycles after reset (at least one).
     #[arg(long, default_value_t = 16, value_parser=clap::value_parser!(u64).range(1..))]
     pub cycles: u64,
+    /// Initial clock cycles with reset asserted.
     #[arg(long, default_value_t = 1)]
     pub reset_cycles: u64,
     /// Only run cells whose names contain this substring.
     #[arg(long)]
     pub filter: Option<String>,
+    /// Write one machine-readable test report to stdout.
     #[arg(long)]
     pub json: bool,
+    #[command(flatten)]
+    pub bench: crate::plan::PlanArgs,
 }
 
 fn cpu_mode_parser() -> impl TypedValueParser<Value = syl_sim::CpuSimdMode> {
@@ -95,37 +176,45 @@ fn cpu_mode_parser() -> impl TypedValueParser<Value = syl_sim::CpuSimdMode> {
 
 #[derive(Debug, PartialEq, Eq, Args)]
 pub(crate) struct SimArgs {
+    /// Syl source file or directory.
     pub input: PathBuf,
+    /// Name of the top cell to simulate.
     #[arg(long)]
     pub top: String,
     /// Number of automatic clock cycles, including the reset cycle.
     #[arg(long, conflicts_with = "stimulus", default_value_t = 1)]
     pub cycles: u64,
+    /// Set a natural number or boolean parameter on the top cell.
     #[arg(long = "param", value_name = "K=V")]
     pub params: Vec<String>,
     /// Overlay readmemh data before simulation (repeatable).
     #[arg(long = "mem-init", value_name = "MEMORY=FILE")]
     pub mem_init: Vec<String>,
-    /// JSON array of steps with drive, clocks and expect fields.
+    /// JSON array of steps with drive, clocks and expect fields. Excludes batch options.
+    /// Use each port once per map. Unsigned values must fit the port.
     #[arg(long)]
     pub stimulus: Option<PathBuf>,
+    /// Write the reference trace waveform. Excludes batch options.
     #[arg(long)]
     pub vcd: Option<PathBuf>,
+    /// Fail on overlapping true guards in a unique selection.
     #[arg(long)]
     pub strict_unique: bool,
-    /// Reject X or Z on a top output after a stimulus step or automatic cycle.
+    /// Reject X or Z on top outputs after a step and on assertion conditions or resets at sampling edges.
     #[arg(long)]
     pub fail_on_x: bool,
+    #[command(flatten)]
+    pub models: crate::sim::ModelOptions,
     /// Simulation backend (default auto).
     #[arg(long,value_parser=["auto","cpu-ref","cpu-simd","cpu-jit","gpu-cuda"])]
     pub backend: Option<String>,
-    /// Number of independent deterministic trajectories (default 1).
+    /// Number of independent deterministic trajectories (at least 1, default 1).
     #[arg(long)]
     pub batch: Option<usize>,
     /// Base seed for deterministic stimuli (default 0).
     #[arg(long)]
     pub seed: Option<u64>,
-    /// Number of CPU SIMD host workers.
+    /// Number of CPU SIMD host workers (at least 1).
     #[arg(long)]
     pub threads: Option<usize>,
     /// CPU SIMD mapping for deterministic stimuli.
@@ -140,7 +229,7 @@ pub(crate) struct SimArgs {
     /// Directory for compiled CUDA runners.
     #[arg(long)]
     pub gpu_cache_dir: Option<PathBuf>,
-    /// Compile CUDA runners in a temporary directory.
+    /// Compile CUDA runners in a temporary directory. Conflicts with --gpu-cache-dir.
     #[arg(long)]
     pub no_gpu_cache: bool,
 }
@@ -159,190 +248,51 @@ pub(crate) struct EmitArgs {
 
 #[derive(Debug, Default, PartialEq, Eq, Args)]
 pub(crate) struct OutputArgs {
+    /// Emit only this cell and its dependencies. Use a dotted Syl path for ambiguous names.
+    #[arg(long, value_name = "NAME")]
+    pub top: Option<String>,
     /// Write a single SystemVerilog file.
     #[arg(long = "out", value_name = "OUTPUT", conflicts_with = "out_dir")]
     pub out_path: Option<PathBuf>,
     /// Write one SystemVerilog file per module and a dependency-ordered filelist.
     #[arg(long, value_name = "DIR")]
     pub out_dir: Option<PathBuf>,
-    /// Set the filelist path (defaults to `<out-dir>/filelist.f`).
+    /// Override `<out-dir>/filelist.f` (requires --out-dir).
     #[arg(long, value_name = "PATH")]
     pub filelist: Option<PathBuf>,
+    /// Write a versioned JSON map of generated identifiers and Syl source locations.
+    #[arg(long, value_name = "PATH")]
+    pub source_map: Option<PathBuf>,
     /// Include Syl source locations in the SystemVerilog.
     #[arg(long)]
     pub source_comments: bool,
 }
-impl OutputArgs {
-    fn merge(self, other: Self) -> Result<Self, String> {
-        fn path(
-            a: Option<PathBuf>,
-            b: Option<PathBuf>,
-            flag: &str,
-        ) -> Result<Option<PathBuf>, String> {
-            if a.is_some() && b.is_some() {
-                return Err(format!("{flag} was specified more than once"));
-            }
-            Ok(a.or(b))
-        }
-        Ok(Self {
-            out_path: path(self.out_path, other.out_path, "--out")?,
-            out_dir: path(self.out_dir, other.out_dir, "--out-dir")?,
-            filelist: path(self.filelist, other.filelist, "--filelist")?,
-            source_comments: self.source_comments || other.source_comments,
-        })
-    }
-    fn validate(&self) -> Result<(), String> {
-        if self.out_path.is_some() && self.out_dir.is_some() {
-            return Err("--out and --out-dir are mutually exclusive".into());
-        }
-        if self.filelist.is_some() && self.out_dir.is_none() {
-            return Err("--filelist requires --out-dir".into());
-        }
-        Ok(())
-    }
-}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RunMode {
+    Deps(crate::deps::Options),
+    ImportSv(crate::import_sv::Options),
+    Csr(crate::csr::CsrArgs),
+    Capabilities(crate::capabilities::Options),
+    Explain(crate::explain::Options),
     Init(PathBuf),
     Fmt(bool),
     Test(TestOptions),
+    Formal(Box<formal::Command>),
     Check,
+    Inspect(crate::inspect::Options),
     Emit(OutputArgs),
     Sim(Box<SimArgs>),
+    Build(BuildOptions),
+    Synth(SynthOptions),
+    Report(ReportOptions),
+    Trace(Box<crate::trace::TraceArgs>),
 }
 #[derive(Debug)]
 pub(crate) struct CliInvocation {
     pub common: CommonArgs,
     pub mode: RunMode,
     pub inputs: Vec<PathBuf>,
-}
-impl SylcApp {
-    pub(crate) fn parse() -> Self {
-        Self::try_parse_from(std::env::args_os()).unwrap_or_else(|error| error.exit())
-    }
-
-    pub(crate) fn try_parse_from<I, T>(args: I) -> Result<Self, clap::Error>
-    where
-        I: IntoIterator<Item = T>,
-        T: Into<OsString> + Clone,
-    {
-        let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
-        let args = explicit_option_values(&args);
-        let mut app = <Self as Parser>::try_parse_from(&args)?;
-        // Clap propagates the deepest global value back to its parents, replacing
-        // earlier occurrences even for Append. Recover only these validated,
-        // repeatable options so roots on both sides retain declaration order.
-        let roots = <Self as Parser>::try_parse_from(root_options(&args))?;
-        app.common.std_roots = roots.common.std_roots;
-        app.common.package_roots = roots.common.package_roots;
-        Ok(app)
-    }
-
-    pub(crate) fn into_invocation(self) -> Result<CliInvocation, String> {
-        if matches!(
-            self.command,
-            Some(
-                SylcCommand::Init { .. }
-                    | SylcCommand::New { .. }
-                    | SylcCommand::Fmt { .. }
-                    | SylcCommand::Test { .. }
-            )
-        ) && (self.legacy.output != OutputArgs::default() || !self.legacy.inputs.is_empty())
-        {
-            return Err("unexpected emit arguments before subcommand".into());
-        }
-        let (mode, inputs) = match self.command {
-            Some(SylcCommand::Init { path } | SylcCommand::New { path }) => {
-                (RunMode::Init(path), Vec::new())
-            }
-            Some(SylcCommand::Fmt { check, files }) => (RunMode::Fmt(check), files.inputs),
-            Some(SylcCommand::Test { options, files }) => (RunMode::Test(options), files.inputs),
-            Some(SylcCommand::Sim(args)) => {
-                if self.legacy.output != OutputArgs::default() || !self.legacy.inputs.is_empty() {
-                    return Err("unexpected emit arguments before sim".into());
-                }
-                let inputs = vec![args.input.clone()];
-                (RunMode::Sim(Box::new(args)), inputs)
-            }
-            Some(SylcCommand::Check(args)) => {
-                if self.legacy.output != OutputArgs::default() {
-                    return Err("output options are only valid for `emit`".into());
-                }
-                if !self.legacy.inputs.is_empty() {
-                    return Err("unexpected positional arguments before `check`".into());
-                }
-                (RunMode::Check, args.inputs)
-            }
-            Some(SylcCommand::Emit(args)) => {
-                if !self.legacy.inputs.is_empty() {
-                    return Err("unexpected positional arguments before `emit`".into());
-                }
-                (
-                    RunMode::Emit(self.legacy.output.merge(args.output)?),
-                    args.inputs,
-                )
-            }
-            None => (RunMode::Emit(self.legacy.output), self.legacy.inputs),
-        };
-        if let RunMode::Emit(output) = &mode {
-            output.validate()?;
-        }
-        Ok(CliInvocation {
-            common: self.common,
-            mode,
-            inputs,
-        })
-    }
-}
-
-fn explicit_option_values(args: &[OsString]) -> Vec<OsString> {
-    let mut normalized: Vec<_> = args.first().cloned().into_iter().collect();
-    let mut args = args.iter().skip(1).peekable();
-    while let Some(arg) = args.next() {
-        if arg == "--" {
-            normalized.push(arg.clone());
-            normalized.extend(args.cloned());
-            break;
-        }
-        let mut arg = arg.clone();
-        if matches!(
-            arg.to_str(),
-            Some(
-                "--manifest"
-                    | "--out-dir"
-                    | "--filelist"
-                    | "--out"
-                    | "--std-root"
-                    | "--package-root"
-                    | "--diagnostics-format"
-            )
-        ) && let Some(value) = args.peek()
-            && (!value.as_encoded_bytes().starts_with(b"-") || *value == "-")
-        {
-            // Subcommand precedence must not turn an option value such as
-            // `--manifest check` into a command. Equals syntax disambiguates
-            // required values while leaving clap to validate missing values.
-            arg.push("=");
-            arg.push(args.next().expect("peeked option value"));
-        }
-        normalized.push(arg);
-    }
-    normalized
-}
-
-fn root_options(args: &[OsString]) -> Vec<OsString> {
-    std::iter::once(OsString::from("sylc"))
-        .chain(
-            args.iter()
-                .skip(1)
-                .take_while(|arg| *arg != "--")
-                .filter(|arg| {
-                    arg.as_encoded_bytes().starts_with(b"--std-root=")
-                        || arg.as_encoded_bytes().starts_with(b"--package-root=")
-                })
-                .cloned(),
-        )
-        .collect()
 }
 
 #[cfg(test)]

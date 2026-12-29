@@ -16,6 +16,10 @@ CONSUMER_END = "<!-- public-api-consumers:end -->"
 SIGNATURE_GUARDS = [
     "syl_emit|variant|syl_emit::CompileError::InvalidHwir|{ report: syl_hw::HwValidationReport }",
     "syl_hw|field|syl_hw::ids::ObjectId::0|usize",
+    "syl_hw|method|syl_hw::parametric::ParametricHwDesign::memory_init_files|"
+    "fn(self: &Self) -> impl Iterator<Item = &str>",
+    "syl_sim|method|syl_sim::vcd::reader::VcdReader::select|"
+    "fn(self: Self, include: impl FnMut(&str, &VcdSignal) -> bool) -> VcdStream<R>",
 ]
 
 
@@ -26,21 +30,31 @@ def run(command, **kwargs):
         raise SystemExit(error.returncode) from error
 
 
-def workspace_packages():
+def workspace_layout():
     output = run(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"],
         cwd=WORKSPACE,
         stdout=subprocess.PIPE,
     ).stdout
     metadata = json.loads(output)
-    packages = []
-    for package in metadata["packages"]:
-        if any("lib" in target["kind"] for target in package["targets"]):
-            packages.append(package["name"])
-    return sorted(packages)
+    libraries = [
+        (package["name"], target["name"])
+        for package in metadata["packages"]
+        for target in package["targets"]
+        if "lib" in target["kind"]
+    ]
+    # Cargo's rustdoc artifact events can contain an empty filenames list.
+    # Always inspect the host API and explicitly select the same output directory,
+    # even when a developer has configured a separate embedded build target.
+    host = run(
+        [os.environ.get("RUSTC", "rustc"), "--print", "host-tuple"],
+        cwd=WORKSPACE,
+        stdout=subprocess.PIPE,
+    ).stdout.strip()
+    return sorted(libraries), pathlib.Path(metadata["target_directory"]), host
 
 
-def rustdoc_json(package):
+def rustdoc_json(package, library, target_directory, host):
     env = os.environ.copy()
     env.setdefault("RUSTC_BOOTSTRAP", "1")
     command = [
@@ -48,6 +62,8 @@ def rustdoc_json(package):
         "rustdoc",
         "-p",
         package,
+        "--target",
+        host,
         "--lib",
         "--all-features",
         "--quiet",
@@ -64,7 +80,7 @@ def rustdoc_json(package):
             "failed to build rustdoc JSON public surface for "
             f"{package}; install a nightly toolchain or allow RUSTC_BOOTSTRAP=1"
         ) from error
-    return json.loads((WORKSPACE / "target" / "doc" / f"{package}.json").read_text())
+    return json.loads((target_directory / host / "doc" / f"{library}.json").read_text())
 
 
 def inner_kind(item):
@@ -109,6 +125,13 @@ def type_name(value):
 def generic_args(args):
     if not args:
         return ""
+    if "parenthesized" in args:
+        # Fn, FnMut and FnOnce carry the call signature in their trait arguments.
+        call = args["parenthesized"]
+        inputs = ", ".join(type_name(value) for value in call["inputs"])
+        output = call.get("output")
+        suffix = f" -> {type_name(output)}" if output is not None else ""
+        return f"({inputs}){suffix}"
     angle = args.get("angle_bracketed")
     if not angle:
         return ""
@@ -120,7 +143,23 @@ def generic_args(args):
             rendered.append(str(arg["const"]))
         elif "lifetime" in arg:
             rendered.append(arg["lifetime"])
+    # Rustdoc stores associated bindings separately from positional arguments.
+    rendered.extend(associated_constraint(item) for item in angle.get("constraints", []))
     return "<" + ", ".join(rendered) + ">" if rendered else ""
+
+
+def associated_constraint(item):
+    name = item["name"] + generic_args(item.get("args"))
+    binding = item["binding"]
+    if "constraint" in binding:
+        bounds = " + ".join(bound_name(bound) for bound in binding["constraint"])
+        return f"{name}: {bounds}"
+    term = binding.get("equality", {})
+    if "type" in term:
+        return f"{name} = {type_name(term['type'])}"
+    if "constant" in term:
+        return f"{name} = {term['constant']['expr']}"
+    raise SystemExit(f"unsupported rustdoc associated binding for {name}: {binding}")
 
 
 def bound_name(bound):
@@ -223,8 +262,7 @@ def associated_owner_path(data, path):
     return None
 
 
-def records_for_package(package):
-    data = rustdoc_json(package)
+def records_for_package(package, data):
     records = []
     for raw_id, item in data["index"].items():
         item_id = int(raw_id)
@@ -326,8 +364,10 @@ def impl_records(data, package, item):
 
 def current_surface():
     records = []
-    for package in workspace_packages():
-        records.extend(records_for_package(package))
+    libraries, target_directory, host = workspace_layout()
+    for package, library in libraries:
+        data = rustdoc_json(package, library, target_directory, host)
+        records.extend(records_for_package(package, data))
     return sorted(set(records))
 
 
@@ -345,8 +385,7 @@ def check_snapshot(records):
     )
 
 
-def consumer_descriptions():
-    text = CONSUMERS.read_text() if CONSUMERS.is_file() else ""
+def consumer_descriptions(text):
     descriptions = {}
     current = None
     lines = []
@@ -367,26 +406,50 @@ def consumer_descriptions():
     return descriptions
 
 
+def consumer_section(text):
+    """Return the two unowned regions and the exact signature-to-note mapping."""
+    if text.count(CONSUMER_START) != 1 or text.count(CONSUMER_END) != 1:
+        raise SystemExit(f"expected one item-level consumer section in {CONSUMERS}")
+    prefix, _, rest = text.partition(CONSUMER_START)
+    body, marker, suffix = rest.partition(CONSUMER_END)
+    if not marker:
+        raise SystemExit(f"reversed consumer markers in {CONSUMERS}")
+    notes = {}
+    for line in body.splitlines():
+        if not line.strip():
+            continue
+        record, separator, note = line.removeprefix("- `").partition("` - ")
+        if not line.startswith("- `") or not separator or not record or not note.strip():
+            raise SystemExit(f"invalid public API consumer entry: {line}")
+        if record in notes:
+            raise SystemExit(f"duplicate public API consumer entry: {record}")
+        notes[record] = note
+    return prefix, notes, suffix
+
+
 def validate_consumers(records):
     if not CONSUMERS.is_file():
         raise SystemExit(f"missing public API consumer policy: {CONSUMERS}")
-    text = CONSUMERS.read_text()
-    missing = [record for record in records if f"`{record}`" not in text]
+    _, notes, _ = consumer_section(CONSUMERS.read_text())
+    missing = [record for record in records if record not in notes]
     if missing:
         sample = "\n".join(missing[:20])
         raise SystemExit(
             "missing item-level public API consumer notes for surface lines:\n" + sample
         )
+    stale = sorted(notes.keys() - set(records))
+    if stale:
+        raise SystemExit("stale public API consumer notes:\n" + "\n".join(stale[:20]))
 
 
-def validate_signature_guards(records):
+def validate_signature_guards(records, *, check_existing=True):
     missing = [record for record in SIGNATURE_GUARDS if record not in records]
     if missing:
         raise SystemExit(
-            "public API signature guard failed; expected precise payload/field records:\n"
+            "public API signature guard failed for the following records\n"
             + "\n".join(missing)
         )
-    if not SNAPSHOT.is_file():
+    if not check_existing or not SNAPSHOT.is_file():
         return
     snapshot = set(SNAPSHOT.read_text().splitlines())
     missing_snapshot = [record for record in SIGNATURE_GUARDS if record not in snapshot]
@@ -398,30 +461,27 @@ def validate_signature_guards(records):
         )
 
 
-def write_consumers(records):
-    descriptions = consumer_descriptions()
-    lines = [
-        "## Item-Level Surface Consumers",
-        "",
-        "Every line below mirrors one `api/public-surface.txt` line from rustdoc JSON. The",
-        "right-hand text identifies the consumers that justify keeping that exact public item",
-        "exported; adding or changing a surface line requires updating this section.",
-        "",
-        CONSUMER_START,
-    ]
+def render_consumers(records):
+    existing = CONSUMERS.read_text() if CONSUMERS.is_file() else "# Public API Consumers\n"
+    if CONSUMER_START not in existing and CONSUMER_END not in existing:
+        existing = (
+            existing.rstrip()
+            + "\n\n## Item-Level Surface Consumers\n\n"
+            + CONSUMER_START + "\n" + CONSUMER_END + "\n"
+        )
+    prefix, notes, suffix = consumer_section(existing)
+    descriptions = consumer_descriptions(prefix)
+    lines = [prefix + CONSUMER_START]
     for record in records:
         crate = record.split("|", 1)[0]
-        description = descriptions.get(crate, "Repository-local public surface consumers.")
+        # A signature change requires a fresh justification. Stable items retain
+        # the maintainer's more specific note even when their neighbours change.
+        description = notes.get(record) or descriptions.get(crate)
+        if not description:
+            raise SystemExit(f"add a consumer description for {crate} in {CONSUMERS}")
         lines.append(f"- `{record}` - {description}")
-    lines.append(CONSUMER_END)
-    lines.append("")
-
-    existing = CONSUMERS.read_text() if CONSUMERS.is_file() else "# Public API Consumers\n\n"
-    if CONSUMER_START in existing and CONSUMER_END in existing:
-        prefix = existing.split("## Item-Level Surface Consumers", 1)[0].rstrip()
-        CONSUMERS.write_text(prefix + "\n\n" + "\n".join(lines))
-    else:
-        CONSUMERS.write_text(existing.rstrip() + "\n\n" + "\n".join(lines))
+    lines.append(CONSUMER_END + suffix)
+    return "\n".join(lines)
 
 
 def validate_no_glob_reexports(records):
@@ -432,17 +492,19 @@ def validate_no_glob_reexports(records):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--check", action="store_true")
-    parser.add_argument("--bless", action="store_true")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--check", action="store_true")
+    action.add_argument("--bless", action="store_true")
     args = parser.parse_args()
 
     records = current_surface()
     validate_no_glob_reexports(records)
     if args.bless:
+        validate_signature_guards(records, check_existing=False)
+        consumers = render_consumers(records)
         SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
         SNAPSHOT.write_text("\n".join(records) + "\n")
-        write_consumers(records)
-        validate_signature_guards(records)
+        CONSUMERS.write_text(consumers)
     else:
         check_snapshot(records)
         validate_signature_guards(records)

@@ -1,39 +1,44 @@
 use super::{CompileError, sv_ir::*};
 use syl_hw::{
     HwBinaryOp, HwConnection, HwDirection, HwExpr, HwInstance, HwItem, HwParam, HwParamBind,
-    HwPort, HwReset, HwSelectArm, HwSelectMode, HwUnaryOp, ParametricHwDesign, ParametricHwItem,
-    ParametricHwModule,
+    HwPort, HwReset, HwSelectArm, HwSelectMode, HwUnaryOp, ParametricHwItem, ParametricHwModule,
 };
 
 #[non_exhaustive]
 pub(super) struct SvEmitter<'a> {
-    hwir: &'a ParametricHwDesign,
     source_comments: bool,
     lookup: Option<&'a dyn crate::SourceLocationLookup>,
 }
 
 impl<'a> SvEmitter<'a> {
     pub(super) fn new(
-        hwir: &'a ParametricHwDesign,
         source_comments: bool,
         lookup: Option<&'a dyn crate::SourceLocationLookup>,
     ) -> Self {
         Self {
-            hwir,
             source_comments,
             lookup,
         }
     }
 
-    pub(super) fn lower(&self) -> Result<SvDesign, CompileError> {
+    pub(super) fn lower<'m>(
+        &self,
+        input: impl Iterator<Item = &'m ParametricHwModule>,
+    ) -> Result<SvDesign, CompileError> {
+        let input: Vec<_> = input.collect();
+        let outputs = super::inout::output_ports(&input);
         let mut modules = Vec::new();
-        for module in self.hwir.modules().iter().filter(|m| !m.is_extern()) {
-            modules.push(self.lower_module(module)?);
+        for module in input.into_iter().filter(|m| !m.is_extern()) {
+            modules.push(self.lower_module(module, &outputs)?);
         }
         Ok(SvDesign::new(modules))
     }
 
-    fn lower_module(&self, module: &ParametricHwModule) -> Result<SvModule, CompileError> {
+    fn lower_module(
+        &self,
+        module: &ParametricHwModule,
+        outputs: &super::inout::Outputs,
+    ) -> Result<SvModule, CompileError> {
         let params = module
             .params()
             .iter()
@@ -45,6 +50,7 @@ impl<'a> SvEmitter<'a> {
             .map(|port| self.lower_port(port))
             .collect::<Result<Vec<_>, _>>()?;
         let mut items = self.lower_items(module.items())?;
+        super::inout::decode(&mut items, &ports, &params, outputs);
         super::temporaries::prepare(&mut items, &ports);
         let mut comments = Vec::new();
         if self.source_comments {
@@ -59,6 +65,7 @@ impl<'a> SvEmitter<'a> {
         comments.extend(module.doc().map(str::to_owned));
         let doc = (!comments.is_empty()).then(|| comments.join("\n"));
         let mut sv = SvModule::new(module.name(), params, ports, items).with_doc(doc);
+        sv.canonical_path = module.canonical_path().to_vec();
         if let Some(origin) = module.origin() {
             sv.attrs = origin.sv_attrs().to_vec();
         }

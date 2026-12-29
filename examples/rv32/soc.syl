@@ -1,0 +1,54 @@
+use examples.rv32.core.Rv32Core
+use examples.rv32.soc_bus.Rv32Bus
+
+// Board-independent RV32IM system. Clock at baud * CLKS_PER_BIT and hold
+// rst high for at least one rising edge. Build firmware.hex with
+// examples/rv32/firmware/build.py and run simulation/synthesis beside it.
+// The data and retirement ports are passive probes for software checks.
+cell Rv32Soc<CLKS_PER_BIT: nat = 16, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    tx: out Bit, gpio: out UInt<8>, exit_valid: out Bit, exit_code: out UInt<32>,
+    d_valid: out Bit, d_addr: out UInt<32>, d_wdata: out UInt<32>, d_wstrb: out UInt<4>,
+    d_ready: out Bit, d_rdata: out UInt<32>, d_fault: out Bit,
+    retire_valid: out Bit, retire_pc: out UInt<32>, retire_insn: out UInt<32>,
+    retire_rd: out UInt<5>, retire_data: out UInt<32>,
+    retire_trap: out Bit, retire_cause: out UInt<4>, halted: out Bit,
+) {
+    signal i_valid: Bit
+    signal i_addr: UInt<32>
+    signal i_ready: Bit
+    signal i_rdata: UInt<32>
+    signal i_fault: Bit
+    signal valid: Bit
+    signal addr: UInt<32>
+    signal wdata: UInt<32>
+    signal wstrb: UInt<4>
+    signal ready: Bit
+    signal rdata: UInt<32>
+    signal fault: Bit
+
+    place Rv32Core<D>(
+        clk: clk, rst: rst,
+        i_valid: i_valid, i_addr: i_addr, i_ready: i_ready, i_rdata: i_rdata, i_fault: i_fault,
+        d_valid: valid, d_addr: addr, d_wdata: wdata, d_wstrb: wstrb,
+        d_ready: ready, d_rdata: rdata, d_fault: fault,
+        retire_valid: retire_valid, retire_pc: retire_pc, retire_insn: retire_insn,
+        retire_rd: retire_rd, retire_data: retire_data,
+        retire_trap: retire_trap, retire_cause: retire_cause, halted: halted,
+    )
+    place Rv32Bus<CLKS_PER_BIT, D>(
+        clk: clk, rst: rst,
+        i_valid: i_valid, i_addr: i_addr, i_ready: i_ready, i_rdata: i_rdata, i_fault: i_fault,
+        d_valid: valid, d_addr: addr, d_wdata: wdata, d_wstrb: wstrb,
+        d_ready: ready, d_rdata: rdata, d_fault: fault,
+        tx: tx, gpio: gpio, exit_valid: exit_valid, exit_code: exit_code,
+    )
+
+    d_valid := valid
+    d_addr := addr
+    d_wdata := wdata
+    d_wstrb := wstrb
+    d_ready := ready
+    d_rdata := rdata
+    d_fault := fault
+}

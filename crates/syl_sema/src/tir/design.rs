@@ -11,6 +11,9 @@ use std::{collections::BTreeMap, sync::Arc};
 use syl_hir::DefId;
 use syl_hir::{ExprId, HirEnumVariantKey};
 
+mod words;
+pub(crate) use words::ScalarDomain;
+
 /// Typed analysis aggregate over a resolved [`HirDesign`].
 ///
 /// Aggregate root for TIR: owns the HIR snapshot plus type/phase/binding side
@@ -29,6 +32,11 @@ pub struct TirDesign {
     /// Underlying HIR; exposed as `&HirDesign` via [`Self::hir`], not as `Arc`.
     #[getset(skip)]
     hir: Arc<HirDesign>,
+    // When TIR builds const MIR during checking, carry the active layout
+    // dependencies through nested function bodies and bits_of calls.
+    #[getset(skip)]
+    #[builder(default)]
+    active_widths: std::collections::BTreeSet<syl_hir::DefId>,
     type_table: TirTypeTable,
     enum_variant_values: BTreeMap<HirEnumVariantKey, u64>,
     expr_phases: BTreeMap<ExprId, Phase>,
@@ -65,7 +73,11 @@ impl TirDesign {
     }
 
     pub(crate) fn width_resolver(&self) -> PackedWidthResolver {
-        PackedWidthResolver(self.hir.clone())
+        PackedWidthResolver(
+            self.hir.clone(),
+            self.active_widths.clone(),
+            words::WordTypes::new(self),
+        )
     }
 
     /// Assembles a design from an aggregated HIR arena and remapped side tables.
@@ -139,6 +151,7 @@ impl TirDesign {
     pub(crate) fn relocated(&self, map: &dyn Fn(syl_span::Span) -> syl_span::Span) -> Self {
         Self {
             hir: Arc::new(self.hir.relocated(map)),
+            active_widths: self.active_widths.clone(),
             type_table: self.type_table.clone(),
             enum_variant_values: self.enum_variant_values.clone(),
             expr_phases: self.expr_phases.clone(),
@@ -150,10 +163,15 @@ impl TirDesign {
 }
 
 /// Resolve layouts for type arguments in software expressions, including const MIR.
-pub(crate) struct PackedWidthResolver(Arc<HirDesign>);
+pub(crate) struct PackedWidthResolver(
+    Arc<HirDesign>,
+    std::collections::BTreeSet<syl_hir::DefId>,
+    words::WordTypes,
+);
 impl PackedWidthResolver {
     pub(crate) fn width(&self, owner: syl_hir::DefId, ty: &syl_hir::MirTypeRef) -> Option<u64> {
         let checker = super::TypePhaseChecker::new(self.0.clone());
+        checker.active_widths.replace(self.1.clone());
         checker.packed_width(&checker.type_from_mir_type_ref(owner, ty).ok()?)
     }
 }

@@ -12,6 +12,20 @@ pub enum ProjectError {
     ManifestParse { path: PathBuf, message: String },
     #[error("invalid manifest {path}: {message}")]
     ManifestInvalid { path: PathBuf, message: String },
+    #[error("invalid dependency at {path}: {message}")]
+    Dependency { path: PathBuf, message: String },
+    #[error("dependency cycle: {chain}")]
+    DependencyCycle { chain: String },
+    #[error("conflicting revisions for package `{name}`: {first} and {second}")]
+    DependencyConflict {
+        name: String,
+        first: String,
+        second: String,
+    },
+    #[error("dependency lock {path}: {message}")]
+    DependencyLock { path: PathBuf, message: String },
+    #[error("cannot fetch dependency `{package}`: {message}")]
+    DependencyFetch { package: String, message: String },
     #[error("failed to parse opaque summary {path}: {message}")]
     OpaqueSummaryParse { path: PathBuf, message: String },
     #[error("invalid opaque summary {path}: {message}")]
@@ -46,4 +60,18 @@ pub enum ProjectError {
         requested: u64,
         current: u64,
     },
+}
+
+impl ProjectError {
+    /// Stable dependency diagnostics shared by the CLI and language server.
+    pub fn dependency_code(&self) -> Option<&'static str> {
+        match self {
+            Self::Dependency { .. } => Some("E_DEPENDENCY"),
+            Self::DependencyConflict { .. } => Some("E_DEPENDENCY_CONFLICT"),
+            Self::DependencyCycle { .. } => Some("E_DEPENDENCY_CYCLE"),
+            Self::DependencyLock { .. } => Some("E_DEPENDENCY_LOCK"),
+            Self::DependencyFetch { .. } => Some("E_DEPENDENCY_FETCH"),
+            _ => None,
+        }
+    }
 }

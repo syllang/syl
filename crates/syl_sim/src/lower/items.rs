@@ -1,4 +1,4 @@
-use super::{Generate, Lower, Scope};
+use super::{Lower, Scope};
 use crate::{
     constant::{Result, dimension, eval, invalid},
     design::*,
@@ -6,7 +6,11 @@ use crate::{
 use syl_hw::{HwBinaryOp, HwExpr, HwItem, HwOrigin, HwResetPolarity, HwUnaryOp, ParametricHwItem};
 
 impl Lower<'_> {
-    pub(super) fn block(&mut self, items: &[ParametricHwItem], scope: &mut Scope) -> Result<()> {
+    pub(super) fn predeclare(
+        &mut self,
+        items: &[ParametricHwItem],
+        scope: &mut Scope,
+    ) -> Result<()> {
         // Predeclare all nets in this lexical scope. Next-state and instance
         // connections can reference a wire declared later in source order.
         for item in items {
@@ -40,9 +44,8 @@ impl Lower<'_> {
                     depth,
                 } => {
                     let id = MemId(self.design.memories.len());
-                    if scope.memories.insert(name.clone(), id).is_some() {
-                        return invalid(format!("duplicate memory {}.{name}", scope.path));
-                    }
+                    scope.declare(name, "memory")?;
+                    scope.memories.insert(name.clone(), id);
                     let width = dimension(elem_width, &scope.params)?;
                     let depth = dimension(depth, &scope.params)?;
                     if !init.is_empty() && init.len() != depth as usize {
@@ -72,55 +75,10 @@ impl Lower<'_> {
                 _ => {}
             }
         }
-        for item in items {
-            match item {
-                ParametricHwItem::Core { item, origin } => self.core(item, origin, scope)?,
-                ParametricHwItem::StaticIf {
-                    cond,
-                    label,
-                    then_items,
-                    else_items,
-                    ..
-                } => {
-                    let mut nested = scope.clone();
-                    nested.generates.push(Generate {
-                        label: label.clone(),
-                        iteration: None,
-                    });
-                    self.block(
-                        if eval(cond, &scope.params)? != 0 {
-                            then_items
-                        } else {
-                            else_items
-                        },
-                        &mut nested,
-                    )?;
-                }
-                ParametricHwItem::StaticFor {
-                    index,
-                    start,
-                    end,
-                    label,
-                    items,
-                    ..
-                } => {
-                    for i in eval(start, &scope.params)?..eval(end, &scope.params)? {
-                        let mut nested = scope.clone();
-                        nested.params.insert(index.clone(), ParamValue::Nat(i));
-                        nested.generates.push(Generate {
-                            label: format!("{label}[{i}]"),
-                            iteration: Some((index.clone(), i)),
-                        });
-                        self.block(items, &mut nested)?;
-                    }
-                }
-                _ => return invalid("unrecognized generated item"),
-            }
-        }
         Ok(())
     }
 
-    fn core(&mut self, item: &HwItem, origin: &HwOrigin, scope: &Scope) -> Result<()> {
+    pub(super) fn core(&mut self, item: &HwItem, origin: &HwOrigin, scope: &Scope) -> Result<()> {
         match item {
             HwItem::StaticParam { .. }
             | HwItem::SignalDecl { .. }
@@ -128,7 +86,7 @@ impl Lower<'_> {
             | HwItem::StorageDecl { .. }
             | HwItem::MemoryDecl { .. } => {}
             HwItem::ContinuousDrive { lhs, rhs } => {
-                let target = self.expression(lhs, scope)?.as_target()?.clone();
+                let target = self.destination(lhs, scope)?.as_target()?.clone();
                 let value = self.expression(rhs, scope)?;
                 self.design.comb.push(CombAssign {
                     target,
@@ -140,7 +98,6 @@ impl Lower<'_> {
                     ),
                 });
             }
-            HwItem::Instance(inst) => self.child(inst, origin, scope)?,
             HwItem::ClockedStorage {
                 clock,
                 target,
@@ -250,7 +207,7 @@ impl Lower<'_> {
                 let clock = self.clock(clock, scope)?;
                 let trigger = self.expression(trigger, scope)?;
                 let message = self.message(message, scope)?;
-                let source = scope.location("", "", origin);
+                let source = scope.binding("", origin);
                 self.design.logs.push(SimLog {
                     source,
                     clock,

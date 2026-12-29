@@ -313,6 +313,7 @@ impl From<&syl_syntax::Attribute> for HirAttribute {
 #[non_exhaustive]
 pub struct HirViewDecl {
     pub name: String,
+    pub name_span: Span,
     pub fields: Vec<HirViewField>,
     pub span: Span,
 }
@@ -321,6 +322,7 @@ impl From<&syl_syntax::ViewDecl> for HirViewDecl {
     fn from(view: &syl_syntax::ViewDecl) -> Self {
         Self {
             name: view.name.clone(),
+            name_span: view.name_span,
             fields: view.fields.iter().map(HirViewField::from).collect(),
             span: view.span,
         }
@@ -334,6 +336,7 @@ pub struct HirViewField {
     pub doc: Option<String>,
     pub direction: HirViewDirection,
     pub name: String,
+    pub name_span: Span,
     pub span: Span,
 }
 
@@ -343,6 +346,7 @@ impl From<&syl_syntax::ViewField> for HirViewField {
             doc: field.doc.clone(),
             direction: HirViewDirection::from(&field.dir),
             name: field.name.clone(),
+            name_span: field.name_span,
             span: field.span,
         }
     }

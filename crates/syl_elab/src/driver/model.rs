@@ -1,7 +1,8 @@
 use crate::{
     driver::place::{DriverObjectTable, DriverPlace},
-    eir::{EirExpr, EirGuard, EirOrigin, EirSignalActivity},
+    eir::{EirExpr, EirGuard, EirOrigin, EirOutput, EirSignalActivity},
 };
+use std::sync::Arc;
 use syl_hw::ObjectId;
 
 #[non_exhaustive]
@@ -54,6 +55,7 @@ impl DriverFacts {
 #[non_exhaustive]
 pub(crate) struct DriveFact {
     module: String,
+    pub(crate) output_source: Option<Arc<EirOutput>>,
     target: DriverPlace,
     effect: DriveEffect,
     value: Option<EirExpr>,
@@ -67,6 +69,7 @@ impl DriveFact {
         module: impl Into<String>,
         target: DriverPlace,
         effect: DriveEffect,
+        output_source: Option<Arc<EirOutput>>,
         value: Option<EirExpr>,
         guard: EirGuard,
         origin: EirOrigin,
@@ -75,6 +78,7 @@ impl DriveFact {
             module: module.into(),
             target,
             effect,
+            output_source,
             value,
             guard,
             origin,
@@ -120,6 +124,7 @@ pub(crate) struct CreateFact {
     object_id: ObjectId,
     kind: CreateKind,
     activity: EirSignalActivity,
+    guard: EirGuard,
     origin: EirOrigin,
 }
 
@@ -131,6 +136,7 @@ impl CreateFact {
         object_id: ObjectId,
         kind: CreateKind,
         activity: EirSignalActivity,
+        guard: EirGuard,
         origin: EirOrigin,
     ) -> Self {
         Self {
@@ -139,6 +145,7 @@ impl CreateFact {
             object_id,
             kind,
             activity,
+            guard,
             origin,
         }
     }
@@ -157,6 +164,10 @@ impl CreateFact {
 
     pub(crate) fn object_id(&self) -> ObjectId {
         self.object_id
+    }
+
+    pub(crate) fn guard(&self) -> &EirGuard {
+        &self.guard
     }
 
     pub(crate) fn activity(&self) -> EirSignalActivity {

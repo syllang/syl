@@ -1,0 +1,109 @@
+// One synchronous clock and reset. Use known control bits and valid data.
+// Unknown values can mask a violation in four-state simulation.
+// The observer has one register per outstanding word. It tracks how many
+// older words must leave before this word becomes the head, independently
+// of the implementation's RAM, addresses, and flags.
+use std.fifo.clog2
+
+cell QueueToken<T, CNT_W: nat, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, clear: in Bit, capture: in Bit,
+    remove: in Bit, present: in Bit, ahead: in UInt<CNT_W>, wdata: in T, rdata: in T,
+) {
+    reg live: Bit reset(rst, 0)
+    reg distance: UInt<CNT_W> reset(rst, 0)
+    reg word: T reset(rst, zero<T>())
+    signal oldest: Bit := live and (distance eq 0)
+    next live := not clear and (capture or (live and not (remove and oldest)))
+    next word := select priority {
+        capture => wdata,
+        default => word,
+    }
+    next distance := select priority {
+        capture => ahead,
+        remove and live and not oldest => distance - 1,
+        default => distance,
+    }
+    assert(clear or not (present and oldest) or (rdata eq word),
+        "FIFO head mismatch (expected {word:#x}, got {rdata:#x})")
+}
+
+// For registered, ordered channels. push and pop mean accepted transfers.
+// A full queue may replace its head, an empty one cannot bypass. clear wins
+// over both operations. Check every offered word, including stalls. Arbitrary
+// latency and bubbles are allowed, so specify availability separately.
+cell QueueOrder<T, DEPTH: nat = 8, CNT_W: nat = 4, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, clear: in Bit,
+    push: in Bit, pop: in Bit, present: in Bit, wdata: in T, rdata: in T,
+) -> occupancy: UInt<CNT_W> {
+    const MIN_COUNT: nat = clog2(DEPTH + 1)
+    if DEPTH < 1 {
+        compile_error("QueueOrder requires DEPTH >= 1")
+    }
+    if CNT_W < MIN_COUNT {
+        compile_error("QueueOrder CNT_W too small")
+    }
+
+    reg used: UInt<CNT_W> reset(rst, 0)
+    next used := select priority {
+        clear => 0,
+        push and not pop => used + 1,
+        pop and not push => used - 1,
+        default => used,
+    }
+    occupancy := used
+    assert(clear or not (push and not pop and (used eq DEPTH)), "FIFO overflow")
+    assert(clear or not (present and (used eq 0)), "FIFO offered a word while empty")
+    assert(clear or not pop or present, "FIFO removal without an offer")
+
+    // Rotate a one-hot token allocation on each push, even at depth one.
+    // A simultaneous pop removes one predecessor of the incoming word.
+    reg slot: UInt<DEPTH> reset(rst, 1)
+    signal shifted: UInt<DEPTH> := slot + slot
+    next slot := select priority {
+        clear => 1,
+        not push => slot,
+        shifted eq 0 => 1,
+        default => shifted,
+    }
+    signal ahead: UInt<CNT_W> := select priority {
+        pop => used - 1,
+        default => used,
+    }
+    let tokens = for i in 0..DEPTH {
+        place QueueToken<T, CNT_W, D>(
+            clk: clk, rst: rst, clear: clear, capture: push and slot[i],
+            remove: pop, present: present, ahead: ahead, wdata: wdata, rdata: rdata,
+        )
+    }
+}
+
+// std.fifo.SyncFifo takes requests. Full rejects a push even with pop,
+// empty rejects a pop even with push. No restrictions on request patterns.
+// Its first word must be visible on every nonempty cycle.
+cell SyncFifoContract<T, DEPTH: nat = 8, CNT_W: nat = 4, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, push: in Bit, pop: in Bit,
+    wdata: in T, rdata: in T, full: in Bit, empty: in Bit, count: in UInt<CNT_W>,
+) {
+    let used = place QueueOrder<T, DEPTH, CNT_W, D>(
+        clk: clk, rst: rst, clear: zero<Bit>(), push: push and not full, pop: pop and not empty,
+        present: not empty, wdata: wdata, rdata: rdata,
+    )
+    assert(count eq used, "FIFO occupancy expected {used}, got {count}")
+    assert(full eq (used eq DEPTH), "FIFO full flag mismatch (occupancy={used})")
+    assert(empty eq (used eq 0), "FIFO empty flag mismatch (occupancy={used})")
+}
+
+// std.fifo.StreamSyncFifo exposes the same policy through ready and valid.
+// Only FIFO outputs are checked. Check or assume upstream stability separately.
+cell StreamSyncFifoContract<T, DEPTH: nat = 8, CNT_W: nat = 4, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    up_valid: in Bit, up_ready: in Bit, up_payload: in T,
+    down_valid: in Bit, down_ready: in Bit, down_payload: in T,
+) {
+    let used = place QueueOrder<T, DEPTH, CNT_W, D>(
+        clk: clk, rst: rst, clear: zero<Bit>(), push: up_valid and up_ready, pop: down_valid and down_ready,
+        present: down_valid, wdata: up_payload, rdata: down_payload,
+    )
+    assert(up_ready eq not (used eq DEPTH), "FIFO input ready mismatch (occupancy={used})")
+    assert(down_valid eq not (used eq 0), "FIFO output valid mismatch (occupancy={used})")
+}

@@ -13,8 +13,10 @@ use syl_syntax::BinaryOp;
 
 pub(in crate::tir) mod compat;
 mod const_term;
+mod dimensions;
 mod id;
 mod kind;
+mod labels;
 mod reset;
 mod table;
 pub use reset::{TirResetMode, TirResetPolarity};
@@ -159,13 +161,6 @@ impl TirGenericArg {
             Self::Const(term) => Self::Const(term.remap_ids(def_of, local_of)),
         }
     }
-
-    fn label(&self) -> String {
-        match self {
-            Self::Type(ty) => ty.label(),
-            Self::Const(term) => term.label(),
-        }
-    }
 }
 
 impl TirType {
@@ -234,37 +229,7 @@ impl TirType {
     }
 
     pub fn label(&self) -> String {
-        match self {
-            Self::Unknown => "<unknown>".to_string(),
-            Self::Nat => "nat".to_string(),
-            Self::Bool => "bool".to_string(),
-            Self::Bit => "Bit".to_string(),
-            Self::Clock { domain: None } => "Clock".to_string(),
-            Self::Clock {
-                domain: Some(domain),
-            } => format!("Clock<{}>", domain.label()),
-            Self::Reset {
-                domain,
-                mode,
-                polarity,
-            } => reset::label(domain.as_deref(), *mode, *polarity),
-            Self::Domain => "Domain".to_string(),
-            Self::Str => "string".to_string(),
-            Self::UInt { width } => format!("UInt<{width}>"),
-            Self::Bits { width } => format!("Bits<{width}>"),
-            Self::SInt { width } => format!("SInt<{width}>"),
-            Self::Array { len, elem } => format!("[{}; {len}]", elem.label()),
-            Self::View { base, view } => format!("{}.{view}", base.label()),
-            Self::Named { name, args, .. } if args.is_empty() => name.clone(),
-            Self::Named { name, args, .. } => {
-                let args = args
-                    .iter()
-                    .map(TirGenericArg::label)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{name}<{args}>")
-            }
-        }
+        labels::TypeLabels::default().ty(self)
     }
 
     pub fn definition(&self) -> Option<DefId> {
@@ -412,6 +377,11 @@ impl TypePhaseChecker {
                 || self.infer_call_type(owner, callee),
                 |r| r.unwrap_or(TirType::Unknown),
             ),
+            HirExprNode::Block(block) => block
+                .tail
+                .as_deref()
+                .map(|tail| self.infer_expr_type(owner, tail))
+                .unwrap_or(TirType::Unknown),
             HirExprNode::Aggregate { ty, .. } => self
                 .type_from_mir_type_ref(owner, ty)
                 .unwrap_or(TirType::Unknown),
@@ -430,6 +400,13 @@ impl TypePhaseChecker {
         owner: DefId,
         ty: &MirTypeRef,
     ) -> Result<TirType, CompileError> {
+        let result = self.decoded_type(owner, ty)?;
+        self.check_dimensions(&result, ty.span())?;
+        Ok(result)
+    }
+
+    // Defer layout checks on a field until its owner's arguments are bound.
+    fn decoded_type(&self, owner: DefId, ty: &MirTypeRef) -> Result<TirType, CompileError> {
         let const_terms = TirConstTermResolver::new(self, owner);
         if let Some(path) = ty.path() {
             return match path.last().map(String::as_str) {
@@ -490,14 +467,15 @@ impl TypePhaseChecker {
             return Ok(base_ty.with_args(args));
         }
         if let Some((len, elem)) = ty.array() {
+            Self::check_dimension_expansion(ty)?;
             self.check_array_length(owner, len)?;
             return Ok(TirType::Array {
                 len: const_terms.resolve_mir_const_expr(len),
-                elem: Box::new(self.type_from_mir_type_ref(owner, elem)?),
+                elem: Box::new(self.decoded_type(owner, elem)?),
             });
         }
         if let Some((base, view)) = ty.view_select() {
-            let base_ty = self.type_from_mir_type_ref(owner, base)?;
+            let base_ty = self.decoded_type(owner, base)?;
             return Ok(TirType::View {
                 base: Box::new(base_ty),
                 view: view.to_string(),
@@ -682,9 +660,7 @@ impl TypePhaseChecker {
                 .get(&BindingRef::Local(id))
                 .and_then(|id| self.type_table.get(*id))
                 .cloned(),
-            HirResolution::Def(id) => {
-                self.declared_def_type(id, &mut std::collections::BTreeSet::new())
-            }
+            HirResolution::Def(id) => self.declared_def_type(id),
             _ => None,
         }
     }

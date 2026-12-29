@@ -1,0 +1,40 @@
+use std.bus.Axi4Lite
+use std.contract.axi.Axi4LiteContract
+use std.contract.axi.CheckedAxi4Lite
+
+// Independent observations exercise each role and both legal data widths.
+cell AxiProbe<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, bus: in Axi4Lite<12, 64>.tap,
+    master: in Axi4Lite<8, 32>.tap, slave: in Axi4Lite<8, 32>.tap,
+    up: in Axi4Lite<8, 32>.slave, down: out Axi4Lite<8, 32>.master,
+) {
+    place Axi4LiteContract<12, 64, 2, D>(clk: clk, rst: rst, bus: bus)
+    place Axi4LiteContract<8, 32, 1, D, true, false>(clk: clk, rst: rst, bus: master)
+    place Axi4LiteContract<8, 32, 1, D, false, true>(clk: clk, rst: rst, bus: slave)
+    let checked = place CheckedAxi4Lite<8, 32, 1, D>(clk: clk, rst: rst, up: up)
+    place AxiPeer(up: checked, down: down)
+}
+
+// Consume the returned endpoint exactly as a downstream device would. Expose
+// every field to the test driver so it can check both directions independently.
+cell AxiPeer(up: in Axi4Lite<8, 32>.slave, down: out Axi4Lite<8, 32>.master) {
+    down.awaddr := up.awaddr
+    down.awprot := up.awprot
+    down.awvalid := up.awvalid
+    up.awready := down.awready
+    down.wdata := up.wdata
+    down.wstrb := up.wstrb
+    down.wvalid := up.wvalid
+    up.wready := down.wready
+    up.bresp := down.bresp
+    up.bvalid := down.bvalid
+    down.bready := up.bready
+    down.araddr := up.araddr
+    down.arprot := up.arprot
+    down.arvalid := up.arvalid
+    up.arready := down.arready
+    up.rdata := down.rdata
+    up.rresp := down.rresp
+    up.rvalid := down.rvalid
+    down.rready := up.rready
+}

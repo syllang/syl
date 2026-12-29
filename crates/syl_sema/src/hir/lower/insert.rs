@@ -124,6 +124,7 @@ impl<'files> HirResolver<'files> {
         })?;
         let owner = self.register_def(package, &item.name, HirDefKind::Const, item.span);
         let mut item = HirConstItem::from(item);
+        self.register_expr_locals(owner, &mut item.value);
         self.index_const(owner, &mut item);
         self.design.consts_mut().insert(owner, item);
         Ok(())
@@ -360,6 +361,9 @@ impl<'files> HirResolver<'files> {
                 HirLocalKind::Generic,
                 generic.span,
             ));
+            if let Some(default) = &mut generic.default {
+                self.register_expr_locals(owner, default);
+            }
         }
     }
 
@@ -403,8 +407,15 @@ impl<'files> HirResolver<'files> {
     fn register_block_locals(&mut self, owner: DefId, body: &mut HirBlock) {
         for stmt in &mut body.stmts {
             match stmt {
-                HirStmt::Const { id, name, span, .. } => {
+                HirStmt::Const {
+                    id,
+                    name,
+                    value,
+                    span,
+                    ..
+                } => {
                     *id = Some(self.register_local(owner, name, HirLocalKind::Const, *span));
+                    self.register_expr_locals(owner, value);
                 }
                 HirStmt::Let {
                     id,
@@ -418,8 +429,17 @@ impl<'files> HirResolver<'files> {
                         self.register_expr_locals(owner, value);
                     }
                 }
-                HirStmt::Var { id, name, span, .. } => {
+                HirStmt::Var {
+                    id,
+                    name,
+                    value,
+                    span,
+                    ..
+                } => {
                     *id = Some(self.register_local(owner, name, HirLocalKind::Var, *span));
+                    if let Some(value) = value {
+                        self.register_expr_locals(owner, value);
+                    }
                 }
                 HirStmt::Signal { id, name, span, .. } => {
                     *id = Some(self.register_local(owner, name, HirLocalKind::Signal, *span));
@@ -435,10 +455,12 @@ impl<'files> HirResolver<'files> {
                     self.register_expr_locals(owner, value);
                 }
                 HirStmt::ElabIf {
+                    cond,
                     then_block,
                     else_block,
                     ..
                 } => {
+                    self.register_expr_locals(owner, cond);
                     self.register_block_locals(owner, then_block);
                     if let Some(block) = else_block {
                         self.register_block_locals(owner, block);
@@ -447,14 +469,18 @@ impl<'files> HirResolver<'files> {
                 HirStmt::ElabFor {
                     id,
                     name,
+                    range,
                     body,
                     span,
-                    ..
                 } => {
                     *id = Some(self.register_local(owner, name, HirLocalKind::Loop, *span));
+                    self.register_expr_locals(owner, range);
                     self.register_block_locals(owner, body);
                 }
-                HirStmt::While { body, .. } => self.register_block_locals(owner, body),
+                HirStmt::While { cond, body, .. } => {
+                    self.register_expr_locals(owner, cond);
+                    self.register_block_locals(owner, body);
+                }
                 HirStmt::Expr(expr) => self.register_expr_locals(owner, expr),
                 HirStmt::Next { value, .. } => {
                     self.register_expr_locals(owner, value);

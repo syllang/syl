@@ -126,7 +126,8 @@ impl<'a> SvBackendValidator<'a> {
 
     fn check_expr(module_name: &str, expr: &SvExpr) -> Result<(), CompileError> {
         match expr {
-            SvExpr::Ident(_)
+            SvExpr::Dimension(_)
+            | SvExpr::Ident(_)
             | SvExpr::Int(_)
             | SvExpr::Bool(_)
             | SvExpr::Str(_)
@@ -344,7 +345,9 @@ impl SvSourceValidator {
         let mut out = Vec::new();
         let mut current = String::new();
         for ch in line.chars() {
-            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' {
+            // Preserve the escape prefix so a reference to \end does not
+            // close a procedural block.
+            if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '$' | '\\') {
                 current.push(ch);
             } else if !current.is_empty() {
                 out.push(current);

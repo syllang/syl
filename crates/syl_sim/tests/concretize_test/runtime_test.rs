@@ -1,5 +1,7 @@
 use super::*;
 use std::collections::VecDeque;
+#[path = "runtime_test/derived_width_test.rs"]
+mod derived_width_test;
 #[path = "runtime_test/fifo_test.rs"]
 mod fifo_test;
 #[path = "runtime_test/ram_test.rs"]

@@ -1,3 +1,4 @@
+mod aggregate;
 mod body;
 mod cdc_attr;
 mod cycles;
@@ -7,6 +8,9 @@ mod hardware;
 mod initializer;
 mod memory;
 mod pattern;
+mod returns;
+mod static_expansion;
+mod views;
 
 use super::consts::TirConstEnv;
 use super::enum_layout;
@@ -29,26 +33,43 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.record_def_binding(owner, BindingKind::Const);
-        self.check_const_cycle(owner, item, errors);
-        if let syl_hir::HirExprNode::Int(n) = item.value.node
-            && n > u128::from(u64::MAX)
-        {
-            errors.push(CompileError::lowering_at(
-                crate::TirError::TypeMismatch {
-                    expected: "a 64-bit nat".into(),
-                    actual: n.to_string(),
-                },
-                item.value.span(),
-            ));
+        let valid = self.check_const_initializer(&item.value, errors)?;
+        let natural = match &item.ty {
+            Some(ty) => ty.path_name() == Some("nat"),
+            None => self.infer_expr_type(owner, &item.value) == super::TirType::Nat,
+        };
+        if valid {
+            let env = TirConstEnv::from_generics(owner, &[], self);
+            Self::record_recoverable(errors, env.check_unique_arguments(&item.value, self));
+            if natural {
+                // A global that folds in const MIR never builds a selector tree.
+                // Bound only expressions that could actually be emitted.
+                if let Err(error) = self.check_static_expansion(&item.value, true)
+                    && env.const_mir_value(&item.value, self).is_none()
+                {
+                    return Err(error);
+                }
+                Self::record_recoverable(errors, self.check_natural_value(&item.value, &env));
+            }
         }
         if let Some(ty) = &item.ty
             && let Some(ty) =
                 Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, ty))
         {
-            Self::record_recoverable(errors, self.check_hardware_type(&ty, &item.value));
+            if valid {
+                Self::record_recoverable(errors, self.check_hardware_type(&ty, &item.value));
+            }
+            if crate::tir::ScalarDomain::of(&ty).is_some() {
+                self.record_const_type(&item.value, &ty)?;
+            }
             self.record_binding_type(BindingRef::Def(owner), ty);
+        } else if item.ty.is_none() {
+            let inferred = self.infer_expr_type(owner, &item.value);
+            if crate::tir::ScalarDomain::of(&inferred).is_some() {
+                self.record_const_type(&item.value, &inferred)?;
+            }
+            self.record_binding_type(BindingRef::Def(owner), inferred);
         }
-        self.check_const_initializer(&item.value, errors)?;
         Self::record_recoverable(errors, self.record_phase(&item.value, Phase::Const));
         Ok(())
     }
@@ -67,7 +88,12 @@ impl TypePhaseChecker {
         {
             self.record_binding_type(BindingRef::Def(owner), ty);
         }
-        self.check_fn_body(owner, item, errors)
+        // Unregistered sources can share byte offsets. Only this body's
+        // diagnostics can account for one of its failing return values.
+        let mut body_errors = Vec::new();
+        let result = self.check_fn_body(owner, item, &mut body_errors);
+        errors.extend(body_errors);
+        result
     }
 
     pub(super) fn check_bundle(
@@ -77,9 +103,7 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.check_generics(owner, &item.generics, errors)?;
-        for field in &item.fields {
-            Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, &field.ty));
-        }
+        self.check_field_declarations(owner, &item.name, &item.fields, errors);
         self.check_value_type_recursion(
             owner,
             &item.fields,
@@ -108,9 +132,8 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.check_generics(owner, &item.generics, errors)?;
-        for field in &item.fields {
-            Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, &field.ty));
-        }
+        let fields = self.check_field_declarations(owner, &item.name, &item.fields, errors);
+        views::check(item, &fields, errors);
         Ok(())
     }
 
@@ -133,6 +156,7 @@ impl TypePhaseChecker {
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         let owner = self.current_owner()?;
+        let before = errors.len();
         self.check_generics(owner, &item.generics, errors)?;
         self.check_params(owner, &item.params, errors)?;
         self.check_cdc_attrs(
@@ -146,6 +170,9 @@ impl TypePhaseChecker {
         }
         let env = TirConstEnv::from_generics(owner, &item.generics, self);
         self.check_hardware_block(&item.body, &env, HardwareBlockMode::Normal, errors)?;
+        if errors.len() == before {
+            self.check_annotations(owner, item, errors);
+        }
         Ok(())
     }
 
@@ -192,7 +219,15 @@ impl TypePhaseChecker {
                     Self::record_recoverable(errors, self.type_from_mir_type_ref(owner, kind))
             {
                 if let Some(default) = &generic.default {
-                    self.check_const_initializer(default, errors)?;
+                    let valid = self.check_const_initializer(default, errors)?;
+                    // A specialized call checks only the defaults it actually uses.
+                    if valid && self.pending_specializations.is_none() {
+                        let env = TirConstEnv::from_generics(owner, &[], self);
+                        Self::record_recoverable(
+                            errors,
+                            self.check_default_arithmetic(default, &env, ty == super::TirType::Nat),
+                        );
+                    }
                     let actual = self.infer_expr_type(owner, default);
                     if actual != ty {
                         errors.push(CompileError::lowering_at(
@@ -282,27 +317,37 @@ impl TypePhaseChecker {
         {
             self.record_binding_type(BindingRef::Def(owner), ty);
         }
-        self.check_map_expr(&map.body, errors)?;
-        if map.body.span().start != map.body.span().end
+        let mut body_errors = Vec::new();
+        let result = self.check_map_expr(&map.body, &mut body_errors);
+        if result.is_ok()
+            && map.body.span().start != map.body.span().end
             && let Some(expected) = self
                 .binding_types
                 .get(&BindingRef::Def(owner))
                 .and_then(|id| self.type_table.get(*id))
         {
-            let actual = self.infer_expr_type(owner, &map.body);
-            if self.expr_compatible_for_return(expected, &map.body) {
-                Self::record_recoverable(errors, self.check_hardware_type(expected, &map.body));
-            } else {
-                errors.push(CompileError::lowering_at(
-                    crate::TirError::ReturnTypeMismatch {
-                        expected: expected.label(),
-                        actual: actual.label(),
-                    },
-                    map.body.span(),
-                ));
+            let inferred = self.infer_expr_type(owner, &map.body);
+            if let Some(invalid) = returns::first_mismatch(&map.body, Phase::Comb, &|expr| {
+                let actual = self.infer_expr_type(owner, expr);
+                self.hardware_value_compatible(owner, expected, &actual, expr)
+            }) {
+                self.report_return_mismatch(
+                    expected,
+                    (&map.body, inferred),
+                    (invalid, Some(self.infer_expr_type(owner, invalid))),
+                    &mut body_errors,
+                );
+            } else if !self.types_compatible_for_return(expected, &inferred, false) {
+                // A literal-only result still needs the declared hardware width.
+                // Typed branches already checked their arms against that width.
+                Self::record_recoverable(
+                    &mut body_errors,
+                    self.check_hardware_type(expected, &map.body),
+                );
             }
         }
-        Ok(())
+        errors.extend(body_errors);
+        result
     }
 }
 

@@ -78,6 +78,24 @@ pub enum MirBinaryOp {
     Unsupported,
 }
 
+impl MirBinaryOp {
+    /// Evaluate arithmetic on natural dimensions. Invalid operations and
+    /// out-of-range results have no natural value.
+    pub fn eval_nat(self, a: u64, b: u64) -> Option<u64> {
+        use MirBinaryOp::*;
+        match self {
+            Add => a.checked_add(b),
+            Sub => a.checked_sub(b),
+            Mul => a.checked_mul(b),
+            Div => a.checked_div(b),
+            Rem => a.checked_rem(b),
+            Shr | AShr => Some(a.checked_shr(b.min(64) as u32).unwrap_or(0)),
+            Shl if b < 64 && a <= u64::MAX >> b => Some(a << b),
+            _ => None,
+        }
+    }
+}
+
 impl From<BinaryOp> for MirBinaryOp {
     fn from(op: BinaryOp) -> Self {
         match op {
@@ -206,6 +224,36 @@ impl MirTypeRef {
         }
     }
 
+    /// Keep a natural parameter default as a tree when its operands are
+    /// still symbolic. Only the arithmetic accepted in dimensions is
+    /// representable here. In particular this never executes a user call.
+    pub fn nat_argument(expr: &crate::HirBodyExpr) -> Option<Self> {
+        let value = MirConstExpr::from_nat_body(expr)?;
+        Some(Self {
+            kind: MirTypeKind::NatExpr(Box::new(value)),
+            span: expr.span(),
+        })
+    }
+
+    /// Construct a natural actual from an expression already bound in the
+    /// caller. Its identifiers must survive subsequent generic substitutions
+    /// and cannot resolve to constants of an inlined child.
+    pub fn nat_expression(mut value: MirConstExpr) -> Self {
+        value.bind_names();
+        Self {
+            span: value.span(),
+            kind: MirTypeKind::NatExpr(Box::new(value)),
+        }
+    }
+
+    /// Return the deferred value of an arithmetic type argument.
+    pub fn nat_expr(&self) -> Option<&MirConstExpr> {
+        match &self.kind {
+            MirTypeKind::NatExpr(value) => Some(value),
+            _ => None,
+        }
+    }
+
     /// Creates a placeholder for unsupported type expressions.
     pub fn unsupported(span: Span) -> Self {
         Self {
@@ -241,7 +289,7 @@ impl MirTypeRef {
                 base.type_name()
             }
             MirTypeKind::Array { elem, .. } => elem.type_name(),
-            MirTypeKind::Unsupported => None,
+            MirTypeKind::NatExpr(_) | MirTypeKind::Unsupported => None,
         }
     }
 
@@ -301,6 +349,10 @@ impl MirTypeRef {
                 .cloned()
                 .unwrap_or_else(|| self.clone()),
             MirTypeKind::Path(_) | MirTypeKind::Unsupported => self.clone(),
+            MirTypeKind::NatExpr(expr) => Self {
+                kind: MirTypeKind::NatExpr(Box::new(expr.subst_type_vars(replacements))),
+                span: self.span,
+            },
             MirTypeKind::Array { len, elem } => Self::array_type(
                 len.subst_type_vars(replacements),
                 elem.subst(replacements),
@@ -328,6 +380,8 @@ impl MirTypeRef {
 #[non_exhaustive]
 pub enum MirTypeKind {
     Path(Vec<String>),
+    /// A symbolic natural argument created by specializing a default.
+    NatExpr(Box<MirConstExpr>),
     Array {
         len: MirConstExpr,
         elem: Box<MirTypeRef>,
@@ -448,8 +502,31 @@ impl MirConstExpr {
     /// If this is an identifier constant, returns the name.
     pub fn ident(&self) -> Option<&str> {
         match &self.kind {
-            MirConstExprKind::Ident(name) => Some(name),
+            MirConstExprKind::Ident(name) | MirConstExprKind::BoundIdent(name) => Some(name),
             _ => None,
+        }
+    }
+
+    /// Return an identifier bound in the caller rather than a free name
+    /// that can be substituted or evaluated in the current scope.
+    pub fn bound_ident(&self) -> Option<&str> {
+        match &self.kind {
+            MirConstExprKind::BoundIdent(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    fn bind_names(&mut self) {
+        use MirConstExprKind::*;
+        match &mut self.kind {
+            Ident(name) => self.kind = BoundIdent(std::mem::take(name)),
+            Unary { expr, .. } => expr.bind_names(),
+            Binary { left, right, .. } => {
+                left.bind_names();
+                right.bind_names();
+            }
+            Builtin { args, .. } => args.iter_mut().for_each(Self::bind_names),
+            BoundIdent(_) | Nat(_) | Bool(_) | Unsupported => {}
         }
     }
 
@@ -459,6 +536,22 @@ impl MirConstExpr {
             MirConstExprKind::Nat(value) => Some(*value),
             _ => None,
         }
+    }
+
+    /// Construct a natural-valued dimension intrinsic with checked arity.
+    /// Predicates, unknown names and invalid argument counts are rejected.
+    pub fn nat_builtin(name: &str, args: Vec<Self>, span: Span) -> Option<Self> {
+        let op = crate::math::NatBuiltin::resolve(name)?;
+        if op == crate::math::NatBuiltin::IsPow2 || args.len() != op.arity() {
+            return None;
+        }
+        Some(Self {
+            kind: MirConstExprKind::Builtin {
+                name: name.into(),
+                args,
+            },
+            span,
+        })
     }
 
     /// The mathematical intrinsic and its operands in an array dimension.
@@ -471,9 +564,11 @@ impl MirConstExpr {
 
     /// Evaluate an array length using the caller's local and package constants.
     pub fn eval_nat(&self, resolve: &impl Fn(&str) -> Option<u64>) -> Option<u64> {
-        use MirBinaryOp::*;
         if let Some(n) = self.nat_value() {
             return Some(n);
+        }
+        if self.bound_ident().is_some() {
+            return None;
         }
         if let Some(name) = self.ident() {
             return resolve(name);
@@ -493,16 +588,7 @@ impl MirConstExpr {
         let (op, left, right) = self.binary()?;
         let a = left.eval_nat(resolve)?;
         let b = right.eval_nat(resolve)?;
-        match op {
-            Add => a.checked_add(b),
-            Sub => a.checked_sub(b),
-            Mul => a.checked_mul(b),
-            Div => a.checked_div(b),
-            Rem => a.checked_rem(b),
-            Shr | AShr => Some(a.checked_shr(b.min(64) as u32).unwrap_or(0)),
-            Shl if b < 64 && a <= u64::MAX >> b => Some(a << b),
-            _ => None,
-        }
+        op.eval_nat(a, b)
     }
 
     /// If this is a boolean constant, returns its value.
@@ -571,22 +657,68 @@ impl MirConstExpr {
                         .collect(),
                 },
             },
-            MirConstExprKind::Nat(_)
+            MirConstExprKind::BoundIdent(_)
+            | MirConstExprKind::Nat(_)
             | MirConstExprKind::Bool(_)
             | MirConstExprKind::Unsupported => self.clone(),
         }
     }
 
-    /// Try to interpret a `MirTypeRef` (used as a type argument) as a const expression.
-    ///
-    /// This is a **lossy conversion**: a type path like `["8"]` becomes `Nat(8)`,
-    /// `["true"]` becomes `Bool(true)`, and anything else becomes `Ident(name)`.
-    ///
-    /// Returns `None` if the type is not a single-segment path (for example an
-    /// array, generic, or multi-segment path used as a const argument — which
-    /// should not happen in well-formed code, but is treated conservatively
-    /// here).
+    fn from_nat_body(expr: &crate::HirBodyExpr) -> Option<Self> {
+        use crate::HirExprNode as E;
+        let span = expr.span();
+        match &expr.node {
+            E::Group(inner) => Self::from_nat_body(inner),
+            E::Int(n) => Some(Self::nat((*n).try_into().ok()?, span)),
+            E::Ident(name) => Some(Self::ident_expr(name.clone(), span)),
+            E::Binary { op, left, right }
+                if matches!(
+                    op,
+                    BinaryOp::Add
+                        | BinaryOp::Sub
+                        | BinaryOp::Mul
+                        | BinaryOp::Div
+                        | BinaryOp::Rem
+                        | BinaryOp::Shl
+                        | BinaryOp::Shr
+                        | BinaryOp::AShr
+                ) =>
+            {
+                Some(Self::binary_expr(
+                    (*op).into(),
+                    Self::from_nat_body(left)?,
+                    Self::from_nat_body(right)?,
+                    span,
+                ))
+            }
+            E::Call { callee, args } if args.iter().all(|a| a.name.is_none()) => {
+                let E::Ident(name) = &callee.node else {
+                    return None;
+                };
+                let args = args
+                    .iter()
+                    .map(|a| Self::from_nat_body(&a.value))
+                    .collect::<Option<_>>()?;
+                Self::nat_builtin(name, args, span)
+            }
+            _ => None,
+        }
+    }
+
+    /// Match the forms that can safely replace a constant in a dimension.
+    /// A qualified path must never be shortened to its final segment.
     fn from_type_arg(ty: &MirTypeRef) -> Option<Self> {
+        if let Some(expr) = ty.nat_expr() {
+            return Some(expr.clone());
+        }
+        if let Some(args) = ty.args() {
+            let name = ty.type_name()?;
+            let args = args
+                .iter()
+                .map(Self::from_type_arg)
+                .collect::<Option<_>>()?;
+            return Self::nat_builtin(name, args, ty.span());
+        }
         let [name] = ty.path()? else {
             return None;
         };
@@ -615,6 +747,7 @@ mod tests;
 #[non_exhaustive]
 pub enum MirConstExprKind {
     Ident(String),
+    BoundIdent(String),
     Builtin {
         name: String,
         args: Vec<MirConstExpr>,

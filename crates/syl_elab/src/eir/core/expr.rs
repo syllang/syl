@@ -105,6 +105,16 @@ pub(crate) enum EirExpr {
 }
 
 impl EirExpr {
+    // Widths resolve at elaboration. Hardware reads only track data operands.
+    // Keep the index of a part-select because it can be a runtime value.
+    pub(crate) fn call_data_args<'a>(name: &str, args: &'a [Self]) -> &'a [Self] {
+        match (name, args) {
+            ("$resize", [_, _]) => &args[1..],
+            ("$part_select", [_, _, _]) => &args[..2],
+            _ => args,
+        }
+    }
+
     pub(crate) fn ident(name: impl Into<String>) -> Self {
         Self::Ident(name.into())
     }

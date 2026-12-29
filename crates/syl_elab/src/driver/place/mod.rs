@@ -1,5 +1,5 @@
-use crate::eir::{EirBinaryOp, EirBound, EirExpr, EirPlace, EirUnaryOp};
-use std::collections::BTreeMap;
+use crate::eir::{EirBinaryOp, EirBound, EirExpr, EirGuard, EirPlace, EirUnaryOp};
+use std::collections::{BTreeMap, BTreeSet};
 use syl_hw::ObjectId;
 
 mod bounds;
@@ -53,26 +53,22 @@ impl DriverObject {
 
 #[non_exhaustive]
 pub(crate) struct DriverObjectTable {
-    objects: BTreeMap<(String, String), ObjectId>,
-    widths: BTreeMap<ObjectId, DriverBound>,
+    objects: BTreeMap<(String, String), Vec<(EirGuard, ObjectId)>>,
+    bounds: Vec<(String, DriverBound)>,
+    memories: BTreeSet<ObjectId>,
+    parameters: BTreeSet<(String, String)>,
+    symbolic_arrays: BTreeMap<ObjectId, (DriverBound, DriverBound)>,
 }
 
 impl DriverObjectTable {
     pub(crate) fn new() -> Self {
         Self {
             objects: BTreeMap::new(),
-            widths: BTreeMap::new(),
+            bounds: Vec::new(),
+            memories: BTreeSet::new(),
+            parameters: BTreeSet::new(),
+            symbolic_arrays: BTreeMap::new(),
         }
-    }
-
-    pub(crate) fn intern(&mut self, module: &str, name: &str) -> ObjectId {
-        let key = (module.to_string(), name.to_string());
-        if let Some(id) = self.objects.get(&key) {
-            return *id;
-        }
-        let id = ObjectId::new(self.objects.len());
-        self.objects.insert(key, id);
-        id
     }
 
     pub(crate) fn intern_with_bound(
@@ -80,44 +76,124 @@ impl DriverObjectTable {
         module: &str,
         name: &str,
         width: &EirBound,
+        scope: &EirGuard,
     ) -> ObjectId {
-        let id = self.intern(module, name);
-        self.widths.insert(id, DriverBound::from_eir_bound(width));
+        let declarations = self
+            .objects
+            .entry((module.to_string(), name.to_string()))
+            .or_default();
+        if let Some((_, id)) = declarations.iter().find(|(guard, _)| guard == scope) {
+            return *id;
+        }
+        let id = ObjectId::new(self.bounds.len());
+        // Preserve the separate length and stride for e.g. [N+1] UInt<W>.
+        // A comparison in elements avoids expanding (N+1)*W into a sum.
+        if let EirExpr::Binary {
+            op: EirBinaryOp::Mul,
+            left,
+            right,
+        } = width.expr()
+            && !matches!(right.as_ref(), EirExpr::Int(_))
+        {
+            let stride = DriverBound::from_eir_expr(right);
+            if stride.value().is_none() {
+                self.symbolic_arrays
+                    .insert(id, (DriverBound::from_eir_expr(left), stride));
+            }
+        }
+        self.bounds
+            .push((module.to_owned(), DriverBound::from_eir_bound(width)));
+        declarations.push((scope.clone(), id));
         id
     }
 
     pub(crate) fn width(&self, id: ObjectId) -> Option<&DriverBound> {
-        self.widths.get(&id)
+        self.bounds.get(id.get()).map(|(_, width)| width)
     }
 
-    pub(crate) fn sibling_width(&self, root: ObjectId, name: &str) -> Option<u64> {
-        let ((module, _), _) = self.objects.iter().find(|(_, id)| **id == root)?;
-        self.width(self.object_id(module, name)?)?.value()
+    pub(crate) fn array_length(
+        &self,
+        root: ObjectId,
+        stride: &DriverBound,
+    ) -> Option<&DriverBound> {
+        let (length, width) = self.symbolic_arrays.get(&root)?;
+        width.has_same_formula(stride).then_some(length)
     }
 
-    pub(crate) fn object_id(&self, module: &str, name: &str) -> Option<ObjectId> {
+    pub(crate) fn mark_parameter(&mut self, module: &str, name: &str) {
+        self.parameters.insert((module.to_owned(), name.to_owned()));
+    }
+
+    pub(crate) fn is_parameter(&self, root: ObjectId, name: &str, scope: &EirGuard) -> bool {
+        self.bounds.get(root.get()).is_some_and(|(module, _)| {
+            self.parameters.contains(&(module.clone(), name.to_owned()))
+                && self.sibling_id(root, name, scope).is_none()
+        })
+    }
+
+    pub(crate) fn mark_memory(&mut self, id: ObjectId) {
+        self.memories.insert(id);
+    }
+
+    fn sibling_id(&self, root: ObjectId, name: &str, scope: &EirGuard) -> Option<ObjectId> {
+        // The index can be declared below the array being indexed.
+        let (module, _) = self.bounds.get(root.get())?;
+        self.object_id(module, name, scope)
+    }
+
+    pub(crate) fn sibling_width(
+        &self,
+        root: ObjectId,
+        name: &str,
+        scope: &EirGuard,
+    ) -> Option<u64> {
+        self.width(self.sibling_id(root, name, scope)?)?.value()
+    }
+
+    pub(crate) fn indexed_width(
+        &self,
+        root: ObjectId,
+        name: &str,
+        scope: &EirGuard,
+    ) -> Option<u64> {
+        let id = self.sibling_id(root, name, scope)?;
+        if self.memories.contains(&id) {
+            self.width(id)?.value()
+        } else {
+            Some(1)
+        }
+    }
+
+    pub(crate) fn object_id(&self, module: &str, name: &str, scope: &EirGuard) -> Option<ObjectId> {
+        // Generate blocks may reuse physical names, including at different
+        // widths. Resolve the closest enclosing declaration for each access.
         self.objects
-            .get(&(module.to_string(), name.to_string()))
-            .copied()
-    }
-
-    fn object(&self, module: &str, name: &str) -> Option<DriverObject> {
-        self.objects
-            .get(&(module.to_string(), name.to_string()))
-            .copied()
-            .map(|id| DriverObject::new(id, name))
+            .get(&(module.to_string(), name.to_string()))?
+            .iter()
+            .filter(|(guard, _)| scope.frames().starts_with(guard.frames()))
+            .max_by_key(|(guard, _)| guard.frames().len())
+            .map(|(_, id)| *id)
     }
 }
 
 #[non_exhaustive]
 pub(crate) struct DriverPlaceResolver<'module, 'objects> {
     module: &'module str,
+    scope: &'module EirGuard,
     objects: &'objects DriverObjectTable,
 }
 
 impl<'module, 'objects> DriverPlaceResolver<'module, 'objects> {
-    pub(crate) fn new(module: &'module str, objects: &'objects DriverObjectTable) -> Self {
-        Self { module, objects }
+    pub(crate) fn new(
+        module: &'module str,
+        scope: &'module EirGuard,
+        objects: &'objects DriverObjectTable,
+    ) -> Self {
+        Self {
+            module,
+            scope,
+            objects,
+        }
     }
 
     pub(crate) fn resolve_place(&self, place: &EirPlace) -> Result<DriverPlace, DriverPlaceError> {
@@ -143,8 +219,8 @@ impl<'module, 'objects> DriverPlaceResolver<'module, 'objects> {
 
     fn ident_place(&self, name: &str) -> Result<DriverPlace, DriverPlaceError> {
         self.objects
-            .object(self.module, name)
-            .map(DriverPlace::Object)
+            .object_id(self.module, name, self.scope)
+            .map(|id| DriverPlace::Object(DriverObject::new(id, name)))
             .ok_or_else(|| DriverPlaceError::UnknownObject {
                 module: self.module.to_string(),
                 name: name.to_string(),
@@ -342,6 +418,56 @@ impl DriverExpr {
             Self::Call { args, .. } => args.iter().any(|expr| expr.references_root(root)),
             Self::Int(_) | Self::Bool(_) | Self::Str(_) | Self::Zero => false,
         }
+    }
+
+    // Unrolling a generate loop substitutes its index but preserves the
+    // enclosing additions. Collect at most one name and a checked offset.
+    fn index_sum(&self, resolve: &impl Fn(&str) -> Option<u64>) -> Option<(Option<&str>, u64)> {
+        match self {
+            Self::Int(value) => Some((None, *value)),
+            Self::Ident(name) => match resolve(name) {
+                Some(value) => Some((None, value)),
+                None => Some((Some(name), 0)),
+            },
+            Self::Binary {
+                op: EirBinaryOp::Add,
+                left,
+                right,
+            } => {
+                let (a, x) = left.index_sum(resolve)?;
+                let (b, y) = right.index_sum(resolve)?;
+                if a.is_some() && b.is_some() {
+                    return None;
+                }
+                Some((a.or(b), x.checked_add(y)?))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn constant_index(&self) -> Option<u64> {
+        let (name, offset) = self.index_sum(&|_| None)?;
+        name.is_none().then_some(offset)
+    }
+
+    // The caller must establish that the name is a static parameter or the
+    // current generate index. Runtime arithmetic could wrap.
+    pub(crate) fn index_with_offset(&self) -> Option<(&str, u64)> {
+        let (name, offset) = self.index_sum(&|_| None)?;
+        Some((name?, offset))
+    }
+
+    /// Resolve static parameters in a sum with exactly one occurrence of
+    /// the induction variable. The loop shadows any outer binding of its name.
+    pub(crate) fn static_index_offset(
+        &self,
+        index: &str,
+        resolve: impl Fn(&str) -> Option<u64>,
+    ) -> Option<u64> {
+        let (name, offset) = self.index_sum(&|name| {
+            if name == index { None } else { resolve(name) }
+        })?;
+        (name == Some(index)).then_some(offset)
     }
 
     pub(crate) fn as_int(&self) -> Option<u64> {

@@ -454,6 +454,8 @@ pub struct Attribute {
 #[non_exhaustive]
 pub struct ViewDecl {
     pub name: String,
+    /// The view identifier, or the declaration span for a synthetic view.
+    pub name_span: Span,
     pub fields: Vec<ViewField>,
     pub span: Span,
 }
@@ -465,6 +467,8 @@ pub struct ViewField {
     pub doc: Option<String>,
     pub dir: ViewDirection,
     pub name: String,
+    /// The referenced identifier, or the member span for a synthetic field.
+    pub name_span: Span,
     pub span: Span,
 }
 

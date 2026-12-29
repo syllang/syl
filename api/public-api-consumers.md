@@ -9,6 +9,10 @@ below or in a more specific item-level note.
 Stable facade for embedding applications and downstream tools that need parsing, sessions,
 queries, diagnostics, and SystemVerilog emission without depending on compiler internals.
 
+## syl_csr
+
+CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+
 ## syl_elab
 
 Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata,
@@ -64,6 +68,11 @@ Reference and accelerated simulation engines consume concrete design arenas, sou
 All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and
 diagnostics.
 
+## syl_sv_names
+
+Module naming in elaboration and SystemVerilog emission share keyword rules.
+External-IP adapters can require a simple identifier when they lack escape support.
+
 ## syl_syntax
 
 Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST,
@@ -77,8 +86,27 @@ right-hand text identifies the consumers that justify keeping that exact public 
 exported; adding or changing a surface line requires updating this section.
 
 <!-- public-api-consumers:start -->
+- `syl_csr|method|syl_csr::RegisterMap::c_header|fn(self: &Self) -> String` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|method|syl_csr::RegisterMap::markdown|fn(self: &Self) -> String` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|method|syl_csr::RegisterMap::name|fn(self: &Self) -> &str` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|method|syl_csr::RegisterMap::parse_toml|fn(file: &SourceFile) -> Result<Self, Vec<Diagnostic>>` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|method|syl_csr::RegisterMap::rust|fn(self: &Self) -> String` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|method|syl_csr::RegisterMap::syl|fn(self: &Self) -> String` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
+- `syl_csr|struct|syl_csr::RegisterMap|public` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
 - `syl_elab|enum|syl_elab::metadata::model::HardwareCellSummaryBuilderError|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|enum|syl_elab::metadata::model::HardwareCreateKind|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|enum|syl_elab::specialization::ParamValue|public` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|field|syl_elab::specialization::path::Generate::iteration|Option<(String, u64)>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|field|syl_elab::specialization::path::Generate::label|String` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|field|syl_elab::specialization::path::SourceName::expansions|Vec<String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|field|syl_elab::specialization::path::SourceName::name|String` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|field|syl_elab::specialization::path::SourceName::path|String` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|function|syl_elab::specialization::bindings|fn(module: &syl_hw::ParametricHwModule, overrides: &Bindings) -> std::result::Result<Bindings, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|function|syl_elab::specialization::constant::dimension|fn(source: &str, env: &super::Bindings) -> std::result::Result<u32, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|function|syl_elab::specialization::constant::eval|fn(expr: &syl_hw::HwExpr, env: &super::Bindings) -> std::result::Result<u64, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|function|syl_elab::specialization::constant::number|fn(source: &str, env: &super::Bindings) -> std::result::Result<u64, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|function|syl_elab::specialization::instance_parameters|fn(module: &syl_hw::ParametricHwModule, instance: &syl_hw::HwInstance, parent: &Bindings, path: &str) -> std::result::Result<Bindings, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|function|syl_elab::specialization::path::qualify_local_paths|fn(objects: impl IntoIterator<Item = (&mut String, &str, Option<usize>)>) -> Result<(), String>` - Native simulation and hardware inspection share unambiguous wave paths for returned fields and child locals.
 - `syl_elab|method|syl_elab::metadata::model::HardwareCellSummary::builder|fn(callable: impl Into<String>, instance: impl Into<String>, origin: HwOrigin) -> HardwareCellSummaryBuilder` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::metadata::model::HardwareCellSummary::callable|fn(self: &Self) -> &str` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::metadata::model::HardwareCellSummary::creates|fn(self: &Self) -> &[String]` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
@@ -105,6 +133,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::origin|fn(self: &Self) -> &HwOrigin` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::target_place|fn(self: &Self) -> &HwPlace` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::target|fn(self: &Self) -> &str` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|method|syl_elab::metadata::model::HardwareMetadata::cdc_crossings|fn(self: &Self, canonical_path: &[String]) -> &[SummaryCdcCrossing]` - Hardware inspection reports the same canonical crossing contracts used by design checks.
 - `syl_elab|method|syl_elab::metadata::model::HardwareMetadata::cell_summaries|fn(self: &Self) -> &[HardwareCellSummary]` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::metadata::model::HardwareMetadata::create_facts|fn(self: &Self) -> &[HardwareCreateFact]` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::metadata::model::HardwareMetadata::debug_dump|fn(self: &Self) -> String` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
@@ -181,6 +210,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|method|syl_elab::pipeline::output::MapIrStage::resolved_local_ref_count|fn(self: &Self) -> usize` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::pipeline::output::MapIrStage::resolved_param_count|fn(self: &Self) -> usize` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::pipeline::stage::ElabStage::build_raw_eir|fn(self: &Self, const_mir: &ConstMirStage, map_ir: &MapIrStage) -> Result<EirBuildStage, CompileError>` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|method|syl_elab::specialization::path::SourceName::from_binding|fn(parent: &str, generates: &[Generate], binding: &str, origin: &HwOrigin) -> Self` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|method|syl_elab::specialization::path::SourceName::from_physical|fn(parent: &str, generates: &[Generate], physical: &str, origin: &HwOrigin) -> Self` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|struct|syl_elab::metadata::model::HardwareCellSummaryBuilder|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|struct|syl_elab::metadata::model::HardwareCellSummary|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|struct|syl_elab::metadata::model::HardwareCreateFact|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
@@ -198,6 +229,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|struct|syl_elab::pipeline::output::ElaborationOutput|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|struct|syl_elab::pipeline::output::MapIrStage|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|struct|syl_elab::pipeline::stage::ElabStage|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|struct|syl_elab::specialization::path::Generate|public` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|struct|syl_elab::specialization::path::SourceName|public` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|type_alias|syl_elab::specialization::Bindings|std::collections::BTreeMap<String, ParamValue>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|use|CompileError|named|source=syl_sema::CompileError` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|ConstMirStage|named|source=output::ConstMirStage` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|ConstMirStage|named|source=pipeline::ConstMirStage` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
@@ -217,6 +251,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|use|ElabStage|named|source=stage::ElabStage` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|ElaborationOutput|named|source=output::ElaborationOutput` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|ElaborationOutput|named|source=pipeline::ElaborationOutput` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|use|Generate|named|source=path::Generate` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|HardwareCellSummaryBuilder|named|source=metadata::HardwareCellSummaryBuilder` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|HardwareCellSummaryBuilder|named|source=model::HardwareCellSummaryBuilder` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|HardwareCellSummary|named|source=metadata::HardwareCellSummary` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
@@ -235,21 +270,32 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|use|HardwareReadFact|named|source=model::HardwareReadFact` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|MapIrStage|named|source=output::MapIrStage` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|use|MapIrStage|named|source=pipeline::MapIrStage` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|use|SourceName|named|source=path::SourceName` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|use|dimension|named|source=constant::dimension` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|use|eval|named|source=constant::eval` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|use|number|named|source=constant::number` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|use|qualify_local_paths|named|source=path::qualify_local_paths` - Native simulation and hardware inspection share unambiguous wave paths for returned fields and child locals.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCellSummaryBuilderError::UninitializedField|(&str)` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCellSummaryBuilderError::ValidationError|(::derive_builder::export::core::string::String)` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Memory|unit` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Signal|unit` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|variant|syl_elab::metadata::model::HardwareCreateKind::Storage|unit` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|variant|syl_elab::specialization::ParamValue::Bool|(bool)` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|variant|syl_elab::specialization::ParamValue::Nat|(u64)` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_emit|enum|syl_emit::CompileError|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|enum|syl_emit::VerilogError|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|field|syl_emit::files::EmitOptions::header_comment|bool` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|field|syl_emit::files::EmitOptions::source_comments|bool` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|function|syl_emit::symbols::generate_else_label|fn(label: &str) -> String` - The trace command resolves generated VCD scopes using the labels emitted by the backend.
 - `syl_emit|method|syl_emit::CompileError::invalid_hwir|fn(report: syl_hw::HwValidationReport) -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::CompileError::unsupported_hwir|fn(message: impl Into<String>) -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::CompileError::verilog|fn(kind: VerilogError) -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::debug_dump|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<String, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit_files_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvBundle, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit_files|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<EmittedSvBundle, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|method|syl_emit::SystemVerilogBackend::emit_mapped_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: Option<&str>, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvSource, CompileError>` - CLI and build integrations emit one dependency-ordered top closure with source locations and external RTL references.
+- `syl_emit|method|syl_emit::SystemVerilogBackend::emit_top_files_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: &str, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<EmittedSvBundle, CompileError>` - CLI and build integrations emit one dependency-ordered top closure with source locations and external RTL references.
+- `syl_emit|method|syl_emit::SystemVerilogBackend::emit_top_with_options|fn(self: &Self, hwir: &ParametricHwDesign, top: &str, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>` - CLI and build integrations emit one dependency-ordered top closure with source locations and external RTL references.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<String, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::new|fn() -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
@@ -262,23 +308,51 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_emit|method|syl_emit::files::EmittedSvFile::canonical_path|fn(self: &Self) -> &[String]` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::files::EmittedSvFile::content|fn(self: &Self) -> &str` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::files::EmittedSvFile::file_name|fn(self: &Self) -> &str` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|method|syl_emit::files::EmittedSvFile::module_map|fn(self: &Self) -> &SvModuleMap` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
 - `syl_emit|method|syl_emit::files::EmittedSvFile::module_name|fn(self: &Self) -> &str` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|method|syl_emit::files::EmittedSvFile::symbols|fn(self: &Self) -> &[SvSymbol]` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
 - `syl_emit|method|syl_emit::files::SourceLocation::file|fn(self: &Self) -> &str` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::files::SourceLocation::line|fn(self: &Self) -> usize` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::files::SourceLocation::new|fn(file: impl Into<String>, line: usize) -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|method|syl_emit::symbols::EmittedSvSource::content|fn(self: &Self) -> &str` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::EmittedSvSource::modules|fn(self: &Self) -> &[SvModuleMap]` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvModuleMap::canonical_path|fn(self: &Self) -> &[String]` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvModuleMap::module_name|fn(self: &Self) -> &str` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvModuleMap::symbols|fn(self: &Self) -> &[SvSymbol]` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::depth|fn(self: &Self) -> Option<&str>` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::direction|fn(self: &Self) -> Option<&str>` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::end_byte|fn(self: &Self) -> usize` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::is_external_target|fn(self: &Self) -> bool` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::kind|fn(self: &Self) -> &str` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::name|fn(self: &Self) -> &str` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::origin|fn(self: &Self) -> Option<&HwOrigin>` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::scope|fn(self: &Self) -> &[String]` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::source_name|fn(self: &Self) -> Option<&str>` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::start_byte|fn(self: &Self) -> usize` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::target_canonical_path|fn(self: &Self) -> &[String]` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::target|fn(self: &Self) -> Option<&str>` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|method|syl_emit::symbols::SvSymbol::width|fn(self: &Self) -> Option<&str>` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
 - `syl_emit|struct|syl_emit::SystemVerilogBackend|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|struct|syl_emit::files::EmitOptions|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|struct|syl_emit::files::EmittedSvBundle|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|struct|syl_emit::files::EmittedSvFile|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|struct|syl_emit::files::SourceLocation|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|struct|syl_emit::symbols::EmittedSvSource|public` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|struct|syl_emit::symbols::SvModuleMap|public` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|struct|syl_emit::symbols::SvSymbol|public` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
 - `syl_emit|trait_method|syl_emit::files::SourceLocationLookup::lookup|fn(self: &Self, source_index: usize, byte_offset: usize) -> Option<SourceLocation>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|trait|syl_emit::files::SourceLocationLookup|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|use|EmitOptions|named|source=files::EmitOptions` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|use|EmittedSvBundle|named|source=files::EmittedSvBundle` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|use|EmittedSvFile|named|source=files::EmittedSvFile` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|use|EmittedSvSource|named|source=symbols::EmittedSvSource` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
 - `syl_emit|use|SourceLocationLookup|named|source=files::SourceLocationLookup` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|use|SourceLocation|named|source=files::SourceLocation` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|use|SvModuleMap|named|source=symbols::SvModuleMap` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|use|SvSymbol|named|source=symbols::SvSymbol` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|use|generate_else_label|named|source=symbols::generate_else_label` - The trace command resolves generated VCD scopes using the labels emitted by the backend.
 - `syl_emit|variant|syl_emit::CompileError::InvalidHwir|{ report: syl_hw::HwValidationReport }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|variant|syl_emit::CompileError::Top|(syl_hw::HwSelectionError)` - CLI and build integrations emit one dependency-ordered top closure with source locations and external RTL references.
 - `syl_emit|variant|syl_emit::CompileError::UnsupportedHwir|{ message: String }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|variant|syl_emit::CompileError::Verilog|{ kind: VerilogError }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|variant|syl_emit::VerilogError::MismatchedDelimiter|{ open: char, open_line: usize, close: char, line: usize }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
@@ -470,10 +544,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|field|syl_hir::model::item::HirStructItem::name|String` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirStructItem::span|syl_span::Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewDecl::fields|Vec<HirViewField>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|field|syl_hir::model::item::HirViewDecl::name_span|syl_span::Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewDecl::name|String` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewDecl::span|syl_span::Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewField::direction|HirViewDirection` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewField::doc|Option<String>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|field|syl_hir::model::item::HirViewField::name_span|syl_span::Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewField::name|String` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::item::HirViewField::span|syl_span::Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|function|syl_hir::math::is_bit_builtin|fn(name: &str) -> bool` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -547,7 +623,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|method|syl_hir::model::HirDesign::packages|fn(self: &Self) -> &Vec<HirPackage>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::HirDesign::receiver_type|fn(self: &Self, base: &HirBodyExpr) -> Option<DefId>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::HirDesign::register_extension_method|fn(self: &mut Self, receiver: DefId, name: String, method: DefId)` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
-- `syl_hir|method|syl_hir::model::HirDesign::relocated|fn(self: &Self, map: &dyn Fn) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::HirDesign::relocated|fn(self: &Self, map: &dyn Fn(Span) -> Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::HirDesign::resolved_type_def_for_ref|fn(self: &Self, type_ref: &HirTypeRef) -> Option<DefId>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::HirDesign::semantic_summary_count|fn(self: &Self) -> usize` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::HirDesign::source_def_ids|fn(self: &Self, source: syl_span::SourceId) -> Vec<DefId>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -575,6 +651,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|method|syl_hir::model::body::HirCallArg::span|fn(self: &Self) -> Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::body::HirExpr::id|fn(self: &Self) -> ExprId` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::body::HirExpr::span|fn(self: &Self) -> Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::body::HirNamedExpr::span|fn(self: &Self) -> Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::body::HirStmt::span|fn(self: &Self) -> Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::callable::HirCallable::callable_item|fn(self: &Self) -> Option<&HirCallableItem>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::callable::HirCallable::params|fn(self: &Self) -> &[HirSignatureParam]` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -582,14 +659,17 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|method|syl_hir::model::enum_variant::HirEnumVariant::new|fn(enum_def: DefId, name: impl Into<String>, value: u64, span: Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::enum_variant::HirEnumVariantKey::new|fn(enum_def: DefId, name: impl Into<String>) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::item::HirSignatureParam::is_receiver|fn(self: &Self) -> bool` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::type_ref::MirBinaryOp::eval_nat|fn(self: Self, a: u64, b: u64) -> Option<u64>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::binary_expr|fn(op: MirBinaryOp, left: MirConstExpr, right: MirConstExpr, span: Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::binary|fn(self: &Self) -> Option<(MirBinaryOp, &MirConstExpr, &MirConstExpr)>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bool_value_expr|fn(value: bool, span: Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bool_value|fn(self: &Self) -> Option<bool>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::bound_ident|fn(self: &Self) -> Option<&str>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::builtin|fn(self: &Self) -> Option<(&str, &[Self])>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
-- `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::eval_nat|fn(self: &Self, resolve: &impl Fn) -> Option<u64>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::eval_nat|fn(self: &Self, resolve: &impl Fn(&str) -> Option<u64>) -> Option<u64>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::ident_expr|fn(name: String, span: Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::ident|fn(self: &Self) -> Option<&str>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::nat_builtin|fn(name: &str, args: Vec<Self>, span: Span) -> Option<Self>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::nat_value|fn(self: &Self) -> Option<u64>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::nat|fn(value: u64, span: Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirConstExpr::span|fn(self: &Self) -> Span` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -600,6 +680,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|method|syl_hir::model::type_ref::MirTypeRef::array|fn(self: &Self) -> Option<(&MirConstExpr, &MirTypeRef)>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirTypeRef::generic_base|fn(self: &Self) -> Option<&MirTypeRef>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirTypeRef::generic_type|fn(base: MirTypeRef, args: Vec<MirTypeRef>, span: Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::type_ref::MirTypeRef::nat_argument|fn(expr: &crate::HirBodyExpr) -> Option<Self>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::type_ref::MirTypeRef::nat_expression|fn(value: MirConstExpr) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|method|syl_hir::model::type_ref::MirTypeRef::nat_expr|fn(self: &Self) -> Option<&MirConstExpr>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirTypeRef::path_name|fn(self: &Self) -> Option<&str>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirTypeRef::path_type|fn(path: Vec<String>, span: Span) -> Self` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|method|syl_hir::model::type_ref::MirTypeRef::path|fn(self: &Self) -> Option<&[String]>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -906,6 +989,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|enum|syl_hw::reset::HwPortDomain|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|enum|syl_hw::reset::HwResetMode|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|enum|syl_hw::reset::HwResetPolarity|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|enum|syl_hw::selection::HwSelectionError|public` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
 - `syl_hw|enum|syl_hw::validate::diagnostic::HwBindingKind|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|enum|syl_hw::validate::diagnostic::HwValidationDiagnostic|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|field|syl_hw::ids::ObjectId::0|usize` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -987,12 +1071,16 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|method|syl_hw::expr::HwSelectArm::new|fn(guard: HwExpr, value: HwExpr) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::expr::HwSelectArm::value|fn(self: &Self) -> &HwExpr` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::expr::HwSelectMode::is_unique|fn(self: &Self) -> bool` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
-- `syl_hw|method|syl_hw::format::FormatPiece::try_map|fn(self: &Self, expression: impl FnOnce, width_fn: impl FnOnce) -> Result<FormatPiece<F, V>, Err>` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|method|syl_hw::format::FormatPiece::try_map|fn(self: &Self, expression: impl FnOnce(&E) -> Result<F, Err>, width_fn: impl FnOnce(&W) -> Result<V, Err>) -> Result<FormatPiece<F, V>, Err>` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::ids::ObjectId::get|fn(self: Self) -> usize` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::ids::ObjectId::new|fn(value: usize) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::parametric::ParametricHwDesign::debug_dump|fn(self: &Self) -> String` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|method|syl_hw::parametric::ParametricHwDesign::memory_init_files|fn(self: &Self) -> impl Iterator<Item = &str>` - The CLI protects every declared memory image when planning generated files and waveforms.
 - `syl_hw|method|syl_hw::parametric::ParametricHwDesign::modules|fn(self: &Self) -> &[ParametricHwModule]` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::parametric::ParametricHwDesign::new|fn(modules: Vec<ParametricHwModule>) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|method|syl_hw::parametric::ParametricHwDesign::root_modules|fn(self: &Self) -> Result<Vec<&ParametricHwModule>, HwSelectionError>` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|method|syl_hw::parametric::ParametricHwDesign::select_top_including_extern|fn(self: &Self, name: &str) -> Result<HwSelection<'_>, HwSelectionError>` - Native simulation resolves explicitly modeled external tops and trace links their declared ports. Emission and hardware inspection require implemented tops.
+- `syl_hw|method|syl_hw::parametric::ParametricHwDesign::select_top|fn(self: &Self, name: &str) -> Result<HwSelection<'_>, HwSelectionError>` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
 - `syl_hw|method|syl_hw::parametric::ParametricHwItem::core|fn(item: HwItem, origin: HwOrigin) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::parametric::ParametricHwItem::origin|fn(self: &Self) -> &HwOrigin` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::parametric::ParametricHwModule::canonical_path|fn(self: &Self) -> &[String]` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1010,6 +1098,14 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|method|syl_hw::parametric::ParametricHwModule::with_origin|fn(self: Self, origin: Option<HwOrigin>) -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::place::HwPlace::display|fn(self: &Self) -> String` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::place::HwPlaceExpr::display|fn(self: &Self) -> String` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|method|syl_hw::reset::HwPortDomain::is_clock|fn(self: &Self) -> bool` - The build interface and board constraint checks identify clocks, resets, domain names and reset polarity on top-level ports.
+- `syl_hw|method|syl_hw::reset::HwPortDomain::is_reset|fn(self: &Self) -> bool` - The build interface and board constraint checks identify clocks, resets, domain names and reset polarity on top-level ports.
+- `syl_hw|method|syl_hw::reset::HwPortDomain::name|fn(self: &Self) -> Option<&str>` - The build interface and board constraint checks identify clocks, resets, domain names and reset polarity on top-level ports.
+- `syl_hw|method|syl_hw::reset::HwPortDomain::reset|fn(self: &Self) -> Option<(HwResetMode, HwResetPolarity)>` - The build interface and board constraint checks identify clocks, resets, domain names and reset polarity on top-level ports.
+- `syl_hw|method|syl_hw::selection::HwSelection::memory_init_files|fn(self: &Self) -> &[&str]` - Build and synthesis stage and protect the selected memory images, including files referenced inside generated branches.
+- `syl_hw|method|syl_hw::selection::HwSelection::modules|fn(self: &Self) -> &[&ParametricHwModule]` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|method|syl_hw::selection::HwSelection::target|fn(self: &Self, instance: &HwInstance) -> Result<&ParametricHwModule, HwSelectionError>` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|method|syl_hw::selection::HwSelection::top|fn(self: &Self) -> &ParametricHwModule` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
 - `syl_hw|method|syl_hw::validate::HwNormalizer::new|fn() -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::validate::HwNormalizer::normalize|fn(self: &Self, design: &ParametricHwDesign) -> Result<NormalizedParametricHwDesign<'a>, HwValidationReport>` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|method|syl_hw::validate::HwValidator::new|fn() -> Self` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1035,6 +1131,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|struct|syl_hw::ids::ObjectId|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|struct|syl_hw::parametric::ParametricHwDesign|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|struct|syl_hw::parametric::ParametricHwModule|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|struct|syl_hw::selection::HwSelection|public` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
 - `syl_hw|struct|syl_hw::validate::HwNormalizer|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|struct|syl_hw::validate::HwValidator|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|struct|syl_hw::validate::NormalizedParametricHwDesign|public` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1067,6 +1164,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|use|HwReset|named|source=design::HwReset` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|use|HwSelectArm|named|source=expr::HwSelectArm` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|use|HwSelectMode|named|source=expr::HwSelectMode` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|use|HwSelectionError|named|source=selection::HwSelectionError` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|use|HwSelection|named|source=selection::HwSelection` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
 - `syl_hw|use|HwUnaryOp|named|source=expr::HwUnaryOp` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|use|HwValidationDiagnostic|named|source=diagnostic::HwValidationDiagnostic` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|use|HwValidationDiagnostic|named|source=validate::HwValidationDiagnostic` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1171,6 +1270,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|variant|syl_hw::reset::HwResetMode::Sync|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::reset::HwResetPolarity::ActiveHigh|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::reset::HwResetPolarity::ActiveLow|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
+- `syl_hw|variant|syl_hw::selection::HwSelectionError::AmbiguousTop|{ name: String, paths: Vec<String> }` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|variant|syl_hw::selection::HwSelectionError::DuplicateModule|{ name: String }` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|variant|syl_hw::selection::HwSelectionError::ExternTop|{ name: String }` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|variant|syl_hw::selection::HwSelectionError::MismatchedTarget|{ instance: String, target: String, path: String }` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|variant|syl_hw::selection::HwSelectionError::UnknownTarget|{ instance: String, target: String }` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
+- `syl_hw|variant|syl_hw::selection::HwSelectionError::UnknownTop|{ name: String }` - Hardware consumers resolve exact top names and enumerate reachable implementations, roots and external dependencies.
 - `syl_hw|variant|syl_hw::validate::diagnostic::HwBindingKind::GenerateIndex|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::validate::diagnostic::HwBindingKind::GenerateLabel|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::validate::diagnostic::HwBindingKind::Instance|unit` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
@@ -1191,6 +1296,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::UnknownInstanceTarget|{ module: String, instance: String, target: String }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_hw|variant|syl_hw::validate::diagnostic::HwValidationDiagnostic::UnknownReference|{ module: String, name: String }` - Elaboration, emission, and backend validation code that consumes the hardware graph model.
 - `syl_lsp|method|syl_lsp::SylLanguageServer::new|fn(client: Client) -> Self` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
+- `syl_lsp|method|syl_lsp::SylLanguageServer::service|fn(no_std: bool) -> (LspService<Self>, tower_lsp::ClientSocket)` - The stdio runner and hosts with custom transports share one router that advertises and handles syl/inspect.
 - `syl_lsp|method|syl_lsp::SylLspServerRunner::new|fn() -> Self` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
 - `syl_lsp|method|syl_lsp::SylLspServerRunner::serve|fn(self: &Self)` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
 - `syl_lsp|method|syl_lsp::SylLspServerRunner::stdio|fn() -> Self` - The language-server binary and protocol adapter tests. Public items are intentionally narrow and protocol-facing.
@@ -1493,6 +1599,27 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|field|syl_sema::contract::SymbolKey::kind|SymbolKind` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|field|syl_sema::contract::SymbolKey::module|Vec<String>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|field|syl_sema::contract::SymbolKey::name|String` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::enumeration|syl_hir::DefId` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::owner|syl_hir::DefId` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::recovery|Option<String>` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::register|syl_hir::LocalId` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::reset|String` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::transitions|Vec<StateTransition>` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|field|syl_sema::tir::checked::fsm::StateTransition::from|String` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|field|syl_sema::tir::checked::fsm::StateTransition::span|syl_span::Span` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|field|syl_sema::tir::checked::fsm::StateTransition::to|String` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::clock|syl_hir::LocalId` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::flush|Option<syl_hir::LocalId>` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::owner|syl_hir::DefId` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::payload_in|syl_hir::LocalId` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::payload_out|syl_hir::LocalId` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::reset|syl_hir::LocalId` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::stages|Vec<PipelineStage>` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::stall|Option<syl_hir::LocalId>` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::valid_in|syl_hir::LocalId` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|field|syl_sema::tir::checked::pipeline::CheckedPipeline::valid_out|syl_hir::LocalId` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|field|syl_sema::tir::checked::pipeline::PipelineStage::payload|syl_hir::LocalId` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|field|syl_sema::tir::checked::pipeline::PipelineStage::valid|syl_hir::LocalId` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
 - `syl_sema|field|syl_sema::tir::type_system::id::TypeId::0|usize` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|function|syl_sema::contract::declaration_contracts|fn(module: &[String], text: &str, file: &syl_syntax::AstFile) -> Vec<DeclarationContract>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|function|syl_sema::contract::file_symbol_keys|fn(module: &[String], file: &syl_syntax::AstFile) -> Vec<SymbolKey>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -1501,6 +1628,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|function|syl_sema::contract::signature_stub_file|fn(file: &syl_syntax::AstFile) -> syl_syntax::AstFile` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|function|syl_sema::pipeline::aggregate::aggregate_owner_hir|fn(owners: &[(crate::contract::SymbolKey, &crate::pipeline::output::HirAnalysisOutput)]) -> crate::pipeline::output::HirAnalysisOutput` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|function|syl_sema::pipeline::aggregate::aggregate_owner_tir|fn(owners: &[(crate::contract::SymbolKey, &crate::pipeline::output::StageOutput<crate::pipeline::analysis::TirAnalysis>)]) -> crate::pipeline::output::StageOutput<crate::pipeline::analysis::TirAnalysis>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::binding::actual_formal::ActualFormalBinder::bind_in_order|fn(self: Self, callable_name: &str, args: impl IntoIterator<Item = (Option<&str>, Span, T)>) -> Result<Option<Vec<T>>, CompileError>` - Syl constant MIR and syl_elab constant lowering share formal-slot order for mixed named and positional calls.
 - `syl_sema|method|syl_sema::binding::actual_formal::ActualFormalBinder::is_used|fn(self: &Self, name: &str) -> bool` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::binding::actual_formal::ActualFormalBinder::new|fn(formals: &[F]) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::binding::actual_formal::ActualFormalBinder::resolve|fn(self: &mut Self, callable_name: &str, arg_name: Option<&str>, arg_span: Span) -> Result<&F, CompileError>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -1509,7 +1637,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::contract::SymbolKey::new|fn(module: Vec<String>, kind: SymbolKind, name: impl Into<String>, discriminator: u32) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::diagnostic::error::CapabilityError::code|fn(self: &Self) -> &str` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::diagnostic::error::CompileError::diagnostic|fn(self: &Self) -> &Diagnostic` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|method|syl_sema::diagnostic::error::CompileError::driver_error_with_related|fn(kind: impl Into<LoweringError>, span: Span, related: impl IntoIterator) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::diagnostic::error::CompileError::driver_error_with_related|fn(kind: impl Into<LoweringError>, span: Span, related: impl IntoIterator<Item = (Span, String)>) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::diagnostic::error::CompileError::driver_error|fn(kind: impl Into<LoweringError>, span: Span) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::diagnostic::error::CompileError::kind|fn(self: &Self) -> &LoweringError` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::diagnostic::error::CompileError::lowering_at|fn(kind: impl Into<LoweringError>, span: Span) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -1567,7 +1695,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::facts::resolution::PackageSummary::package_id|fn(self: &Self) -> Option<PackageId>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::facts::resolution::PackageSummary::path|fn(self: &Self) -> &HirPath` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::definition_path|fn(self: &Self, def: DefId) -> Option<&DefinitionPath>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::definitions|fn(self: &Self) -> impl Iterator` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::definitions|fn(self: &Self) -> impl Iterator<Item = &DefinitionPath>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::definition|fn(self: &Self, def: DefId) -> Option<&DefinitionPath>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::import_target|fn(self: &Self, id: ImportId) -> Option<DefId>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::imports|fn(self: &Self) -> &[ImportEdge]` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -1578,7 +1706,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::package_modules|fn(self: &Self, package: PackageNodeId) -> &[DefId]` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::packages|fn(self: &Self) -> &[PackageSummary]` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::facts::resolution::ResolutionGraph::package|fn(self: &Self, id: PackageNodeId) -> Option<&PackageSummary>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|method|syl_sema::facts::resolution::ResolutionTable::entries|fn(self: &Self) -> impl Iterator + {"outlives": "'_"}` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::facts::resolution::ResolutionTable::entries|fn(self: &Self) -> impl Iterator<Item = (HirFactId, SemanticResolution)> + {"outlives": "'_"}` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::facts::resolution::ResolutionTable::get|fn(self: &Self, id: HirFactId) -> Option<SemanticResolution>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::facts::resolution::ResolutionTable::graph|fn(self: &Self) -> &ResolutionGraph` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::facts::semantic_facts::SemanticFacts::capabilities|fn(self: &Self) -> &CapabilityTable` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -1739,9 +1867,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::pipeline::input::SemanticSourceFile::module_path|fn(self: &Self) -> &[String]` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::input::SemanticSourceFile::new|fn(module_path: Vec<String>, ast: &AstFile) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::diagnostics|fn(self: &Self) -> &[Diagnostic]` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::relocated|fn(self: &Self, map: &dyn Fn) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::relocated|fn(self: &Self, map: &dyn Fn(syl_span::Span) -> syl_span::Span) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::stage|fn(self: &Self) -> &HirAnalysis` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::with_extra_diagnostics|fn(self: Self, extra: impl IntoIterator) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::pipeline::output::HirAnalysisOutput::with_extra_diagnostics|fn(self: Self, extra: impl IntoIterator<Item = Diagnostic>) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::output::SemanticOutput::diagnostics|fn(self: &Self) -> &[Diagnostic]` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::output::SemanticOutput::facts|fn(self: &Self) -> Option<&SemanticFacts>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::output::SemanticOutput::opaque_summaries|fn(self: &Self) -> Option<&OpaqueSummaryTable>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -1750,10 +1878,10 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::pipeline::output::StageOutput::into_diagnostics|fn(self: Self) -> Vec<Diagnostic>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::output::StageOutput::into_parts|fn(self: Self) -> (Option<T>, Vec<Diagnostic>)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::output::StageOutput::into_stage|fn(self: Self) -> Option<T>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|method|syl_sema::pipeline::output::StageOutput::map_stage|fn(self: Self, map: impl FnOnce) -> StageOutput<U>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::pipeline::output::StageOutput::map_stage|fn(self: Self, map: impl FnOnce(T) -> U) -> StageOutput<U>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::output::StageOutput::new|fn(stage: Option<T>, diagnostics: Vec<Diagnostic>) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::output::StageOutput::partial_stage|fn(self: &Self) -> Option<&T>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|method|syl_sema::pipeline::output::StageOutput::relocated|fn(self: &Self, map: &dyn Fn) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::pipeline::output::StageOutput::relocated|fn(self: &Self, map: &dyn Fn(syl_span::Span) -> syl_span::Span) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::output::StageOutput::stage|fn(self: &Self) -> Option<&T>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::session::SemanticSession::check|fn(self: &Self) -> SemanticOutput` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::pipeline::session::SemanticSession::diagnostics|fn(self: &Self) -> Vec<Diagnostic>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -1883,9 +2011,10 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::merged|fn(self: &Self, overlay: &Self) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::new|fn() -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::register|fn(self: &mut Self, summary: OpaqueItemSummary)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::summaries|fn(self: &Self) -> impl Iterator` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::summary::opaque::table::OpaqueSummaryTable::summaries|fn(self: &Self) -> impl Iterator<Item = &OpaqueItemSummary>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::builtin::BuiltinResolver::new|fn(hir: &HirDesign, owner: Option<DefId>) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::builtin::BuiltinResolver::resolve_call_callee|fn(self: &Self, callee: &HirBodyExpr) -> Option<BuiltinIntrinsic>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::tir::checked::pipeline::CheckedPipeline::latency|fn(self: &Self) -> usize` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
 - `syl_sema|method|syl_sema::tir::checker::TypePhaseChecker::check_or_collect|fn(self: Self) -> Result<TirDesign, Vec<CompileError>>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::checker::TypePhaseChecker::check_output|fn(self: Self) -> StageOutput<TirDesign>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::checker::TypePhaseChecker::check|fn(self: Self) -> Result<TirDesign, CompileError>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -1898,6 +2027,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::tir::design::TirDesign::expr_types|fn(self: &Self) -> &BTreeMap<ExprId, TypeId>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::design::TirDesign::hir|fn(self: &Self) -> &HirDesign` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::design::TirDesign::known_type_label|fn(self: &Self, id: ExprId) -> Option<String>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::tir::design::TirDesign::pipelines|fn(self: &Self) -> Result<Vec<CheckedPipeline>, CompileError>` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|method|syl_sema::tir::design::TirDesign::state_machines|fn(self: &Self) -> Result<Vec<StateMachine>, CompileError>` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
 - `syl_sema|method|syl_sema::tir::design::TirDesign::type_count|fn(self: &Self) -> usize` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::design::TirDesign::type_table|fn(self: &Self) -> &TirTypeTable` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::type_system::TirType::definition|fn(self: &Self) -> Option<DefId>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -1908,7 +2039,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::tir::type_system::id::TypeId::new|fn(value: usize) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::get|fn(self: &Self, id: TypeId) -> Option<&TirType>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::intern|fn(self: &mut Self, ty: TirType) -> TypeId` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
-- `syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::iter|fn(self: &Self) -> impl Iterator` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::iter|fn(self: &Self) -> impl Iterator<Item = (TypeId, &TirType)>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::type_system::table::TirTypeTable::new|fn() -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|struct|syl_sema::binding::actual_formal::ActualFormalBinder|public` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|struct|syl_sema::contract::DeclarationContract|public` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -1987,6 +2118,10 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|struct|syl_sema::summary::opaque::model::SummaryView|public` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|struct|syl_sema::summary::opaque::table::OpaqueSummaryTable|public` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|struct|syl_sema::tir::builtin::BuiltinResolver|public` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|struct|syl_sema::tir::checked::fsm::StateMachine|public` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|struct|syl_sema::tir::checked::fsm::StateTransition|public` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|struct|syl_sema::tir::checked::pipeline::CheckedPipeline|public` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|struct|syl_sema::tir::checked::pipeline::PipelineStage|public` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
 - `syl_sema|struct|syl_sema::tir::checker::TypePhaseChecker|public` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|struct|syl_sema::tir::design::TirDesign|public` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|struct|syl_sema::tir::type_system::id::TypeId|public` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2027,6 +2162,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|use|CellSummaryStatus|named|source=summary::cell::CellSummaryStatus` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|use|CellSummary|named|source=cell::CellSummary` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|use|CellSummary|named|source=summary::cell::CellSummary` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|use|CheckedPipeline|named|source=checked::CheckedPipeline` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|use|CheckedPipeline|named|source=pipeline::CheckedPipeline` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
 - `syl_sema|use|CompileError|named|source=diagnostic::CompileError` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|use|CompileError|named|source=error::CompileError` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|use|CompletionItem|named|source=completion::CompletionItem` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2113,6 +2250,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|use|PackageSummary|named|source=facts::PackageSummary` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|use|PackageSummary|named|source=resolution::PackageSummary` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|use|Phase|named|source=phase::Phase` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|use|PipelineStage|named|source=checked::PipelineStage` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|use|PipelineStage|named|source=pipeline::PipelineStage` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
 - `syl_sema|use|ProtocolFacts|named|source=facts::ProtocolFacts` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|use|ProtocolFacts|named|source=protocol::ProtocolFacts` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|use|ProtocolFieldDirection|named|source=facts::ProtocolFieldDirection` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2141,6 +2280,10 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|use|SemanticSourceFile|named|source=pipeline::SemanticSourceFile` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|use|StageOutput|named|source=output::StageOutput` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|use|StageOutput|named|source=pipeline::StageOutput` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|use|StateMachine|named|source=checked::StateMachine` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|use|StateMachine|named|source=fsm::StateMachine` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|use|StateTransition|named|source=checked::StateTransition` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
+- `syl_sema|use|StateTransition|named|source=fsm::StateTransition` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
 - `syl_sema|use|SummaryCapability|named|source=model::SummaryCapability` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|use|SummaryCapability|named|source=opaque::SummaryCapability` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|use|SummaryCapability|named|source=summary::opaque::SummaryCapability` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2244,6 +2387,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::contract::SymbolKind::Map|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::contract::SymbolKind::Struct|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::contract::SymbolKind::Use|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::CapabilityError::MissingInput|{ callable: String, name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::CapabilityError::NotDrivable|{ target: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::CapabilityError::NotReadable|{ target: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::CapabilityError::SelectGuardRequiresBit|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2270,6 +2414,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateHardwareDriver|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateMemoryWritePort|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::DuplicateNextDriver|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::DriverError::DynamicInoutConnection|{ port: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::DriverError::HiddenInoutEnable|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::DriverError::InoutDecodeLimit|{ name: String, lanes: u64, limit: u64 }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::InvalidSynchronizer|{ src: String, dst: String, clock: String, reason: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::MissingCellSummary|{ callable: String, instance: String, status: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::DriverError::NextTargetIsNotReg|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2312,6 +2459,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::diagnostic::error::EirError::RuntimeErrorRequiresSingleMessage|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::EirError::RuntimeErrorStatementOnly|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::EirError::SignalRequiresType|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::EirError::SymbolicLoopMutation|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::EirError::TooManyPositionalArguments|{ callable: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::EirError::UnknownAggregateField|{ ty: String, field: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::EirError::UnknownElaborationIdentifier|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2348,20 +2496,32 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::BoolInHardwareValue|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::CompileTimeFailure|{ message: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::ConstCycle|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateAggregateField|{ ty: String, field: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateEnumDiscriminant|{ enum_name: String, value: u64 }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::DuplicateView|{ interface: String, view: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::ElaborationIfRequiresBool|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::EnumDiscriminantNotOneHot|{ enum_name: String, variant: String, value: u64 }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::EnumDiscriminantOutOfRange|{ enum_name: String, variant: String, value: u64, width: u64 }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmIllegalState|{ register: String, enumeration: String, role: String }` - The semantic checker and diagnostic clients distinguish malformed FSM declarations, illegal or unsupported targets, missing arms, and unreachable states.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmMissingTransition|{ register: String, state: String }` - The semantic checker and diagnostic clients distinguish malformed FSM declarations, illegal or unsupported targets, missing arms, and unreachable states.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmUnreachableState|{ register: String, state: String, reset: String }` - The semantic checker and diagnostic clients distinguish malformed FSM declarations, illegal or unsupported targets, missing arms, and unreachable states.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmUnsupportedTransition|{ register: String, reason: String }` - The semantic checker and diagnostic clients distinguish malformed FSM declarations, illegal or unsupported targets, missing arms, and unreachable states.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::HardwareStatementInFn|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::ImmutableAssignment|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidCdcSyncAttribute|{ reason: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidElaborationExpression|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidFsm|{ reason: String }` - The semantic checker and diagnostic clients distinguish malformed FSM declarations, illegal or unsupported targets, missing arms, and unreachable states.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidMatch|{ reason: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidPipeline|{ reason: String }` - Diagnostic clients and tests distinguish invalid pipeline declarations, misaligned latency, inconsistent flow controls and unsupported transfers.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidResetQualifier|{ detail: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::LiteralOutOfRange|{ value: i128, ty: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::MatchRequiresArm|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingAggregateField|{ ty: String, field: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingArgument|{ callable: String, name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::MissingReturnValue|{ name: String, expected: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::PipelineFlowMismatch|{ reason: String }` - Diagnostic clients and tests distinguish invalid pipeline declarations, misaligned latency, inconsistent flow controls and unsupported transfers.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::PipelineLatencyMismatch|{ expected: usize, payload: usize, valid: usize }` - Diagnostic clients and tests distinguish invalid pipeline declarations, misaligned latency, inconsistent flow controls and unsupported transfers.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::PipelineUnsupported|{ reason: String }` - Diagnostic clients and tests distinguish invalid pipeline declarations, misaligned latency, inconsistent flow controls and unsupported transfers.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::RecursiveBundle|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::RecursiveStruct|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::RequiresNatExpression|{ context: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2615,7 +2775,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::tir::type_system::TirType::View|{ base: Box<TirType>, view: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstResolution::Def|(syl_hir::DefId)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstResolution::Local|(syl_hir::LocalId)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::Binary|{ op: syl_hir::MirBinaryOp, left: Box<Self>, right: Box<Self> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::BoolLiteral|(bool)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::Builtin|{ name: String, args: Vec<Self> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::Expr|{ label: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::Named|{ name: String, resolution: Option<TirConstResolution> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::type_system::const_term::TirConstTerm::NatLiteral|(u64)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2625,10 +2787,108 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveHigh|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveLow|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_session|assoc_const|syl_session::manifest::ProjectManifest::FILE_NAME|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|constant|syl_session::hardware::model::SCHEMA_VERSION|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|constant|syl_session::manifest::MANIFEST_FILE_NAME|&str` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|constant|syl_session::manifest::dependencies::lock::LOCK_FILE_NAME|&str` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
 - `syl_session|enum|syl_session::config::ProjectConfigBuilderError|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|enum|syl_session::document::DocumentOrigin|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|enum|syl_session::error::ProjectError|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|enum|syl_session::hardware::HardwareError|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::CrossingEvidence|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::CrossingKind|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::Direction|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::EdgeKind|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::InstanceKind|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::LatencyReason|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::PathStop|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::ResetMode|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::ResetPolarity|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::Role|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::model::SignalKind|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::InspectOptions::max_depth|usize` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::InspectOptions::max_paths|usize` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::InspectOptions::signal|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::location::SourceLocation::byte_end|usize` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::location::SourceLocation::byte_start|usize` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::location::SourceLocation::range|syl_span::SourceRange` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::location::SourceLocation::uri|String` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::BitRange::dynamic|bool` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::BitRange::high|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::BitRange::low|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::CombinationalPath::bits|Vec<BitRange>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::CombinationalPath::direction|Direction` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::CombinationalPath::locations|Vec<Option<super::SourceLocation>>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::CombinationalPath::signals|Vec<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::CombinationalPath::stop|PathStop` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Crossing::destination_clock|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Crossing::evidence|CrossingEvidence` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Crossing::from|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Crossing::kind|CrossingKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Crossing::source_clock|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Crossing::source|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::Crossing::to|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::bits|BitRange` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::expansions|Vec<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::kind|EdgeKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::related_bits|Option<BitRange>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::role|Role` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::signal|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Dependency::source|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::Inspection::cdc_edges|Vec<Crossing>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::hierarchy|Vec<Instance>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::paths|Vec<CombinationalPath>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::schema_version|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::selected|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::signals|Vec<Signal>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::top|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Inspection::truncated|bool` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::canonical_path|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::definition|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::Instance::id|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::kind|InstanceKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::module|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::parameters|syl_elab::specialization::Bindings` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::parent|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::source|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::Latency::cycles|Option<u32>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Latency::reason|Option<LatencyReason>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Reset::mode|ResetMode` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Reset::polarity|ResetPolarity` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Reset::signal|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::clocks|Vec<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::consumers|Vec<Dependency>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::depth|Option<u32>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::domain|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::drivers|Vec<Dependency>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::id|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::instance|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::is_clock|bool` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::kind|SignalKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::latency|Latency` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::name|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::physical_name|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::reset|Option<Reset>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::source|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::Signal::unknown_clock|bool` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Signal::width|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::dependencies|std::collections::BTreeMap<String, String>` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::ip_files|std::collections::BTreeMap<String, String>` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
+- `syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::packages|Vec<LockedPackage>` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::schema_version|u32` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::dependencies|std::collections::BTreeMap<String, String>` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::exports|Vec<String>` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::files|std::collections::BTreeMap<String, String>` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::git|Option<String>` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::ip_files|std::collections::BTreeMap<String, String>` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
+- `syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::name|String` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::path|String` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::rev|Option<String>` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|field|syl_session::manifest::dependencies::lock::LockedPackage::version|String` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|field|syl_session::manifest::dependencies::source::GitDependency::destination|std::path::PathBuf` - The CLI materializes a validated Git commit in the project-local cache.
+- `syl_session|field|syl_session::manifest::dependencies::source::GitDependency::git|String` - The CLI materializes a validated Git commit in the project-local cache.
+- `syl_session|field|syl_session::manifest::dependencies::source::GitDependency::local_repository|Option<std::path::PathBuf>` - The CLI materializes a validated Git commit in the project-local cache.
+- `syl_session|field|syl_session::manifest::dependencies::source::GitDependency::package|String` - The CLI materializes a validated Git commit in the project-local cache.
+- `syl_session|field|syl_session::manifest::dependencies::source::GitDependency::rev|String` - The CLI materializes a validated Git commit in the project-local cache.
 - `syl_session|method|syl_session::cancel::CancellationToken::cancel|fn(self: &Self)` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::cancel::CancellationToken::is_cancelled|fn(self: &Self) -> bool` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::cancel::CancellationToken::new|fn() -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2638,6 +2898,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|method|syl_session::config::ProjectConfig::std_roots|fn(self: &Self) -> &[PathBuf]` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::config::ProjectConfig::with_no_std|fn(self: Self, no_std: bool) -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::config::ProjectConfig::with_package_root|fn(self: Self, root: PathBuf) -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|method|syl_session::config::ProjectConfig::with_search_roots|fn(self: Self, std_roots: Vec<PathBuf>, package_roots: Vec<PathBuf>) -> Self` - The CLI retains the verified dependency catalog while applying search root overrides.
 - `syl_session|method|syl_session::config::ProjectConfig::with_std_root|fn(self: Self, root: PathBuf) -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::config::ProjectConfig::with_workspace_root|fn(self: Self, root: PathBuf) -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::config::ProjectConfig::workspace_roots|fn(self: &Self) -> &[PathBuf]` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2686,6 +2947,13 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|method|syl_session::document::SourceDocument::text|fn(self: &Self) -> &str` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::document::SourceDocument::uri|fn(self: &Self) -> &DocumentUri` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::document::SourceDocument::version|fn(self: &Self) -> DocumentVersion` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|method|syl_session::error::ProjectError::dependency_code|fn(self: &Self) -> Option<&str>` - The CLI and language server surface consistent machine-readable dependency failures.
+- `syl_session|method|syl_session::hardware::HardwareIndex::build|fn(snapshot: &AnalysisSnapshot, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|method|syl_session::hardware::HardwareIndex::for_uri|fn(snapshot: &AnalysisSnapshot, uri: &DocumentUri, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|method|syl_session::hardware::HardwareIndex::inspect|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<Inspection, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|method|syl_session::hardware::HardwareIndex::signals_at|fn(self: &Self, uri: &DocumentUri, position: SourcePosition) -> Vec<&str>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|method|syl_session::hardware::HardwareIndex::with_parameters|fn(snapshot: &AnalysisSnapshot, uri: Option<&DocumentUri>, top: Option<&str>, parameters: &Bindings, token: &CancellationToken) -> std::result::Result<Self, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|method|syl_session::hardware::location::SourceLocation::from_span|fn(map: &SourceMap, span: Span) -> Option<Self>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|method|syl_session::host::AnalysisHost::apply_document_changes_at_version|fn(self: &mut Self, uri: &DocumentUri, changes: &[TextDocumentEdit], version: DocumentVersion) -> Result<DocumentVersion, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::host::AnalysisHost::apply_manifest|fn(self: &mut Self, manifest: &ProjectManifest) -> Result<(), ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::host::AnalysisHost::clear_opaque_summaries|fn(self: &mut Self)` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2717,13 +2985,19 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|method|syl_session::import_resolver::ImportResolver::resolve_use|fn(self: &Self, parts: &[String], overlay_exists: F) -> Option<PathBuf>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::import_resolver::ImportResolver::vfs|fn(self: &Self) -> &V` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::import_resolver::ImportResolver::with_vfs|fn(config: ProjectConfig, vfs: V) -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|method|syl_session::manifest::ProjectManifest::dependency_inputs|fn(self: &Self) -> &[PathBuf]` - The CLI protects manifests, locks, Syl sources and IP against writes through output aliases.
+- `syl_session|method|syl_session::manifest::ProjectManifest::dependency_lock|fn(self: &Self) -> &DependencyLock` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|method|syl_session::manifest::ProjectManifest::dependency_roots|fn(self: &Self) -> &[PathBuf]` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
 - `syl_session|method|syl_session::manifest::ProjectManifest::discover_and_load_with_vfs|fn(start: &Path, vfs: &V) -> Result<Option<Self>, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::manifest::ProjectManifest::discover_and_load|fn(start: &Path) -> Result<Option<Self>, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::manifest::ProjectManifest::discover_with_vfs|fn(start: &Path, vfs: &V) -> Result<Option<PathBuf>, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::manifest::ProjectManifest::discover|fn(start: &Path) -> Result<Option<PathBuf>, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::manifest::ProjectManifest::edition|fn(self: &Self) -> Option<&str>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|method|syl_session::manifest::ProjectManifest::fetch_dependencies|fn(path: &Path, fetch: impl Fn(&GitDependency) -> Result<(), ProjectError>) -> Result<Self, ProjectError>` - The CLI restores previously locked Git revisions during an explicit dependency fetch.
+- `syl_session|method|syl_session::manifest::ProjectManifest::ip_files|fn(self: &Self) -> &[PathBuf]` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
 - `syl_session|method|syl_session::manifest::ProjectManifest::load_opaque_summaries_with_vfs|fn(self: &Self, vfs: &V) -> Result<OpaqueSummaryTable, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::manifest::ProjectManifest::load_opaque_summaries|fn(self: &Self) -> Result<OpaqueSummaryTable, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|method|syl_session::manifest::ProjectManifest::load_tracking_inputs|fn(path: &Path, track: impl FnOnce(&[PathBuf], &[PathBuf])) -> Result<Self, ProjectError>` - The language server registers dependency and IP watches even while a stale lock prevents project loading.
 - `syl_session|method|syl_session::manifest::ProjectManifest::load_with_vfs|fn(path: &Path, vfs: &V) -> Result<Self, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::manifest::ProjectManifest::load|fn(path: &Path) -> Result<Self, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::manifest::ProjectManifest::manifest_path|fn(self: &Self) -> &Path` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2733,6 +3007,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|method|syl_session::manifest::ProjectManifest::root_dir|fn(self: &Self) -> &Path` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::manifest::ProjectManifest::std_roots|fn(self: &Self) -> &[PathBuf]` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::manifest::ProjectManifest::to_project_config|fn(self: &Self) -> ProjectConfig` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|method|syl_session::manifest::ProjectManifest::update_lockfile_with|fn(path: &Path, fetch: impl Fn(&GitDependency) -> Result<(), ProjectError>) -> Result<Self, ProjectError>` - The CLI records reviewed dependency changes and can supply a Git transport for new revisions.
+- `syl_session|method|syl_session::manifest::ProjectManifest::update_lockfile|fn(path: &Path) -> Result<Self, ProjectError>` - The CLI records reviewed dependency changes and can supply a Git transport for new revisions.
 - `syl_session|method|syl_session::manifest::ProjectManifest::version|fn(self: &Self) -> Option<&str>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::manifest::ProjectManifest::workspace_roots|fn(self: &Self) -> &[PathBuf]` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::resolver::ProjectResolver::config|fn(self: &Self) -> &ProjectConfig` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2745,6 +3021,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|method|syl_session::resolver::ProjectResolver::with_vfs|fn(config: ProjectConfig, vfs: V) -> Self` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::snapshot::model::AnalysisFile::ast_node_index|fn(self: &Self) -> &AstNodeIndex` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::snapshot::model::AnalysisFile::ast|fn(self: &Self) -> &AstFile` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|method|syl_session::snapshot::model::AnalysisFile::dependency_modules|fn(self: &Self) -> &[Vec<String>]` - Import completion reads frozen source text and aliases visible to the requesting editor document.
+- `syl_session|method|syl_session::snapshot::model::AnalysisFile::dependency_source|fn(self: &Self, module: &[String]) -> Option<(&Path, &str)>` - Import completion reads frozen source text and aliases visible to the requesting editor document.
+- `syl_session|method|syl_session::snapshot::model::AnalysisFile::import_path_for|fn(self: &Self, target: &Self) -> Option<Vec<String>>` - Import completion reads frozen source text and aliases visible to the requesting editor document.
 - `syl_session|method|syl_session::snapshot::model::AnalysisFile::module_path|fn(self: &Self) -> &[String]` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::snapshot::model::AnalysisFile::origin|fn(self: &Self) -> &DocumentOrigin` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|method|syl_session::snapshot::model::AnalysisFile::path|fn(self: &Self) -> Option<&Path>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2825,9 +3104,24 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|struct|syl_session::database::revision::DatabaseRevision|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::document::DocumentVersion|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::document::SourceDocument|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|struct|syl_session::hardware::HardwareIndex|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::InspectOptions|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::location::SourceLocation|public` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|struct|syl_session::hardware::model::BitRange|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::CombinationalPath|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Crossing|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Dependency|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Inspection|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Instance|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Latency|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Reset|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::model::Signal|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|struct|syl_session::host::AnalysisHost|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::import_resolver::ImportResolver|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::manifest::ProjectManifest|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|struct|syl_session::manifest::dependencies::lock::DependencyLock|public` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|struct|syl_session::manifest::dependencies::lock::LockedPackage|public` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|struct|syl_session::manifest::dependencies::source::GitDependency|public` - The CLI materializes a validated Git commit in the project-local cache.
 - `syl_session|struct|syl_session::resolver::ProjectResolver|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::snapshot::model::AnalysisFile|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::snapshot::model::AnalysisSnapshot|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2844,7 +3138,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|struct|syl_session::uri::DocumentUri|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::vfs::FsVfs|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|trait_method|syl_session::vfs::Vfs::canonicalize|fn(self: &Self, path: &Path) -> Result<PathBuf, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|trait_method|syl_session::vfs::Vfs::children|fn(self: &Self, path: &Path) -> Result<Option<Vec<PathBuf>>, ProjectError>` - Package resolution verifies source and binary IP inputs through the caller’s filesystem.
 - `syl_session|trait_method|syl_session::vfs::Vfs::exists|fn(self: &Self, path: &Path) -> bool` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|trait_method|syl_session::vfs::Vfs::read_bytes|fn(self: &Self, path: &Path) -> Result<Vec<u8>, ProjectError>` - Package resolution verifies source and binary IP inputs through the caller’s filesystem.
 - `syl_session|trait_method|syl_session::vfs::Vfs::read_to_string|fn(self: &Self, path: &Path) -> Result<String, ProjectError>` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|trait|syl_session::vfs::Vfs|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|AnalysisDatabase|named|source=database::AnalysisDatabase` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2853,14 +3149,40 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|AnalysisHost|named|source=host::AnalysisHost` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|AnalysisSnapshot|named|source=model::AnalysisSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|AnalysisSnapshot|named|source=snapshot::AnalysisSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|Bindings|named|source=syl_elab::specialization::Bindings` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|BitRange|named|source=model::BitRange` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|CancellationToken|named|source=cancel::CancellationToken` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|CombinationalPath|named|source=model::CombinationalPath` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|CrossingEvidence|named|source=model::CrossingEvidence` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|CrossingKind|named|source=model::CrossingKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|Crossing|named|source=model::Crossing` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|DatabaseRevision|named|source=database::DatabaseRevision` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|DatabaseRevision|named|source=revision::DatabaseRevision` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|DependencyLock|named|source=dependencies::DependencyLock` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|use|DependencyLock|named|source=lock::DependencyLock` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|use|DependencyLock|named|source=manifest::DependencyLock` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|use|Dependency|named|source=model::Dependency` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|Direction|named|source=model::Direction` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|DocumentOrigin|named|source=document::DocumentOrigin` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|DocumentUri|named|source=uri::DocumentUri` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|DocumentVersion|named|source=document::DocumentVersion` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|EdgeKind|named|source=model::EdgeKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|FsVfs|named|source=vfs::FsVfs` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|GitDependency|named|source=dependencies::GitDependency` - The CLI materializes a validated Git commit in the project-local cache.
+- `syl_session|use|GitDependency|named|source=manifest::GitDependency` - The CLI materializes a validated Git commit in the project-local cache.
+- `syl_session|use|GitDependency|named|source=source::GitDependency` - The CLI materializes a validated Git commit in the project-local cache.
 - `syl_session|use|ImportResolver|named|source=import_resolver::ImportResolver` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|Inspection|named|source=model::Inspection` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|InstanceKind|named|source=model::InstanceKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|Instance|named|source=model::Instance` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|LOCK_FILE_NAME|named|source=dependencies::LOCK_FILE_NAME` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
+- `syl_session|use|LOCK_FILE_NAME|named|source=lock::LOCK_FILE_NAME` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
+- `syl_session|use|LOCK_FILE_NAME|named|source=manifest::LOCK_FILE_NAME` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
+- `syl_session|use|LatencyReason|named|source=model::LatencyReason` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|Latency|named|source=model::Latency` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|LockedPackage|named|source=dependencies::LockedPackage` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|use|LockedPackage|named|source=lock::LockedPackage` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|use|LockedPackage|named|source=manifest::LockedPackage` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
 - `syl_session|use|MANIFEST_FILE_NAME|named|source=manifest::MANIFEST_FILE_NAME` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageGraph|named|source=snapshot::PackageGraph` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageGraph|named|source=workspace::PackageGraph` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2868,6 +3190,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|PackageImport|named|source=workspace::PackageImport` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageStageDiagnostics|named|source=model::PackageStageDiagnostics` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageStageDiagnostics|named|source=snapshot::PackageStageDiagnostics` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|ParamValue|named|source=syl_elab::specialization::ParamValue` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|PathStop|named|source=model::PathStop` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|ProjectConfigBuilder|named|source=config::ProjectConfigBuilder` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|ProjectConfig|named|source=config::ProjectConfig` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|ProjectError|named|source=error::ProjectError` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2875,13 +3199,21 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|ProjectResolver|named|source=resolver::ProjectResolver` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|Project|named|source=model::Project` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|Project|named|source=snapshot::Project` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|ResetMode|named|source=model::ResetMode` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|ResetPolarity|named|source=model::ResetPolarity` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|Reset|named|source=model::Reset` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|ResolvedSnapshot|named|source=model::ResolvedSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|ResolvedSnapshot|named|source=snapshot::ResolvedSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|Role|named|source=model::Role` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|SCHEMA_VERSION|named|source=model::SCHEMA_VERSION` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|SignalKind|named|source=model::SignalKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|Signal|named|source=model::Signal` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|SourceDatabaseDocument|named|source=snapshot::SourceDatabaseDocument` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|SourceDatabaseDocument|named|source=workspace::SourceDatabaseDocument` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|SourceDatabase|named|source=snapshot::SourceDatabase` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|SourceDatabase|named|source=workspace::SourceDatabase` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|SourceDocument|named|source=document::SourceDocument` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|SourceLocation|named|source=location::SourceLocation` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|use|TextDocumentEdit|named|source=text_edit::TextDocumentEdit` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|Vfs|named|source=vfs::Vfs` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|WorkspacePackage|named|source=snapshot::WorkspacePackage` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2894,6 +3226,11 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|variant|syl_session::document::DocumentOrigin::Overlay|unit` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::error::ProjectError::Cancelled|unit` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::error::ProjectError::Canonicalize|{ path: std::path::PathBuf, source: std::io::Error }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|variant|syl_session::error::ProjectError::DependencyConflict|{ name: String, first: String, second: String }` - The CLI and language server surface consistent machine-readable dependency failures.
+- `syl_session|variant|syl_session::error::ProjectError::DependencyCycle|{ chain: String }` - The CLI and language server surface consistent machine-readable dependency failures.
+- `syl_session|variant|syl_session::error::ProjectError::DependencyFetch|{ package: String, message: String }` - The CLI and language server surface consistent machine-readable dependency failures.
+- `syl_session|variant|syl_session::error::ProjectError::DependencyLock|{ path: std::path::PathBuf, message: String }` - The CLI and language server surface consistent machine-readable dependency failures.
+- `syl_session|variant|syl_session::error::ProjectError::Dependency|{ path: std::path::PathBuf, message: String }` - The CLI and language server surface consistent machine-readable dependency failures.
 - `syl_session|variant|syl_session::error::ProjectError::DocumentNotOpen|{ uri: String }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::error::ProjectError::InvalidTextEdit|{ uri: String, message: String }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::error::ProjectError::ManifestInvalid|{ path: std::path::PathBuf, message: String }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2904,11 +3241,85 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|variant|syl_session::error::ProjectError::ReadDir|{ path: std::path::PathBuf, source: std::io::Error }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::error::ProjectError::Read|{ path: std::path::PathBuf, source: std::io::Error }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::error::ProjectError::StaleDocumentVersion|{ uri: String, requested: u64, current: u64 }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|variant|syl_session::hardware::HardwareError::AmbiguousTop|{ candidates: Vec<String> }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::Cancelled|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::InvalidDesign|(String)` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::InvalidLimit|{ name: &str, max: usize }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::LimitExceeded|(&str)` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::Unavailable|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::UnknownSignal|{ name: String }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::UnknownTop|{ name: String }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingEvidence::CheckedSource|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingEvidence::Connection|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingEvidence::TrustedExtern|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingKind::AsyncFifo|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingKind::Custom|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingKind::Handshake|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingKind::Sample|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::CrossingKind::TwoFlopSync|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Direction::Downstream|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Direction::Upstream|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Assertion|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Connection|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Continuous|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Extern|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Inout|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Log|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::MemoryInit|unit` - CLI inspection and editor requests distinguish memory initializers from masked write dependencies.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::MemoryRead|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::MemoryWrite|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::EdgeKind::Register|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::InstanceKind::Extern|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::InstanceKind::Inline|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::InstanceKind::Module|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Bidirectional|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::ClockCrossing|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Constant|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Control|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::DynamicSelection|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Feedback|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Memory|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::MixedDepth|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Opaque|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::LatencyReason::Undriven|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Bidirectional|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Constant|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Cycle|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::DepthLimit|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Input|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Memory|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Observation|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Opaque|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Output|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Sequential|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Undriven|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::PathStop::Unused|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::ResetMode::Async|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::ResetMode::Sync|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::ResetPolarity::ActiveHigh|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::ResetPolarity::ActiveLow|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Address|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Clock|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Condition|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Data|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Enable|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Mask|unit` - CLI inspection and editor requests distinguish memory initializers from masked write dependencies.
+- `syl_session|variant|syl_session::hardware::model::Role::Message|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::ResetValue|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::Role::Reset|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::SignalKind::Inout|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::SignalKind::Input|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::SignalKind::Memory|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::SignalKind::Output|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::SignalKind::Register|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::model::SignalKind::Wire|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_sim|constant|syl_sim::bench::MAX_PLAN_BYTES|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|constant|syl_sim::vcd::compare::DEFAULT_VALUE_BYTES|u64` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
 - `syl_sim|enum|syl_sim::backend::CpuSimdMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::GpuKernelMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::ResolvedBackend|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::backend::SimBackendChoice|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|enum|syl_sim::design::ParamValue|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|enum|syl_sim::design::GenerateScope|public` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|enum|syl_sim::design::Selector|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::design::SimError|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::design::SimExpr|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -2919,6 +3330,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|enum|syl_sim::runtime::RuntimeError|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::runtime::StateMode|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|enum|syl_sim::value::Logic|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|enum|syl_sim::vcd::compare::Alignment|public` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|enum|syl_sim::vcd::compare::Error|public` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|enum|syl_sim::vcd::compare::Unit|public` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
 - `syl_sim|field|syl_sim::backend::BackendRequest::batch|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::backend::BackendRequest::choice|SimBackendChoice` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::backend::BackendRequest::cpu_mode|CpuSimdMode` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -2956,6 +3370,55 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::batch_run::FailureCoordinate::cycle|u64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::batch_run::SingleTraceResult::failure|Option<(u64, AssertId)>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::batch_run::SingleTraceResult::outputs|Vec<u64>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::bench::CoverageReport::hits|u64` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::CoverageReport::min_hits|u64` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::PlanError::field|String` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::PlanError::message|String` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ReplayReport::attempts|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ReplayReport::budget_exhausted|bool` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ReplayReport::cycle|Option<u64>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ReplayReport::kind|&str` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ReplayReport::original_steps|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ReplayReport::steps|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::RunOptions::capture|bool` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::RunOptions::minimize|bool` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::RunOptions::seed|Option<u64>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ScoreboardReport::expected|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ScoreboardReport::matched|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::ScoreboardReport::observed|usize` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|field|syl_sim::bench::StimulusStep::clocks|Vec<String>` - The test runner exports concrete four-state steps for the native simulator and trace tooling.
+- `syl_sim|field|syl_sim::bench::StimulusStep::drive|std::collections::BTreeMap<String, String>` - The test runner exports concrete four-state steps for the native simulator and trace tooling.
+- `syl_sim|field|syl_sim::bench::StimulusStep::expect|std::collections::BTreeMap<String, String>` - The test runner exports concrete four-state steps for the native simulator and trace tooling.
+- `syl_sim|field|syl_sim::bench::TestFailure::code|&str` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::cycle|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::expected|Option<String>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::iteration|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::message|String` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::observed|Option<String>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::observer|Option<String>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::path|Option<String>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::phase|&str` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::span|Option<syl_span::Span>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::step|usize` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::tick|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestFailure::transaction|Option<usize>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::assertions|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::checks|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::coverage|std::collections::BTreeMap<String, CoverageReport>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::cycles|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::failure|Option<Box<TestFailure>>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::logs|Vec<String>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::monitors|std::collections::BTreeMap<String, u64>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::omitted_logs|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::params|std::collections::BTreeMap<String, crate::ParamValue>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::replay|Option<ReplayReport>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::schema_version|u32` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::scoreboards|std::collections::BTreeMap<String, ScoreboardReport>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::seed|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::status|&str` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::stimulus|Vec<StimulusStep>` - The test runner exports concrete four-state steps for the native simulator and trace tooling.
+- `syl_sim|field|syl_sim::bench::TestReport::ticks|u64` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|field|syl_sim::bench::TestReport::top|String` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|field|syl_sim::design::AssertId::0|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::ClockDomain::name|Option<String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::ClockDomain::signal|SignalId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -2979,6 +3442,10 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::design::MemWritePort::data|SimExpr` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::MemWritePort::enable|SimExpr` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::MemWritePort::mask|Option<(SimExpr, u32)>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::design::PhysicalBinding::name|String` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
+- `syl_sim|field|syl_sim::design::PhysicalBinding::scopes|Vec<GenerateScope>` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
+- `syl_sim|field|syl_sim::design::PhysicalBindings::instances|Vec<PhysicalBinding>` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
+- `syl_sim|field|syl_sim::design::PhysicalBindings::signals|Vec<PhysicalBinding>` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|field|syl_sim::design::RegId::0|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::ResetDomain::mode|syl_hw::HwResetMode` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::design::ResetDomain::name|Option<String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3072,12 +3539,44 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::runtime::AssertionFailure::message|String` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::AssertionFailure::path|String` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::AssertionFailure::span|syl_span::Span` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::runtime::Simulator::fail_on_unknown_assertion|bool` - sylc sim --fail-on-x, reference batch detection and replay use the same strict assertion sampling policy.
 - `syl_sim|field|syl_sim::runtime::Simulator::log_lines|Vec<String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::Simulator::strict_unique|bool` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::Simulator::unique_violations|Vec<UniqueOverlapViolation>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::UniqueOverlapViolation::cycle|u64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::UniqueOverlapViolation::path|String` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::UniqueOverlapViolation::span|syl_span::Span` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::vcd::compare::Comparison::coverage|Coverage` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|field|syl_sim::vcd::compare::Comparison::left_range|(u64, u64)` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|field|syl_sim::vcd::compare::Comparison::left_tick|u64` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|field|syl_sim::vcd::compare::Comparison::mismatch|Option<Mismatch>` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|field|syl_sim::vcd::compare::Comparison::right_range|(u64, u64)` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|field|syl_sim::vcd::compare::Comparison::right_tick|u64` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|field|syl_sim::vcd::compare::Coverage::left|u128` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|field|syl_sim::vcd::compare::Coverage::right|u128` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|field|syl_sim::vcd::compare::Coverage::samples|u128` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|field|syl_sim::vcd::compare::Coverage::unit|Unit` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|field|syl_sim::vcd::compare::Mismatch::context|Vec<Sample>` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Mismatch::path|String` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Mismatch::sample|Sample` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Options::alignment|Alignment<'a>` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::compare::Options::context|u16` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::compare::Options::max_value_bytes|u64` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::compare::Options::signals|&[Signal<'a>]` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::compare::Sample::left_tick|u64` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Sample::left|crate::Value` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Sample::right_tick|u64` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Sample::right|crate::Value` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Sample::time|u128` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|field|syl_sim::vcd::compare::Signal::left|&str` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::compare::Signal::path|&str` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::compare::Signal::right|&str` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|field|syl_sim::vcd::reader::VcdSignal::code|String` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|field|syl_sim::vcd::reader::VcdSignal::id|VcdId` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|field|syl_sim::vcd::reader::VcdSignal::range|Option<(i64, i64)>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|field|syl_sim::vcd::reader::VcdSignal::width|u32` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|field|syl_sim::vcd::reader::VcdTick::time|u64` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|field|syl_sim::vcd::reader::VcdTick::updates|std::collections::BTreeMap<VcdId, crate::Value>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|function|syl_sim::backend::select_backend|fn(d: &crate::SimDesign, r: &BackendRequest) -> Result<BackendSelection, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|function|syl_sim::backend::select_local_backend|fn(d: &crate::SimDesign, r: &BackendRequest, cache: crate::gpu_cuda::CudaCache<'_>) -> Result<LocalBackend<'d>, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|function|syl_sim::batch_run::batch_stimulus_word|fn(seed: u64, batch: usize, cycle: u64, port_word: u64, limb: u32) -> u64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3090,7 +3589,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|function|syl_sim::gpu_cuda::kernel::generate_cuda|fn(design: &crate::SimDesign, options: super::CodegenOptions) -> super::GeneratedCuda` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|function|syl_sim::gpu_cuda::kernel::try_generate_cuda|fn(d: &crate::SimDesign, options: super::CodegenOptions) -> Result<super::GeneratedCuda, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|function|syl_sim::gpu_cuda::run_cuda|fn(design: &crate::SimDesign, codegen: CodegenOptions, options: RunnerOptions, executable: impl AsRef<std::path::Path>) -> Result<RunnerResult, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|method|syl_sim::backend::LocalBackend::run_with_replay|fn(self: &Self, seed: u64, threads: usize, open: impl FnOnce) -> Result<BatchResult, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|function|syl_sim::vcd::write_source_digest|fn(out: &mut impl Write, version: u32, sha256: &str) -> io::Result<()>` - Native waveform tools record and read optional versioned source digests to detect stale source links.
+- `syl_sim|method|syl_sim::backend::LocalBackend::run_with_replay|fn(self: &Self, seed: u64, threads: usize, open: impl FnOnce() -> Result<Option<W>, RuntimeError>) -> Result<BatchResult, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::backend::LocalBackend::run|fn(self: &Self, seed: u64, threads: usize) -> Result<BatchResult, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::batch_size|fn(self: &Self) -> usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::batch_stride|fn(self: &Self) -> usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3112,7 +3612,13 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::step_clocks|fn(self: &mut Self, events: &[ClockEvent]) -> Result<(), BatchFailure>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::tick|fn(self: &mut Self, clock: &str) -> Result<(), BatchFailure>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::with_mode|fn(design: &SimDesign, batch_size: usize, mode: StateMode) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::bench::TestBench::run_with_failure_vcd|fn(self: &Self, options: RunOptions, out: &mut dyn std::io::Write) -> Result<TestReport, PlanError>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|method|syl_sim::bench::TestBench::run|fn(self: &Self, options: RunOptions) -> Result<TestReport, PlanError>` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|method|syl_sim::bench::TestPlan::compile|fn(self: &Self, design: &SimDesign) -> Result<TestBench<'d>, PlanError>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|method|syl_sim::bench::TestPlan::design|fn(self: &Self, hw: &syl_hw::ParametricHwDesign) -> Result<SimDesign, SimError>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|method|syl_sim::bench::TestPlan::parse|fn(bytes: &[u8]) -> Result<Self, PlanError>` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
 - `syl_sim|method|syl_sim::design::SimDesign::assertion|fn(self: &Self, id: AssertId) -> &SimAssert` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::design::SimDesign::from_hwir_with_bindings|fn(hw: &syl_hw::ParametricHwDesign, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<(Self, PhysicalBindings), SimError>` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|method|syl_sim::design::SimDesign::from_hwir|fn(hw: &syl_hw::ParametricHwDesign, top: &str, parameters: &BTreeMap<String, ParamValue>) -> Result<Self, SimError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SimDesign::instance_families|fn(self: &Self) -> &[InstanceFamily]` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SimDesign::load_memory_hex|fn(self: &mut Self, path: &str, content: &str) -> Result<(), SimError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3121,7 +3627,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::design::SimDesign::signal|fn(self: &Self, id: SignalId) -> &SimSignal` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SimDesign::top_ports|fn(self: &Self) -> &[SimPort]` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::design::SourceLocation::span|fn(self: &Self) -> Span` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|method|syl_sim::fast_cpu::FastBatchCpuSimulator::for_each_tile|fn(self: &mut Self, threads: usize, run: impl Fn + Sync)` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::fast_cpu::FastBatchCpuSimulator::for_each_tile|fn(self: &mut Self, threads: usize, run: impl Fn(usize, &mut FastTile) + Sync)` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::fast_cpu::FastBatchCpuSimulator::new|fn(program: &FastProgram, batch: usize, tile_size: usize) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::fast_cpu::FastProgram::new|fn(design: &SimDesign) -> Result<Self, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::fast_cpu::FastTile::eval_comb|fn(self: &mut Self, program: &FastProgram)` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3148,7 +3654,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::runtime::Simulator::read_named|fn(self: &Self, name: &str) -> std::result::Result<&Value, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::read|fn(self: &Self, id: SignalId) -> &Value` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::register_extern|fn(self: &mut Self, id: InstanceId, model: impl ExternModel + {"outlives": "'static"}) -> std::result::Result<(), RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|method|syl_sim::runtime::Simulator::set_log_sink|fn(self: &mut Self, sink: impl FnMut + {"outlives": "'d"})` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::runtime::Simulator::set_log_sink|fn(self: &mut Self, sink: impl FnMut(&str) + {"outlives": "'d"})` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::step_clocks|fn(self: &mut Self, events: &[ClockEvent]) -> std::result::Result<(), RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::tick|fn(self: &mut Self, clock: &str) -> std::result::Result<(), RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::runtime::Simulator::with_mode|fn(design: &SimDesign, mode: StateMode) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3171,10 +3677,27 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::value::Value::x|fn(width: u32) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::value::Value::zero|fn(width: u32) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::value::Value::z|fn(width: u32) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|method|syl_sim::vcd::VcdWriter::filtered|fn(out: W, design: &SimDesign, include: impl FnMut) -> io::Result<Self>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::vcd::VcdWriter::filtered|fn(out: W, design: &SimDesign, include: impl FnMut(SignalId, &str) -> bool) -> io::Result<Self>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::vcd::VcdWriter::finish|fn(self: Self) -> io::Result<W>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::vcd::VcdWriter::new|fn(out: W, design: &SimDesign) -> io::Result<Self>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::vcd::VcdWriter::sample|fn(self: &mut Self, time: u64, sim: &Simulator<'_>) -> io::Result<()>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::vcd::compare::Comparison::signals|fn(self: &Self) -> impl ExactSizeIterator<Item = (&str, &Value, &Value)>` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|method|syl_sim::vcd::compare::Coverage::complete|fn(self: &Self) -> bool` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|method|syl_sim::vcd::compare::Options::new|fn(alignment: Alignment<'a>, signals: &[Signal<'a>]) -> Self` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|method|syl_sim::vcd::reader::VcdIndex::changes|fn(self: &Self, path: &str) -> Option<&[(u64, Value)]>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdIndex::range|fn(self: &Self) -> Option<(u64, u64)>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdIndex::signals|fn(self: &Self) -> &BTreeMap<String, VcdSignal>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdIndex::timescale_fs|fn(self: &Self) -> Option<u64>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdIndex::value_at|fn(self: &Self, path: &str, tick: u64) -> Option<&Value>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::compare|fn(self: Self, other: VcdReader<impl io::BufRead>, options: &Options<'_>) -> Result<Comparison, Error>` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::index|fn(self: Self, include: impl FnMut(&str, &VcdSignal) -> bool) -> io::Result<VcdIndex>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::new|fn(input: R) -> io::Result<Self>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::retain_signals|fn(self: &mut Self, include: impl FnMut(&str, &VcdSignal) -> bool)` - Rust hosts and sylc trace release unwanted hierarchy names before opening another recording while retaining event validation.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::select|fn(self: Self, include: impl FnMut(&str, &VcdSignal) -> bool) -> VcdStream<R>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::signals|fn(self: &Self) -> &BTreeMap<String, VcdSignal>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::source_digest|fn(self: &Self) -> Option<(u32, &str)>` - Native waveform tools record and read optional versioned source digests to detect stale source links.
+- `syl_sim|method|syl_sim::vcd::reader::VcdReader::timescale_fs|fn(self: &Self) -> Option<u64>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|method|syl_sim::vcd::reader::VcdStream::next_tick|fn(self: &mut Self) -> io::Result<Option<VcdTick>>` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|struct|syl_sim::backend::BackendRequest|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::backend::BackendSelection|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::backend::LocalBackend|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3184,6 +3707,16 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::batch_run::BatchResult|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::batch_run::FailureCoordinate|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::batch_run::SingleTraceResult|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|struct|syl_sim::bench::CoverageReport|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|struct|syl_sim::bench::PlanError|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|struct|syl_sim::bench::ReplayReport|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|struct|syl_sim::bench::RunOptions|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|struct|syl_sim::bench::ScoreboardReport|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|struct|syl_sim::bench::StimulusStep|public` - The test runner exports concrete four-state steps for the native simulator and trace tooling.
+- `syl_sim|struct|syl_sim::bench::TestBench|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|struct|syl_sim::bench::TestFailure|public` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
+- `syl_sim|struct|syl_sim::bench::TestPlan|public` - The test command and Rust harnesses specialize, validate and run bounded declarative plans.
+- `syl_sim|struct|syl_sim::bench::TestReport|public` - The test command and Rust harnesses inspect deterministic verdicts and first-failure diagnostics.
 - `syl_sim|struct|syl_sim::design::AssertId|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::ClockDomain|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::CombAssign|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3195,6 +3728,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::design::MemId|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::MemSyncReadPort|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::MemWritePort|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|struct|syl_sim::design::PhysicalBindings|public` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
+- `syl_sim|struct|syl_sim::design::PhysicalBinding|public` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|struct|syl_sim::design::RegId|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::ResetDomain|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::design::ResetId|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3226,6 +3761,18 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::runtime::UniqueOverlapViolation|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::value::Value|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::vcd::VcdWriter|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|struct|syl_sim::vcd::compare::Comparison|public` - Rust hosts and sylc trace compare streaming VCDs and retrieve ordered signal values at the reported phase.
+- `syl_sim|struct|syl_sim::vcd::compare::Coverage|public` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|struct|syl_sim::vcd::compare::Mismatch|public` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|struct|syl_sim::vcd::compare::Options|public` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|struct|syl_sim::vcd::compare::Sample|public` - Rust hosts and sylc trace inspect the first differing four-state values and the surrounding settled samples.
+- `syl_sim|struct|syl_sim::vcd::compare::Signal|public` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|struct|syl_sim::vcd::reader::VcdId|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|struct|syl_sim::vcd::reader::VcdIndex|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|struct|syl_sim::vcd::reader::VcdReader|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|struct|syl_sim::vcd::reader::VcdSignal|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|struct|syl_sim::vcd::reader::VcdStream|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|struct|syl_sim::vcd::reader::VcdTick|public` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|trait_method|syl_sim::runtime::ExternModel::eval|fn(self: &mut Self, inputs: &BTreeMap<String, Value>) -> std::result::Result<BTreeMap<String, Value>, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|trait|syl_sim::runtime::ExternModel|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|AssertId|named|source=design::AssertId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3250,6 +3797,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|use|FastFamilyProgram|named|source=fast_cpu::FastFamilyProgram` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|FastProgram|named|source=fast_cpu::FastProgram` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|FastTile|named|source=fast_cpu::FastTile` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|use|GenerateScope|named|source=design::GenerateScope` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|use|GpuKernelMode|named|source=backend::GpuKernelMode` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|HwBinaryOp|named|source=syl_hw::HwBinaryOp` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|HwDirection|named|source=syl_hw::HwDirection` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3268,6 +3816,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|use|MemSyncReadPort|named|source=design::MemSyncReadPort` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|MemWritePort|named|source=design::MemWritePort` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|ParamValue|named|source=design::ParamValue` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|use|ParamValue|named|source=syl_elab::specialization::ParamValue` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_sim|use|PhysicalBindings|named|source=design::PhysicalBindings` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
+- `syl_sim|use|PhysicalBinding|named|source=design::PhysicalBinding` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|use|RegId|named|source=design::RegId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|ResetDomain|named|source=design::ResetDomain` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|ResetId|named|source=design::ResetId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3295,6 +3846,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|use|TemplateId|named|source=design::TemplateId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|UniqueOverlapViolation|named|source=runtime::UniqueOverlapViolation` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|Value|named|source=value::Value` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|use|VcdId|named|source=reader::VcdId` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|use|VcdIndex|named|source=reader::VcdIndex` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|use|VcdReader|named|source=reader::VcdReader` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|use|VcdSignal|named|source=reader::VcdSignal` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|use|VcdStream|named|source=reader::VcdStream` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
+- `syl_sim|use|VcdTick|named|source=reader::VcdTick` - Waveform tools and sylc trace inspect VCD hierarchy, stream selected changes and query settled four-state values.
 - `syl_sim|use|VcdWriter|named|source=vcd::VcdWriter` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|batch_stimulus_word|named|source=batch_run::batch_stimulus_word` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|generate_cuda|named|source=kernel::generate_cuda` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3319,8 +3876,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuRef|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::CpuSimd|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::backend::SimBackendChoice::GpuCuda|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|variant|syl_sim::design::ParamValue::Bool|(bool)` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
-- `syl_sim|variant|syl_sim::design::ParamValue::Nat|(u64)` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|variant|syl_sim::design::GenerateScope::Conditional|{ label: String, then_branch: bool }` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
+- `syl_sim|variant|syl_sim::design::GenerateScope::Iteration|{ label: String, variable: String, index: u64 }` - Waveform tools use concrete HWIR bindings to match each physical declaration and generated instance to its Syl signal path.
 - `syl_sim|variant|syl_sim::design::Selector::Index|{ index: Box<SimExpr>, width: u32 }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::Selector::Slice|{ high: u32, low: u32 }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::design::SimError::CombinationalCycle|{ chain: Vec<String>, span: syl_span::Span, members: Vec<String> }` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3358,6 +3915,22 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|variant|syl_sim::value::Logic::X|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::value::Logic::Zero|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|variant|syl_sim::value::Logic::Z|unit` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|variant|syl_sim::vcd::compare::Alignment::Falling|(&str, &str)` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Alignment::Rising|(&str, &str)` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Alignment::Tick|unit` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Alignment::Time|unit` - Rust hosts and sylc trace pair exact VCD paths and set time alignment, context and value limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::ComparisonLimit|(u64)` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::DifferentStarts|unit` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::Incomplete|(Coverage)` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::Invalid|(String)` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::Left|(io::Error)` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::MissingTimescale|unit` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::Right|(io::Error)` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Error::SignalLimit|(u64)` - Rust hosts and sylc trace distinguish input errors, incomplete comparisons and resource limits.
+- `syl_sim|variant|syl_sim::vcd::compare::Unit::FallingEdge|unit` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|variant|syl_sim::vcd::compare::Unit::Femtosecond|unit` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|variant|syl_sim::vcd::compare::Unit::RisingEdge|unit` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
+- `syl_sim|variant|syl_sim::vcd::compare::Unit::Tick|unit` - Rust hosts and sylc trace check alignment, paired sample counts and the full extent of both recordings.
 - `syl_span|assoc_const|syl_span::SourceId::UNKNOWN|public` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|enum|syl_span::DiagnosticSeverity|public` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|field|syl_span::Diagnostic::code|Option<String>` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
@@ -3382,7 +3955,9 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_span|method|syl_span::Diagnostic::with_severity|fn(self: Self, severity: DiagnosticSeverity) -> Self` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::Diagnostic::with_source|fn(self: Self, source: impl Into<String>) -> Self` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::DiagnosticRelatedInfo::new|fn(span: Span, message: impl Into<String>) -> Self` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
+- `syl_span|method|syl_span::SourceFile::artifact_uri|fn(self: &Self) -> &str` - Emitters and trace exporters need a stable source location across compiler sessions.
 - `syl_span|method|syl_span::SourceFile::byte_offset_for_utf16_position|fn(self: &Self, position: SourcePosition) -> usize` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
+- `syl_span|method|syl_span::SourceFile::embedded_text|fn(self: &Self) -> Option<&str>` - Source map writers include bundled library text without exposing user files or unsaved edits.
 - `syl_span|method|syl_span::SourceFile::id|fn(self: &Self) -> SourceId` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::SourceFile::new|fn(id: SourceId, uri: impl Into<String>, text: impl Into<String>) -> Self` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::SourceFile::text|fn(self: &Self) -> &str` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
@@ -3391,6 +3966,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_span|method|syl_span::SourceId::get|fn(self: Self) -> usize` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::SourceId::is_unknown|fn(self: Self) -> bool` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::SourceId::new|fn(value: usize) -> Self` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
+- `syl_span|method|syl_span::SourceMap::add_embedded_file|fn(self: &mut Self, uri: impl Into<String>, artifact_uri: impl Into<String>, text: &str) -> SourceId` - Session loaders register a bundled public source with both an editor URI and a persistent content identity.
 - `syl_span|method|syl_span::SourceMap::add_file|fn(self: &mut Self, uri: impl Into<String>, text: impl Into<String>) -> SourceId` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::SourceMap::files|fn(self: &Self) -> &[SourceFile]` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|method|syl_span::SourceMap::file|fn(self: &Self, id: SourceId) -> Option<&SourceFile>` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
@@ -3413,6 +3989,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_span|variant|syl_span::DiagnosticSeverity::Hint|unit` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|variant|syl_span::DiagnosticSeverity::Information|unit` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
 - `syl_span|variant|syl_span::DiagnosticSeverity::Warning|unit` - All compiler layers, CLI, LSP, and embedding consumers that need source identity, ranges, and diagnostics.
+- `syl_sv_names|function|syl_sv_names::is_reserved|fn(name: &str) -> bool` - EIR module disambiguation and the RTL printer must agree which raw names collide with reserved words.
+- `syl_sv_names|function|syl_sv_names::is_simple_identifier|fn(name: &str) -> bool` - The IP importer uses this check for names used verbatim in adapter declarations and named port bindings.
 - `syl_syntax|enum|syl_syntax::ast::BinaryOp|public` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|enum|syl_syntax::ast::BundleItemBuilderError|public` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|enum|syl_syntax::ast::CallableItemBuilderError|public` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
@@ -3567,10 +4145,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|field|syl_syntax::ast::UseItem::path|Vec<String>` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::UseItem::span|syl_span::Span` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewDecl::fields|Vec<ViewField>` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|field|syl_syntax::ast::ViewDecl::name_span|syl_span::Span` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewDecl::name|String` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewDecl::span|syl_span::Span` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewField::dir|ViewDirection` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewField::doc|Option<String>` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|field|syl_syntax::ast::ViewField::name_span|syl_span::Span` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewField::name|String` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::ViewField::span|syl_span::Span` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::lexer::lossless::Lexeme::kind|LexemeKind` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
@@ -3682,7 +4262,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|method|syl_syntax::parser::SourceParser::parse_file_partial|fn(self: &Self) -> ParseOutput` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|method|syl_syntax::parser::SourceParser::parse_file_with_lossless|fn(self: &Self) -> (ParseOutput, LosslessSyntaxFile)` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|method|syl_syntax::parser::SourceParser::parse_file|fn(self: &Self) -> Result<AstFile, Vec<Diagnostic>>` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
-- `syl_syntax|method|syl_syntax::parser::format::FormatPart::map|fn(self: &Self, f: impl FnOnce) -> FormatPart<U>` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|method|syl_syntax::parser::format::FormatPart::map|fn(self: &Self, f: impl FnOnce(&T) -> U) -> FormatPart<U>` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|method|syl_syntax::parser::output::ParseOutput::into_result|fn(self: Self) -> Result<AstFile, Vec<Diagnostic>>` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|method|syl_syntax::parser::output::ParseOutput::new|fn(file: AstFile, diagnostics: Vec<Diagnostic>) -> Self` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|method|syl_syntax::parser::output::ParseOutput::node_index|fn(self: &Self) -> &crate::AstNodeIndex` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.

@@ -15,12 +15,13 @@ pub(crate) use request::{
 };
 
 use crate::{
-    CompileError, EirError,
+    CompileError, ConstEvalError, EirError,
     const_eval::ConstValue,
     eir::{EirExpr, EirItem, EirPlace, EirSignalActivity},
     mir::MirTypeRef,
     program::{ElabBlock, ElabExpr, ElabExprNode, ElabStmt},
 };
+use next::{Branch, Update, Updates};
 use software_locals::BindVarRequest;
 use syl_span::Span;
 
@@ -32,14 +33,6 @@ impl<'a, C> EirBuilder<'a, C>
 where
     C: crate::const_eval::ConstValueElaborator + ?Sized,
 {
-    pub(super) fn emit_body(
-        &self,
-        body: &ElabBlock,
-        env: &mut Env,
-    ) -> Result<Vec<EirItem>, CompileError> {
-        self.emit_body_impl(body, env, false)
-    }
-
     fn annotate(attrs: &[syl_hir::HirAttribute], mut items: Vec<EirItem>) -> Vec<EirItem> {
         for item in &mut items {
             if let EirItem::Signal { origin, .. } | EirItem::Storage { origin, .. } = item {
@@ -48,32 +41,42 @@ where
         }
         items
     }
-    fn emit_body_impl(
+    pub(super) fn emit_body(
         &self,
         body: &ElabBlock,
         env: &mut Env,
-        compile_error_as_sv: bool,
     ) -> Result<Vec<EirItem>, CompileError> {
-        // Reserve declarations before any numbering, including declarations
-        // that occur after the memory operation in the source.
-        env.reserved.extend(env.vars.keys().cloned());
-        for stmt in &body.stmts {
-            match stmt {
-                ElabStmt::Let { name, .. }
-                | ElabStmt::Signal { name, .. }
-                | ElabStmt::Mem { name, .. }
-                | ElabStmt::Reg { name, .. }
-                | ElabStmt::Const { name, .. } => {
-                    env.reserved.insert(env.local_name(name));
-                }
-                _ => {}
-            }
+        env.reserve_declarations(body);
+        let mut outer = Updates::default();
+        let items = self.emit_block(body, env, &mut outer)?;
+        outer.ensure_bound()?;
+        Ok(items)
+    }
+
+    fn emit_block(
+        &self,
+        body: &ElabBlock,
+        env: &mut Env,
+        outer: &mut Updates,
+    ) -> Result<Vec<EirItem>, CompileError> {
+        let mut updates = Updates::default();
+        env.enter_scope(body);
+        if !env.expansion_stack.is_empty() {
+            self.predeclare_cell_locals(body, env);
         }
         self.index_controls(body, env);
         let mut items = Vec::new();
         for stmt in &body.stmts {
             match stmt {
-                ElabStmt::Next { .. } => {}
+                ElabStmt::Next { name, value, span } => updates.record(
+                    name,
+                    env,
+                    Update {
+                        value: self.elab_expr(value, env),
+                        reads: self.elab_read_places(value, env),
+                        span: *span,
+                    },
+                )?,
                 ElabStmt::Const {
                     name,
                     ty,
@@ -92,10 +95,11 @@ where
                 }
                 ElabStmt::Let {
                     name,
+                    ty,
                     value: Some(value),
                     ..
                 } => {
-                    items.extend(self.emit_let(name, value, env)?);
+                    items.extend(self.emit_let(name, ty.as_ref(), value, env)?);
                 }
                 ElabStmt::Var {
                     id,
@@ -161,7 +165,6 @@ where
                             ty: ty.clone(),
                             reset: reset.as_ref(),
                             span: *span,
-                            body,
                         },
                         env,
                     )?,
@@ -172,9 +175,7 @@ where
                     span,
                 } => items.extend(self.emit_drive(target, value, *span, env)?),
                 ElabStmt::Expr(expr) => {
-                    let compile_error_as_sv = compile_error_as_sv
-                        || matches!(&expr.node, ElabExprNode::CompileError { .. });
-                    items.extend(self.emit_expr_stmt(expr, env, compile_error_as_sv, true)?);
+                    items.extend(self.emit_expr_stmt(expr, env, true)?);
                 }
                 ElabStmt::ElabIf {
                     cond,
@@ -189,6 +190,7 @@ where
                         span: *span,
                     },
                     env,
+                    &mut updates,
                 )?),
                 ElabStmt::ElabFor {
                     name,
@@ -220,8 +222,9 @@ where
             }
         }
         if let Some(tail) = &body.tail {
-            items.extend(self.emit_expr_stmt(tail, env, compile_error_as_sv, false)?);
+            items.extend(self.emit_expr_stmt(tail, env, false)?);
         }
+        updates.bind(body, env, &mut items, outer)?;
         Ok(items)
     }
 
@@ -230,7 +233,10 @@ where
         request: SignalEmit<'_>,
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
-        let mut items = Vec::new();
+        let (mut items, binding) = match request.value.map(|value| &value.node) {
+            Some(ElabExprNode::Place { callee, .. }) => self.capture_call(callee, env),
+            _ => Default::default(),
+        };
         let ty = request
             .ty
             .ok_or_else(|| CompileError::lowering_at(EirError::SignalRequiresType, request.span))?;
@@ -254,6 +260,7 @@ where
                 } = &value.node
                 {
                     items.extend(self.emit_instance(InstanceEmitRequest {
+                        binding,
                         source_name: None,
                         inst_name: &physical_name,
                         callee,
@@ -282,11 +289,9 @@ where
             activity: EirSignalActivity::Required,
             origin: env.origin(request.span).with_field(request.name),
         });
-        env.insert(request.name, EirExpr::ident(&physical_name), ty);
+        // Initializers read the previous binding, including when it has the
+        // same spelling as the new declaration.
         if let Some(value) = request.value {
-            if let Some(source) = value.wire_name() {
-                env.record_control_alias(request.name, source, self);
-            }
             if let ElabExprNode::Place {
                 callee,
                 args,
@@ -294,6 +299,7 @@ where
             } = &value.node
             {
                 items.extend(self.emit_instance(InstanceEmitRequest {
+                    binding,
                     source_name: None,
                     inst_name: &physical_name,
                     callee,
@@ -305,11 +311,15 @@ where
             } else {
                 items.push(EirItem::Drive {
                     lhs: EirPlace::Ident(physical_name.clone()),
-                    rhs: self.drive_value(value, Some(request.name), env)?,
+                    rhs: self.drive_value(value, Some(&ty), env)?,
                     reads: self.elab_read_places(value, env),
                     origin: env.origin(value.span()),
                 });
             }
+        }
+        env.insert(request.name, EirExpr::ident(physical_name), ty);
+        if let Some(source) = request.value.and_then(ElabExpr::wire_name) {
+            env.record_control_alias(request.name, source, self);
         }
         Ok(items)
     }
@@ -319,15 +329,30 @@ where
         request: ConstEmit<'_>,
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
+        if let Some((code, ty, word)) =
+            self.hardware_constant(request.value, request.ty.as_ref(), env)
+        {
+            env.insert_hardware_constant(request.name, code, ty, word);
+            return Ok(Vec::new());
+        }
         let ty = request
             .ty
             .unwrap_or_else(|| MirTypeRef::path_type(vec!["nat".to_string()], request.span));
         let physical_name = env.local_name(request.name);
-        if let EirExpr::Str(text) = self.elab_expr(request.value, env) {
+        let expression = self.elab_static_expr(request.value, env, ty.path_name() == Some("nat"));
+        if let EirExpr::Str(text) = expression {
             env.insert(request.name, EirExpr::Str(text), ty);
             return Ok(Vec::new());
         }
         let regular_value = self.elab_const_value(request.value, env)?;
+        // Selection may have skipped an arm that reads a hardware port.
+        // Such an expression still cannot initialize a constant.
+        if !self.elab_read_places(request.value, env).is_empty() {
+            return Err(CompileError::lowering_at(
+                ConstEvalError::InvalidElaborationExpression,
+                request.value.span(),
+            ));
+        }
         let numbering_value = Self::numbering_value_for_const_expr(request.value, env);
         let effective_value = match (&regular_value, numbering_value) {
             (ConstValue::Unknown(_), Some(numbering)) => ConstValue::Nat(numbering.value()),
@@ -339,19 +364,27 @@ where
             ConstValue::Unknown(_) => EirExpr::ident(&physical_name),
             _ => EirExpr::unsupported("unsupported const value"),
         };
-        if let EirExpr::Int(n) = code {
+        // Inlined localparams have a physical scope prefix. Widths and
+        // explicit generic arguments must use the same name as the value.
+        let replacement = match &code {
+            EirExpr::Int(n) => Some(n.to_string()),
+            EirExpr::Ident(name) if name != request.name => Some(name.clone()),
+            _ => None,
+        };
+        if let Some(name) = replacement {
             env.type_replacements.insert(
                 request.name.into(),
-                MirTypeRef::path_type(vec![n.to_string()], request.span),
+                MirTypeRef::path_type(vec![name], request.span),
             );
         }
         env.insert_with_numbering(request.name, code, ty, numbering_value);
         if matches!(regular_value, ConstValue::Unknown(_))
             && !matches!(effective_value, ConstValue::Nat(_) | ConstValue::Bool(_))
         {
+            env.declare_static_name(&physical_name);
             Ok(vec![EirItem::StaticParam {
                 name: physical_name,
-                value: self.elab_expr(request.value, env),
+                value: expression,
                 origin: env.origin(request.span),
             }])
         } else {
@@ -359,38 +392,12 @@ where
         }
     }
 
-    fn emit_reg(&self, request: RegEmit<'_>, env: &mut Env) -> Result<Vec<EirItem>, CompileError> {
-        let ty = request.ty.ok_or_else(|| {
-            CompileError::lowering_at(EirError::RegisterRequiresType, request.span)
-        })?;
-        let ty = self.subst_type_vars(&ty, &env.type_replacements);
-        let physical_name = env.local_name(request.name);
-        let width = self.width_bound(env.owner, &ty);
-        env.insert(request.name, EirExpr::ident(&physical_name), ty);
-        let (next, next_span) = self
-            .next_expr(request.name, request.body, env)?
-            .unwrap_or_else(|| (EirExpr::ident(&physical_name), request.span));
-        let mut reads = self.next_reads(request.name, request.body, env)?;
-        let (clock, reset) =
-            self.register_clock_reset(request.reset, request.span, env, &mut reads)?;
-        Ok(vec![
-            EirItem::Storage {
-                width,
-                name: physical_name.clone(),
-                origin: env.origin(request.span).with_field(request.name),
-            },
-            EirItem::ClockedStorage {
-                clock,
-                target: EirPlace::Ident(physical_name),
-                reset: reset.map(Box::new),
-                next,
-                reads,
-                origin: env.origin(next_span),
-            },
-        ])
-    }
-
-    fn emit_if(&self, request: IfEmit<'_>, env: &mut Env) -> Result<Vec<EirItem>, CompileError> {
+    fn emit_if(
+        &self,
+        request: IfEmit<'_>,
+        env: &mut Env,
+        updates: &mut Updates,
+    ) -> Result<Vec<EirItem>, CompileError> {
         let resolved_cond = if let Some(value) = Self::local_const_bool(request.cond, env) {
             Some(value)
         } else {
@@ -399,14 +406,16 @@ where
         match resolved_cond {
             Some(true) => {
                 let mut then_env = env.clone();
-                let items = self.emit_body_impl(request.then_block, &mut then_env, false)?;
+                let items = self.emit_block(request.then_block, &mut then_env, updates)?;
+                env.reserve_flattened(&then_env);
                 self.sync_visible_software_locals(&then_env, env);
                 return Ok(items);
             }
             Some(false) => {
                 if let Some(block) = request.else_block {
                     let mut else_env = env.clone();
-                    let items = self.emit_body_impl(block, &mut else_env, false)?;
+                    let items = self.emit_block(block, &mut else_env, updates)?;
+                    env.reserve_flattened(&else_env);
                     self.sync_visible_software_locals(&else_env, env);
                     return Ok(items);
                 }
@@ -415,13 +424,17 @@ where
             None => {}
         }
         let mut then_env = env.clone();
-        let then_items = self.emit_control_body(request.then_block, &mut then_env)?;
-        let (else_items, else_env) = if let Some(block) = request.else_block {
+        let mut yes = Branch::default();
+        let mut no = Branch::default();
+        then_env.deferred_guards = true;
+        yes.items = self.emit_block(request.then_block, &mut then_env, &mut yes.updates)?;
+        let else_env = if let Some(block) = request.else_block {
             let mut else_env = env.clone();
-            let items = self.emit_control_body(block, &mut else_env)?;
-            (items, Some(else_env))
+            else_env.deferred_guards = true;
+            no.items = self.emit_block(block, &mut else_env, &mut no.updates)?;
+            Some(else_env)
         } else {
-            (Vec::new(), None)
+            None
         };
         let symbolic_cond = self.symbolic_const_condition_expr(request.cond, env)?;
         if let Some(else_env) = else_env.as_ref() {
@@ -438,33 +451,24 @@ where
                 env,
             );
         }
-        if then_items.is_empty() && else_items.is_empty() {
-            return Ok(Vec::new());
+        let mut items = self.export_nexts([&mut yes, &mut no], env, request.span)?;
+        updates.merge_if(&symbolic_cond, request.span, (yes.updates, no.updates))?;
+        if !yes.items.is_empty() || !no.items.is_empty() {
+            items.push(EirItem::SymbolicStaticIf {
+                cond: symbolic_cond,
+                label: env.unique_label("gen_if", request.span),
+                then_items: yes.items,
+                else_items: no.items,
+                origin: env.origin(request.span),
+            });
         }
-        let label = env.unique_label("gen_if", request.span);
-        Ok(vec![EirItem::SymbolicStaticIf {
-            cond: symbolic_cond,
-            label,
-            then_items,
-            else_items,
-            origin: env.origin(request.span),
-        }])
+        Ok(items)
     }
 
-    fn emit_control_body(
-        &self,
-        body: &ElabBlock,
-        env: &mut Env,
-    ) -> Result<Vec<EirItem>, CompileError> {
-        let mut filtered = body.clone();
-        filtered
-            .stmts
-            .retain(|stmt| !matches!(stmt, ElabStmt::Next { .. }));
-        self.emit_body_impl(&filtered, env, true)
-    }
     fn emit_let(
         &self,
         name: &str,
+        ty: Option<&MirTypeRef>,
         value: &ElabExpr,
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
@@ -488,7 +492,11 @@ where
                 range,
                 body,
             } => self.emit_for_let(name, loop_name, range, body, value.span(), env),
-            _ => Ok(self.bind_let_expr(name, value, env)),
+            _ => {
+                let (code, ty) = self.let_value(value, ty, env);
+                env.insert(name, code, ty);
+                Ok(Vec::new())
+            }
         }
     }
 
@@ -509,7 +517,7 @@ where
             MirTypeRef::path_type(vec!["Bit".to_string()], span),
         );
         let mut loop_env = env.clone();
-        loop_env.prefix = Some(format!("{local_name}[{loop_name}]"));
+        loop_env.prefix = Some(local_name);
         self.emit_for(
             ForEmit {
                 binding: Some(binding_name),
@@ -528,26 +536,33 @@ where
         env: &mut Env,
     ) -> Result<Vec<EirItem>, CompileError> {
         let physical_name = env.local_name(request.name);
-        let Some(result_ty) = self.callable_result_type_from_elab(request.callee, env) else {
-            let items = self.emit_instance(InstanceEmitRequest {
-                source_name: None,
-                inst_name: &physical_name,
-                callee: request.callee,
-                args: request.args,
+        let (mut items, binding) = self.capture_call(request.callee, env);
+        if let Some(result_ty) = self.bound_result_type(&binding.env) {
+            env.insert(
+                request.name,
+                EirExpr::ident(&physical_name),
+                result_ty.clone(),
+            );
+            // The expansion already identifies its parent in the source path.
+            // Preserve extra generated prefixes that distinguish unrolled copies.
+            let binding = env
+                .expansion_stack
+                .last()
+                .and_then(|frame| physical_name.strip_prefix(frame.instance()))
+                .and_then(|suffix| suffix.strip_prefix('_'))
+                .unwrap_or(&physical_name);
+            items.extend(self.emit_result_signals(
+                ViewSignalSpec {
+                    binding,
+                    physical_prefix: &physical_name,
+                    ty: &result_ty,
+                    span: request.value.span(),
+                },
                 env,
-                inplace: request.inplace,
-                span: request.value.span(),
-            })?;
-            return Ok(items);
-        };
-        env.insert(
-            request.name,
-            EirExpr::ident(&physical_name),
-            result_ty.clone(),
-        );
-        let mut items =
-            self.emit_result_signals(&physical_name, &result_ty, request.value.span(), env);
+            ));
+        }
         items.extend(self.emit_instance(InstanceEmitRequest {
+            binding,
             source_name: None,
             inst_name: &physical_name,
             callee: request.callee,
@@ -559,19 +574,10 @@ where
         Ok(items)
     }
 
-    fn bind_let_expr(&self, name: &str, value: &ElabExpr, env: &mut Env) -> Vec<EirItem> {
-        env.insert(
-            name,
-            self.elab_expr(value, env),
-            MirTypeRef::path_type(vec!["Bit".to_string()], value.span()),
-        );
-        Vec::new()
-    }
     fn emit_expr_stmt(
         &self,
         expr: &ElabExpr,
         env: &mut Env,
-        compile_error_as_sv: bool,
         allow_stmt_builtins: bool,
     ) -> Result<Vec<EirItem>, CompileError> {
         if let Some(items) = self.try_emit_memory_stmt(expr, env)? {
@@ -606,14 +612,19 @@ where
             return self.emit_runtime_error_stmt(expr, args, env);
         }
         if let ElabExprNode::CompileError { message } = &expr.node {
-            if !compile_error_as_sv {
+            let message = self.elab_expr(message, env);
+            if !env.deferred_guards {
+                let message = match message {
+                    EirExpr::Str(text) => text,
+                    _ => "static condition failed".into(),
+                };
                 return Err(CompileError::lowering_at(
-                    EirError::InvalidElaborationExpression,
+                    crate::TirError::CompileTimeFailure { message },
                     expr.span(),
                 ));
             }
             return Ok(vec![EirItem::InitialError {
-                message: self.elab_expr(message, env),
+                message,
                 origin: env.origin(expr.span()),
             }]);
         }
@@ -646,7 +657,14 @@ where
                 ),
             _ => Ok(vec![EirItem::Drive {
                 lhs: self.place_expr(target, env)?,
-                rhs: self.drive_value(value, target.wire_name(), env)?,
+                rhs: self.drive_value(
+                    value,
+                    target
+                        .wire_name()
+                        .and_then(|name| env.var(name))
+                        .map(|var| &var.ty),
+                    env,
+                )?,
                 reads: self.elab_read_places(value, env),
                 origin: env.origin(span),
             }]),

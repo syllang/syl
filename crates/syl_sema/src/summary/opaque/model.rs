@@ -210,7 +210,9 @@ impl From<&TirConstTerm> for SummaryLayoutConst {
         match term {
             TirConstTerm::NatLiteral(value) => Self::Known(*value),
             TirConstTerm::Named { name, .. } => Self::Symbol(name.clone()),
-            TirConstTerm::Expr { label } => Self::Symbol(label.clone()),
+            term @ (TirConstTerm::Expr { .. }
+            | TirConstTerm::Binary { .. }
+            | TirConstTerm::Builtin { .. }) => Self::Symbol(term.label()),
             TirConstTerm::Unknown | TirConstTerm::BoolLiteral(_) => Self::Unknown,
         }
     }

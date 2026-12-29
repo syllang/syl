@@ -181,3 +181,64 @@ fn emits_synthesizable_unpacked_memories_and_enabled_ports() {
         "{sv}"
     );
 }
+
+#[test]
+fn selected_text_and_bundle_use_the_same_canonical_implementation_closure() {
+    use syl_hw::{HwInstance, HwItem};
+    let cell = |name: &str, dependency: Option<&str>| {
+        let items = dependency
+            .map(|target| {
+                core(HwItem::Instance(HwInstance::new(
+                    target,
+                    vec![],
+                    "u",
+                    vec![],
+                )))
+            })
+            .into_iter()
+            .collect();
+        ParametricHwModule::new(name, vec![], vec![], items)
+            .with_canonical_path(vec!["demo".into(), name.into()])
+    };
+    let design = ParametricHwDesign::new(vec![
+        cell("Unused", None),
+        cell("Wrapper", Some("Child")),
+        cell("Vendor", None).with_extern(true),
+        cell("Child", Some("Vendor")),
+    ]);
+    let backend = SystemVerilogBackend::new();
+    let options = EmitOptions::new()
+        .with_header_comment(false)
+        .with_source_comments(true);
+    let bundle = backend
+        .emit_top_files_with_options(&design, "demo.Wrapper", &options, None)
+        .unwrap();
+    assert_eq!(bundle.filelist(), "Child.sv\nWrapper.sv\n");
+    assert_eq!(bundle.files()[0].canonical_path(), ["demo", "Child"]);
+    assert_eq!(bundle.files()[1].canonical_path(), ["demo", "Wrapper"]);
+    assert!(
+        bundle.files()[0]
+            .content()
+            .starts_with("// syl: demo.Child\nmodule Child")
+    );
+    assert!(bundle.files()[0].content().contains("Vendor u ("));
+    let text = backend
+        .emit_top_with_options(&design, "Wrapper", &options, None)
+        .unwrap();
+    assert_eq!(
+        text,
+        bundle
+            .files()
+            .iter()
+            .map(EmittedSvFile::content)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert!(backend.emit(&design).unwrap().contains("module Unused"));
+    assert!(matches!(
+        backend.emit_top_with_options(&design, "Vendor", &options, None),
+        Err(CompileError::Top(
+            syl_hw::HwSelectionError::ExternTop { .. }
+        ))
+    ));
+}

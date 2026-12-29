@@ -10,3 +10,6 @@ pub use output::{
     EirValidationStage, ElaborationOutput, MapIrStage,
 };
 pub use stage::ElabStage;
+
+#[cfg(test)]
+mod tests;

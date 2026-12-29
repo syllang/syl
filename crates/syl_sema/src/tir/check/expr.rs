@@ -1,4 +1,4 @@
-use super::super::{BuiltinIntrinsic, BuiltinResolver, Phase, TypePhaseChecker};
+use super::super::{BuiltinIntrinsic, BuiltinResolver, HardwareBlockMode, Phase, TypePhaseChecker};
 use crate::{
     CompileError, EirError, TirError,
     hir::resolve::HirResolution,
@@ -31,9 +31,13 @@ impl TypePhaseChecker {
                 Self::record_recoverable(errors, self.check_hardware_unary_op(*op, expr.span()));
                 self.check_map_expr(expr, errors)
             }
-            HirExprNode::Group(expr)
-            | HirExprNode::GenericApp { callee: expr, .. }
-            | HirExprNode::Field { base: expr, .. } => self.check_map_expr(expr, errors),
+            HirExprNode::Group(expr) | HirExprNode::GenericApp { callee: expr, .. } => {
+                self.check_map_expr(expr, errors)
+            }
+            HirExprNode::Field { base, .. } => {
+                self.check_map_expr(base, errors)?;
+                self.check_field_projection(expr, errors)
+            }
             HirExprNode::Index { base, index } => {
                 self.check_array_index(base, index, errors)?;
                 self.check_map_expr(base, errors)?;
@@ -58,10 +62,8 @@ impl TypePhaseChecker {
                 self.check_map_call(callee, args, errors)
             }
             HirExprNode::Aggregate { ty, fields } => {
-                Self::record_recoverable(
-                    errors,
-                    self.check_aggregate_fields(ty, fields, expr.span()),
-                );
+                let result = self.check_hardware_aggregate(ty, fields, expr.span(), errors);
+                Self::record_recoverable(errors, result);
                 for field in fields {
                     self.check_map_expr(&field.value, errors)?;
                 }
@@ -102,6 +104,50 @@ impl TypePhaseChecker {
         }
     }
 
+    pub(super) fn check_field_projection(
+        &self,
+        expr: &HirBodyExpr,
+        errors: &mut Vec<CompileError>,
+    ) -> Result<(), CompileError> {
+        use crate::tir::TirType;
+        let HirExprNode::Field { base, field } = &expr.node else {
+            return Ok(());
+        };
+        let ty = self.infer_expr_type(self.current_owner()?, base);
+        // View membership and direction are checked by the capability pass.
+        // A packed value has no implied flattened name for a missing field.
+        if matches!(
+            ty.endpoint_element(),
+            TirType::Unknown | TirType::View { .. }
+        ) || self.hir.enum_variant_expr(expr).is_some()
+        {
+            return Ok(());
+        }
+        if self.field_type_for(&ty, field).is_none() {
+            errors.push(CompileError::lowering_at(
+                TirError::UnknownAggregateField {
+                    ty: ty.label(),
+                    field: field.clone(),
+                },
+                expr.span(),
+            ));
+        } else if matches!(ty, TirType::Array { .. })
+            && ty.definition().and_then(|id| self.hir.def_kind(id)) == Some(HirDefKind::Bundle)
+        {
+            // Bundle arrays interleave the fields of successive elements.
+            // A single part-select would silently access only the first one.
+            let name = self.expr_name(base).unwrap_or_else(|| "items".into());
+            errors.push(CompileError::lowering_at(
+                TirError::TypeMismatch {
+                    expected: format!("an indexed bundle, for example {name}[i].{field}"),
+                    actual: ty.label(),
+                },
+                expr.span(),
+            ));
+        }
+        Ok(())
+    }
+
     fn check_array_index(
         &self,
         base: &HirBodyExpr,
@@ -111,7 +157,7 @@ impl TypePhaseChecker {
         use super::super::TirType as T;
         let owner = self.current_owner()?;
         if matches!(self.infer_expr_type(owner, base), T::Array { .. })
-            && !self.root_has_kind(base, |k| matches!(k, syl_hir::HirLocalKind::Mem))
+            && !self.is_memory_place(base)
         {
             let ty = self.infer_expr_type(owner, index);
             if !matches!(ty, T::UInt { .. } | T::Bit | T::Nat | T::Unknown) {
@@ -157,7 +203,8 @@ impl TypePhaseChecker {
     ) -> Result<(), CompileError> {
         Self::record_recoverable(errors, self.record_phase(expr, Phase::Hardware));
         match &expr.node {
-            HirExprNode::Ident(_) | HirExprNode::Int(_) | HirExprNode::Str(_) => Ok(()),
+            HirExprNode::Ident(_) => self.check_memory_value(expr, errors),
+            HirExprNode::Int(_) | HirExprNode::Str(_) => Ok(()),
             HirExprNode::Bool(_) => {
                 errors.push(CompileError::lowering_at(
                     TirError::BoolInHardwareValue,
@@ -173,13 +220,17 @@ impl TypePhaseChecker {
             HirExprNode::GenericApp { callee, .. } => {
                 self.check_hardware_value_expr(callee, errors)
             }
-            HirExprNode::Field { base, .. } => self.check_hardware_value_expr(base, errors),
+            HirExprNode::Field { base, .. } => {
+                self.check_hardware_value_expr(base, errors)?;
+                self.check_field_projection(expr, errors)
+            }
             HirExprNode::Index { base, index } => {
                 self.check_array_index(base, index, errors)?;
-                self.check_hardware_value_expr(base, errors)?;
                 if let HirExprNode::Range { start, end } = &index.node {
+                    self.check_hardware_value_expr(base, errors)?;
                     self.check_slice_bounds(base, (start, end), index.span(), errors)
                 } else {
+                    self.check_memory_operand(base, errors)?;
                     self.check_hardware_value_expr(index, errors)
                 }
             }
@@ -207,10 +258,8 @@ impl TypePhaseChecker {
                 Ok(())
             }
             HirExprNode::Aggregate { ty, fields } => {
-                Self::record_recoverable(
-                    errors,
-                    self.check_aggregate_fields(ty, fields, expr.span()),
-                );
+                let result = self.check_hardware_aggregate(ty, fields, expr.span(), errors);
+                Self::record_recoverable(errors, result);
                 for field in fields {
                     self.check_hardware_value_expr(&field.value, errors)?;
                 }
@@ -259,6 +308,12 @@ impl TypePhaseChecker {
     ) -> Result<(), CompileError> {
         if let Some(result) = self.bit_call(self.current_owner()?, callee, args) {
             Self::record_recoverable(errors, result);
+            if self.expr_name(callee).as_deref() == Some("mem_read_comb")
+                && let Some((mem, rest)) = args.split_first()
+            {
+                self.check_memory_operand(&mem.value, errors)?;
+                return self.check_generator_args(rest, errors);
+            }
             return self.check_generator_args(args, errors);
         }
         if let Some(name) = self.hardware_generator_name(callee) {
@@ -275,7 +330,7 @@ impl TypePhaseChecker {
             .flatten()
                 && self.hir.def_kind(call.method) == Some(HirDefKind::Map)
             {
-                return Ok(());
+                return self.check_hardware_value_expr(call.receiver, errors);
             }
             let Some(name) = self.expr_name(callee) else {
                 errors.push(CompileError::lowering_at(
@@ -333,10 +388,11 @@ impl TypePhaseChecker {
         &mut self,
         callee: &HirBodyExpr,
         args: &[HirCallArg],
+        mode: HardwareBlockMode,
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
         self.check_generator_args(args, errors)?;
-        Self::record_recoverable(errors, self.check_call_types(callee, args));
+        Self::record_recoverable(errors, self.check_call_types_in(callee, args, mode));
         if self.hardware_generator_name(callee).is_some() {
             Self::record_recoverable(errors, self.record_phase(callee, Phase::Hardware));
             return Ok(());
@@ -360,6 +416,19 @@ impl TypePhaseChecker {
                 callee.span(),
             ));
         } else {
+            if let Some(call) = Self::record_recoverable(
+                errors,
+                self.checked_extension_method_call(self.current_owner()?, callee),
+            )
+            .flatten()
+                && self.hir.def_kind(call.method) == Some(HirDefKind::Map)
+            {
+                self.check_map_expr(call.receiver, errors)?;
+                for arg in args {
+                    self.check_map_expr(&arg.value, errors)?;
+                }
+                return Ok(());
+            }
             let Some(name) = self.expr_name(callee) else {
                 errors.push(CompileError::lowering_at(
                     TirError::InvalidElaborationExpression,
@@ -372,18 +441,6 @@ impl TypePhaseChecker {
             };
             let builtin =
                 BuiltinResolver::new(&self.hir, self.current_owner).resolve_call_callee(callee);
-            if let Some(call) = Self::record_recoverable(
-                errors,
-                self.checked_extension_method_call(self.current_owner()?, callee),
-            )
-            .flatten()
-                && self.hir.def_kind(call.method) == Some(HirDefKind::Map)
-            {
-                for arg in args {
-                    self.check_map_expr(&arg.value, errors)?;
-                }
-                return Ok(());
-            }
             if !matches!(
                 builtin,
                 Some(BuiltinIntrinsic::HighZ | BuiltinIntrinsic::Zero)
@@ -442,11 +499,18 @@ impl TypePhaseChecker {
         Self::record_recoverable(errors, self.record_phase(expr, Phase::Hardware));
         match &expr.node {
             HirExprNode::Ident(_) => Ok(()),
-            HirExprNode::Field { base, .. } => self.check_place_expr(base, errors),
+            HirExprNode::Field { base, .. } => {
+                self.check_place_expr(base, errors)?;
+                self.check_field_projection(expr, errors)
+            }
             HirExprNode::Index { base, index } => {
                 self.check_array_index(base, index, errors)?;
                 self.check_place_expr(base, errors)?;
-                self.check_hardware_value_expr(index, errors)
+                if let HirExprNode::Range { start, end } = &index.node {
+                    self.check_slice_bounds(base, (start, end), index.span(), errors)
+                } else {
+                    self.check_hardware_value_expr(index, errors)
+                }
             }
             HirExprNode::Group(expr) => self.check_place_expr(expr, errors),
             _ => {
@@ -513,49 +577,30 @@ impl TypePhaseChecker {
         ))
     }
 
-    fn check_aggregate_fields(
+    fn check_hardware_aggregate(
         &self,
         ty: &MirTypeRef,
         fields: &[HirNamedExpr],
         span: Span,
+        errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
-        let owner = self.current_owner()?;
-        let aggregate_ty = self.type_from_mir_type_ref(owner, ty)?;
-        let Some(bundle_def) = aggregate_ty.definition() else {
+        let base = self.type_from_mir_type_ref(self.current_owner()?, ty)?;
+        if !base
+            .definition()
+            .is_some_and(|def| self.hir.bundles().contains_key(&def))
+        {
             return Err(CompileError::lowering_at(
                 EirError::UnsupportedHardwareValueExpression,
                 span,
             ));
-        };
-        let Some(bundle) = self.hir.bundles().get(&bundle_def) else {
-            return Err(CompileError::lowering_at(
-                EirError::UnsupportedHardwareValueExpression,
-                span,
-            ));
-        };
-        for field in fields {
-            if let Some(ty) = self.field_type_for(&aggregate_ty, &field.name) {
-                self.check_hardware_type(&ty, &field.value)?;
-            }
-            if !bundle.fields.iter().any(|decl| decl.name == field.name) {
-                return Err(CompileError::lowering_at(
-                    TirError::UnknownAggregateField {
-                        ty: aggregate_ty.label(),
-                        field: field.name.clone(),
-                    },
-                    field.value.span(),
-                ));
-            }
         }
-        for field in &bundle.fields {
-            if !fields.iter().any(|provided| provided.name == field.name) {
-                return Err(CompileError::lowering_at(
-                    TirError::MissingAggregateField {
-                        ty: aggregate_ty.label(),
-                        field: field.name.clone(),
-                    },
-                    span,
-                ));
+        let declared = Self::check_aggregate_literal(&self.hir, &base, fields, span, errors);
+        for field in fields {
+            if let Some(ty) = declared
+                .get(field.name.as_str())
+                .and_then(|ty| self.field_type_from_decl(&base, ty))
+            {
+                Self::record_recoverable(errors, self.check_hardware_type(&ty, &field.value));
             }
         }
         Ok(())

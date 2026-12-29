@@ -1,5 +1,5 @@
 //! Independent native test traces. Only clocks and resets have implicit drivers.
-use crate::{cli::TestOptions, cli_error};
+use crate::{cli::TestOptions, cli_error, output::write_stdout_line};
 use serde::Serialize;
 use std::time::Instant;
 use syl_sim::{
@@ -64,25 +64,24 @@ pub(super) fn run<'a>(
     let failed = cases.iter().filter(|case| case.message.is_some()).count();
     let passed = cases.len() - failed;
     if opts.json {
-        println!(
-            "{}",
-            serde_json::json!({"tests":cases,"passed":passed,"failed":failed,"reset_cycles":opts.reset_cycles})
-        );
+        write_stdout_line(serde_json::json!({
+            "tests": cases, "passed": passed, "failed": failed, "reset_cycles": opts.reset_cycles
+        }))?;
     } else {
         for case in &cases {
             for log in &case.logs {
-                println!("{log}");
+                write_stdout_line(log)?;
             }
-            println!(
+            write_stdout_line(format_args!(
                 "{} {} cycles={} ({} us) {}",
                 case.status,
                 case.name,
                 case.cycles,
                 case.elapsed_us,
                 case.message.as_deref().unwrap_or_default()
-            );
+            ))?;
         }
-        println!("{passed} passed, {failed} failed");
+        write_stdout_line(format_args!("{passed} passed, {failed} failed"))?;
     }
     if cases.is_empty() {
         return Err(cli_error("E_TEST", "no matching Test* or test_* cells"));

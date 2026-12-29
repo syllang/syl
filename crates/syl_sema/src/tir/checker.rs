@@ -22,6 +22,8 @@ pub(crate) enum HardwareBlockMode {
 
 #[non_exhaustive]
 pub struct TypePhaseChecker {
+    pub(super) const_aliases: crate::hir::const_alias::ConstAliases,
+    pub(super) inferred_const_types: std::cell::RefCell<BTreeMap<DefId, Option<TirType>>>,
     pub(super) active_widths: std::cell::RefCell<std::collections::BTreeSet<DefId>>,
     pub(super) generic_defaults: BTreeMap<LocalId, u64>,
     pub(super) hir: Arc<HirDesign>,
@@ -31,7 +33,8 @@ pub struct TypePhaseChecker {
     pub(super) enum_variant_values: BTreeMap<HirEnumVariantKey, u64>,
     pub(super) expr_phases: BTreeMap<ExprId, Phase>,
     pub(super) expr_types: BTreeMap<ExprId, TypeId>,
-    pub(super) specialization_stack: std::collections::BTreeSet<DefId>,
+    pub(super) remaining_iterations: usize,
+    pub(super) pending_specializations: Option<Vec<super::specialization::Specialization>>,
     pub(super) specialized_types: BTreeMap<LocalId, TirType>,
     pub(super) local_widths: BTreeMap<LocalId, super::TirConstTerm>,
     pub(super) local_bools: BTreeMap<LocalId, bool>,
@@ -46,6 +49,8 @@ impl TypePhaseChecker {
     pub fn new(hir: Arc<HirDesign>) -> Self {
         Self {
             hir,
+            const_aliases: Default::default(),
+            inferred_const_types: Default::default(),
             active_widths: Default::default(),
             generic_defaults: BTreeMap::new(),
             current_owner: None,
@@ -54,7 +59,8 @@ impl TypePhaseChecker {
             enum_variant_values: BTreeMap::new(),
             expr_phases: BTreeMap::new(),
             expr_types: BTreeMap::new(),
-            specialization_stack: Default::default(),
+            remaining_iterations: crate::ir::const_mir::STEP_LIMIT,
+            pending_specializations: None,
             specialized_types: BTreeMap::new(),
             local_widths: BTreeMap::new(),
             local_bools: BTreeMap::new(),
@@ -272,13 +278,7 @@ impl TypePhaseChecker {
     pub(super) fn collect_errors(&mut self) -> Vec<CompileError> {
         let hir = self.hir.clone();
         let mut errors = Vec::new();
-        for (owner, item) in hir.consts() {
-            self.current_owner = Some(*owner);
-            self.current_owner_span = hir.defs().get(owner.get()).map(|def| def.span);
-            if let Err(error) = self.check_const(*owner, item, &mut errors) {
-                errors.push(error);
-            }
-        }
+        self.check_constants(&mut errors);
         for (owner, item) in hir.fns() {
             self.current_owner = Some(*owner);
             self.current_owner_span = hir.defs().get(owner.get()).map(|def| def.span);
@@ -330,8 +330,12 @@ impl TypePhaseChecker {
         }
         self.current_owner = None;
         self.current_owner_span = None;
+        let resolve_method = |owner, callee: &HirBodyExpr| {
+            self.extension_method_call(owner, callee)
+                .map(|call| call.method)
+        };
         if errors.is_empty()
-            && let Err(error) = CapabilityChecker::new(self.hir()).check()
+            && let Err(error) = CapabilityChecker::new(self.hir(), &resolve_method).check()
         {
             errors.push(error);
         }

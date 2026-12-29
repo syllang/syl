@@ -1,0 +1,47 @@
+use std.fixed.SFixed
+use std.fixed.SFixedAdd
+use std.fixed.SFixedMul
+use std.fixed.SFixedRescale
+use std.fixed.ROUND_NEAREST_EVEN
+use std.fixed.SATURATE_OVERFLOW
+
+// Three-tap FIR with programmable signed coefficients. For example, raw
+// coefficients (16, 32, 16) give a symmetric (1, 2, 1) / 4 smoother.
+// A rising edge with sample_valid captures x and all coefficients. The next
+// rising edge presents the corresponding result and asserts result_valid.
+// Gaps leave the two-sample history intact. Synchronous reset flushes it
+// and discards any pending result.
+cell FixedFir3<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, sample_valid: in Bit,
+    x: in SFixed<12, 8>,
+    c0: in SFixed<8, 6>, c1: in SFixed<8, 6>, c2: in SFixed<8, 6>,
+    result_valid: out Bit, y: out SFixed<12, 8>,
+) {
+    reg z1: SFixed<12, 8> reset(rst, zero<SFixed<12, 8>>())
+    reg z2: SFixed<12, 8> reset(rst, zero<SFixed<12, 8>>())
+    next z1 := select priority { sample_valid => x, default => z1, }
+    next z2 := select priority { sample_valid => z1, default => z2, }
+
+    let tap0 = place SFixedMul<12, 8, 8, 6>(a: x, b: c0)
+    let tap1 = place SFixedMul<12, 8, 8, 6>(a: z1, b: c1)
+    let tap2 = place SFixedMul<12, 8, 8, 6>(a: z2, b: c2)
+    reg p0: SFixed<20, 14> reset(rst, zero<SFixed<20, 14>>())
+    reg p1: SFixed<20, 14> reset(rst, zero<SFixed<20, 14>>())
+    reg p2: SFixed<20, 14> reset(rst, zero<SFixed<20, 14>>())
+    reg pending: Bit reset(rst, 0)
+    next p0 := tap0
+    next p1 := tap1
+    next p2 := tap2
+    next pending := sample_valid
+
+    // Each sum adds one carry bit. Round only once, after all three terms.
+    let pair = place SFixedAdd<20, 14>(a: p0, b: p1)
+    let acc = place SFixedAdd<21, 14, 20, 14>(a: pair, b: p2)
+    let scaled = place SFixedRescale<22, 14, 12, 8, ROUND_NEAREST_EVEN, SATURATE_OVERFLOW>(x: acc)
+    reg result: SFixed<12, 8> reset(rst, zero<SFixed<12, 8>>())
+    reg valid: Bit reset(rst, 0)
+    next result := select priority { pending => scaled, default => result, }
+    next valid := pending
+    y := result
+    result_valid := valid
+}

@@ -202,7 +202,8 @@ fn enable(start: Config) -> Config {
         crate::hir::HirStmt::Assign { target, value, .. } => (target, value),
         _ => panic!("fixture should contain a field assignment statement"),
     };
-    let mut exprs = ExprLowerer::new(&tir, owner);
+    let builder = ConstMirBuilder::new(&tir);
+    let mut exprs = ExprLowerer::new(&builder, owner);
     let (root_expr, _root_local, fields) = exprs
         .local_field_path(target)
         .expect("field assignment should resolve a root-local path");

@@ -1,0 +1,113 @@
+//! Test verdicts and formal results can accompany nonzero exits. Exported
+//! stimulus arrays are inputs for sim, distinct from standalone witnesses.
+use super::text;
+use serde_json::{Value, json};
+
+pub(super) fn test() -> Value {
+    json!([
+        text(),
+        {"stream": "stdout", "format": "json", "when_present": ["--json"], "when_absent": ["--plan"],
+         "schema_version": null, "fields": ["tests", "passed", "failed", "reset_cycles"],
+         "case_fields": ["name", "status", "cycles", "elapsed_us", "failure_cycle", "message", "logs"],
+         "statuses": ["PASS", "FAIL"], "failure_diagnostics": ["E_TEST"]},
+        {"stream": "stdout", "format": "json", "when_present": ["--json", "--plan"],
+         "schema_version": 1,
+         "fields": ["schema_version", "top", "params", "seed", "status", "ticks", "cycles", "checks",
+                    "assertions", "monitors", "scoreboards", "coverage", "logs", "omitted_logs", "failure", "replay"],
+         "statuses": ["PASS", "FAIL"], "nullable": ["failure", "replay"],
+         "failure_fields": ["code", "step", "iteration", "tick", "cycle", "phase", "message", "path",
+                            "observer", "transaction", "expected", "observed"],
+         "failure_diagnostic_field": "failure.code",
+         "replay_fields": ["kind", "cycle", "original_steps", "steps", "attempts", "budget_exhausted"],
+         "replay_kinds": ["pass", "plan_only", "assertion", "mismatch"],
+         "scoreboard_fields": ["expected", "observed", "matched"], "coverage_fields": ["hits", "min_hits"]},
+        {"stream": "file", "format": "json", "path_arg": "--replay", "when_present": ["--replay"],
+         "schema_version": null, "type": "array", "optional_item_fields": ["drive", "clocks", "expect"],
+         "consumer": ["sim", "--stimulus"]},
+        {"stream": "file", "format": "vcd", "path_arg": "--failure-vcd", "when_present": ["--failure-vcd"],
+         "on": "plan_failure"},
+    ])
+}
+
+pub(super) fn sim() -> Value {
+    json!([
+        {"stream": "stdout", "format": "text"},
+        {"stream": "file", "format": "vcd", "path_arg": "--vcd", "when_present": ["--vcd"]},
+        {"stream": "file", "format": "vcd", "path_arg": "--replay-vcd",
+         "when_present": ["--replay-vcd"], "on": "batch_assertion_failure"},
+        {"stream": "directory", "format": "cuda_cache", "path_arg": "--gpu-cache-dir",
+         "when_absent": ["--no-gpu-cache"], "on": "cuda_compilation"},
+    ])
+}
+
+pub(super) fn formal(cover: bool) -> Value {
+    let mut failures = json!({
+        "failed": "E_FORMAL_ASSERTION", "unknown": "E_FORMAL_UNKNOWN", "timeout": "E_FORMAL_TIMEOUT",
+        "missing_tool": "E_FORMAL_TOOL", "error": "E_FORMAL_ENGINE",
+    });
+    if cover {
+        failures["unreached"] = json!("E_FORMAL_UNREACHED");
+    }
+    let success = if cover {
+        json!(["covered"])
+    } else {
+        json!(["proved", "bounded"])
+    };
+    let mut result = json!({
+        "format": "json", "schema_version": 1,
+        "fields": ["schema_version", "engine", "initial_state", "mode", "top", "module", "parameters",
+                   "environment", "assertions", "goal", "depth", "solver_depth", "solver", "timeout_seconds",
+                   "status", "message"],
+        "environment_fields": ["clock", "synchronous_reset", "hold_valid_and_payload_after_stall"],
+        "optional_fields": ["solver_witness", "native_replay"],
+        "native_replay_statuses": ["reproduced", "unavailable"],
+        "success_statuses": success, "failure_diagnostics_by_status": failures,
+    });
+    if cover {
+        result["optional_fields"] = json!([
+            "solver_witness",
+            "native_replay",
+            "cover_cycle",
+            "unspecified_initial_memory_bits"
+        ]);
+    }
+    let mut file = result.clone();
+    file["stream"] = json!("file");
+    file["path_arg"] = json!("--out-dir");
+    file["filename"] = json!("result.json");
+    result["stream"] = json!("stdout");
+    result["when_present"] = json!(["--json"]);
+    result["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("out_dir"));
+    json!([
+        text(), result, file,
+        {"stream": "directory", "format": "sby", "path_arg": "--out-dir", "must_be_new": true,
+         "default": "target/syl-formal/<module>-<mode>-<index>",
+         "files": ["design.sv", "harness.sv", "formal.sby"], "optional_files": ["sby.log", "sby-version.log", "run/"]},
+        {"stream": "file", "format": "json", "path_arg": "--out-dir", "filename": "counterexample.json",
+         "on": "native_replay_reproduced", "schema_version": 1,
+         "fields": ["schema_version", "top", "parameters", "environment", "expected", "witness"],
+         "consumer": ["replay", "--witness"]},
+        {"stream": "file", "format": "json", "path_arg": "--out-dir", "filename": "stimulus.json",
+         "on": "native_replay_reproduced", "schema_version": null, "type": "array",
+         "item_fields": ["drive", "clocks"], "consumer": ["sim", "--stimulus"]},
+    ])
+}
+
+pub(super) fn replay() -> Value {
+    json!([
+        {"stream": "stdout", "format": "text", "when_absent": ["--json"], "on": "reproduced"},
+        {"stream": "stdout", "format": "json", "when_present": ["--json"], "schema_version": 1,
+         "fields": ["schema_version", "mode", "top", "status"],
+         "success_statuses": ["reproduced"],
+         "success_fields": ["failure", "sampled_ports", "witness_steps", "stimulus_steps", "ignored_symbolic_drivers"],
+         "failure_fields": ["message"],
+         "failure_diagnostics_by_status": {"mismatch": "E_REPLAY_MISMATCH", "invalid": "E_REPLAY_INPUT", "error": null}},
+        {"stream": "file", "format": "json", "path_arg": "--stimulus-out", "when_present": ["--stimulus-out"],
+         "on": "reproduced", "schema_version": null, "type": "array", "item_fields": ["drive", "clocks"],
+         "consumer": ["sim", "--stimulus"]},
+        {"stream": "file", "format": "vcd", "path_arg": "--vcd", "when_present": ["--vcd"], "on": "reproduced"},
+    ])
+}

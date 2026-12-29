@@ -1,7 +1,8 @@
-use super::{ConstExpr, ConstLocalRef, ConstNamedExpr, ConstStructKind};
+use super::{ConstExpr, ConstLocalRef, ConstNamedExpr, ConstStructKind, ConstValue};
 use crate::{
+    ActualFormalBinder,
     hir::resolve::HirResolution,
-    hir::{HirBlock, HirBodyExpr, HirExprNode, HirNamedExpr, HirStmt},
+    hir::{HirBlock, HirBodyExpr, HirCallArg, HirExprNode, HirNamedExpr, HirStmt},
     ir::{
         const_mir::ConstKind,
         mir::{MirBinaryOp, MirTypeRef, MirUnaryOp},
@@ -11,14 +12,20 @@ use std::collections::BTreeSet;
 use syl_hir::{DefId, LocalId};
 use syl_span::Span;
 
-use super::ConstMirLoweringContext;
+use super::{ConstMirBuilder, ConstMirLoweringContext};
+
+mod branches;
+
+type GuardEvaluator<'a> = dyn Fn(&ConstExpr) -> Option<ConstValue> + 'a;
 
 pub(super) struct ExprLowerer<'a> {
     ctx: &'a dyn ConstMirLoweringContext,
+    aliases: &'a crate::hir::const_alias::ConstAliases,
     owner: DefId,
     unsupported: bool,
     unsupported_span: Option<Span>,
     const_stack: BTreeSet<DefId>,
+    guards: Option<&'a GuardEvaluator<'a>>,
 }
 
 struct StructAssignmentRewrite {
@@ -30,18 +37,26 @@ struct StructAssignmentRewrite {
 }
 
 impl<'a> ExprLowerer<'a> {
-    pub(super) fn new(ctx: &'a dyn ConstMirLoweringContext, owner: DefId) -> Self {
+    pub(super) fn new(builder: &'a ConstMirBuilder<'_>, owner: DefId) -> Self {
+        let ctx = builder.ctx;
         Self {
             ctx,
+            aliases: &builder.aliases,
             owner,
             unsupported: false,
             unsupported_span: None,
+            guards: None,
             const_stack: ctx
                 .is_const_owner(owner)
                 .then_some(owner)
                 .into_iter()
                 .collect(),
         }
+    }
+
+    pub(super) fn with_guards(mut self, guards: &'a GuardEvaluator<'a>) -> Self {
+        self.guards = Some(guards);
+        self
     }
 
     pub(super) fn is_unsupported(&self) -> bool {
@@ -79,13 +94,19 @@ impl<'a> ExprLowerer<'a> {
         match &expr.node {
             HirExprNode::Ident(name) => match self.ctx.expr_resolution(self.owner, expr) {
                 Ok(Some(HirResolution::Def(def))) => {
+                    let Some(def) = self.aliases.target(self.ctx.hir(), def) else {
+                        return self.unsupported_expr(expr.span(), expr.id());
+                    };
                     let Some(item) = self.ctx.const_by_def(def) else {
                         return self.unsupported_expr(expr.span(), expr.id());
                     };
                     if !self.const_stack.insert(def) {
                         return self.unsupported_expr(expr.span(), expr.id());
                     }
+                    let owner = self.owner;
+                    self.owner = def;
                     let lowered = self.lower_expr(&item.value).with_origin(expr.id());
+                    self.owner = owner;
                     self.const_stack.remove(&def);
                     lowered
                 }
@@ -99,7 +120,17 @@ impl<'a> ExprLowerer<'a> {
             HirExprNode::Bool(value) => {
                 ConstExpr::bool_value(*value, expr.span()).with_origin(expr.id())
             }
-            HirExprNode::Group(inner) => self.lower_expr(inner),
+            HirExprNode::Group(inner) => {
+                let lowered = self.lower_expr(inner);
+                if lowered
+                    .origin()
+                    .is_some_and(|id| self.ctx.hir().expr_resolutions().contains_key(&id))
+                {
+                    lowered
+                } else {
+                    lowered.with_origin(expr.id())
+                }
+            }
             HirExprNode::Unary {
                 op, expr: inner, ..
             } => {
@@ -128,10 +159,7 @@ impl<'a> ExprLowerer<'a> {
                 if let Some((method, receiver)) = self.ctx.extension_method_call(self.owner, callee)
                     && self.ctx.function_exists(method)
                 {
-                    let mut lowered_args = vec![self.lower_expr(receiver)];
-                    lowered_args.extend(args.iter().map(|arg| self.lower_expr(&arg.value)));
-                    return ConstExpr::call(method, lowered_args, expr.span())
-                        .with_origin(expr.id());
+                    return self.lower_function_call(expr, method, Some(receiver), args);
                 }
                 let Some(root) = self.callee_root(callee) else {
                     return self.unsupported_expr(expr.span(), expr.id());
@@ -162,12 +190,7 @@ impl<'a> ExprLowerer<'a> {
                 if !self.ctx.function_exists(def) {
                     return self.unsupported_expr(expr.span(), expr.id());
                 }
-                ConstExpr::call(
-                    def,
-                    args.iter().map(|arg| self.lower_expr(&arg.value)).collect(),
-                    expr.span(),
-                )
-                .with_origin(expr.id())
+                self.lower_function_call(expr, def, None, args)
             }
             HirExprNode::Aggregate { ty, fields } => match self.const_kind_for_type(ty) {
                 Some(ConstKind::Struct(kind)) => {
@@ -182,10 +205,43 @@ impl<'a> ExprLowerer<'a> {
                         .with_origin(expr.id())
                 })
             }
+            HirExprNode::Match { .. } | HirExprNode::Select { .. } => self
+                .lower_selected_arm(expr)
+                .unwrap_or_else(|| self.unsupported_expr(expr.span(), expr.id())),
             HirExprNode::GenericApp { callee, .. } => self.lower_expr(callee),
             HirExprNode::Unsupported => self.unsupported_expr(expr.span(), expr.id()),
             _ => self.unsupported_expr(expr.span(), expr.id()),
         }
+    }
+
+    fn lower_function_call(
+        &mut self,
+        expr: &HirBodyExpr,
+        def: DefId,
+        receiver: Option<&HirBodyExpr>,
+        args: &[HirCallArg],
+    ) -> ConstExpr {
+        let Some(item) = self.ctx.hir().fns().get(&def) else {
+            return self.unsupported_expr(expr.span(), expr.id());
+        };
+        // Const MIR calls are positional, so resolve names before dropping them.
+        let actuals = receiver
+            .into_iter()
+            .map(|value| (None, value.span(), value))
+            .chain(
+                args.iter()
+                    .map(|arg| (arg.name.as_deref(), arg.value.span(), &arg.value)),
+            );
+        let Ok(Some(ordered)) =
+            ActualFormalBinder::new(&item.params).bind_in_order(&item.name, actuals)
+        else {
+            return self.unsupported_expr(expr.span(), expr.id());
+        };
+        let values = ordered
+            .into_iter()
+            .map(|value| self.lower_expr(value))
+            .collect();
+        ConstExpr::call(def, values, expr.span()).with_origin(expr.id())
     }
 
     pub(super) fn local_ref_for_decl(&self, id: Option<LocalId>, name: &str) -> ConstLocalRef {

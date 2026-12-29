@@ -5,6 +5,7 @@
 
 use crate::CancellationToken;
 use crate::ProjectError;
+use crate::manifest::ImportScope;
 use std::cell::RefCell;
 use std::fmt;
 use std::panic::AssertUnwindSafe;
@@ -21,6 +22,7 @@ use syl_span::{Diagnostic, SourceId};
 use syl_syntax::parser::SourceParser;
 use syl_syntax::{AstFile, AstNodeIndex, ErrorItem, Item};
 
+mod aggregate;
 mod anchors;
 #[cfg(test)]
 mod cycle_probe;
@@ -177,6 +179,8 @@ pub(crate) struct SourceFileInput {
     pub source_id: u32,
     #[returns(ref)]
     pub module_path: Vec<String>,
+    #[returns(ref)]
+    pub scope: ImportScope,
     pub version: u64,
 }
 
@@ -214,6 +218,7 @@ pub(crate) struct FileSpec {
     pub text: String,
     pub source_id: u32,
     pub module_path: Vec<String>,
+    pub scope: ImportScope,
     pub version: u64,
 }
 
@@ -278,7 +283,7 @@ impl SignatureItem {
 
 #[derive(Debug)]
 pub(crate) struct ParsedFileOutput {
-    pub(crate) file: AstFile,
+    pub(crate) file: Arc<AstFile>,
     pub(crate) node_index: AstNodeIndex,
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
@@ -290,10 +295,31 @@ fn parsed_file(db: &dyn SylDb, file: SourceFileInput) -> Arc<ParsedFileOutput> {
     let output = SourceParser::new_in(file.text(db), source_id).parse_file_partial();
     let node_index = output.node_index().clone();
     Arc::new(ParsedFileOutput {
-        file: output.file,
+        file: Arc::new(output.file),
         node_index,
         diagnostics: output.diagnostics,
     })
+}
+
+/// Preserve the parser's original syntax for editor clients. Bind aliases only
+/// at the semantic boundary, so a manifest edit invalidates name resolution
+/// without reparsing or changing a source span.
+#[salsa::tracked(returns(ref), no_eq)]
+fn bound_file(db: &dyn SylDb, file: SourceFileInput) -> Arc<AstFile> {
+    let mut ast = Arc::clone(&parsed_file(db, file).file);
+    let scope = file.scope(db);
+    if scope.active() && ast.items.iter().any(|i| matches!(i, Item::Use(_))) {
+        Arc::make_mut(&mut ast).items.retain_mut(|item| {
+            let Item::Use(import) = item else { return true };
+            let Ok(path) = scope.canonical(&import.path) else {
+                // The resolver reports the rejected import at its original span.
+                return false;
+            };
+            import.path = path;
+            true
+        });
+    }
+    ast
 }
 
 #[salsa::tracked(returns(ref))]
@@ -305,7 +331,7 @@ fn file_item_index(db: &dyn SylDb, file: SourceFileInput) -> ItemIndex {
     if path.iter().any(|part| part.contains('.')) {
         return ItemIndex { keys: Vec::new() };
     }
-    let ast = &parsed_file(db, file).file;
+    let ast = bound_file(db, file);
     ItemIndex {
         keys: file_symbol_keys(path, ast),
     }
@@ -314,7 +340,7 @@ fn file_item_index(db: &dyn SylDb, file: SourceFileInput) -> ItemIndex {
 #[salsa::tracked(returns(ref))]
 fn file_contracts(db: &dyn SylDb, file: SourceFileInput) -> ContractList {
     observe_cancel(db);
-    let ast = &parsed_file(db, file).file;
+    let ast = bound_file(db, file);
     ContractList {
         contracts: declaration_contracts(file.module_path(db), file.text(db), ast),
     }
@@ -364,6 +390,29 @@ fn file_module_doc(db: &dyn SylDb, file: SourceFileInput) -> Option<String> {
     parsed_file(db, file).file.doc.clone()
 }
 
+/// The AST and declaration contracts share the source order of file_symbol_keys.
+/// Reuse the name query for each link in a constant chain. Scanning earlier
+/// declarations for both the AST and the contract made long chains quadratic.
+fn symbol_position<'db>(
+    db: &'db dyn SylDb,
+    file: SourceFileInput,
+    symbol: SymbolId<'db>,
+) -> Option<usize> {
+    if *symbol.kind(db) == SymbolKind::Error {
+        // Recovery items are intentionally absent from named lookup.
+        return file_item_index(db, file)
+            .keys
+            .iter()
+            .position(|key| lower::same_symbol(db, symbol, key));
+    }
+    let name = LookupName::new(db, symbol.name(db).clone());
+    symbol_named(db, file, name)
+        .hits
+        .iter()
+        .find(|hit| lower::same_symbol(db, symbol, &hit.key))
+        .map(|hit| hit.index as usize)
+}
+
 #[salsa::tracked(returns(ref))]
 fn declaration_contract<'db>(
     db: &'db dyn SylDb,
@@ -375,10 +424,8 @@ fn declaration_contract<'db>(
     let Some(file) = lower::file_for_module(db, revision, module) else {
         return lower::empty_contract(symbol, db);
     };
-    file_contracts(db, file)
-        .contracts
-        .iter()
-        .find(|contract| lower::same_symbol(db, symbol, &contract.key))
+    symbol_position(db, file, symbol)
+        .and_then(|index| file_contracts(db, file).contracts.get(index))
         .cloned()
         .unwrap_or_else(|| lower::empty_contract(symbol, db))
 }
@@ -386,13 +433,10 @@ fn declaration_contract<'db>(
 #[salsa::tracked(returns(ref))]
 fn owner_item<'db>(db: &'db dyn SylDb, file: SourceFileInput, symbol: SymbolId<'db>) -> EqItem {
     observe_cancel(db);
-    let ast = &parsed_file(db, file).file;
-    let keys = &file_item_index(db, file).keys;
-    ast.items
-        .iter()
-        .zip(keys)
-        .find(|(_, key)| lower::same_symbol(db, symbol, key))
-        .map(|(item, _)| EqItem(item.clone()))
+    let ast = bound_file(db, file);
+    symbol_position(db, file, symbol)
+        .and_then(|index| ast.items.get(index))
+        .map(|item| EqItem(item.clone()))
         .unwrap_or_else(|| EqItem(Item::Error(ErrorItem::new(syl_span::Span::default()))))
 }
 
@@ -429,7 +473,7 @@ fn ide_unit_hir<'db>(
 ) -> Arc<HirAnalysisOutput> {
     observe_cancel(db);
     let symbols = lower::local_symbols(db, revision, unit);
-    lower::analysis_for_symbols(db, revision, &symbols)
+    aggregate::analysis_for_symbols(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -440,7 +484,7 @@ fn ide_unit_tir<'db>(
 ) -> Arc<StageOutput<TirAnalysis>> {
     observe_cancel(db);
     let symbols = lower::local_symbols(db, revision, unit);
-    lower::tir_for_symbols(db, revision, &symbols)
+    aggregate::tir_for_symbols(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -448,7 +492,7 @@ fn workspace_hir(db: &dyn SylDb, revision: RevisionInput) -> Arc<HirAnalysisOutp
     observe_cancel(db);
     let files = revision.files(db);
     let symbols = lower::symbols_in_files(db, files);
-    lower::analysis_for_symbols(db, revision, &symbols)
+    aggregate::analysis_for_symbols(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -456,7 +500,7 @@ fn workspace_tir(db: &dyn SylDb, revision: RevisionInput) -> Arc<StageOutput<Tir
     observe_cancel(db);
     let files = revision.files(db);
     let symbols = lower::symbols_in_files(db, files);
-    lower::tir_for_symbols(db, revision, &symbols)
+    aggregate::tir_for_symbols(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -468,7 +512,7 @@ fn unit_hir<'db>(
     observe_cancel(db);
     let files = lower::files_for_uris(db, revision, unit.closure_uris(db));
     let symbols = lower::symbols_in_files(db, &files);
-    lower::analysis_for_symbols(db, revision, &symbols)
+    aggregate::analysis_for_symbols(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -480,7 +524,7 @@ fn unit_tir<'db>(
     observe_cancel(db);
     let files = lower::files_for_uris(db, revision, unit.closure_uris(db));
     let symbols = lower::symbols_in_files(db, &files);
-    lower::tir_for_symbols(db, revision, &symbols)
+    aggregate::tir_for_symbols(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]

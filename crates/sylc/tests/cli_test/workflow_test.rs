@@ -68,11 +68,105 @@ fn standard_library_discovery_and_isolation() {
 }
 
 #[test]
+fn installed_diagnostics_keep_embedded_locations_after_exit() {
+    let project = TestProject::new();
+    let installed = installed_test::Compiler::new(&project.0);
+    project.write(
+        "top.syl",
+        "use std.fifo.CheckAsyncFifo\ncell Top() { inplace CheckAsyncFifo<6, 3>() }\n",
+    );
+    let run = |extra: &[&str]| {
+        let mut args = vec!["check", "top.syl"];
+        args.extend_from_slice(extra);
+        let output = installed.run(&args);
+        failure(&output);
+        output
+    };
+    let json = ["--diagnostics-format=json"];
+    let first = run(&json);
+    assert_eq!(first.stderr, run(&json).stderr);
+    let location = &report(&first)["diagnostics"][0]["location"];
+    let uri = location["uri"].as_str().unwrap();
+    assert!(
+        uri.starts_with("syl-std:///") && uri.ends_with("/fifo.syl"),
+        "{uri}"
+    );
+    assert_eq!(location["file"], uri);
+    assert!(String::from_utf8(run(&[]).stderr).unwrap().contains(uri));
+
+    // Even a byte-identical installed library keeps its real, persistent URI.
+    let std_root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/std");
+    let explicit = run(&[json[0], "--std-root", std_root]);
+    let report = report(&explicit);
+    let own_uri = report["diagnostics"][0]["location"]["uri"]
+        .as_str()
+        .unwrap();
+    assert!(
+        own_uri.starts_with("file:") && own_uri.ends_with("/fifo.syl"),
+        "{own_uri}"
+    );
+}
+
+#[test]
+fn installed_rtl_and_source_map_survive_repeated_std_extraction() {
+    let project = TestProject::new();
+    let installed = installed_test::Compiler::new(&project.0);
+    project.write(
+        "top.syl",
+        r#"use std.pulse.RisingEdgeDetector
+cell Edge<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, level: in Bit, pulse: out Bit) {
+    place RisingEdgeDetector<D>(clk: clk, rst: rst, level: level, rising: pulse)
+}
+"#,
+    );
+    let emit = || {
+        let output = installed.run(&[
+            "emit",
+            "top.syl",
+            "--top",
+            "Edge",
+            "--source-comments",
+            "--source-map",
+            "map.json",
+            "--out",
+            "edge.sv",
+        ]);
+        success(&output);
+        let read = |name: &str| fs::read_to_string(project.0.join(name)).unwrap();
+        (read("edge.sv"), read("map.json"))
+    };
+    let first = emit();
+    assert_eq!(first, emit());
+    let (rtl, json) = first;
+    let map: Value = serde_json::from_str(&json).unwrap();
+    let sources = map["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 2);
+    let asset = sources
+        .iter()
+        .find(|s| s.get("embedded_text").is_some())
+        .unwrap();
+    let identity = format!("syl-std:///{}/pulse.syl", asset["sha256"].as_str().unwrap());
+    assert_eq!(asset["uri"], identity);
+    assert!(
+        asset["embedded_text"]
+            .as_str()
+            .unwrap()
+            .contains("cell RisingEdgeDetector")
+    );
+    assert!(rtl.contains(&identity));
+    let local = sources.iter().find(|s| s["uri"] != identity).unwrap();
+    assert!(local["uri"].as_str().unwrap().starts_with("file:"));
+    assert!(local.get("embedded_text").is_none());
+}
+
+#[test]
 fn new_and_init_are_offline_and_refuse_overwrites() {
     for args in [&["init"][..], &["new", "demo"]] {
         let p = TestProject::new();
         let cwd = args.get(1).copied().unwrap_or(".");
         success(&p.run("", args));
+        let ignores = fs::read_to_string(p.0.join(cwd).join(".gitignore")).unwrap();
+        assert!(ignores.lines().any(|line| line == "**/target/syl-formal/"));
         success(&p.run(cwd, &["check"]));
         success(&p.run(cwd, &["fmt", "--check"]));
         let test = p.run(cwd, &["test"]);
@@ -231,6 +325,8 @@ fn emit_many_inputs_with_a_low_descriptor_limit() {
         assert_eq!(output.matches("module Cell").count(), 300);
         assert!(!output.contains("stale"));
     }
+    // Repeating emission also exercises write probes for every existing file.
+    success(&emit("--out-dir", "generated"));
     success(&emit("--out-dir", "generated"));
     let list = fs::read_to_string(project.0.join("generated/filelist.f")).unwrap();
     assert_eq!(list.lines().count(), 300);
