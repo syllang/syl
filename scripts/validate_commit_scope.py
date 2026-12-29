@@ -345,6 +345,79 @@ def validate_header(policy: ScopePolicy, subject: str, changed_paths: list[str])
     policy.validate_minimality(members, changed_paths)
 
 
+def commit_subject(repo: Path, commit: str) -> str:
+    return run_git("log", "--format=%s", "-n", "1", commit, cwd=repo).stdout.strip()
+
+
+def validate_commit(policy: ScopePolicy, commit: str) -> None:
+    validate_header(policy, commit_subject(policy.repo, commit), commit_paths(policy.repo, commit))
+
+
+def associated_pulls(repository: str, commit: str) -> list[dict]:
+    endpoint = f"repos/{repository}/commits/{commit}/pulls"
+    pages = subprocess.check_output(["gh", "api", "--paginate", "--slurp", endpoint], text=True)
+    return [pull for page in json.loads(pages) for pull in page]
+
+
+def fetch_pull_head(repo: Path, number: int) -> str:
+    run_git("fetch", "--no-tags", "origin", f"refs/pull/{number}/head", cwd=repo)
+    return run_git("rev-parse", "--verify", "FETCH_HEAD^{commit}", cwd=repo).stdout.strip()
+
+
+def verify_squash(policy: ScopePolicy, repository: str, commit: str) -> None:
+    repo = policy.repo
+    parents = run_git("show", "-s", "--format=%P", commit, cwd=repo).stdout.split()
+    if len(parents) != 1:
+        raise ValidationError("expected exactly one parent for a squash commit")
+    parent = parents[0]
+    matches = [
+        pull for pull in associated_pulls(repository, commit)
+        if pull["base"]["repo"]["full_name"] == repository
+        and pull["base"]["ref"] == "main"
+        and pull["merged_at"]
+        and pull["merge_commit_sha"] == commit
+    ]
+    if len(matches) != 1:
+        raise ValidationError(f"expected one merged pull request for {commit}, found {len(matches)}")
+    pull = matches[0]
+    number = pull["number"]
+    if type(number) is not int or number <= 0:
+        raise ValidationError("invalid pull request number")
+    head = fetch_pull_head(repo, number)
+    if head != pull["head"]["sha"]:
+        raise ValidationError(f"pull request #{number} head changed")
+
+    # The base may have advanced after the PR branched. Recreate the merge
+    # instead of requiring the pushed parent to be an ancestor of the PR head.
+    merged = run_git("merge-tree", "--write-tree", parent, head, cwd=repo).stdout.strip()
+    if merged != run_git("show", "-s", "--format=%T", commit, cwd=repo).stdout.strip():
+        raise ValidationError(f"pull request #{number} does not reproduce the pushed tree")
+    originals = run_git("rev-list", "--reverse", f"{parent}..{head}", cwd=repo).stdout.split()
+    if not originals:
+        raise ValidationError(f"pull request #{number} has no source commits")
+    for original in originals:
+        try:
+            validate_commit(policy, original)
+        except ValidationError as error:
+            raise ValidationError(f"invalid source commit {original}", *error.lines) from error
+
+
+def validate_push(policy: ScopePolicy, rev_range: str, repository: str) -> None:
+    commits = run_git("rev-list", "--reverse", rev_range, cwd=policy.repo).stdout.split()
+    for commit in commits:
+        try:
+            validate_commit(policy, commit)
+        except ValidationError as strict:
+            # Only a path failure is eligible. Squash titles still need a valid scope.
+            validate_header(policy, commit_subject(policy.repo, commit), [])
+            try:
+                verify_squash(policy, repository, commit)
+            except (
+                ValidationError, subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError
+            ) as error:
+                raise ValidationError(*strict.lines, f"Cannot verify squash {commit}: {error}") from error
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="mode", required=True)
@@ -362,6 +435,10 @@ def parse_args() -> argparse.Namespace:
     commit = subparsers.add_parser("commit")
     commit.add_argument("commit")
 
+    push = subparsers.add_parser("push")
+    push.add_argument("rev_range")
+    push.add_argument("--repository", required=True)
+
     parser.add_argument("--repo", default=None)
     return parser.parse_args()
 
@@ -376,8 +453,10 @@ def main() -> int:
             validate_header(policy, subject, staged_paths(repo))
             return 0
         if args.mode == "commit":
-            subject = run_git("log", "--format=%s", "-n", "1", args.commit, cwd=repo).stdout.strip()
-            validate_header(policy, subject, commit_paths(repo, args.commit))
+            validate_commit(policy, args.commit)
+            return 0
+        if args.mode == "push":
+            validate_push(policy, args.rev_range, args.repository)
             return 0
         if args.mode == "subject":
             subject = first_line(Path(args.message_file).read_text(encoding="utf-8"))
