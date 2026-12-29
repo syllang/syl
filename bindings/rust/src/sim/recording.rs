@@ -101,7 +101,7 @@ fn verify(session: &mut Session, reader: &mut impl BufRead) -> Result<RecordingR
             if !reader.fill_buf()?.is_empty() {
                 return Err(record_error("trailing data after completion"));
             }
-            session.finish()?;
+            session.finish().map_err(record_error)?;
             return Ok(RecordingReport {
                 steps: session.steps,
                 cycle: session.cycle,

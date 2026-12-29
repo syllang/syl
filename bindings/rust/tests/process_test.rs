@@ -205,3 +205,91 @@ echo '{"ok":true,"cycle":1,"step":1,"values":{"x":"1"}}'"#,
     assert!(!dut.is_open());
     Ok(())
 }
+
+fn ending(terminal: bool, tail: &str) -> (tempfile::TempDir, Design) {
+    let reply = if terminal {
+        serde_json::json!({
+            "ok":false,"step":1,"cycle":0,"terminal":true,
+            "error":{"code":"mismatch","message":"wrong value","phase":"expect",
+                     "path":"q","expected":"1","actual":"0"}
+        })
+    } else {
+        serde_json::json!({"ok":true})
+    };
+    serve(&format!("read -r line\necho '{reply}'\n{tail}"))
+}
+
+fn record_end(design: &Design, terminal: bool, path: &std::path::Path) -> Result<()> {
+    let mut dut = design
+        .simulator()
+        .record(path)
+        .timeout(Duration::from_secs(1))
+        .open()?;
+    if terminal {
+        dut.expect("q", 1)
+    } else {
+        dut.close()
+    }
+}
+
+#[test]
+fn final_reply_is_verified_through_eof_and_process_exit() -> Result<()> {
+    for terminal in [false, true] {
+        let status = u8::from(terminal);
+        let (tmp, clean) = ending(terminal, &format!("exit {status}"));
+        let trace = tmp.path().join("complete.jsonl");
+        let outcome = record_end(&clean, terminal, &trace);
+        if terminal {
+            assert_eq!(outcome.unwrap_err().failure().unwrap().code, "mismatch");
+        } else {
+            outcome?;
+        }
+        let replay = clean.simulator().replay(&trace)?;
+        assert_eq!(replay.failure.is_some(), terminal);
+        for tail in [
+            format!("echo '{{\"ok\":true}}'\nexit {status}"),
+            format!("printf ' '\nexit {status}"),
+            format!("printf '{{'\nexit {status}"),
+            format!("exit {}", 1 - status),
+            "exit 2".into(),
+            "kill -TERM $$".into(),
+        ] {
+            let (bad, tool) = ending(terminal, &tail);
+            let incomplete = bad.path().join("incomplete.jsonl");
+            let error = record_end(&tool, terminal, &incomplete).unwrap_err();
+            assert!(
+                matches!(error, Error::Protocol(_) | Error::Process { .. }),
+                "{tail}: {error}"
+            );
+            assert_eq!(
+                fs::read_to_string(&incomplete)?.lines().count(),
+                1 + usize::from(terminal)
+            );
+            assert!(
+                matches!(tool.simulator().replay(&trace), Err(Error::Recording(_))),
+                "{tail}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_final_reply_does_not_cancel_the_shutdown_deadline() -> Result<()> {
+    for terminal in [false, true] {
+        // The child can hang before EOF or close stdout and remain alive.
+        for tail in ["exec sleep 10", "exec 1>&-\nexec sleep 10"] {
+            let (tmp, design) = ending(terminal, tail);
+            let trace = tmp.path().join("timeout.jsonl");
+            assert!(matches!(
+                record_end(&design, terminal, &trace),
+                Err(Error::Timeout(_))
+            ));
+            assert_eq!(
+                fs::read_to_string(trace)?.lines().count(),
+                1 + usize::from(terminal)
+            );
+        }
+    }
+    Ok(())
+}

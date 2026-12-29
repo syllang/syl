@@ -14,11 +14,17 @@ use std::{
 const REQUEST_LIMIT: usize = 1024 * 1024;
 const RESPONSE_LIMIT: u64 = 64 * 1024 * 1024;
 
+enum Work {
+    Exchange(Vec<u8>),
+    Finish(Sender<io::Result<bool>>),
+}
+
 pub(super) struct Pipe {
     child: Child,
-    send: Sender<Vec<u8>>,
+    send: Sender<Work>,
     receive: Receiver<io::Result<Vec<u8>>>,
     timeout: Duration,
+    started: Instant,
     stderr: File,
     exited: bool,
 }
@@ -51,13 +57,14 @@ impl Pipe {
             .spawn()?;
         let mut input = child.stdin.take().expect("piped stdin");
         let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
-        let (send, requests) = mpsc::channel::<Vec<u8>>();
+        let (send, requests) = mpsc::channel::<Work>();
         let (responses, receive) = mpsc::channel();
         let mut pipe = Self {
             child,
             send,
             receive,
             timeout,
+            started: Instant::now(),
             stderr,
             exited: false,
         };
@@ -67,7 +74,17 @@ impl Pipe {
                 if responses.send(receive_line(&mut output)).is_err() {
                     return;
                 }
-                for request in requests {
+                for task in requests {
+                    let request = match task {
+                        Work::Exchange(request) => request,
+                        Work::Finish(finished) => {
+                            // A final line can share a read buffer with stray
+                            // bytes. Only this worker owns that buffer.
+                            drop(input);
+                            let _ = finished.send(output.fill_buf().map(|tail| tail.is_empty()));
+                            break;
+                        }
+                    };
                     let result = input
                         .write_all(&request)
                         .and_then(|_| input.flush())
@@ -119,8 +136,12 @@ impl Pipe {
         }
     }
 
+    fn remaining(&self) -> Duration {
+        self.timeout.saturating_sub(self.started.elapsed())
+    }
+
     fn read(&mut self) -> Result<Value> {
-        match self.receive.recv_timeout(self.timeout) {
+        match self.receive.recv_timeout(self.remaining()) {
             Ok(Ok(line)) => crate::json::parse(&line).map_err(protocol),
             Ok(Err(e)) => Err(self.broken(e)),
             Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -139,14 +160,27 @@ impl Pipe {
             ));
         }
         line.push(b'\n');
-        if self.send.send(line).is_err() {
+        self.started = Instant::now();
+        if self.send.send(Work::Exchange(line)).is_err() {
             return Err(self.broken("communication worker terminated"));
         }
         self.read()
     }
 
     pub fn finish(mut self, expect_success: bool) -> Result<()> {
-        let start = Instant::now();
+        // Only a clean EOF plus the expected process exit can complete
+        // a recording. Both share the final exchange's original deadline.
+        let (finished, eof) = mpsc::channel();
+        if self.send.send(Work::Finish(finished)).is_err() {
+            return Err(self.broken("communication worker terminated"));
+        }
+        match eof.recv_timeout(self.remaining()) {
+            Ok(Ok(true)) => (),
+            Ok(Ok(false)) => return Err(protocol("unexpected output after final reply")),
+            Ok(Err(e)) => return Err(self.broken(e)),
+            Err(mpsc::RecvTimeoutError::Timeout) => return Err(Error::Timeout(self.timeout)),
+            Err(e) => return Err(self.broken(e)),
+        }
         loop {
             if let Some(status) = self.child.try_wait()? {
                 self.exited = true;
@@ -158,7 +192,7 @@ impl Pipe {
                 }
                 return Ok(());
             }
-            if start.elapsed() >= self.timeout {
+            if self.remaining().is_zero() {
                 return Err(Error::Timeout(self.timeout));
             }
             thread::sleep(Duration::from_millis(1));

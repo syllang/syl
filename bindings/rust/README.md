@@ -118,7 +118,9 @@ interactions can still be replayed. A recording path is
 relative to the calling Rust process. The full greeting binds the design,
 parameters, memory and strictness options. The stream contains accepted
 requests and replies, the first terminal failure if any, and a final count.
-A missing count or changed reply fails verification.
+Verification requires the final count, matching replies, a clean end of
+stdout and the expected process exit code (0 on close, 1 on a terminal
+failure). A transport timeout leaves an incomplete recording.
 
 ```rust
 use syltest::{Design, Result};
