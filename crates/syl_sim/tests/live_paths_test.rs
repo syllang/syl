@@ -32,3 +32,49 @@ fn only_top_ports_and_exact_concrete_paths_resolve() {
             .contains("ambiguous")
     );
 }
+
+#[test]
+fn a_short_top_also_accepts_the_canonical_instance_path() {
+    let output = fixture::compile(&[(
+        "units.dut_test",
+        "cell Pipe(x:in Bit)->y:Bit { signal inner:Bit := x y:=inner }",
+    )]);
+    let design = SimDesign::lower(&output, "Pipe", &Default::default()).unwrap();
+    let paths = SignalPaths::new(&design);
+    let signal = paths.resolve("inner").unwrap();
+    assert_eq!(paths.resolve("Pipe.inner").unwrap(), signal);
+    assert_eq!(paths.resolve("units.dut_test.Pipe.inner").unwrap(), signal);
+    for unknown in [
+        "dut_test.Pipe.inner",
+        "units.dut_test.inner",
+        "units.dut_test.Pipe.Pipe.inner",
+    ] {
+        assert!(paths.resolve(unknown).is_err(), "{unknown}");
+    }
+}
+
+#[test]
+fn canonical_root_cannot_shadow_an_identically_spelled_relative_path() {
+    let output = fixture::compile(&[(
+        "shadow_test",
+        "cell Leaf(x:in Bit)->y:Bit { signal inner:Bit := not x y:=inner }
+         cell Middle(x:in Bit)->y:Bit { let Pipe=place Leaf(x:x) y:=Pipe }
+         cell Pipe(x:in Bit)->y:Bit {
+            signal inner:Bit := x
+            let shadow_test=place Middle(x:inner)
+            y:=shadow_test
+         }",
+    )]);
+    let design = SimDesign::lower(&output, "Pipe", &Default::default()).unwrap();
+    let paths = SignalPaths::new(&design);
+    assert_ne!(
+        paths.resolve("Pipe.inner").unwrap(),
+        paths.resolve("Pipe.shadow_test.Pipe.inner").unwrap()
+    );
+    assert!(
+        paths
+            .resolve("shadow_test.Pipe.inner")
+            .unwrap_err()
+            .contains("ambiguous")
+    );
+}

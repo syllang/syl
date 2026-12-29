@@ -7,45 +7,73 @@ use std::collections::BTreeMap;
 /// top spelling and include any concrete generate indices or local qualifiers.
 /// A lookup never grants drive access to the returned signal.
 pub struct SignalPaths<'d> {
-    names: BTreeMap<&'d str, Option<SignalId>>,
+    exact: Index<'d>,
+    relative: Index<'d>,
+    canonical: Option<String>,
+}
+
+type Index<'d> = BTreeMap<&'d str, Option<SignalId>>;
+
+fn add<'d>(index: &mut Index<'d>, name: &'d str, signal: SignalId) {
+    index
+        .entry(name)
+        .and_modify(|known| {
+            if *known != Some(signal) {
+                *known = None;
+            }
+        })
+        .or_insert(Some(signal));
 }
 
 impl<'d> SignalPaths<'d> {
     /// Index full and top-relative source paths and physical top port names.
+    /// A plan may select its top by short name even when the saved instance
+    /// used its canonical Syl path. Share one relative index for both roots.
     pub fn new(design: &'d SimDesign) -> Self {
-        let mut names = BTreeMap::new();
-        let mut add = |name: &'d str, signal| {
-            names
-                .entry(name)
-                .and_modify(|known| {
-                    if *known != Some(signal) {
-                        *known = None;
-                    }
-                })
-                .or_insert(Some(signal));
-        };
+        let mut exact = Index::new();
+        let mut relative = Index::new();
         for port in design.top_ports() {
-            add(&port.name, port.signal);
+            add(&mut exact, &port.name, port.signal);
         }
-        let root = design.instances.first().map(|top| top.source.path.as_str());
+        let top = design.instances.first();
+        let canonical = top.and_then(|top| {
+            let name = design.families.get(top.template.0)?.module.join(".");
+            (!name.is_empty() && name != top.source.path).then_some(name)
+        });
         for (id, signal) in design.signals.iter().enumerate() {
             let path = &signal.source.path;
-            add(path, SignalId(id));
-            if let Some(root) = root
-                && let Some(relative) = path.strip_prefix(root).and_then(|p| p.strip_prefix('.'))
+            add(&mut exact, path, SignalId(id));
+            if let Some(top) = top
+                && let Some(local) = path
+                    .strip_prefix(&top.source.path)
+                    .and_then(|p| p.strip_prefix('.'))
             {
-                add(relative, SignalId(id));
+                add(&mut relative, local, SignalId(id));
             }
         }
-        Self { names }
+        Self {
+            exact,
+            relative,
+            canonical,
+        }
     }
 
     /// Resolve an exact path or top port. Never guess by matching a suffix.
     pub fn resolve(&self, path: &str) -> Result<SignalId, String> {
-        match self.names.get(path) {
-            Some(Some(id)) => Ok(*id),
-            Some(None) => Err(format!("ambiguous signal path {path:?}")),
+        let canonical = self
+            .canonical
+            .as_ref()
+            .and_then(|root| path.strip_prefix(root))
+            .and_then(|p| p.strip_prefix('.'))
+            .and_then(|local| self.relative.get(local));
+        let mut matches = [self.exact.get(path), self.relative.get(path), canonical]
+            .into_iter()
+            .flatten()
+            .copied();
+        match matches.next() {
             None => Err(format!("unknown signal path {path:?}")),
+            Some(Some(id)) if matches.all(|other| other == Some(id)) => Ok(id),
+            _ => Err(format!("ambiguous signal path {path:?}")),
         }
     }
 }
