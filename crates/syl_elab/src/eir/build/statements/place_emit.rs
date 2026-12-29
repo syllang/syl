@@ -49,15 +49,15 @@ where
     ) -> Result<Vec<EirItem>, CompileError> {
         let (mut items, binding) = self.capture_call(request.callee, env);
         if let Some(result_ty) = self.bound_result_type(&binding.env) {
-            let mut signal_env = env.clone();
             items.extend(self.emit_result_signals(
                 ViewSignalSpec {
+                    local: None,
                     binding: request.source_name.unwrap_or(request.inst_name),
                     physical_prefix: request.inst_name,
                     ty: &result_ty,
                     span: request.span,
                 },
-                &mut signal_env,
+                env,
             ));
         }
         items.extend(self.emit_instance(InstanceEmitRequest {

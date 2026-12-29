@@ -181,6 +181,7 @@ where
             physical_prefix,
             ty,
             span,
+            ..
         } = spec;
         self.emit_view_signals(spec, env).unwrap_or_else(|| {
             let mut origin = env.origin(span);
@@ -209,7 +210,8 @@ where
         {
             for field in &view_decl.fields {
                 if let Some(field_ty) = self.view_field_type(env.owner, spec.ty, &field.name) {
-                    let signal_name = format!("{}_{}", spec.physical_prefix, field.name);
+                    let signal_name =
+                        env.allocate_view_wire(spec.physical_prefix, &field.name, spec.span);
                     let width = self.width_bound(env.owner, &field_ty);
                     items.push(EirItem::Signal {
                         domain: self.port_domain(&field_ty),
@@ -231,12 +233,14 @@ where
                                 array_len.is_some(),
                             )),
                     });
-                    env.insert(&signal_name, EirExpr::ident(&signal_name), field_ty.clone());
-                    env.insert(
-                        format!("{}.{}", spec.binding, field.name),
-                        EirExpr::ident(signal_name),
-                        field_ty,
-                    );
+                    if let Some(local) = spec.local {
+                        env.insert(&signal_name, EirExpr::ident(&signal_name), field_ty.clone());
+                        env.insert(
+                            format!("{local}.{}", field.name),
+                            EirExpr::ident(signal_name),
+                            field_ty,
+                        );
+                    }
                 }
             }
             return Some(items);
@@ -325,6 +329,7 @@ where
                 &mut conns,
                 &mut used_conns,
                 ResultConnectionRequest {
+                    env: request.env,
                     formal_owner: Some(callable_def),
                     formal: &result.name,
                     actual: request.inst_name,
@@ -375,9 +380,10 @@ where
         self.bind_cell_args(&request, &mut cell_env)?;
         if let Some(result) = &request.item.result {
             let result_ty = result.ty.subst(&cell_env.type_replacements);
-            self.bind_cell_result(request.inst_name, &result.name, &result_ty, &mut cell_env);
+            self.bind_cell_result(&request, &result.name, &result_ty, &mut cell_env);
         }
         let items = self.emit_body(&request.item.body, &mut cell_env)?;
+        request.caller_env.reserve_inline_wires(cell_env);
         Ok(vec![EirItem::CellExpansion(
             crate::eir::EirCellExpansion::new(request.callable_name, request.inst_name, items),
         )])
@@ -485,15 +491,21 @@ where
         Ok(())
     }
 
-    fn bind_cell_result(&self, actual: &str, formal: &str, ty: &MirTypeRef, cell_env: &mut Env) {
-        cell_env.insert(formal, EirExpr::ident(actual), ty.clone());
+    fn bind_cell_result(
+        &self,
+        request: &CellInlineRequest<'_>,
+        formal: &str,
+        ty: &MirTypeRef,
+        cell_env: &mut Env,
+    ) {
+        cell_env.insert(formal, EirExpr::ident(request.inst_name), ty.clone());
         if let Some((base, view, _)) = ty.view_shape()
             && let Some(interface) = self.interface_for_type(cell_env.owner, base)
             && let Some(view_decl) = interface.views.iter().find(|decl| decl.name == *view)
         {
             for field in &view_decl.fields {
                 if let Some(field_ty) = self.view_field_type(cell_env.owner, ty, &field.name) {
-                    let wire = format!("{}_{}", actual, field.name);
+                    let wire = request.caller_env.view_wire(request.inst_name, &field.name);
                     cell_env.reserve_physical_name(&wire);
                     cell_env.insert(
                         format!("{formal}.{}", field.name),
@@ -550,7 +562,7 @@ where
                     used_conns,
                     ConnectionPushRequest {
                         formal: &format!("{}_{}", request.formal, field.name),
-                        actual: EirExpr::ident(format!("{}_{}", request.actual, field.name)),
+                        actual: EirExpr::ident(request.env.view_wire(request.actual, &field.name)),
                         span: request.span,
                     },
                 )?;

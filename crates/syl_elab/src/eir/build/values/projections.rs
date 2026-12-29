@@ -75,7 +75,7 @@ impl<C: crate::const_eval::ConstValueElaborator + ?Sized> EirBuilder<'_, C> {
         let port = env
             .var(&format!("{name}.{field}"))
             .map(|field| field.code.clone())
-            .unwrap_or_else(|| EirExpr::ident(format!("{}_{}", var.code.fact_key(), field)));
+            .unwrap_or_else(|| EirExpr::ident(env.view_wire(&var.code.fact_key(), field)));
         let Some(index) = index else {
             return Some(port);
         };
