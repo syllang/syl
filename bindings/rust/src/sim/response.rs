@@ -143,12 +143,19 @@ fn sample(msg: Value, req: &Value, previous: (u64, u64)) -> Result<Sample> {
     } else {
         req["repeat"].as_u64().unwrap_or(1)
     };
+    let pulses = if req["clocks"]
+        .as_array()
+        .is_some_and(|names| !names.is_empty())
+    {
+        count
+    } else {
+        0
+    };
     let read = req["read"]
         .as_array()
         .map_or(&[][..], |items| items.as_slice());
     if Some(sample.step) != previous.0.checked_add(count)
-        || sample.cycle < previous.1
-        || (count == 0 && sample.cycle != previous.1)
+        || Some(sample.cycle) != previous.1.checked_add(pulses)
         || read.len() != sample.values.len()
         || read
             .iter()

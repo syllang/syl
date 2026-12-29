@@ -83,10 +83,10 @@ active-low resets, two clocks, a saved instance and 257-bit words.
 | `dut.peek_many(["buffered.head", "buffered.tail"])?` | Read several signals in one request. Full and top-relative paths are accepted. |
 | `dut.memory("storage", 0)?` | Read one four-state word. For the first four entries of `SyncFifo` use `dut.read_memory("storage", 0, 4)?`. Like `peek`, memory reads settle once if needed and never pulse a clock. |
 | `dut.step()?` or `dut.steps(32)?` | Pulse the unique clock. Repeats are batched in the simulator. |
-| `dut.step_on(["src_clk", "dst_clk"])?` | Pulse named clocks simultaneously. |
+| `dut.step_on(["src_clk", "dst_clk"])?` | Pulse named clocks simultaneously. Use `dut.steps_on(["dst_clk"], 8)?` to repeat a selected group. |
 | `dut.reset_cycles(2)?` | Assert the unique reset using its polarity for two pulses and release it without an extra pulse. For multiple domains use `dut.reset_on("src_rst", ["src_clk"], 2)?`. |
 | `dut.expect("down_valid", true)?` | Perform a clock-free settle and compare the exact four-state value. A mismatch ends this session. |
-| `dut.wait_until(8, predicate)?` | Test the current state and wait for at most eight more pulses of the unique clock. A wait timeout leaves the simulator usable. |
+| `dut.wait_until(8, predicate)?` | Test the current state and wait for at most eight more pulses of the unique clock. Use `dut.wait_until_on(["dst_clk"], 8, predicate)?` to wait on a specific domain. A wait timeout leaves the simulator usable. |
 
 `Step::new()` starts with no clocks. A step applies all drives together,
 settles combinational logic, pulses any selected clocks as a group, and

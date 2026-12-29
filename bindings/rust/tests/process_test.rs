@@ -1,15 +1,20 @@
 //! Isolate wire-level failures without requiring a solver or modifying sylc.
 #![cfg(unix)]
 
-use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+use std::{fs, time::Duration};
 use syltest::{Design, Error, Result};
 
 fn script(body: &str) -> (tempfile::TempDir, Design) {
     let scratch = tempfile::tempdir().unwrap();
-    let path = scratch.path().join("compiler_test.sh");
-    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-    (scratch, Design::new("test.syl", "Top").sylc(path))
+    // Let a stable shell open the fixture as data. Executing a fresh file
+    // directly can fail with ETXTBSY while other test threads spawn tools.
+    for command in ["sim", "prove", "cover", "replay"] {
+        fs::write(scratch.path().join(command), body).unwrap();
+    }
+    let design = Design::new("test.syl", "Top")
+        .cwd(scratch.path())
+        .sylc("/bin/sh");
+    (scratch, design)
 }
 
 fn serve(body: &str) -> (tempfile::TempDir, Design) {
@@ -23,10 +28,17 @@ fn serve(body: &str) -> (tempfile::TempDir, Design) {
 
 #[test]
 fn unresponsive_tool_is_reaped_without_retry() -> Result<()> {
-    let (_tmp, design) = serve("read -r line\nexec sleep 10");
-    let mut dut = design.simulator().timeout(Duration::from_secs(1)).open()?;
+    let (tmp, design) = serve("read -r line\nexec sleep 10");
+    let trace = tmp.path().join("timeout.jsonl");
+    let mut dut = design
+        .simulator()
+        .record(&trace)
+        .timeout(Duration::from_secs(1))
+        .open()?;
     assert!(matches!(dut.peek("x"), Err(Error::Timeout(_))));
     assert!(matches!(dut.peek("x"), Err(Error::Closed)));
+    dut.close()?;
+    assert_eq!(fs::read_to_string(trace)?.lines().count(), 1);
     Ok(())
 }
 
@@ -179,5 +191,17 @@ fn proof_cannot_silently_change_the_job_or_add_assumptions() -> Result<()> {
         design.formal().reset_cycles(2).prove(),
         Err(Error::Protocol(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn a_clock_free_settle_cannot_claim_an_extra_cycle() -> Result<()> {
+    let (_tmp, design) = serve(
+        r#"read -r line
+echo '{"ok":true,"cycle":1,"step":1,"values":{"x":"1"}}'"#,
+    );
+    let mut dut = design.sim()?;
+    assert!(matches!(dut.peek("x"), Err(Error::Protocol(_))));
+    assert!(!dut.is_open());
     Ok(())
 }

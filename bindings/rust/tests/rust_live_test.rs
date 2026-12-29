@@ -202,6 +202,7 @@ fn grouped_clocks_commit_together_and_do_not_infer_another_domain() -> Result<()
         .sim()?;
     assert!(dut.step().is_err());
     assert!(dut.reset().is_err());
+    assert!(dut.step_on(std::iter::empty::<String>()).is_err());
     assert_eq!(dut.step_count(), 0);
     let both = ["src_clk", "dst_clk"];
     dut.apply(
@@ -223,9 +224,15 @@ fn grouped_clocks_commit_together_and_do_not_infer_another_domain() -> Result<()
     assert_eq!(dut.cycle(), 2);
     dut.step_on(["dst_clk"])?;
     dut.expect("dst_pulse", 0)?;
-    dut.step_on(["dst_clk"])?;
-    dut.expect("dst_pulse", 1)?;
+    let elapsed = dut.wait_until_on(["dst_clk"], 4, |d| d.peek("dst_pulse")?.as_bool())?;
+    assert_eq!(elapsed, 1);
+    assert_eq!(dut.cycle(), 4);
+    // The source pulse lasted one source edge. Return it low before resuming that clock.
+    dut.poke("src_pulse", 0)?;
+    dut.steps_on(both, 3)?;
+    dut.expect("dst_pulse", 0)?;
     dut.reset_on("dst_rst", ["dst_clk"], 1)?;
+    assert_eq!(dut.cycle(), 8);
     dut.expect("dst_pulse", 0)?;
     Ok(())
 }

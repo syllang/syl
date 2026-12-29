@@ -124,6 +124,14 @@ pub struct Session {
     messages: Messages,
 }
 
+fn clock_group(clocks: impl IntoIterator<Item = impl Into<String>>) -> Result<Vec<String>> {
+    let names = clocks.into_iter().map(Into::into).collect::<Vec<_>>();
+    if names.is_empty() {
+        return Err(Error::Invalid("a pulse requires at least one clock".into()));
+    }
+    Ok(names)
+}
+
 impl Session {
     /// The complete v1 greeting, including source and memory identities.
     pub fn greeting(&self) -> &Value {
@@ -289,7 +297,17 @@ impl Session {
 
     /// Pulse named clocks simultaneously.
     pub fn step_on(&mut self, clocks: impl IntoIterator<Item = impl Into<String>>) -> Result<()> {
-        self.apply(Step::new().clocks(clocks)).map(|_| ())
+        self.steps_on(clocks, 1)
+    }
+
+    /// Repeat a nonempty group of simultaneous clocks in one request.
+    pub fn steps_on(
+        &mut self,
+        clocks: impl IntoIterator<Item = impl Into<String>>,
+        count: u32,
+    ) -> Result<()> {
+        self.apply(Step::new().clocks(clock_group(clocks)?).repeat(count))
+            .map(|_| ())
     }
 
     /// Assert the unique reset for one pulse of the unique clock, then release and settle.
@@ -319,10 +337,7 @@ impl Session {
             .and_then(|p| p.reset)
             .ok_or_else(|| Error::Invalid(format!("unknown reset {reset}")))?
             == Polarity::High;
-        let clocks = clocks.into_iter().map(Into::into).collect::<Vec<_>>();
-        if clocks.is_empty() {
-            return Err(Error::Invalid("reset requires a clock".into()));
-        }
+        let clocks = clock_group(clocks)?;
         self.apply(
             Step::new()
                 .drive(reset, active)
@@ -338,14 +353,34 @@ impl Session {
     pub fn wait_until(
         &mut self,
         limit: u32,
+        condition: impl FnMut(&mut Self) -> Result<bool>,
+    ) -> Result<u32> {
+        self.wait(limit, condition, Self::step)
+    }
+
+    /// Like [`Self::wait_until`], but pulse only the named clocks on each iteration.
+    pub fn wait_until_on(
+        &mut self,
+        clocks: impl IntoIterator<Item = impl Into<String>>,
+        limit: u32,
+        condition: impl FnMut(&mut Self) -> Result<bool>,
+    ) -> Result<u32> {
+        let pulse = Step::new().clocks(clock_group(clocks)?).request()?;
+        self.wait(limit, condition, |dut| dut.sample(&pulse).map(|_| ()))
+    }
+
+    fn wait(
+        &mut self,
+        limit: u32,
         mut condition: impl FnMut(&mut Self) -> Result<bool>,
+        pulse: impl Fn(&mut Self) -> Result<()>,
     ) -> Result<u32> {
         for elapsed in 0..=limit {
             if condition(self)? {
                 return Ok(elapsed);
             }
             if elapsed != limit {
-                self.step()?;
+                pulse(self)?;
             }
         }
         Err(Error::Wait {
