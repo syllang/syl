@@ -65,6 +65,11 @@ service and client socket as the stdio runner, including `syl/inspect`. Pass
 `true` to disable implicit standard library discovery. A router built with
 `LspService::new(SylLanguageServer::new)` supports standard LSP methods only.
 
+Clients that see `experimental.sylInspectFocus` with method `syl/inspect` and
+version 2 can send `focus: true` with a signal ID or position. The
+`inspection` payload follows the [focused schema](../../api/inspect-v2.schema.json).
+The default request and the top and instance choice flows retain v1 behavior.
+
 Initialization discovers the nearest `syl.toml` above the primary workspace root,
 including search roots and trusted opaque summaries. Without a manifest, every
 workspace folder is a local import root. Run `syl_lsp --no-std` to disable
