@@ -102,7 +102,9 @@ occurrence.
 - `sylc inspect [FILE_OR_DIR ...]` reports hierarchy, drivers, consumers, structural latency
   and clock crossings. Set `--top NAME` when several roots exist. Select one full or
   top-relative path with `--signal ID`. Use `--json` for the [inspection
-  schema](../../api/inspect-v1.schema.json).
+  schema](../../api/inspect-v1.schema.json). Add `--focus` with `--signal ID` to keep only
+  the selected instance and its ancestors, plus crossings involving that signal.
+  `--focus --json` uses the [focused schema](../../api/inspect-v2.schema.json).
 - `sylc trace --vcd FILE` inspects four-state signals. Passing Syl sources requires
   `--top NAME`. Repeat `--signal PATH` to select signals and add `--changes` to list
   transitions. `--compare OTHER.vcd` compares settled timestamps by default. Use `--by-tick`

@@ -194,6 +194,11 @@ drivers. The default `max_depth` is 32 edges per path (range 1–256), and `max_
 across both directions (range 1–1024). Check `truncated` before treating the paths as
 exhaustive.
 
+`HardwareIndex::inspect_focused()` requires a selected signal and returns a
+`FocusedInspection` with its instance chain and incident clock crossings. Compare
+`hierarchy_total` and `cdc_edges_total` with their list lengths to see how much
+design context was omitted. The `truncated` flag still refers only to paths.
+
 Handle `HardwareError::Cancelled` separately from `Unavailable`. Other outcomes include
 `UnknownTop`, `AmbiguousTop` with sorted candidate names, `UnknownSignal`, `InvalidLimit`,
 `InvalidDesign`, and `LimitExceeded`.

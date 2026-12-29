@@ -35,6 +35,7 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
     let requires = match path {
         ["check"] => json!({"--param": "--top"}),
         ["replay"] => json!({"--compare-source": "--case"}),
+        ["inspect"] => json!({"--focus": "--signal"}),
         ["test"] => json!({
             "--seed": "--plan", "--replay": "--plan", "--failure-vcd": "--plan",
             "--case-out": "--plan",

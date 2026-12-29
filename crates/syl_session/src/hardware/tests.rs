@@ -540,3 +540,6 @@ fn traversal_stops_on_a_repeated_endpoint_in_each_direction() {
         assert_eq!(cycle.bits, [value.bits, value.bits]);
     }
 }
+
+#[path = "focus_tests.rs"]
+mod focus_tests;

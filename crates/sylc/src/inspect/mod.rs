@@ -20,13 +20,16 @@ pub(crate) struct Options {
     /// Trace one signal by full or top-relative source path. Omit to list all.
     #[arg(long, value_name = "ID")]
     signal: Option<String>,
+    /// Show the selected signal, its ancestors and incident crossings. JSON uses inspect-v2.
+    #[arg(long, requires = "signal")]
+    focus: bool,
     /// Maximum edges in a combinational path (1..=256).
     #[arg(long, default_value_t = InspectOptions::default().max_depth)]
     max_depth: usize,
     /// Maximum paths across both directions (1..=1024).
     #[arg(long, default_value_t = InspectOptions::default().max_paths)]
     max_paths: usize,
-    /// Write versioned JSON to stdout. See api/inspect-v1.schema.json.
+    /// Write versioned JSON to stdout. See api/inspect-v1.schema.json or inspect-v2 with --focus.
     #[arg(long)]
     json: bool,
 }
@@ -48,10 +51,39 @@ pub(crate) fn run(args: &Options, analysis: &Analysis) -> Result<(), Box<Diagnos
         max_depth: args.max_depth,
         max_paths: args.max_paths,
     };
-    let mut report = index.inspect(&request, &token).map_err(diagnostic)?;
-    locations::stabilize(&mut report, analysis.snapshot.source_map());
-    let text = if args.json {
-        let mut json = serde_json::to_string(&report).map_err(|err| {
+    let sources = analysis.snapshot.source_map();
+    if args.focus {
+        let mut report = index
+            .inspect_focused(&request, &token)
+            .map_err(focus_diagnostic)?;
+        locations::stabilize(
+            sources,
+            &mut report.hierarchy,
+            &mut report.signals,
+            &mut report.cdc_edges,
+            &mut report.paths,
+        );
+        output(args.json, &report, human::render_focus)
+    } else {
+        let mut report = index.inspect(&request, &token).map_err(diagnostic)?;
+        locations::stabilize(
+            sources,
+            &mut report.hierarchy,
+            &mut report.signals,
+            &mut report.cdc_edges,
+            &mut report.paths,
+        );
+        output(args.json, &report, human::render)
+    }
+}
+
+fn output<T: serde::Serialize>(
+    json: bool,
+    report: &T,
+    render: fn(&T) -> Result<String, std::fmt::Error>,
+) -> Result<(), Box<Diagnostic>> {
+    let text = if json {
+        let mut json = serde_json::to_string(report).map_err(|err| {
             cli_error(
                 "E_INSPECT",
                 format!("failed to encode inspection JSON: {err}"),
@@ -60,10 +92,20 @@ pub(crate) fn run(args: &Options, analysis: &Analysis) -> Result<(), Box<Diagnos
         json.push('\n');
         json
     } else {
-        human::render(&report)
+        render(report)
             .map_err(|err| cli_error("E_INSPECT", format!("failed to render inspection: {err}")))?
     };
     write_stdout(&text)
+}
+
+fn focus_diagnostic(error: HardwareError) -> Box<Diagnostic> {
+    if matches!(error, HardwareError::UnknownSignal { .. }) {
+        return cli_error(
+            "E_INSPECT_SIGNAL",
+            format!("{error}. Omit --focus and --signal to list available IDs."),
+        );
+    }
+    diagnostic(error)
 }
 
 fn diagnostic(error: HardwareError) -> Box<Diagnostic> {

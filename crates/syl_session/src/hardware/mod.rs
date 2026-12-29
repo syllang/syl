@@ -8,11 +8,13 @@
 mod analysis;
 mod build;
 mod cursor;
+mod focus;
 mod graph;
 mod location;
 mod model;
 mod paths;
 
+pub use focus::{FOCUS_SCHEMA_VERSION, FocusedInspection};
 pub use location::SourceLocation;
 pub use model::{
     BitRange, CombinationalPath, Crossing, CrossingEvidence, CrossingKind, Dependency, Direction,
@@ -62,6 +64,8 @@ pub enum HardwareError {
     UnknownTop { name: String },
     #[error("ambiguous hardware top. Choose one of {}", candidates.join(", "))]
     AmbiguousTop { candidates: Vec<String> },
+    #[error("focused inspection requires a signal")]
+    MissingSignal,
     #[error("unknown signal `{name}`")]
     UnknownSignal { name: String },
     #[error("{name} must be in 1..={max}")]
@@ -174,14 +178,11 @@ impl HardwareIndex {
         self.cursor.signals_at(uri, position, &self.graph)
     }
 
-    /// Query the full hierarchy, or direct neighbours and bounded combinational
-    /// paths of a particular signal. Clock and reset edges remain distinguishable
-    /// from data drivers.
-    pub fn inspect(
+    fn selection(
         &self,
         options: &InspectOptions,
         token: &CancellationToken,
-    ) -> Result<Inspection> {
+    ) -> Result<Option<usize>> {
         check(token)?;
         for (name, value, max) in [
             ("max_depth", options.max_depth, 256),
@@ -191,7 +192,7 @@ impl HardwareIndex {
                 return Err(HardwareError::InvalidLimit { name, max });
             }
         }
-        let selected = options
+        options
             .signal
             .as_deref()
             .map(|name| {
@@ -204,7 +205,18 @@ impl HardwareIndex {
                         name: name.to_owned(),
                     })
             })
-            .transpose()?;
+            .transpose()
+    }
+
+    /// Query the full hierarchy, or direct neighbours and bounded combinational
+    /// paths of a particular signal. Clock and reset edges remain distinguishable
+    /// from data drivers.
+    pub fn inspect(
+        &self,
+        options: &InspectOptions,
+        token: &CancellationToken,
+    ) -> Result<Inspection> {
+        let selected = self.selection(options, token)?;
         let mut signals = Vec::new();
         let (paths, truncated) = if let Some(id) = selected {
             signals.push(self.graph.describe(id, token)?);

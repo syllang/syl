@@ -2734,6 +2734,7 @@ syl_sema|variant|syl_sema::tir::type_system::reset::TirResetMode::Sync|unit
 syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveHigh|unit
 syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveLow|unit
 syl_session|assoc_const|syl_session::manifest::ProjectManifest::FILE_NAME|public
+syl_session|constant|syl_session::hardware::focus::FOCUS_SCHEMA_VERSION|u32
 syl_session|constant|syl_session::hardware::model::SCHEMA_VERSION|u32
 syl_session|constant|syl_session::instance::SCHEMA_VERSION|u32
 syl_session|constant|syl_session::manifest::MANIFEST_FILE_NAME|&str
@@ -2760,6 +2761,16 @@ syl_session|enum|syl_session::instance::resources::ResourceSource|public
 syl_session|field|syl_session::hardware::InspectOptions::max_depth|usize
 syl_session|field|syl_session::hardware::InspectOptions::max_paths|usize
 syl_session|field|syl_session::hardware::InspectOptions::signal|Option<String>
+syl_session|field|syl_session::hardware::focus::FocusedInspection::cdc_edges_total|usize
+syl_session|field|syl_session::hardware::focus::FocusedInspection::cdc_edges|Vec<super::Crossing>
+syl_session|field|syl_session::hardware::focus::FocusedInspection::hierarchy_total|usize
+syl_session|field|syl_session::hardware::focus::FocusedInspection::hierarchy|Vec<super::Instance>
+syl_session|field|syl_session::hardware::focus::FocusedInspection::paths|Vec<super::CombinationalPath>
+syl_session|field|syl_session::hardware::focus::FocusedInspection::schema_version|u32
+syl_session|field|syl_session::hardware::focus::FocusedInspection::selected|String
+syl_session|field|syl_session::hardware::focus::FocusedInspection::signals|[super::Signal; 1]
+syl_session|field|syl_session::hardware::focus::FocusedInspection::top|String
+syl_session|field|syl_session::hardware::focus::FocusedInspection::truncated|bool
 syl_session|field|syl_session::hardware::location::SourceLocation::byte_end|usize
 syl_session|field|syl_session::hardware::location::SourceLocation::byte_start|usize
 syl_session|field|syl_session::hardware::location::SourceLocation::range|syl_span::SourceRange
@@ -2912,6 +2923,7 @@ syl_session|method|syl_session::document::SourceDocument::version|fn(self: &Self
 syl_session|method|syl_session::error::ProjectError::dependency_code|fn(self: &Self) -> Option<&str>
 syl_session|method|syl_session::hardware::HardwareIndex::build|fn(snapshot: &AnalysisSnapshot, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
 syl_session|method|syl_session::hardware::HardwareIndex::for_uri|fn(snapshot: &AnalysisSnapshot, uri: &DocumentUri, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
+syl_session|method|syl_session::hardware::HardwareIndex::inspect_focused|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<FocusedInspection, HardwareError>
 syl_session|method|syl_session::hardware::HardwareIndex::inspect|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<Inspection, HardwareError>
 syl_session|method|syl_session::hardware::HardwareIndex::signals_at|fn(self: &Self, uri: &DocumentUri, position: SourcePosition) -> Vec<&str>
 syl_session|method|syl_session::hardware::HardwareIndex::with_parameters|fn(snapshot: &AnalysisSnapshot, uri: Option<&DocumentUri>, top: Option<&str>, parameters: &Bindings, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
@@ -3097,6 +3109,7 @@ syl_session|struct|syl_session::document::DocumentVersion|public
 syl_session|struct|syl_session::document::SourceDocument|public
 syl_session|struct|syl_session::hardware::HardwareIndex|public
 syl_session|struct|syl_session::hardware::InspectOptions|public
+syl_session|struct|syl_session::hardware::focus::FocusedInspection|public
 syl_session|struct|syl_session::hardware::location::SourceLocation|public
 syl_session|struct|syl_session::hardware::model::BitRange|public
 syl_session|struct|syl_session::hardware::model::CombinationalPath|public
@@ -3162,6 +3175,8 @@ syl_session|use|DocumentOrigin|named|source=document::DocumentOrigin
 syl_session|use|DocumentUri|named|source=uri::DocumentUri
 syl_session|use|DocumentVersion|named|source=document::DocumentVersion
 syl_session|use|EdgeKind|named|source=model::EdgeKind
+syl_session|use|FOCUS_SCHEMA_VERSION|named|source=focus::FOCUS_SCHEMA_VERSION
+syl_session|use|FocusedInspection|named|source=focus::FocusedInspection
 syl_session|use|FsVfs|named|source=vfs::FsVfs
 syl_session|use|GitDependency|named|source=dependencies::GitDependency
 syl_session|use|GitDependency|named|source=manifest::GitDependency
@@ -3250,6 +3265,7 @@ syl_session|variant|syl_session::hardware::HardwareError::Cancelled|unit
 syl_session|variant|syl_session::hardware::HardwareError::InvalidDesign|(String)
 syl_session|variant|syl_session::hardware::HardwareError::InvalidLimit|{ name: &str, max: usize }
 syl_session|variant|syl_session::hardware::HardwareError::LimitExceeded|(&str)
+syl_session|variant|syl_session::hardware::HardwareError::MissingSignal|unit
 syl_session|variant|syl_session::hardware::HardwareError::Unavailable|unit
 syl_session|variant|syl_session::hardware::HardwareError::UnknownSignal|{ name: String }
 syl_session|variant|syl_session::hardware::HardwareError::UnknownTop|{ name: String }

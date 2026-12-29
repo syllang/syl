@@ -2822,6 +2822,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveHigh|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveLow|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_session|assoc_const|syl_session::manifest::ProjectManifest::FILE_NAME|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|constant|syl_session::hardware::focus::FOCUS_SCHEMA_VERSION|u32` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|constant|syl_session::hardware::model::SCHEMA_VERSION|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|constant|syl_session::instance::SCHEMA_VERSION|u32` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
 - `syl_session|constant|syl_session::manifest::MANIFEST_FILE_NAME|&str` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -2848,6 +2849,16 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|field|syl_session::hardware::InspectOptions::max_depth|usize` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|field|syl_session::hardware::InspectOptions::max_paths|usize` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|field|syl_session::hardware::InspectOptions::signal|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::focus::FocusedInspection::cdc_edges_total|usize` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
+- `syl_session|field|syl_session::hardware::focus::FocusedInspection::cdc_edges|Vec<super::Crossing>` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
+- `syl_session|field|syl_session::hardware::focus::FocusedInspection::hierarchy_total|usize` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
+- `syl_session|field|syl_session::hardware::focus::FocusedInspection::hierarchy|Vec<super::Instance>` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
+- `syl_session|field|syl_session::hardware::focus::FocusedInspection::paths|Vec<super::CombinationalPath>` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
+- `syl_session|field|syl_session::hardware::focus::FocusedInspection::schema_version|u32` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
+- `syl_session|field|syl_session::hardware::focus::FocusedInspection::selected|String` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
+- `syl_session|field|syl_session::hardware::focus::FocusedInspection::signals|[super::Signal; 1]` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
+- `syl_session|field|syl_session::hardware::focus::FocusedInspection::top|String` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
+- `syl_session|field|syl_session::hardware::focus::FocusedInspection::truncated|bool` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|field|syl_session::hardware::location::SourceLocation::byte_end|usize` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|field|syl_session::hardware::location::SourceLocation::byte_start|usize` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|field|syl_session::hardware::location::SourceLocation::range|syl_span::SourceRange` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
@@ -3000,6 +3011,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|method|syl_session::error::ProjectError::dependency_code|fn(self: &Self) -> Option<&str>` - The CLI and language server surface consistent machine-readable dependency failures.
 - `syl_session|method|syl_session::hardware::HardwareIndex::build|fn(snapshot: &AnalysisSnapshot, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|method|syl_session::hardware::HardwareIndex::for_uri|fn(snapshot: &AnalysisSnapshot, uri: &DocumentUri, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|method|syl_session::hardware::HardwareIndex::inspect_focused|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<FocusedInspection, HardwareError>` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|method|syl_session::hardware::HardwareIndex::inspect|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<Inspection, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|method|syl_session::hardware::HardwareIndex::signals_at|fn(self: &Self, uri: &DocumentUri, position: SourcePosition) -> Vec<&str>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|method|syl_session::hardware::HardwareIndex::with_parameters|fn(snapshot: &AnalysisSnapshot, uri: Option<&DocumentUri>, top: Option<&str>, parameters: &Bindings, token: &CancellationToken) -> std::result::Result<Self, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
@@ -3185,6 +3197,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|struct|syl_session::document::SourceDocument|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::hardware::HardwareIndex|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|struct|syl_session::hardware::InspectOptions|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::focus::FocusedInspection|public` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|struct|syl_session::hardware::location::SourceLocation|public` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|struct|syl_session::hardware::model::BitRange|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|struct|syl_session::hardware::model::CombinationalPath|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
@@ -3250,6 +3263,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|DocumentUri|named|source=uri::DocumentUri` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|DocumentVersion|named|source=document::DocumentVersion` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|EdgeKind|named|source=model::EdgeKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|use|FOCUS_SCHEMA_VERSION|named|source=focus::FOCUS_SCHEMA_VERSION` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
+- `syl_session|use|FocusedInspection|named|source=focus::FocusedInspection` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|use|FsVfs|named|source=vfs::FsVfs` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|GitDependency|named|source=dependencies::GitDependency` - The CLI materializes a validated Git commit in the project-local cache.
 - `syl_session|use|GitDependency|named|source=manifest::GitDependency` - The CLI materializes a validated Git commit in the project-local cache.
@@ -3338,6 +3353,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|variant|syl_session::hardware::HardwareError::InvalidDesign|(String)` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::HardwareError::InvalidLimit|{ name: &str, max: usize }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::HardwareError::LimitExceeded|(&str)` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::MissingSignal|unit` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|variant|syl_session::hardware::HardwareError::Unavailable|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::HardwareError::UnknownSignal|{ name: String }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::HardwareError::UnknownTop|{ name: String }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
