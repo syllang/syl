@@ -1,0 +1,66 @@
+name: hardware
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/hardware.yml
+      - scripts/hardware_gate.py
+      - tests/test_hardware_gate.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hardware-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  hardware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: "1.96.0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_TEST_THREADS: "2"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.7"
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - name: Verify and unpack hardware tools for this job
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d -p "$RUNNER_TEMP")"
+          download() {
+            curl --proto '=https' -fsSL --retry 3 --max-time 900 -o "$1" "$2"
+            echo "$3  $1" | sha256sum --check
+          }
+          download cad.tgz \
+            https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-09-15/oss-cad-suite-linux-x64-20260915.tgz \
+            76659e8463895c926569271bd412d0e23d53e8363fb9c9388f0ca8928a804af4
+          tar --no-same-owner -xzf cad.tgz
+          unlink cad.tgz
+
+          # Extract only the RV32 firmware tools and Clang's resource headers.
+          llvm=LLVM-22.1.8-Linux-X64
+          download llvm.tar.xz \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/$llvm.tar.xz" \
+            df0e1ecf16caf3489a272a5eea4eec9b0d82878f6477fa309504f918a0006384
+          tar --no-same-owner -xJf llvm.tar.xz \
+            "$llvm"/bin/{clang,clang-22,ld.lld,lld,llvm-objcopy} "$llvm/lib/clang/22/include"
+          unlink llvm.tar.xz
+          echo "$PWD/oss-cad-suite/bin" >> "$GITHUB_PATH"
+          echo "$PWD/$llvm/bin" >> "$GITHUB_PATH"
+      - name: Check simulation, synthesis, proofs, routing and firmware
+        run: python3 -B scripts/hardware_gate.py --pinned
