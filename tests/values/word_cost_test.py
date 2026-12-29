@@ -8,12 +8,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import signal
+import re
 import statistics
 import subprocess
 import sys
-from tempfile import TemporaryDirectory, TemporaryFile
-import time
+from tempfile import TemporaryDirectory
 
 from constants_test import check_signal, tool
 from reference_test import Word, decl, identity
@@ -33,34 +32,22 @@ def workload(width, count):
     return "\n".join([*lines, "}", ""]), "".join(reversed(expected))
 
 
-def sample(compiler, cwd, expected):
-    """wait4 reports this child's peak RSS, avoiding a cumulative high-water mark."""
-    command = [compiler, "sim", "cost_test.syl", "--top", "Top"]
+def measure(args, cwd, expected):
+    helper = Path(__file__).with_name("word_measure_test.py")
+    command = [sys.executable, "-I", "-S", helper, *args]
     env = {k: v for k, v in os.environ.items() if not k.startswith("SYL")}
-    with TemporaryFile() as output, TemporaryFile() as errors:
-        start = time.perf_counter_ns()
-        with subprocess.Popen(command, cwd=cwd, env=env, stdout=output, stderr=errors) as child:
-            signal.alarm(60)
-            try:
-                _, status, usage = os.wait4(child.pid, 0)
-                child.returncode = os.waitstatus_to_exitcode(status)
-            except TimeoutError:
-                child.kill()
-                raise
-            finally:
-                signal.alarm(0)
-        elapsed_ns = time.perf_counter_ns() - start
-        if child.returncode:
-            errors.seek(0)
-            raise ValueError(f"{compiler} exited {child.returncode}. {errors.read(800).decode()}")
-        output.seek(0)
-        check_signal(output.read().decode(), expected, compiler)
-    scale = 1 if sys.platform == "darwin" else 1024
-    return {"wall_ns": elapsed_ns, "peak_rss_bytes": usage.ru_maxrss * scale}
+    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, encoding="utf-8",
+                            timeout=65)
+    if result.returncode:
+        raise ValueError(result.stderr[:800])
+    check_signal(result.stdout, expected, args[0])
+    match = re.fullmatch(r"wall_ns=(\d+) peak_rss_bytes=(\d+)", result.stdout.splitlines()[-1])
+    if not match:
+        raise ValueError("Missing per-process timing or peak RSS")
+    return {"wall_ns": int(match[1]), "peak_rss_bytes": int(match[2])}
 
 
 def binary_digest(path):
-    # Avoid inflating the child's inherited RSS by reading a complete binary.
     digest = hashlib.sha256()
     with open(path, "rb") as stream:
         for chunk in iter(lambda: stream.read(64 * 1024), b""):
@@ -71,15 +58,18 @@ def binary_digest(path):
 def compare(compilers, width, count, repeats, cwd):
     source, expected = workload(width, count)
     (cwd / "cost_test.syl").write_bytes(source.encode())
+
+    def sample(compiler):
+        return measure([compiler, "sim", "cost_test.syl", "--top", "Top"], cwd, expected)
+
     results = []
     for compiler in compilers:
-        sample(compiler, cwd, expected)
-        results.append({"compiler_sha256": binary_digest(compiler),
-                        "samples": []})
+        sample(compiler)
+        results.append({"compiler_sha256": binary_digest(compiler), "samples": []})
     for round_number in range(repeats):
         order = range(len(compilers))
         for i in reversed(order) if round_number % 2 else order:
-            results[i]["samples"].append(sample(compilers[i], cwd, expected))
+            results[i]["samples"].append(sample(compilers[i]))
     for row in results:
         samples = row["samples"]
         row["median"] = {k: statistics.median(s[k] for s in samples) for k in samples[0]}
@@ -100,10 +90,6 @@ def main():
     if args.count <= 0 or args.repeats <= 0:
         parser.error("Counts must be positive")
 
-    def deadline(*_):
-        raise TimeoutError("sylc exceeded the 60-second deadline")
-
-    signal.signal(signal.SIGALRM, deadline)
     compilers = [tool(path) for path in (args.compiler, args.candidate) if path]
     with TemporaryDirectory(prefix="syl-cost-") as directory:
         for width in args.width or (8, 64):
