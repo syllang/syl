@@ -15,6 +15,7 @@ use tower_lsp::lsp_types::{FileChangeType, FileEvent, InitializeParams, Url};
 #[derive(Debug, Default)]
 pub(crate) struct WorkspaceState {
     pub(super) no_std: bool,
+    pub(super) verified_edits: bool,
     // Keep syntax services available during a failed reload. The old host
     // cannot establish hardware facts until the whole configuration reloads.
     configuration_error: Option<Arc<ProjectError>>,
@@ -50,6 +51,12 @@ impl WorkspaceState {
         Self {
             roots: initialization.roots,
             fallback_uri: initialization.fallback_uri,
+            verified_edits: params
+                .initialization_options
+                .as_ref()
+                .and_then(|options| options.pointer("/syl/verifiedEdits"))
+                .and_then(serde_json::Value::as_u64)
+                == Some(1),
             dynamic_watcher_registration: watches
                 .and_then(|c| c.dynamic_registration)
                 .unwrap_or(false),
