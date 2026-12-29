@@ -1,8 +1,27 @@
 //! Sparse, transactional readmemh loading. Addresses and data are hexadecimal.
-use crate::{SimDesign, SimError, SimMem, Value};
-use std::collections::BTreeMap;
+use crate::{SimDesign, SimError, SimLoadError, SimMem, Value};
+use std::{collections::BTreeMap, sync::Arc};
 
 impl SimDesign {
+    pub(crate) fn initialize_images(
+        mut self,
+        mut load: impl FnMut(&str) -> Result<Arc<str>, String>,
+    ) -> Result<Self, SimLoadError> {
+        for mem in &mut self.memories {
+            if let Some(path) = &mem.init_file {
+                mem.initial =
+                    load(path)
+                        .and_then(|text| mem.parse_hex(&text))
+                        .map_err(|message| SimLoadError::Image {
+                            declared: path.clone(),
+                            span: mem.source.span(),
+                            message,
+                        })?;
+            }
+        }
+        Ok(self)
+    }
+
     pub(crate) fn memory_index(&self, path: &str) -> Result<usize, String> {
         let mut ids = self
             .memories

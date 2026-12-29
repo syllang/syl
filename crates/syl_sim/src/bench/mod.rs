@@ -105,6 +105,15 @@ impl TestPlan {
         SimDesign::from_hwir(hw, &self.0.top, &self.0.params)
     }
 
+    /// Use the plan's top and parameters with the caller's memory image reader.
+    pub fn design_with_images(
+        &self,
+        hw: &syl_hw::ParametricHwDesign,
+        load: impl FnMut(&str) -> Result<std::sync::Arc<str>, String>,
+    ) -> Result<SimDesign, crate::SimLoadError> {
+        SimDesign::from_hwir_with_images(hw, &self.0.top, &self.0.params, load)
+    }
+
     /// Bind names, widths, ownership and execution limits for every step,
     /// including steps after a potentially failing assertion.
     pub fn compile<'d>(&self, design: &'d SimDesign) -> Result<TestBench<'d>, PlanError> {
