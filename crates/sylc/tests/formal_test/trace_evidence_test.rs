@@ -327,3 +327,52 @@ fn cannot_treat_an_external_cell_as_a_verified_native_implementation() {
         "{diag}"
     );
 }
+
+#[test]
+fn instance_selected_witness_and_native_vcd_share_one_canonical_assertion_identity() {
+    let p = Project::stream();
+    let run = |command: &str, args: &[&str]| {
+        p.command(&[command, "--manifest", "syl.toml", "--std-root", "fault"])
+            .args(args)
+            .env("PATH", p.0.path())
+            .output()
+            .unwrap()
+    };
+    let export = run(
+        "instance",
+        &["--top", "CheckedSkid", "--out", "selected.json"],
+    );
+    assert!(export.status.success(), "{export:?}");
+    let selected: Value = serde_json::from_str(&p.read("selected.json")).unwrap();
+    let top = selected["top"].as_str().unwrap();
+    assert_eq!(top, "design_test.CheckedSkid");
+    p.write("canonical.json", &WITNESS.replace("CheckedSkid", top));
+    let shared = [
+        "--instance",
+        "selected.json",
+        "--witness",
+        "canonical.json",
+        "--vcd",
+        "native.vcd",
+    ];
+    let replay = result(&run("replay", &shared), "reproduced", true);
+    p.write("peer.vcd", PEER);
+    let extra = [
+        "--compare",
+        "peer.vcd",
+        "--compare-scope",
+        "Tb",
+        "--clock",
+        &format!("{top}.clk"),
+        "--signal",
+        &format!("{top}.down.payload"),
+    ];
+    let output = run("trace", &[&shared[..], &extra[..]].concat());
+    let evidence = result(&output, "matched_samples", true);
+    assert_eq!(evidence["top"], top);
+    assert_eq!(evidence["assertion"]["path"], replay["failure"]["path"]);
+    assert_eq!(
+        evidence["assertion"]["path"],
+        format!("{top}.HoldOnStall_0.assert[1]")
+    );
+}

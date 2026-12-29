@@ -2,13 +2,14 @@
 //! Never guess an instance from a leaf name, a suffix, or a VCD code.
 use super::{Result, TraceArgs, error, provenance, report::Report, rtl};
 use crate::{
-    project::missing_graph,
+    instance::Concrete,
+    project::{Analysis, missing_graph},
     sim,
     source_map::{RtlMap, SourceFile},
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
-use syl_session::{AnalysisSnapshot, hardware::SourceLocation};
+use syl_session::hardware::SourceLocation;
 use syl_sim::SimDesign;
 use syl_span::{SourceId, SourceMap, Span};
 
@@ -57,11 +58,10 @@ pub(super) struct Links<'a> {
 }
 
 impl<'a> Links<'a> {
-    pub fn new(
-        snapshot: &'a AnalysisSnapshot,
-        top: &str,
-        options: &TraceArgs,
-    ) -> Result<(Self, SimDesign)> {
+    pub fn new(analysis: &'a Analysis, options: &TraceArgs) -> Result<(Self, SimDesign)> {
+        let target = Concrete::select(analysis, options.top.as_deref(), &options.params)?;
+        let top = target.top()?;
+        let snapshot = &analysis.snapshot;
         let hwir = snapshot.hwir().ok_or_else(missing_graph)?;
         // A modeled extern top has declared ports that can be linked to an
         // existing waveform. No model is started and no internal nets are inferred.
@@ -72,9 +72,8 @@ impl<'a> Links<'a> {
         let mut alternate_roots = vec![module.name().to_owned(), module.canonical_path().join(".")];
         alternate_roots.dedup();
         alternate_roots.retain(|name| !name.is_empty() && name != top);
-        let params = sim::parameters(&options.params)?;
-        let (design, bindings) =
-            SimDesign::from_hwir_with_bindings(hwir, top, &params).map_err(sim::design_error)?;
+        let (design, bindings) = SimDesign::from_hwir_with_bindings(hwir, top, &target.parameters)
+            .map_err(sim::design_error)?;
         let map = options
             .source_map
             .as_deref()

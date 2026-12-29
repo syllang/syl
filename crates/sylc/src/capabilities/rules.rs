@@ -40,7 +40,7 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
             "--case-out": "--plan",
         }),
         ["trace"] => json!({
-            "--param": "--top", "--source-map": "--top", "--changes": "--signal",
+            "--param": "--top", "--changes": "--signal",
             "--compare-scope": "--compare", "--by-tick": "--compare",
             "--clock": "--compare", "--context": "--compare", "--edge": "--clock",
             "--witness": "--clock",
@@ -52,6 +52,9 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
     }
     if path == ["test"] {
         info["requires_any"] = json!({"--minimize": ["--replay", "--case-out"]});
+    }
+    if path == ["trace"] {
+        info["requires_any"] = json!({"--source-map": ["--top", "--instance"]});
     }
     if path == ["replay"] {
         info["required_unless_any"] = json!({"--top": ["--instance", "--case"]});
@@ -67,9 +70,10 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
         ["import-sv"] => json!({"requires": {"--domain": "--clock", "--reset": "--clock"}}),
         ["synth"] => json!({"requires": {"--place-route": "--board"}}),
         ["cover"] => json!({"required_one_of": ["--goal", "--cover-stream"]}),
-        ["trace"] => json!({"requires": {
-            "FILE_OR_DIR": "--top", "--manifest": "--top", "--no-std": "--top",
-            "--std-root": "--top", "--package-root": "--top", "--witness": "--top",
+        ["trace"] => json!({"requires_any": {
+            "FILE_OR_DIR": ["--top", "--instance"], "--manifest": ["--top", "--instance"],
+            "--no-std": ["--top", "--instance"], "--std-root": ["--top", "--instance"],
+            "--package-root": ["--top", "--instance"], "--witness": ["--top", "--instance"],
         }, "value_restrictions": [{
             "when_any": ["--witness"], "allowed_values": {"--edge": ["rising"]},
         }]}),

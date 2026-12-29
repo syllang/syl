@@ -93,6 +93,72 @@ fn skid_buffer_widths_reach_check_inspect_and_both_native_wave_ports() {
 }
 
 #[test]
+fn trace_links_a_saved_specialization_to_native_history_and_generated_declarations() {
+    let p = design();
+    let selected = select(&p, 8);
+    let top = selected["top"].as_str().unwrap();
+    let signal = format!("{top}.down.payload");
+    success(&p.run(
+        "",
+        &["sim", "--instance", "selected.json", "--vcd", "skid.vcd"],
+    ));
+    success(&p.run(
+        "",
+        &[
+            "emit",
+            "--top",
+            "SkidBuffer",
+            "--out",
+            "skid.sv",
+            "--source-map",
+            "skid.map.json",
+        ],
+    ));
+    let query = || {
+        p.run(
+            "",
+            &[
+                "trace",
+                "--instance",
+                "selected.json",
+                "--vcd",
+                "skid.vcd",
+                "--signal",
+                &signal,
+                "--changes",
+                "--source-map",
+                "skid.map.json",
+                "--json",
+                JSON,
+            ],
+        )
+    };
+    let output = query();
+    success(&output);
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["kind"], "syl.trace");
+    assert_eq!(result["top"], top);
+    assert_eq!(result["vcd"]["provenance"]["status"], "verified");
+    let payload = &result["signals"][0];
+    assert_eq!(payload["path"], signal);
+    assert_eq!(payload["width"], 8);
+    assert_eq!(payload["rtl"]["path"], "SkidBuffer.down_payload");
+    assert_eq!(payload["changes"][0]["value"], "xxxxxxxx");
+    assert_eq!(payload["changes"][1]["value"], "00000000");
+    assert!(
+        payload["source"]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("skid_test.syl")
+    );
+    select(&p, 16);
+    let stale = query();
+    failure(&stale);
+    assert_eq!(report(&stale)["diagnostics"][0]["code"], "E_TRACE_STALE");
+    assert!(stale.stdout.is_empty());
+}
+
+#[test]
 fn specialized_commands_refuse_templates_conflicting_options_and_stale_inputs() {
     let p = design();
     success(&p.run(
@@ -106,10 +172,13 @@ fn specialized_commands_refuse_templates_conflicting_options_and_stale_inputs() 
             "open.json",
         ],
     ));
-    for command in ["sim", "inspect", "prove", "cover", "replay"] {
+    for command in ["sim", "inspect", "prove", "cover", "replay", "trace"] {
         let mut args = vec![command, "--instance", "open.json", JSON];
         if command == "replay" {
             args.extend(["--witness", "case.json"]);
+        }
+        if command == "trace" {
+            args.extend(["--vcd", "wave.vcd"]);
         }
         let template = p.run("", &args);
         failure(&template);

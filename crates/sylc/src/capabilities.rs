@@ -9,7 +9,7 @@ use std::{any::TypeId, collections::BTreeSet, path::PathBuf};
 
 const SCHEMA_VERSION: u32 = 1;
 const INSTANCE_COMMANDS: &[&str] = &[
-    "build", "check", "cover", "emit", "inspect", "prove", "replay", "sim", "synth",
+    "build", "check", "cover", "emit", "inspect", "prove", "replay", "sim", "synth", "trace",
 ];
 
 #[derive(Debug, PartialEq, Eq, clap::Args)]

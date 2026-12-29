@@ -109,8 +109,11 @@ impl SylcApp {
             Some(SylcCommand::Synth { options, files }) => (RunMode::Synth(options), files.inputs),
             Some(SylcCommand::Report(options)) => (RunMode::Report(options), Vec::new()),
             Some(SylcCommand::Trace { options, files }) => {
-                if options.top.is_none() && !files.inputs.is_empty() {
-                    return Err("trace source inputs require --top".into());
+                if options.top.is_none()
+                    && self.common.instance.is_none()
+                    && !files.inputs.is_empty()
+                {
+                    return Err("trace source inputs require --top or --instance".into());
                 }
                 (RunMode::Trace(Box::new(options)), files.inputs)
             }
@@ -158,6 +161,7 @@ impl SylcApp {
                     | RunMode::Inspect(_)
                     | RunMode::Sim(_)
                     | RunMode::Formal(_)
+                    | RunMode::Trace(_)
             )
         {
             return Err("--instance is not supported by this command".into());

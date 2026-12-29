@@ -37,21 +37,27 @@ enum Edge {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Args)]
+#[command(group(clap::ArgGroup::new("selected").args(["top", "instance"])))]
 pub(crate) struct TraceArgs {
     /// Four-state VCD from sylc sim or an external simulator.
     #[arg(long, value_name = "PATH")]
     vcd: PathBuf,
-    /// Link signals to Syl. Use full paths beginning with this exact top name.
-    /// The report counts unmatched VCD names.
+    /// Link signals to Syl. Start paths with this exact top name or the
+    /// canonical top recorded by --instance.
     #[arg(long, value_name = "CELL")]
     pub(crate) top: Option<String>,
     /// Specialize the selected Syl cell, as for sim. Repeat for more parameters.
-    #[arg(long = "param", value_name = "K=V", requires = "top")]
+    #[arg(
+        long = "param",
+        value_name = "K=V",
+        requires = "top",
+        conflicts_with = "instance"
+    )]
     params: Vec<String>,
     /// Check an emit --source-map file against RTL regenerated in memory.
     /// The CLI never opens files named inside the map. Verify the reported
     /// SHA-256 digests before navigating to the generated ranges.
-    #[arg(long, value_name = "PATH", requires = "top")]
+    #[arg(long, value_name = "PATH", requires = "selected")]
     source_map: Option<PathBuf>,
     /// Strip this enclosing VCD scope before selecting paths (for example TOP).
     #[arg(long, value_name = "PREFIX")]
@@ -81,7 +87,7 @@ pub(crate) struct TraceArgs {
     #[arg(long, value_name = "PATH", requires = "compare")]
     clock: Option<String>,
     /// Verify the native replay VCD against a counterexample.json. Requires
-    /// --top and rising --clock. Check all inputs and compare selected signals
+    /// --top or --instance, and rising --clock. Check all inputs and compare selected signals
     /// (default top outputs) before and after each completed rising edge.
     #[arg(long, value_name = "PATH", requires = "clock", conflicts_with_all = ["scope", "context"])]
     witness: Option<PathBuf>,
@@ -104,7 +110,7 @@ pub(crate) fn raw(options: &TraceArgs, common: &CommonArgs) -> Result<()> {
     if options.witness.is_some() {
         return Err(cli_error(
             "E_CLI",
-            "trace --witness requires --top and Syl sources",
+            "trace --witness requires --top or --instance and Syl sources",
         ));
     }
     if common.manifest.is_some()
@@ -120,14 +126,10 @@ pub(crate) fn raw(options: &TraceArgs, common: &CommonArgs) -> Result<()> {
     run(options, None)
 }
 
-pub(crate) fn linked(
-    options: &TraceArgs,
-    top: &str,
-    snapshot: &syl_session::AnalysisSnapshot,
-) -> Result<()> {
-    let (links, design) = Links::new(snapshot, top, options)?;
+pub(crate) fn linked(options: &TraceArgs, analysis: &crate::project::Analysis) -> Result<()> {
+    let (links, design) = Links::new(analysis, options)?;
     if let Some(path) = &options.witness {
-        return evidence::run(options, snapshot, &links, &design, path);
+        return evidence::run(options, &analysis.snapshot, &links, &design, path);
     }
     drop(design);
     run(options, Some(&links))
