@@ -2,6 +2,7 @@
 //! Only this module reconciles arguments on both sides of a command name.
 
 use crate::cli::{CliInvocation, OutputArgs, RunMode, SylcApp, SylcCommand};
+use crate::formal::args as formal;
 use clap::{Command, CommandFactory, FromArgMatches, Parser};
 use std::ffi::OsString;
 
@@ -90,6 +91,18 @@ impl SylcApp {
                 }
                 (RunMode::Trace(Box::new(options)), files.inputs)
             }
+            Some(SylcCommand::Prove { options, files }) => (
+                RunMode::Formal(Box::new(formal::Command::Prove(options))),
+                files.inputs,
+            ),
+            Some(SylcCommand::Cover { options, files }) => (
+                RunMode::Formal(Box::new(formal::Command::Cover(options))),
+                files.inputs,
+            ),
+            Some(SylcCommand::Replay { options, files }) => (
+                RunMode::Formal(Box::new(formal::Command::Replay(options))),
+                files.inputs,
+            ),
             Some(SylcCommand::Sim(args)) => {
                 let inputs = vec![args.input.clone()];
                 (RunMode::Sim(Box::new(args)), inputs)

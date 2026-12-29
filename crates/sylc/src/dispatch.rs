@@ -3,7 +3,7 @@
 use crate::{
     Report, build,
     cli::{CliInvocation, RunMode},
-    emit, import_sv, inspect, plan,
+    emit, formal, import_sv, inspect, plan,
     project::{ResolvedProject, missing_graph},
     runner, sim, trace, workflow,
 };
@@ -70,6 +70,9 @@ pub(crate) fn run(
                 |name| SimDesign::from_hwir(hwir, name, &Default::default()),
             )
         }),
+        RunMode::Formal(command) => {
+            resolve()?.with_analysis(report, |analysis, _| formal::run(analysis, &command))
+        }
         RunMode::Sim(args) => resolve()?.with_analysis(report, |analysis, diagnostics| {
             let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
             let params = sim::parameters(&args.params)?;

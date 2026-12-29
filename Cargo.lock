@@ -1525,6 +1525,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "roxmltree",
+ "rustix",
  "same-file",
  "serde",
  "serde_json",
