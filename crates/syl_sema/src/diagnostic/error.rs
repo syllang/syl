@@ -298,6 +298,12 @@ impl ConstEvalError {
 pub enum CapabilityError {
     #[error("missing connection for input {name} of {callable}")]
     MissingInput { callable: String, name: String },
+    #[error("cannot disconnect {name} of {callable}: {reason}")]
+    InvalidDisconnect {
+        callable: String,
+        name: String,
+        reason: String,
+    },
     #[error("{target} is not drivable in this scope")]
     NotDrivable { target: String },
     #[error("{target} is not readable in this scope")]
@@ -318,6 +324,7 @@ impl CapabilityError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::MissingInput { .. } => "E_MIDDLE_MISSING_INPUT",
+            Self::InvalidDisconnect { .. } => "E_MIDDLE_INVALID_DISCONNECT",
             Self::NotDrivable { .. } => "E_MIDDLE_NOT_DRIVABLE",
             Self::NotReadable { .. } => "E_MIDDLE_NOT_READABLE",
             Self::UnresolvedName { .. } => "E_MIDDLE_UNRESOLVED_NAME",

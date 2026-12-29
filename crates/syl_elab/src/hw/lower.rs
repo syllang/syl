@@ -367,6 +367,7 @@ impl<'a> HwLowerer<'a> {
                 .map(|connection| self.lower_connection(connection, origin.span()))
                 .collect::<Result<Vec<_>, _>>()?,
         )
+        .with_open_outputs(instance.open_outputs().to_vec())
         .with_source_name(instance.source_name())
         .with_target_canonical_path(instance.target_canonical_path().to_vec()))
     }

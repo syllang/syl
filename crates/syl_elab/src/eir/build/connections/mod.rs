@@ -1,9 +1,8 @@
 pub(crate) mod request;
 
 pub(crate) use request::{
-    BoundCall, CellArgBindingRequest, CellInlineRequest, ConnectionPushRequest,
-    InstanceEmitRequest, PortSpec, ResultConnectionRequest, ViewArgConnectionRequest, ViewPortSpec,
-    ViewSignalSpec,
+    BoundCall, CellArgBindingRequest, CellInlineRequest, InstanceEmitRequest, PortSpec,
+    ResultConnectionRequest, ViewArgConnectionRequest, ViewPortSpec, ViewSignalSpec,
 };
 
 use crate::{
@@ -14,7 +13,7 @@ use crate::{
     },
     mir::{MirTypeRef, MirTypeRefExt},
     program::{
-        ElabBlock, ElabCallArg, ElabCallable, ElabExpr, ElabPortDirection, ElabStmt,
+        ElabBlock, ElabCallArg, ElabCallable, ElabExpr, ElabExprNode, ElabPortDirection, ElabStmt,
         ElabViewDirection,
     },
 };
@@ -23,6 +22,37 @@ use syl_sema::binding::ActualFormalBinder;
 use syl_span::Span;
 
 use super::{EirBuilder, Env};
+
+/// Open ports reserve the same physical names as ordinary connections but
+/// contribute no expression, read or driver to the elaborated design.
+#[derive(Default)]
+struct InstanceConnections {
+    used: BTreeSet<String>,
+    connected: Vec<EirConnection>,
+    open_outputs: Vec<String>,
+}
+
+impl InstanceConnections {
+    fn bind(
+        &mut self,
+        formal: &str,
+        actual: Option<EirExpr>,
+        span: Span,
+    ) -> Result<(), CompileError> {
+        if !self.used.insert(formal.to_owned()) {
+            let error = EirError::DuplicateConnection {
+                name: formal.to_owned(),
+            };
+            return Err(CompileError::lowering_at(error, span));
+        }
+        if let Some(actual) = actual {
+            self.connected.push(EirConnection::new(formal, actual));
+        } else {
+            self.open_outputs.push(formal.to_owned());
+        }
+        Ok(())
+    }
+}
 
 impl<'a, C> EirBuilder<'a, C>
 where
@@ -290,8 +320,7 @@ where
         let safe_name = request.env.instance_label(preferred, request.span);
         let params = request.binding.params;
         let replacements = &request.binding.env.type_replacements;
-        let mut conns = Vec::new();
-        let mut used_conns = BTreeSet::new();
+        let mut conns = InstanceConnections::default();
         let formals: Vec<_> = callable
             .params()
             .iter()
@@ -300,34 +329,35 @@ where
         let mut binder = ActualFormalBinder::new(&formals);
         for arg in request.args {
             let formal = binder.resolve(&callable_name, arg.name.as_deref(), arg.span)?;
+            let open = matches!(&arg.value.node, ElabExprNode::Ident(id) if id == "_")
+                && request
+                    .env
+                    .owner
+                    .is_some_and(|owner| self.program.expr_resolution(owner, &arg.value).is_none());
+            let actual = (!open).then_some(&arg.value);
             if self.push_view_arg_connections(
                 &mut conns,
-                &mut used_conns,
                 ViewArgConnectionRequest {
                     formal_owner: Some(callable_def),
                     formal: &formal.0,
-                    actual: &arg.value,
+                    actual,
+                    span: arg.value.span(),
                     ty: &formal.1,
                     env: request.env,
                 },
             )? {
                 continue;
             }
-            self.push_conn(
-                &mut conns,
-                &mut used_conns,
-                ConnectionPushRequest {
-                    formal: &formal.0,
-                    actual: self.elab_expr(&arg.value, request.env),
-                    span: arg.span,
-                },
+            conns.bind(
+                &formal.0,
+                actual.map(|value| self.elab_expr(value, request.env)),
+                arg.span,
             )?;
         }
         if let Some(result) = self.callable_result_for(callable_def) {
             let result_ty = result.ty.subst(replacements);
             self.push_result_connections(
                 &mut conns,
-                &mut used_conns,
                 ResultConnectionRequest {
                     env: request.env,
                     formal_owner: Some(callable_def),
@@ -347,9 +377,10 @@ where
                 params,
                 safe_name,
                 request.source_name.unwrap_or(request.inst_name),
-                conns,
+                conns.connected,
                 origin,
             )
+            .with_open_outputs(conns.open_outputs)
             .with_target_canonical_path(target),
         )])
     }
@@ -519,8 +550,7 @@ where
 
     fn push_view_arg_connections(
         &self,
-        conns: &mut Vec<EirConnection>,
-        used_conns: &mut BTreeSet<String>,
+        conns: &mut InstanceConnections,
         request: ViewArgConnectionRequest<'_>,
     ) -> Result<bool, CompileError> {
         let Some((base, view, _)) = request.ty.view_shape() else {
@@ -533,14 +563,12 @@ where
             return Ok(false);
         };
         for field in &view_decl.fields {
-            self.push_conn(
-                conns,
-                used_conns,
-                ConnectionPushRequest {
-                    formal: &format!("{}_{}", request.formal, field.name),
-                    actual: self.elab_actual_view_field(request.actual, &field.name, request.env),
-                    span: request.actual.span(),
-                },
+            conns.bind(
+                &format!("{}_{}", request.formal, field.name),
+                request
+                    .actual
+                    .map(|actual| self.elab_actual_view_field(actual, &field.name, request.env)),
+                request.span,
             )?;
         }
         Ok(true)
@@ -548,8 +576,7 @@ where
 
     fn push_result_connections(
         &self,
-        conns: &mut Vec<EirConnection>,
-        used_conns: &mut BTreeSet<String>,
+        conns: &mut InstanceConnections,
         request: ResultConnectionRequest<'_>,
     ) -> Result<(), CompileError> {
         if let Some((base, view, _)) = request.ty.view_shape()
@@ -557,42 +584,20 @@ where
             && let Some(view_decl) = interface.views.iter().find(|decl| decl.name == *view)
         {
             for field in &view_decl.fields {
-                self.push_conn(
-                    conns,
-                    used_conns,
-                    ConnectionPushRequest {
-                        formal: &format!("{}_{}", request.formal, field.name),
-                        actual: EirExpr::ident(request.env.view_wire(request.actual, &field.name)),
-                        span: request.span,
-                    },
+                conns.bind(
+                    &format!("{}_{}", request.formal, field.name),
+                    Some(EirExpr::ident(
+                        request.env.view_wire(request.actual, &field.name),
+                    )),
+                    request.span,
                 )?;
             }
             return Ok(());
         }
-        self.push_conn(
-            conns,
-            used_conns,
-            ConnectionPushRequest {
-                formal: request.formal,
-                actual: EirExpr::ident(request.actual),
-                span: request.span,
-            },
+        conns.bind(
+            request.formal,
+            Some(EirExpr::ident(request.actual)),
+            request.span,
         )
-    }
-
-    fn push_conn(
-        &self,
-        conns: &mut Vec<EirConnection>,
-        used_conns: &mut BTreeSet<String>,
-        request: ConnectionPushRequest<'_>,
-    ) -> Result<(), CompileError> {
-        if !used_conns.insert(request.formal.to_string()) {
-            let error = EirError::DuplicateConnection {
-                name: request.formal.to_string(),
-            };
-            return Err(CompileError::lowering_at(error, request.span));
-        }
-        conns.push(EirConnection::new(request.formal, request.actual));
-        Ok(())
     }
 }

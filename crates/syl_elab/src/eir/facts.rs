@@ -369,7 +369,11 @@ impl<'design> EirFactCollector<'design, '_> {
     ) -> Result<(), CompileError> {
         let guard = self.guard();
         for path in summary.driven_fields() {
-            let connection = Self::instance_connection(instance, &path.flattened())?;
+            let formal = path.flattened();
+            if instance.open_outputs().contains(&formal) {
+                continue;
+            }
+            let connection = Self::instance_connection(instance, &formal)?;
             self.record_instance_drive(instance, connection, &guard, None)?;
         }
         for path in summary.consumed_fields() {

@@ -362,7 +362,17 @@ impl<'a> HirNameResolver<'a> {
             }
             HirExprNode::Place { callee, args, .. } => {
                 self.resolve_expr(owner, callee);
-                self.resolve_args(owner, args);
+                for arg in args {
+                    // Leave a bare, unbound _ for port-direction checking.
+                    // Names in scope and ordinary value expressions still resolve normally.
+                    if matches!(&arg.value.node, HirExprNode::Ident(name) if name == "_")
+                        && self.scopes.resolve("_").is_none()
+                        && !self.visible_def_exists(owner, "_")
+                    {
+                        continue;
+                    }
+                    self.resolve_expr(owner, &arg.value);
+                }
             }
             HirExprNode::GenericApp { callee, .. } => self.resolve_expr(owner, callee),
             HirExprNode::Aggregate { fields, .. } => self.resolve_named_exprs(owner, fields),
