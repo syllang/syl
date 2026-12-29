@@ -4,8 +4,10 @@
 Run after cargo build -p sylc. Supply --out-dir for a stable, new result tree.
 All artifact paths in result.json are relative to that directory.
 The trace checks verify source links for both native waveforms. With Icarus
-they also compare the emitted RTL on all seven nonclock pins. Use --require-rtl
-in CI or --no-rtl to run the formal and native stages alone.
+they also compare all seven nonclock pins of each emitted design. The reports
+in logs/evidence-{fault,fixed}.json tie the replay, first observed difference
+and pre-update assertion to the bounded counterexample. Use --require-rtl in
+CI or --no-rtl to run the formal and native stages alone.
 """
 
 from __future__ import annotations
@@ -74,7 +76,8 @@ def verify(args: argparse.Namespace, out: Path) -> dict:
         if status:
             require(result["status"] == status, problem)
         if command == "trace":
-            require(result["kind"] == "syl.trace", problem)
+            kind = "syl.trace-evidence" if "--witness" in options else "syl.trace"
+            require(result["kind"] == kind, problem)
         return result
 
     common = [
