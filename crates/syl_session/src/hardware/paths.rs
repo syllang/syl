@@ -170,14 +170,9 @@ impl Walker<'_> {
             SignalKind::Input if node.top_port && upstream => Some(PathStop::Input),
             SignalKind::Output if node.top_port && !upstream => Some(PathStop::Output),
             SignalKind::Output if node.external && upstream => Some(PathStop::Opaque),
-            _ if upstream
-                && node
-                    .incoming
-                    .iter()
-                    .any(|&edge| self.graph.edges[edge].kind == EdgeKind::MemoryRead) =>
-            {
-                Some(PathStop::Memory)
-            }
+            // A wide fan-in can revisit this boundary for every incoming edge.
+            // Never scan the adjacency list again just to decide where to stop.
+            _ if upstream && node.synchronous_read => Some(PathStop::Memory),
             SignalKind::Register if upstream => Some(PathStop::Sequential),
             SignalKind::Memory if upstream => Some(PathStop::Memory),
             _ => None,
