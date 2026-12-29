@@ -8,7 +8,7 @@ mod resources;
 mod selection;
 
 pub use inputs::{InputKind, InstanceInput, source_digest};
-pub use resources::{InstanceResource, ResourceSource};
+pub use resources::{InstanceResource, ResourceInputs, ResourceSource, image_diagnostic};
 
 use crate::{AnalysisSnapshot, ProjectManifest, manifest::sha256};
 use serde::{Deserialize, Serialize};
@@ -125,6 +125,24 @@ impl Instance {
         overrides: &Bindings,
         mode: InstanceMode,
     ) -> Result<Self> {
+        Self::resolve_with_resources(
+            snapshot,
+            top,
+            overrides,
+            mode,
+            &ResourceInputs::new(manifest),
+        )
+    }
+
+    /// Resolve using caller-selected images. Use the same inputs when staging
+    /// or simulating the resolved instance to consume the exact verified bytes.
+    pub fn resolve_with_resources(
+        snapshot: &AnalysisSnapshot,
+        top: &str,
+        overrides: &Bindings,
+        mode: InstanceMode,
+        resources: &ResourceInputs,
+    ) -> Result<Self> {
         let (output, selection) = selection::select(snapshot, top)?;
         let module = selection.top();
         let (parameters, port_widths) = match mode {
@@ -154,8 +172,8 @@ impl Instance {
             parameters,
             defaulted,
             port_widths,
-            inputs: inputs::collect(snapshot, manifest)?,
-            resources: resources::collect(&selection)?,
+            inputs: inputs::collect(snapshot, resources.manifest)?,
+            resources: resources.collect(snapshot, &selection)?,
         }))
     }
 
@@ -177,7 +195,17 @@ impl Instance {
         snapshot: &AnalysisSnapshot,
         manifest: Option<&ProjectManifest>,
     ) -> Result<Self> {
-        self.compare(snapshot, manifest, SourceComparison::Exact)
+        self.verified_with_resources(snapshot, &ResourceInputs::new(manifest))
+    }
+
+    /// Verify with caller-selected images. The saved description cannot add
+    /// paths to the set of files that the caller authorized for reading.
+    pub fn verified_with_resources(
+        &self,
+        snapshot: &AnalysisSnapshot,
+        resources: &ResourceInputs,
+    ) -> Result<Self> {
+        self.compare(snapshot, resources, SourceComparison::Exact)
     }
 
     /// Resolve a comparison run against edited project sources. This allows
@@ -188,27 +216,36 @@ impl Instance {
         snapshot: &AnalysisSnapshot,
         manifest: Option<&ProjectManifest>,
     ) -> Result<Self> {
-        self.compare(snapshot, manifest, SourceComparison::AllowEdits)
+        self.compare_sources_with_resources(snapshot, &ResourceInputs::new(manifest))
+    }
+
+    /// Like [Self::compare_sources], preserving all caller-selected image pins.
+    pub fn compare_sources_with_resources(
+        &self,
+        snapshot: &AnalysisSnapshot,
+        resources: &ResourceInputs,
+    ) -> Result<Self> {
+        self.compare(snapshot, resources, SourceComparison::AllowEdits)
     }
 
     fn compare(
         &self,
         snapshot: &AnalysisSnapshot,
-        manifest: Option<&ProjectManifest>,
+        resources: &ResourceInputs,
         source: SourceComparison,
     ) -> Result<Self> {
         let mut expected = Cow::Borrowed(self);
-        if manifest.is_none()
+        if resources.manifest.is_none()
             && let Some(moved) = inputs::relocate(self, snapshot)
         {
             expected = Cow::Owned(moved);
         }
-        let current = Self::resolve(
+        let current = Self::resolve_with_resources(
             snapshot,
-            manifest,
             expected.top(),
             &self.overrides(),
             self.mode(),
+            resources,
         )?;
         if matches!(source, SourceComparison::AllowEdits) {
             for (pin, new) in expected.to_mut().0.inputs.iter_mut().zip(current.inputs()) {
@@ -219,6 +256,14 @@ impl Instance {
         }
         if *expected == current {
             return Ok(current);
+        }
+        if expected.inputs() == current.inputs() && expected.resources() != current.resources() {
+            return Err(resources.difference(
+                snapshot,
+                expected.top(),
+                expected.resources(),
+                current.resources(),
+            ));
         }
         Err(InstanceError::Mismatch(expected.difference(&current)))
     }
@@ -231,8 +276,6 @@ impl Instance {
             )
         } else if self.inputs() != current.inputs() {
             inputs::difference(self.inputs(), current.inputs())
-        } else if self.resources() != current.resources() {
-            "resource declarations changed".into()
         } else if self.top() != current.top() || self.module() != current.module() {
             "top identity changed".into()
         } else if self.parameters() != current.parameters()
@@ -298,3 +341,6 @@ impl Instance {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod resource_tests;

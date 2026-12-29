@@ -78,10 +78,13 @@
       "required": ["declared", "source", "path"],
       "properties": {
         "declared": {"$ref": "#/$defs/path"},
-        "source": {"const": "declaration", "description": "Unpinned path as written in the memory attribute."},
+        "source": {"enum": ["declaration", "manifest", "override"], "description": "An unpinned declaration, a manifest-relative selection, or an explicit caller override."},
         "path": {"$ref": "#/$defs/path"},
         "sha256": {"$ref": "#/$defs/digest"}
-      }
+      },
+      "if": {"properties": {"source": {"const": "declaration"}}},
+      "then": {"not": {"required": ["sha256"]}},
+      "else": {"required": ["sha256"]}
     }
   }
 }

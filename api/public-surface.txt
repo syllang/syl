@@ -2849,6 +2849,7 @@ syl_session|function|syl_session::instance::inputs::source_digest|fn(snapshot: &
 syl_session|function|syl_session::instance::parameters::deserialize|fn(de: D) -> Result<syl_elab::specialization::Bindings, Error>
 syl_session|function|syl_session::instance::parameters::serialize|fn(values: &syl_elab::specialization::Bindings, serializer: S) -> Result<Ok, Error>
 syl_session|function|syl_session::instance::parse_parameters|fn(args: &[String]) -> std::result::Result<syl_elab::specialization::Bindings, String>
+syl_session|function|syl_session::instance::resources::location::image_diagnostic|fn(snapshot: &crate::AnalysisSnapshot, memory: syl_span::Span, message: impl Into<String>) -> syl_span::Diagnostic
 syl_session|function|syl_session::instance::specialize|fn(snapshot: &crate::AnalysisSnapshot, top: &str, overrides: &syl_elab::specialization::Bindings) -> std::result::Result<(syl_elab::specialization::Bindings, std::collections::BTreeMap<String, u64>), InstanceError>
 syl_session|method|syl_session::cancel::CancellationToken::cancel|fn(self: &Self)
 syl_session|method|syl_session::cancel::CancellationToken::is_cancelled|fn(self: &Self) -> bool
@@ -2946,6 +2947,7 @@ syl_session|method|syl_session::import_resolver::ImportResolver::new|fn(config: 
 syl_session|method|syl_session::import_resolver::ImportResolver::resolve_use|fn(self: &Self, parts: &[String], overlay_exists: F) -> Option<PathBuf>
 syl_session|method|syl_session::import_resolver::ImportResolver::vfs|fn(self: &Self) -> &V
 syl_session|method|syl_session::import_resolver::ImportResolver::with_vfs|fn(config: ProjectConfig, vfs: V) -> Self
+syl_session|method|syl_session::instance::Instance::compare_sources_with_resources|fn(self: &Self, snapshot: &AnalysisSnapshot, resources: &ResourceInputs<'_>) -> std::result::Result<Self, InstanceError>
 syl_session|method|syl_session::instance::Instance::compare_sources|fn(self: &Self, snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>) -> std::result::Result<Self, InstanceError>
 syl_session|method|syl_session::instance::Instance::defaulted|fn(self: &Self) -> &[String]
 syl_session|method|syl_session::instance::Instance::digest|fn(self: &Self) -> String
@@ -2955,15 +2957,23 @@ syl_session|method|syl_session::instance::Instance::module|fn(self: &Self) -> &s
 syl_session|method|syl_session::instance::Instance::overrides|fn(self: &Self) -> Bindings
 syl_session|method|syl_session::instance::Instance::parameters|fn(self: &Self) -> &Bindings
 syl_session|method|syl_session::instance::Instance::port_widths|fn(self: &Self) -> &BTreeMap<String, u64>
+syl_session|method|syl_session::instance::Instance::resolve_with_resources|fn(snapshot: &AnalysisSnapshot, top: &str, overrides: &Bindings, mode: InstanceMode, resources: &ResourceInputs<'_>) -> std::result::Result<Self, InstanceError>
 syl_session|method|syl_session::instance::Instance::resolve|fn(snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>, top: &str, overrides: &Bindings, mode: InstanceMode) -> std::result::Result<Self, InstanceError>
 syl_session|method|syl_session::instance::Instance::resources|fn(self: &Self) -> &[InstanceResource]
 syl_session|method|syl_session::instance::Instance::top|fn(self: &Self) -> &str
+syl_session|method|syl_session::instance::Instance::verified_with_resources|fn(self: &Self, snapshot: &AnalysisSnapshot, resources: &ResourceInputs<'_>) -> std::result::Result<Self, InstanceError>
 syl_session|method|syl_session::instance::Instance::verified|fn(self: &Self, snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>) -> std::result::Result<Self, InstanceError>
 syl_session|method|syl_session::instance::Instance::verify|fn(self: &Self, snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>) -> std::result::Result<(), InstanceError>
 syl_session|method|syl_session::instance::resources::InstanceResource::declared|fn(self: &Self) -> &str
 syl_session|method|syl_session::instance::resources::InstanceResource::path|fn(self: &Self) -> &str
 syl_session|method|syl_session::instance::resources::InstanceResource::sha256|fn(self: &Self) -> Option<&str>
 syl_session|method|syl_session::instance::resources::InstanceResource::source|fn(self: &Self) -> ResourceSource
+syl_session|method|syl_session::instance::resources::ResourceInputs::new|fn(manifest: Option<&ProjectManifest>) -> Self
+syl_session|method|syl_session::instance::resources::ResourceInputs::override_paths|fn(self: &Self) -> impl Iterator<Item = &Path>
+syl_session|method|syl_session::instance::resources::ResourceInputs::path|fn(self: &Self, declared: &str) -> PathBuf
+syl_session|method|syl_session::instance::resources::ResourceInputs::read|fn(self: &Self, declared: &str) -> Result<Arc<str>, String>
+syl_session|method|syl_session::instance::resources::ResourceInputs::validate|fn(self: &Self, selection: &HwSelection<'_>) -> std::result::Result<(), InstanceError>
+syl_session|method|syl_session::instance::resources::ResourceInputs::with_overrides|fn(manifest: Option<&ProjectManifest>, cwd: &Path, entries: impl IntoIterator<Item = (String, PathBuf)>) -> std::result::Result<Self, InstanceError>
 syl_session|method|syl_session::manifest::ProjectManifest::dependency_inputs|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::manifest::ProjectManifest::dependency_lock|fn(self: &Self) -> &DependencyLock
 syl_session|method|syl_session::manifest::ProjectManifest::dependency_roots|fn(self: &Self) -> &[PathBuf]
@@ -2983,6 +2993,7 @@ syl_session|method|syl_session::manifest::ProjectManifest::manifest_path|fn(self
 syl_session|method|syl_session::manifest::ProjectManifest::name|fn(self: &Self) -> Option<&str>
 syl_session|method|syl_session::manifest::ProjectManifest::opaque_summary_paths|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::manifest::ProjectManifest::package_roots|fn(self: &Self) -> &[PathBuf]
+syl_session|method|syl_session::manifest::ProjectManifest::resource_paths|fn(self: &Self) -> impl Iterator<Item = &Path>
 syl_session|method|syl_session::manifest::ProjectManifest::root_dir|fn(self: &Self) -> &Path
 syl_session|method|syl_session::manifest::ProjectManifest::std_roots|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::manifest::ProjectManifest::to_project_config|fn(self: &Self) -> ProjectConfig
@@ -3100,6 +3111,7 @@ syl_session|struct|syl_session::import_resolver::ImportResolver|public
 syl_session|struct|syl_session::instance::Instance|public
 syl_session|struct|syl_session::instance::inputs::InstanceInput|public
 syl_session|struct|syl_session::instance::resources::InstanceResource|public
+syl_session|struct|syl_session::instance::resources::ResourceInputs|public
 syl_session|struct|syl_session::manifest::ProjectManifest|public
 syl_session|struct|syl_session::manifest::dependencies::lock::DependencyLock|public
 syl_session|struct|syl_session::manifest::dependencies::lock::LockedPackage|public
@@ -3189,6 +3201,7 @@ syl_session|use|ResetPolarity|named|source=model::ResetPolarity
 syl_session|use|Reset|named|source=model::Reset
 syl_session|use|ResolvedSnapshot|named|source=model::ResolvedSnapshot
 syl_session|use|ResolvedSnapshot|named|source=snapshot::ResolvedSnapshot
+syl_session|use|ResourceInputs|named|source=resources::ResourceInputs
 syl_session|use|ResourceSource|named|source=resources::ResourceSource
 syl_session|use|Role|named|source=model::Role
 syl_session|use|SCHEMA_VERSION|named|source=model::SCHEMA_VERSION
@@ -3207,6 +3220,8 @@ syl_session|use|WorkspacePackage|named|source=workspace::WorkspacePackage
 syl_session|use|WorkspaceSnapshot|named|source=snapshot::WorkspaceSnapshot
 syl_session|use|WorkspaceSnapshot|named|source=workspace::WorkspaceSnapshot
 syl_session|use|dimension|named|source=syl_elab::specialization::dimension
+syl_session|use|image_diagnostic|named|source=location::image_diagnostic
+syl_session|use|image_diagnostic|named|source=resources::image_diagnostic
 syl_session|use|source_digest|named|source=inputs::source_digest
 syl_session|variant|syl_session::config::ProjectConfigBuilderError::UninitializedField|(&str)
 syl_session|variant|syl_session::config::ProjectConfigBuilderError::ValidationError|(::derive_builder::export::core::string::String)
@@ -3313,6 +3328,8 @@ syl_session|variant|syl_session::instance::inputs::InputKind::OpaqueSummary|unit
 syl_session|variant|syl_session::instance::inputs::InputKind::Source|unit
 syl_session|variant|syl_session::instance::inputs::InputKind::StandardLibrary|unit
 syl_session|variant|syl_session::instance::resources::ResourceSource::Declaration|unit
+syl_session|variant|syl_session::instance::resources::ResourceSource::Manifest|unit
+syl_session|variant|syl_session::instance::resources::ResourceSource::Override|unit
 syl_sim|constant|syl_sim::bench::MAX_PLAN_BYTES|usize
 syl_sim|constant|syl_sim::vcd::compare::DEFAULT_VALUE_BYTES|u64
 syl_sim|enum|syl_sim::backend::CpuSimdMode|public

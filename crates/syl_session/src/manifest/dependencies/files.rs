@@ -6,7 +6,10 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-pub(super) fn portable_path<'a>(manifest: &Path, raw: &'a str) -> Result<&'a Path, ProjectError> {
+pub(in crate::manifest) fn portable_path<'a>(
+    manifest: &Path,
+    raw: &'a str,
+) -> Result<&'a Path, ProjectError> {
     let path = Path::new(raw);
     if raw.trim().is_empty()
         || raw.contains([':', '\\'])
@@ -31,7 +34,7 @@ fn relative(path: &Path) -> Result<String, ProjectError> {
     Ok(name)
 }
 
-pub(in crate::manifest) fn location(base: &Path, target: &Path) -> Result<String, ProjectError> {
+pub(crate) fn location(base: &Path, target: &Path) -> Result<String, ProjectError> {
     let common = base
         .ancestors()
         .find(|dir| target.starts_with(dir))

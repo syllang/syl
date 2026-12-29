@@ -7,10 +7,10 @@ mod opaque_tests;
 mod tests;
 
 use crate::{FsVfs, ProjectConfig, ProjectError, Vfs};
-pub(crate) use dependencies::digest as sha256;
 pub use dependencies::{DependencyLock, GitDependency, LOCK_FILE_NAME, LockedPackage};
 use dependencies::{DependencySet, Operation, RawDependency};
 pub(crate) use dependencies::{ImportScope, PackageCatalog};
+pub(crate) use dependencies::{digest as sha256, location};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -33,6 +33,7 @@ pub struct ProjectManifest {
     std_roots: Vec<PathBuf>,
     package_roots: Vec<PathBuf>,
     opaque_summary_paths: Vec<PathBuf>,
+    pub(crate) resources: BTreeMap<String, ResourceFile>,
     dependencies: DependencySet,
 }
 
@@ -176,6 +177,14 @@ impl ProjectManifest {
             std_roots: resolve(raw.paths.std_roots)?,
             package_roots: resolve(raw.paths.package_roots)?,
             opaque_summary_paths: resolve(raw.paths.opaque_summaries)?,
+            resources: raw
+                .resources
+                .into_iter()
+                .map(|(declared, mut resource)| {
+                    resource.path = root.join(resource.path);
+                    (declared, resource)
+                })
+                .collect(),
             dependencies,
         };
         if matches!(operation, Operation::Update(_)) {
@@ -235,6 +244,12 @@ impl ProjectManifest {
     }
     pub fn opaque_summary_paths(&self) -> &[PathBuf] {
         &self.opaque_summary_paths
+    }
+
+    /// All project image paths, including those configured for other tops.
+    /// These paths are resolved without requiring the files to exist.
+    pub fn resource_paths(&self) -> impl Iterator<Item = &Path> {
+        self.resources.values().map(|r| r.path.as_path())
     }
 
     /// Portable, deterministically ordered package metadata and SHA-256 pins.
@@ -329,12 +344,13 @@ struct RawManifest {
     project: RawProject,
     paths: RawPaths,
     dependencies: BTreeMap<String, RawDependency>,
+    resources: BTreeMap<String, ResourceFile>,
     ip: RawIp,
 }
 
 impl RawManifest {
     fn parse(path: &Path, text: &str) -> Result<Self, ProjectError> {
-        let raw: Self = toml::from_str(text).map_err(|err| ProjectError::ManifestParse {
+        let mut raw: Self = toml::from_str(text).map_err(|err| ProjectError::ManifestParse {
             path: path.into(),
             message: err.to_string(),
         })?;
@@ -344,6 +360,11 @@ impl RawManifest {
         };
         if raw.schema_version.is_some_and(|v| v != 1) {
             return Err(invalid("unsupported schema_version, expected 1"));
+        }
+        if raw.schema_version.is_none() && !raw.resources.is_empty() {
+            return Err(invalid(
+                "set schema_version = 1 to declare memory resources",
+            ));
         }
         if raw.schema_version.is_none()
             && (!raw.dependencies.is_empty()
@@ -362,7 +383,40 @@ impl RawManifest {
         {
             return Err(invalid("project.name must not be blank"));
         }
+        for (name, resource) in &mut raw.resources {
+            resource.validate(path, name).map_err(|e| invalid(&e))?;
+        }
         Ok(raw)
+    }
+}
+
+/// Keep image reads out of workspace discovery and dependency resolution.
+/// Only a consumer of the selected hardware may require the bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ResourceFile {
+    pub path: PathBuf,
+    pub sha256: Option<String>,
+}
+
+impl ResourceFile {
+    fn validate(&mut self, manifest: &Path, name: &str) -> Result<(), String> {
+        for raw in [name, self.path.to_str().unwrap_or_default()] {
+            if dependencies::portable_path(manifest, raw).is_err() {
+                return Err(format!(
+                    "resources.{name:?} requires portable relative paths, got {raw:?}"
+                ));
+            }
+        }
+        if let Some(pin) = &mut self.sha256 {
+            if pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(format!(
+                    "resources.{name:?}.sha256 must be 64 hexadecimal digits"
+                ));
+            }
+            pin.make_ascii_lowercase();
+        }
+        Ok(())
     }
 }
 

@@ -14,7 +14,8 @@ use std::{
     sync::Arc,
 };
 
-pub(super) use files::location;
+pub(crate) use files::location;
+pub(super) use files::portable_path;
 pub(super) use graph::RawDependency;
 pub(crate) use imports::{ImportScope, PackageCatalog};
 pub(crate) use lock::digest;
