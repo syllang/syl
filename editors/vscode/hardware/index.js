@@ -86,7 +86,10 @@ function registerHardware(context, client, onWatchedInput) {
     try {
       await action(active)
     } catch (error) {
-      if (!active.token.isCancellationRequested) throw error
+      if (!active.token.isCancellationRequested) {
+        if (kind === 'live' && error.code === -32801) invalidate()
+        throw error
+      }
     } finally {
       if (pending === operation) pending = undefined
       active.dispose()
@@ -121,14 +124,31 @@ function registerHardware(context, client, onWatchedInput) {
           document.version === params.textDocument.version &&
           (!selection || (editor?.document === document && editor.selection.isEqual(selection)))
       }
+      // Closing a clean preview while following a link preserves the snapshot.
+      // Closing an unsaved overlay may replace it with different disk contents.
+      const overlays = new Set(vscode.workspace.textDocuments.filter(
+        doc => doc.languageId === 'syl' && (doc.isDirty || doc.isUntitled)
+      ))
+      if (!current()) return
       const data = await vscode.window.withProgress({
         location: vscode.ProgressLocation.Notification, title: 'Inspecting Syl hardware', cancellable: true
       }, async (_, progress) => {
-        const cancel = progress.onCancellationRequested(() => active.cancel())
+        // Cancel a pending chooser too, so moving away cannot submit another
+        // query for the previous cursor or a discarded unsaved dependency.
+        if (progress.isCancellationRequested) active.cancel()
+        const cancelIfStale = () => { if (!current()) active.cancel() }
+        const subscriptions = vscode.Disposable.from(
+          progress.onCancellationRequested(() => active.cancel()),
+          vscode.window.onDidChangeTextEditorSelection(cancelIfStale),
+          vscode.window.onDidChangeActiveTextEditor(cancelIfStale),
+          vscode.workspace.onDidCloseTextDocument(closed => {
+            if (closed === document || overlays.has(closed)) active.cancel()
+          })
+        )
         try {
-          return await inspect(client, params, vscode.window.showQuickPick, active.token)
+          if (current()) return await inspect(client, params, vscode.window.showQuickPick, active.token)
         } finally {
-          cancel.dispose()
+          subscriptions.dispose()
         }
       })
       if (!current()) return
@@ -151,11 +171,6 @@ function registerHardware(context, client, onWatchedInput) {
         }
         return
       }
-      // Closing a clean preview while following a link preserves the snapshot.
-      // Closing an unsaved overlay may replace it with different disk contents.
-      const overlays = new Set(vscode.workspace.textDocuments.filter(
-        doc => doc.languageId === 'syl' && (doc.isDirty || doc.isUntitled)
-      ))
       const origin = { mode, document, top: data.top, signal: data.selected || undefined, overlays }
       const empty = mode === 'cdc' ? 'No clock domain crossings reported.' : 'No items reported.'
       await view.show(views[mode] + ' · ' + data.top, hardwareTree(mode, data), origin, empty)

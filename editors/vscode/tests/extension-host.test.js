@@ -43,6 +43,7 @@ exports.run = async () => {
   await vscode.commands.executeCommand('syl.hardware.refresh')
   await vscode.commands.executeCommand('syl.hardware.close')
   await mappedFiles(vscode)
+  await require('./hardware-host.test').run(vscode)
 }
 
 async function mappedFiles(vscode) {

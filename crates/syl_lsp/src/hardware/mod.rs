@@ -9,7 +9,10 @@ use std::sync::Arc;
 use syl_query::{DocumentSymbolKind, EditorQueries};
 use syl_session::{
     AnalysisSnapshot, CancellationToken, DocumentOrigin, DocumentUri,
-    hardware::{Bindings, HardwareError, InspectOptions, Inspection, ParamValue},
+    hardware::{
+        Bindings, FOCUS_SCHEMA_VERSION, FocusedInspection, HardwareError, InspectOptions,
+        Inspection, ParamValue, SCHEMA_VERSION,
+    },
 };
 use syl_span::Span;
 use tower_lsp::{
@@ -20,7 +23,10 @@ use tower_lsp::{
 pub(super) const METHOD: &str = "syl/inspect";
 
 pub(super) fn capabilities() -> Value {
-    json!({"sylInspect": {"method": METHOD, "version": 1}})
+    json!({
+        "sylInspect": {"method": METHOD, "version": SCHEMA_VERSION},
+        "sylInspectFocus": {"method": METHOD, "version": FOCUS_SCHEMA_VERSION},
+    })
 }
 
 #[derive(Deserialize)]
@@ -29,6 +35,8 @@ pub(super) struct InspectParams {
     text_document: OptionalVersionedTextDocumentIdentifier,
     position: Option<Position>,
     signal: Option<String>,
+    #[serde(default)]
+    focus: bool,
     top: Option<String>,
     #[serde(default)]
     parameters: BTreeMap<String, Parameter>,
@@ -64,13 +72,23 @@ pub(super) enum InspectReply {
     ChooseTop { candidates: Vec<String> },
     ChooseSignal { candidates: Vec<String> },
     NoSignal,
-    Inspection { inspection: Box<Inspection> },
+    Inspection { inspection: Report },
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Report {
+    Full(Box<Inspection>),
+    Focused(Box<FocusedInspection>),
 }
 
 impl SylLanguageServer {
     pub(super) async fn inspect(&self, params: InspectParams) -> Result<InspectReply> {
         if params.position.is_some() && params.signal.is_some() {
             return Err(Error::invalid_params("Pass either position or signal"));
+        }
+        if params.focus && params.signal.is_none() && params.position.is_none() {
+            return Err(Error::invalid_params("Focus requires a signal or position"));
         }
         let scheduler = Arc::clone(&self.drc_scheduler);
         self.editor_request(CancellationSlot::Hardware, move |snapshot, token| {
@@ -165,10 +183,18 @@ impl InspectParams {
         } else {
             self.signal
         };
-        let inspection = index.inspect(&options, token).map_err(hardware_error)?;
-        Ok(InspectReply::Inspection {
-            inspection: Box::new(inspection),
-        })
+        let inspection = if self.focus {
+            Report::Focused(Box::new(
+                index
+                    .inspect_focused(&options, token)
+                    .map_err(hardware_error)?,
+            ))
+        } else {
+            Report::Full(Box::new(
+                index.inspect(&options, token).map_err(hardware_error)?,
+            ))
+        };
+        Ok(InspectReply::Inspection { inspection })
     }
 }
 
@@ -201,6 +227,7 @@ fn hardware_error(error: HardwareError) -> Error {
     match error {
         HardwareError::Cancelled => Error::request_cancelled(),
         HardwareError::UnknownTop { .. }
+        | HardwareError::MissingSignal
         | HardwareError::UnknownSignal { .. }
         | HardwareError::InvalidLimit { .. } => Error::invalid_params(error.to_string()),
         _ => request_failed(error),

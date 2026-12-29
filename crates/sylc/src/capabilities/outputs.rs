@@ -74,8 +74,13 @@ pub(super) fn describe(path: &[&str]) -> Value {
         ["inspect"] => json!([
             text(),
             {"stream": "stdout", "format": "json", "when_present": ["--json"],
+             "when_absent": ["--focus"],
              "schema_version": 1, "schema_path": "api/inspect-v1.schema.json",
              "fields": ["schema_version", "top", "selected", "hierarchy", "signals", "cdc_edges", "paths", "truncated"]},
+            {"stream": "stdout", "format": "json", "when_present": ["--json", "--focus"],
+             "schema_version": 2, "schema_path": "api/inspect-v2.schema.json",
+             "fields": ["schema_version", "top", "selected", "signals", "paths", "truncated",
+                        "hierarchy", "hierarchy_total", "cdc_edges", "cdc_edges_total"]},
         ]),
         ["trace"] => trace(),
         ["test"] => verification::test(),

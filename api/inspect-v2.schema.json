@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl focused signal inspection v2",
+  "description": "An opt-in signal result. Resolve the referenced v1 definitions from the adjacent inspect-v1.schema.json file. All counts are for the requested specialization. Compare each list length with its total to detect omitted context.",
+  "type": "object",
+  "required": ["schema_version", "top", "selected", "signals", "paths", "truncated", "hierarchy", "hierarchy_total", "cdc_edges", "cdc_edges_total"],
+  "properties": {
+    "schema_version": {"const": 2},
+    "top": {"type": "string"},
+    "selected": {"type": "string", "description": "The fully qualified source ID of the sole returned signal."},
+    "signals": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "inspect-v1.schema.json#/$defs/signal"}},
+    "paths": {"type": "array", "items": {"$ref": "inspect-v1.schema.json#/$defs/path"}},
+    "truncated": {"type": "boolean", "description": "A depth, count or traversal work limit stopped path enumeration."},
+    "hierarchy": {
+      "description": "The chain from the root through the declaring instance, ordered root first. Follow the parent IDs rather than splitting a dotted path.",
+      "type": "array", "minItems": 1, "items": {"$ref": "inspect-v1.schema.json#/$defs/instance"}
+    },
+    "hierarchy_total": {"type": "integer", "minimum": 1},
+    "cdc_edges": {
+      "description": "Crossings whose source or destination data endpoint or clock is the selected signal.",
+      "type": "array", "items": {"$ref": "inspect-v1.schema.json#/$defs/crossing"}
+    },
+    "cdc_edges_total": {"type": "integer", "minimum": 0}
+  }
+}

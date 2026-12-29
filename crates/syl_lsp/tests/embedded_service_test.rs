@@ -74,6 +74,7 @@ async fn plain_tower_router_does_not_advertise_unregistered_extensions() {
     let (mut service, _socket) = LspService::new(SylLanguageServer::new);
     let capabilities = initialize(&mut service).await;
     assert!(capabilities["experimental"]["sylInspect"].is_null());
+    assert!(capabilities["experimental"]["sylInspectFocus"].is_null());
     let reply = inspect(&mut service).await;
     assert_eq!(reply["error"]["code"], -32601, "{reply}");
 }

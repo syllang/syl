@@ -1,10 +1,16 @@
 //! CLI output outlives the snapshot and its temporary standard-library files.
 //! The editor retains its original URI while the document is open.
 use std::collections::BTreeMap;
-use syl_session::hardware::{Inspection, SourceLocation};
+use syl_session::hardware::{CombinationalPath, Crossing, Instance, Signal, SourceLocation};
 use syl_span::SourceMap;
 
-pub(super) fn stabilize(report: &mut Inspection, sources: &SourceMap) {
+pub(super) fn stabilize(
+    sources: &SourceMap,
+    hierarchy: &mut [Instance],
+    signals: &mut [Signal],
+    cdc_edges: &mut [Crossing],
+    paths: &mut [CombinationalPath],
+) {
     let embedded = sources
         .files()
         .iter()
@@ -21,20 +27,20 @@ pub(super) fn stabilize(report: &mut Inspection, sources: &SourceMap) {
             location.uri = uri.to_owned();
         }
     };
-    for instance in &mut report.hierarchy {
+    for instance in hierarchy {
         resolve(&mut instance.source);
         resolve(&mut instance.definition);
     }
-    for signal in &mut report.signals {
+    for signal in signals {
         resolve(&mut signal.source);
         for edge in signal.drivers.iter_mut().chain(&mut signal.consumers) {
             resolve(&mut edge.source);
         }
     }
-    for crossing in &mut report.cdc_edges {
+    for crossing in cdc_edges {
         resolve(&mut crossing.source);
     }
-    for path in &mut report.paths {
+    for path in paths {
         for location in &mut path.locations {
             resolve(location);
         }

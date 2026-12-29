@@ -1,14 +1,49 @@
 use serde::Serialize;
 use std::fmt::{self, Write};
 use syl_session::hardware::{
-    BitRange, Dependency, EdgeKind, Inspection, ParamValue, Signal, SourceLocation,
+    BitRange, CombinationalPath, Crossing, Dependency, EdgeKind, FocusedInspection, Inspection,
+    Instance, ParamValue, Signal, SourceLocation,
 };
 
 pub(super) fn render(report: &Inspection) -> Result<String, fmt::Error> {
     let mut out = String::new();
     writeln!(out, "Top module {}", report.top)?;
     writeln!(out, "Hierarchy ({})", report.hierarchy.len())?;
-    for instance in &report.hierarchy {
+    instances(&mut out, &report.hierarchy)?;
+    writeln!(out, "Signals ({})", report.signals.len())?;
+    for signal in &report.signals {
+        describe(&mut out, signal)?;
+    }
+    paths(&mut out, &report.paths, report.truncated)?;
+    writeln!(out, "Clock crossings ({})", report.cdc_edges.len())?;
+    crossings(&mut out, &report.cdc_edges)?;
+    Ok(out)
+}
+
+pub(super) fn render_focus(report: &FocusedInspection) -> Result<String, fmt::Error> {
+    let mut out = String::new();
+    writeln!(out, "Top module {}", report.top)?;
+    describe(&mut out, &report.signals[0])?;
+    paths(&mut out, &report.paths, report.truncated)?;
+    writeln!(
+        out,
+        "Instance chain ({} of {})",
+        report.hierarchy.len(),
+        report.hierarchy_total
+    )?;
+    instances(&mut out, &report.hierarchy)?;
+    writeln!(
+        out,
+        "Incident clock crossings ({} of {})",
+        report.cdc_edges.len(),
+        report.cdc_edges_total
+    )?;
+    crossings(&mut out, &report.cdc_edges)?;
+    Ok(out)
+}
+
+fn instances(out: &mut String, hierarchy: &[Instance]) -> fmt::Result {
+    for instance in hierarchy {
         let module = instance
             .canonical_path
             .as_deref()
@@ -29,13 +64,13 @@ pub(super) fn render(report: &Inspection) -> Result<String, fmt::Error> {
         }
         writeln!(out, "{}", location(&instance.source))?;
     }
-    writeln!(out, "Signals ({})", report.signals.len())?;
-    for signal in &report.signals {
-        describe(&mut out, signal)?;
-    }
-    if !report.paths.is_empty() {
-        writeln!(out, "Combinational paths ({})", report.paths.len())?;
-        for path in &report.paths {
+    Ok(())
+}
+
+fn paths(out: &mut String, paths: &[CombinationalPath], truncated: bool) -> fmt::Result {
+    if !paths.is_empty() {
+        writeln!(out, "Combinational paths ({})", paths.len())?;
+        for path in paths {
             let trace = path
                 .signals
                 .iter()
@@ -51,14 +86,17 @@ pub(super) fn render(report: &Inspection) -> Result<String, fmt::Error> {
             )?;
         }
     }
-    if report.truncated {
+    if truncated {
         writeln!(
             out,
             "  Path enumeration truncated by a depth, count or work limit."
         )?;
     }
-    writeln!(out, "Clock crossings ({})", report.cdc_edges.len())?;
-    for edge in &report.cdc_edges {
+    Ok(())
+}
+
+fn crossings(out: &mut String, edges: &[Crossing]) -> fmt::Result {
+    for edge in edges {
         writeln!(
             out,
             "  {} ({}) -> {} ({}) [{} / {}]{}",
@@ -71,7 +109,7 @@ pub(super) fn render(report: &Inspection) -> Result<String, fmt::Error> {
             location(&edge.source)
         )?;
     }
-    Ok(out)
+    Ok(())
 }
 
 fn describe(out: &mut String, signal: &Signal) -> fmt::Result {

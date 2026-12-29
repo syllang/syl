@@ -436,3 +436,6 @@ async fn explicit_top_follows_imports_from_the_child_overlay() {
     assert_eq!(data["selected"], "app.Top.child.data", "{response}");
     assert_eq!(data["signals"][0]["source"]["uri"], json!(uri));
 }
+
+#[path = "focus_tests.rs"]
+mod focus_tests;

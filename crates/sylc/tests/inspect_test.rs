@@ -1,3 +1,6 @@
+#[path = "inspect_test/focus_test.rs"]
+mod focus_test;
+
 #[path = "support/installed_test.rs"]
 mod installed_test;
 
@@ -507,21 +510,37 @@ fn standalone_inspection_uses_stable_embedded_uris_even_in_paths_and_contracts()
         }",
     )
     .unwrap();
-    let query = || {
-        installed.run(&[
+    let query = |focus, selected| {
+        let mut args = vec![
             "inspect",
             "design.syl",
             "--top",
             "Top",
             "--signal",
-            "sync.stage1",
+            selected,
             "--json",
             "--diagnostics-format=json",
-        ])
+        ];
+        if focus {
+            args.push("--focus");
+        }
+        installed.run(&args)
     };
-    let first = query();
+    let first = query(false, "sync.stage1");
     let data = report(&first);
-    assert_eq!(first.stdout, query().stdout);
+    assert_eq!(first.stdout, query(false, "sync.stage1").stdout);
+    let selected = query(true, "sync.stage1");
+    assert_eq!(selected.stdout, query(true, "sync.stage1").stdout);
+    let focus = focus_test::focused(&selected);
+    for key in ["hierarchy", "signals", "paths"] {
+        assert_eq!(focus[key], data[key], "{key}");
+    }
+    let channel = focus_test::focused(&query(true, "sync.async_in"));
+    assert_eq!(channel["cdc_edges"], data["cdc_edges"]);
+    assert_eq!(
+        focus["cdc_edges_total"],
+        data["cdc_edges"].as_array().unwrap().len()
+    );
     let embedded = &data["hierarchy"][1]["definition"]["uri"];
     let uri = embedded.as_str().unwrap();
     assert!(

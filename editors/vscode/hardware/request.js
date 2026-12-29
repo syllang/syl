@@ -1,29 +1,56 @@
 'use strict'
 
-// One request supplies all views. Re-query only after an explicit choice of
-// top or instance. Both can be ambiguous in the same project.
+const method = 'syl/inspect'
+
+function supports(feature, version) {
+  return feature?.version === version && feature.method === method
+}
+
+function unexpected() {
+  return new Error('Unexpected hardware response. Check your Syl language server version.')
+}
+
+function inspection(data, request) {
+  if (data?.schema_version !== (request.focus ? 2 : 1)) throw unexpected()
+  if (request.focus) {
+    // Never present an omitted hierarchy or unrelated crossings as a
+    // complete design, and never switch to a different instance.
+    if (typeof data.selected !== 'string' || !data.selected || (request.signal && request.signal !== data.selected) ||
+      !Array.isArray(data.signals) || data.signals.length !== 1 || data.signals[0]?.id !== data.selected ||
+      !Array.isArray(data.hierarchy) || !Array.isArray(data.cdc_edges) ||
+      !Number.isSafeInteger(data.hierarchy_total) || data.hierarchy_total < data.hierarchy.length ||
+      !Number.isSafeInteger(data.cdc_edges_total) || data.cdc_edges_total < data.cdc_edges.length) {
+      throw unexpected()
+    }
+  }
+  return data
+}
+
+// Global views always request the entire v1 design. Older servers reject
+// unknown fields, so only include focus after explicit capability negotiation.
 async function inspect(client, params, choose, token) {
-  const capability = client.initializeResult?.capabilities?.experimental?.sylInspect
-  if (capability?.version !== 1 || capability.method !== 'syl/inspect') {
+  const experimental = client.initializeResult?.capabilities?.experimental
+  const request = { ...params }
+  if ((params.position || params.signal) && supports(experimental?.sylInspectFocus, 2)) {
+    request.focus = true
+  } else if (!supports(experimental?.sylInspect, 1)) {
     throw new Error('Hardware navigation requires a matching syl_lsp. Check syl.lsp.path and reload the window.')
   }
 
-  const request = { ...params }
   let choseTop = false
   while (!token.isCancellationRequested) {
-    const reply = await client.sendRequest('syl/inspect', request, token)
+    const reply = await client.sendRequest(method, request, token)
     if (token.isCancellationRequested) return
-    if (reply.kind === 'inspection' && reply.inspection?.schema_version === 1) {
-      return reply.inspection
-    }
-    if (reply.kind === 'noSignal') return null
-    const top = reply.kind === 'chooseTop'
-    if ((top && choseTop) || (!top && (reply.kind !== 'chooseSignal' || !request.position))) {
-      throw new Error('Unexpected hardware response. Check your Syl language server version.')
-    }
+    if (reply?.kind === 'inspection') return inspection(reply.inspection, request)
+    if (reply?.kind === 'noSignal' && request.position) return null
+    const top = reply?.kind === 'chooseTop'
+    if ((top && choseTop) || (!top && (reply?.kind !== 'chooseSignal' || !request.position)) ||
+      !Array.isArray(reply.candidates) || !reply.candidates.length ||
+      !reply.candidates.every(item => typeof item === 'string' && item)) throw unexpected()
     const title = top ? 'Select a top cell' : 'Select a signal instance'
     const selected = await choose(reply.candidates, { title }, token)
     if (!selected || token.isCancellationRequested) return
+    if (!reply.candidates.includes(selected)) throw unexpected()
     if (top) {
       request.top = selected
       choseTop = true
