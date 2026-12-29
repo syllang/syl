@@ -1,0 +1,157 @@
+//! Real solver checks. Explicitly enable formal-tests and provide sylc, SBY and Z3.
+use std::path::{Path, PathBuf};
+use syltest::{
+    Design, Error, Result,
+    formal::{Formal, Property, ReplayStatus, Solver, Status, bits, port},
+};
+use tempfile::tempdir;
+
+fn project(file: &str, top: &str) -> Design {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    Design::new(format!("examples/{file}.syl"), top).cwd(root)
+}
+
+fn job<'a>(design: &'a Design, dir: PathBuf) -> Formal<'a> {
+    design
+        .formal()
+        .depth(8)
+        .solver(Solver::Z3)
+        .timeout(30)
+        .out_dir(dir)
+}
+
+#[test]
+fn inductive_proof_and_bounded_prefix_are_distinct() -> Result<()> {
+    let tmp = tempdir()?;
+    let design = project("formal/checked_skid", "CheckedSkid");
+    let proof = job(&design, tmp.path().join("proof"))
+        .assume_stream("up")
+        .prove()?;
+    proof.require(Status::Proved)?;
+    assert_eq!(proof.raw["assertions"].as_array().unwrap().len(), 2);
+    assert!(proof.out_dir.join("result.json").is_file());
+    let bounded = job(&design, tmp.path().join("bound"))
+        .assume_stream("up")
+        .bmc()?;
+    bounded.require(Status::Bounded)?;
+    assert!(matches!(
+        bounded.require(Status::Proved),
+        Err(Error::Verdict(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn stream_cover_distinguishes_an_insufficient_bound() -> Result<()> {
+    let tmp = tempdir()?;
+    let design = project("formal/checked_skid", "CheckedSkid");
+    let cover = job(&design, tmp.path().join("cover"))
+        .assume_stream("up")
+        .cover_stream("down")?;
+    cover.require(Status::Covered)?;
+    assert_eq!(cover.raw["cover_cycle"], 4);
+    let short = job(&design, tmp.path().join("short"))
+        .assume_stream("up")
+        .depth(3)
+        .cover_stream("down")?;
+    short.require(Status::Unreached)?;
+    assert!(!short.stderr.is_empty());
+    assert!(short.counterexample().is_err());
+    Ok(())
+}
+
+#[test]
+fn solver_failure_replays_and_wrong_instance_is_rejected() -> Result<()> {
+    let tmp = tempdir()?;
+    let target = project("verification/backpressure_test", "BackpressureProbe");
+    let broken = target.clone().param("INJECT", true);
+    let report = job(&broken, tmp.path().join("counterexample")).bmc()?;
+    let example = report.counterexample()?;
+    assert!(example.stimulus.is_file());
+    assert_eq!(example.failure.path, "BackpressureProbe.assert[0]");
+    assert!(report.stderr.contains("E_FORMAL_ASSERTION"));
+    let waveform = tmp.path().join("check.vcd");
+    let steps = tmp.path().join("check.json");
+    let replay = broken
+        .witness(&example.witness)
+        .vcd(&waveform)
+        .stimulus_out(&steps)
+        .run()?;
+    assert_eq!(replay.reproduced()?, &example.failure);
+    assert!(waveform.is_file());
+    assert_eq!(std::fs::read(steps)?, std::fs::read(&example.stimulus)?);
+    let invalid = target.param("INJECT", false).replay(&example.witness)?;
+    assert_eq!(invalid.status, ReplayStatus::Invalid);
+    assert!(invalid.reproduced().is_err());
+    Ok(())
+}
+
+fn delay() -> Design {
+    project("std/pipeline", "DelayStage").param("T_WIDTH", 8)
+}
+
+#[test]
+fn a_non_stalled_edge_captures_the_previous_payload() -> Result<()> {
+    let tmp = tempdir()?;
+    let design = delay();
+    let capture = Property::assert("captured", port("delayed").eq(port("payload").past()))
+        .when(!port("stall").past());
+    let proof = job(&design, tmp.path().join("capture"))
+        .property(capture)
+        .prove()?;
+    proof.require(Status::Proved)?;
+    assert_eq!(proof.raw["assertions"][0], "property.captured");
+    assert!(proof.out_dir.join("properties.json").is_file());
+    Ok(())
+}
+
+#[test]
+fn a_reversed_host_property_has_a_portable_counterexample() -> Result<()> {
+    let tmp = tempdir()?;
+    let design = delay();
+    let wrong = Property::assert("reversed", port("delayed").neq(port("payload").past()))
+        .when(!port("stall").past());
+    let report = job(&design, tmp.path().join("wrong"))
+        .property(wrong)
+        .bmc()?;
+    let example = report.counterexample()?;
+    assert_eq!(example.failure.path, "property.reversed");
+    assert_eq!(example.failure.cycle, 3);
+    let replay = design.replay(&example.witness)?;
+    assert_eq!(replay.reproduced()?, &example.failure);
+    assert_eq!(
+        replay.raw["failure"]["properties_sha256"],
+        report.raw["properties_sha256"]
+    );
+    Ok(())
+}
+
+#[test]
+fn named_cover_and_input_assumption_are_checked_by_the_solver() -> Result<()> {
+    let tmp = tempdir()?;
+    let design = delay();
+    let cover = job(&design, tmp.path().join("reach"))
+        .assume("enabled", !port("stall"))
+        .cover_named(
+            "received",
+            port("valid").and(port("delayed").eq(bits("00010001"))),
+        )?;
+    cover.require(Status::Covered)?;
+    let unreachable = job(&design, tmp.path().join("never"))
+        .assume("blocked", port("stall"))
+        .cover("valid")?;
+    unreachable.require(Status::Unreached)?;
+    Ok(())
+}
+
+#[test]
+fn bad_assumptions_are_not_solver_failures() -> Result<()> {
+    let tmp = tempdir()?;
+    let design = delay();
+    let result = job(&design, tmp.path().join("reject"))
+        .assume("invalid", port("valid"))
+        .assert("always", bits("1"))
+        .bmc();
+    assert!(matches!(result, Err(Error::Process { .. })), "{result:?}");
+    Ok(())
+}

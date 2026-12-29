@@ -1,0 +1,62 @@
+use serde_json::json;
+use syltest::{
+    Bits, Error, IntoBits, Result,
+    formal::{Property, bits, port},
+};
+
+#[test]
+fn unknown_and_high_impedance_are_distinct() -> Result<()> {
+    let word = Bits::new("00Xz")?;
+    assert_eq!(word.bits(), "00xz");
+    assert!(!word.is_known());
+    assert!(matches!(word.as_u64(), Err(Error::Unknown(_))));
+    assert!(matches!(Bits::new("Z")?.as_bool(), Err(Error::Unknown(_))));
+    assert!(Bits::new("00")?.as_bool().is_err());
+    assert!(true.into_bits()?.as_bool()?);
+    assert_eq!(serde_json::to_value(&word).unwrap(), "00xz");
+    assert_eq!(serde_json::from_str::<Bits>("\"00xz\"").unwrap(), word);
+    Ok(())
+}
+
+#[test]
+fn wide_values_do_not_truncate() -> Result<()> {
+    let max = u128::MAX.into_bits()?;
+    assert_eq!(max.width(), 128);
+    assert_eq!(max.as_u128()?, u128::MAX);
+    assert!(matches!(max.as_u64(), Err(Error::Overflow(64))));
+    let wide = Bits::new(format!("1{}", "0".repeat(256)))?;
+    assert_eq!(wide.width(), 257);
+    assert!(matches!(wide.as_u128(), Err(Error::Overflow(128))));
+    assert_eq!(Bits::new(format!("{}11", "0".repeat(256)))?.as_u64()?, 3);
+    Ok(())
+}
+
+#[test]
+fn values_are_deliberately_unsigned_and_binary() -> Result<()> {
+    for bad in ["", "0b1", "null", "01_11", " 101", "2", "0x10g"] {
+        assert!(Bits::new(bad).is_err());
+    }
+    assert!(i128::MIN.into_bits().is_err());
+    assert_eq!(0.into_bits()?.bits(), "0");
+    assert_eq!(255.into_bits()?.bits(), "11111111");
+    Ok(())
+}
+
+#[test]
+fn formal_builder_emits_typed_property_nodes() {
+    let prop = Property::assert(
+        "ready",
+        port("a").or(!port("b")).implies(port("q").eq(bits("00"))),
+    )
+    .when(port("en").past());
+    assert_eq!(
+        serde_json::to_value(prop).unwrap(),
+        json!({
+            "kind":"assert", "name":"ready", "enable":{"past":{"port":"en"}},
+            "expr":{"implies":[
+                {"or":[{"port":"a"},{"not":{"port":"b"}}]},
+                {"eq":[{"port":"q"},{"bits":"00"}]}
+            ]}
+        })
+    );
+}
