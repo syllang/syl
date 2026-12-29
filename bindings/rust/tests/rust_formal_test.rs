@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use syltest::{
     Design, Error, Result,
-    formal::{Formal, Property, ReplayStatus, Solver, Status, bits, port},
+    formal::{Formal, Property, ReplayStatus, Solver, Status, bits, port, uint},
 };
 use tempfile::tempdir;
 
@@ -135,7 +135,7 @@ fn named_cover_and_input_assumption_are_checked_by_the_solver() -> Result<()> {
         .assume("enabled", !port("stall"))
         .cover_named(
             "received",
-            port("valid").and(port("delayed").eq(bits("00010001"))),
+            port("valid").and(port("delayed").eq(uint(17, 8)?)),
         )?;
     cover.require(Status::Covered)?;
     let unreachable = job(&design, tmp.path().join("never"))

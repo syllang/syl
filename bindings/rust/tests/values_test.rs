@@ -1,7 +1,7 @@
 use serde_json::json;
 use syltest::{
     Bits, Error, IntoBits, Result,
-    formal::{Property, bits, port},
+    formal::{Property, bits, port, uint},
 };
 
 #[test]
@@ -90,5 +90,45 @@ fn repeating_an_enable_cannot_drop_an_earlier_constraint() {
         assert!(error.to_string().contains(".and()"));
         let result = design.formal().property(bad).prove();
         assert!(matches!(result, Err(Error::Invalid(reason)) if reason.contains(".and()")));
+    }
+}
+
+#[test]
+fn formal_unsigned_constants_check_width_before_padding() -> Result<()> {
+    let literal = |n, w| serde_json::to_value(uint(n, w).unwrap()).unwrap();
+    assert_eq!(literal(17u128, 8), json!({"bits":"00010001"}));
+    assert_eq!(literal(0, 1), json!({"bits":"0"}));
+    assert_eq!(
+        literal(1 << 64, 65),
+        json!({"bits":format!("1{}", "0".repeat(64))})
+    );
+    assert_eq!(literal(u128::MAX, 128), json!({"bits":"1".repeat(128)}));
+    assert_eq!(literal(1, 4096)["bits"].as_str().unwrap().len(), 4096);
+    assert!(matches!(uint(256u16, 8), Err(Error::Overflow(8))));
+    assert!(matches!(uint(u128::MAX, 127), Err(Error::Overflow(127))));
+    assert!(uint(-1, 8).is_err());
+    assert!(uint(0, 0).is_err());
+    assert!(uint(0, 4097).is_err());
+    Ok(())
+}
+
+#[test]
+fn duplicate_names_nested_past_and_nonbinary_bits_fail_before_launch() {
+    let design = syltest::Design::new("unavailable.syl", "Top").sylc("missing-sylc");
+    let nested = port("a").past().eq(port("b")).past();
+    for job in [
+        design
+            .formal()
+            .assume("same", bits("1"))
+            .assert("same", port("a")),
+        design.formal().assert("bad", nested.clone()),
+        design
+            .formal()
+            .property(Property::assert("bad", bits("0")).when(nested)),
+        design.formal().assert("bad", bits("")),
+        design.formal().assert("bad", bits("10xz")),
+        design.formal().assert("bad", bits("1".repeat(4097))),
+    ] {
+        assert!(matches!(job.prove(), Err(Error::Invalid(_))));
     }
 }

@@ -8,7 +8,7 @@ mod report;
 mod target;
 
 use crate::{Design, Error, Result};
-pub use properties::{Expr, Property, bits, port};
+pub use properties::{Expr, Property, bits, port, uint};
 pub use report::{
     Counterexample, NativeReplay, ReplayReport, ReplayStatus, Report, Status, Violation,
 };

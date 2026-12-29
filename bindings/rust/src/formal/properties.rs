@@ -1,6 +1,8 @@
 use crate::{Error, Result};
 use serde::Serialize;
-use std::ops::Not;
+use std::{collections::BTreeSet, ops::Not};
+
+const MAX_BITS: usize = 4096;
 
 /// An expression over concrete top ports, sampled before an active rising edge.
 ///
@@ -31,6 +33,23 @@ pub fn port(name: impl Into<String>) -> Expr {
 /// A fixed-width, MSB-first literal containing only 0 and 1.
 pub fn bits(binary: impl Into<String>) -> Expr {
     Expr(Term::Bits(binary.into()))
+}
+
+/// Zero-extend a nonnegative integer to 1 through 4096 bits.
+///
+/// The input must fit in a `u128` and the requested width. For even larger
+/// values use [`bits`] with a full binary string.
+pub fn uint(value: impl TryInto<u128>, width: usize) -> Result<Expr> {
+    if !(1..=MAX_BITS).contains(&width) {
+        return Err(Error::Invalid("constant width must be in 1..=4096".into()));
+    }
+    let value = value
+        .try_into()
+        .map_err(|_| Error::Invalid("expected a nonnegative u128 value".into()))?;
+    if u128::BITS - value.leading_zeros() > width as u32 {
+        return Err(Error::Overflow(width as u32));
+    }
+    Ok(bits(format!("{value:0width$b}")))
 }
 
 impl Expr {
@@ -174,10 +193,17 @@ pub(super) fn document(properties: &[Property]) -> Result<Option<serde_json::Val
         return Err(Error::Invalid("at most 64 properties are allowed".into()));
     }
     let mut nodes = 0;
+    let mut names = BTreeSet::new();
     for property in properties {
-        check_size(&property.expr, 1, &mut nodes)?;
+        if !names.insert(&property.name) {
+            return Err(Error::Invalid(format!(
+                "duplicate property name {}",
+                property.name
+            )));
+        }
+        check_expr(&property.expr, 1, &mut nodes, false)?;
         if let Some(enable) = &property.enable {
-            check_size(enable.expr()?, 1, &mut nodes)?;
+            check_expr(enable.expr()?, 1, &mut nodes, false)?;
         }
     }
     Ok(Some(
@@ -185,7 +211,7 @@ pub(super) fn document(properties: &[Property]) -> Result<Option<serde_json::Val
     ))
 }
 
-fn check_size(expr: &Expr, depth: usize, nodes: &mut usize) -> Result<()> {
+fn check_expr(expr: &Expr, depth: usize, nodes: &mut usize, in_past: bool) -> Result<()> {
     *nodes += 1;
     if depth > 32 || *nodes > 1024 {
         return Err(Error::Invalid(
@@ -193,15 +219,25 @@ fn check_size(expr: &Expr, depth: usize, nodes: &mut usize) -> Result<()> {
         ));
     }
     match &expr.0 {
+        Term::Bits(value)
+            if !(1..=MAX_BITS).contains(&value.len())
+                || !value.bytes().all(|b| matches!(b, b'0' | b'1')) =>
+        {
+            Err(Error::Invalid(
+                "a formal constant needs 1 to 4096 binary digits".into(),
+            ))
+        }
         Term::Bits(_) | Term::Port(_) => Ok(()),
-        Term::Not(child) | Term::Past(child) => check_size(child, depth + 1, nodes),
+        Term::Not(child) => check_expr(child, depth + 1, nodes, in_past),
+        Term::Past(_) if in_past => Err(Error::Invalid("nested past() is not supported".into())),
+        Term::Past(child) => check_expr(child, depth + 1, nodes, true),
         Term::Eq(pair)
         | Term::Neq(pair)
         | Term::And(pair)
         | Term::Or(pair)
         | Term::Implies(pair) => {
-            check_size(&pair[0], depth + 1, nodes)?;
-            check_size(&pair[1], depth + 1, nodes)
+            check_expr(&pair[0], depth + 1, nodes, in_past)?;
+            check_expr(&pair[1], depth + 1, nodes, in_past)
         }
     }
 }

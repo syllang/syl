@@ -147,7 +147,7 @@ use Z3. The compiler's default is Yices. Each job gets its own solver
 environment and initial state, independent of any interactive simulation.
 
 ```rust
-use syltest::{Design, Result, formal::{Property, Solver, Status, port}};
+use syltest::{Design, Result, formal::{Property, Solver, Status, port, uint}};
 
 fn verify_delay() -> Result<()> {
     let design = Design::new("examples/std/pipeline.syl", "DelayStage")
@@ -167,13 +167,15 @@ fn verify_delay() -> Result<()> {
     assert_eq!(replay.reproduced()?, &example.failure);
 
     job.assume("flowing", !port("stall"))
-        .cover_named("transferred", port("valid"))?
+        .cover_named("transferred", port("valid").and(port("delayed").eq(uint(17, 8)?)))?
         .require(Status::Covered)
 }
 ```
 
 A host property refers to physical top ports and exact-width binary
-literals using `port("q")` and `bits("0011")`. Compose expressions with
+literals using `port("q")` and `bits("0011")`. Use `uint(17, 8)?` for
+a zero-padded integer. It rejects negative values and overflow. Supply
+a binary string for values larger than `u128`. Compose expressions with
 `eq`, `neq`, `!`, `and`, `or` and `implies`. The compiler checks widths and
 names. Formal sampling occurs before active rising edges. A property with
 `past()` skips the first active sample and can refer back one edge.
