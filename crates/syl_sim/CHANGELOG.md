@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.0](https://github.com/syllang/syl/releases/tag/syl_sim-v0.1.0) - 2026-12-27
+## `syl_sim` - [0.1.0](https://github.com/syllang/syl/releases/tag/syl_sim-v0.1.0) - 2026-12-27
 
 ### Added
 

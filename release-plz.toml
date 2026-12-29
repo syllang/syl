@@ -1,58 +1,27 @@
 [workspace]
 changelog_update = true
+changelog_path = "CHANGELOG.md"
 publish = false
 dependencies_update = true
 semver_check = false
 release_always = false
 
 [[package]]
-name = "syl"
-changelog_path = "CHANGELOG.md"
+name = "syl_sim"
+changelog_path = "crates/syl_sim/CHANGELOG.md"
 
-[[package]]
-name = "syl_span"
-changelog_path = "CHANGELOG.md"
-
-[[package]]
-name = "syl_syntax"
-changelog_path = "CHANGELOG.md"
-
-[[package]]
-name = "syl_csr"
-changelog_path = "CHANGELOG.md"
-
-[[package]]
-name = "syl_hir"
-changelog_path = "CHANGELOG.md"
-
-[[package]]
-name = "syl_sema"
-changelog_path = "CHANGELOG.md"
-
-[[package]]
-name = "syl_hw"
-changelog_path = "CHANGELOG.md"
-
-[[package]]
-name = "syl_elab"
-changelog_path = "CHANGELOG.md"
-
-[[package]]
-name = "syl_emit"
-changelog_path = "CHANGELOG.md"
-
-[[package]]
-name = "syl_session"
-changelog_path = "CHANGELOG.md"
-
-[[package]]
-name = "syl_query"
-changelog_path = "CHANGELOG.md"
-
-[[package]]
-name = "syl_lsp"
-changelog_path = "CHANGELOG.md"
-
-[[package]]
-name = "sylc"
-changelog_path = "CHANGELOG.md"
+[changelog]
+# Keep release-plz's shared changelog heading, including the package name.
+# https://release-plz.dev/docs/extra/single-changelog
+body = '''
+## `{{ package }}` - [{{ version }}]{% if release_link %}({{ release_link }}){% endif %} - {{ timestamp | date(format="%Y-%m-%d") }}
+{% for category, entries in commits | group_by(attribute="group") %}
+### {{ category | upper_first }}
+{% for entry in entries %}
+- {% if entry.scope %}*({{ entry.scope }})* {% endif %}{% if entry.breaking %}[**breaking**] {% endif %}{{ entry.message }}
+{%- if entry.links %}
+{%- for link in entry.links %} ([{{ link.text }}]({{ link.href }})){% endfor %}
+{%- endif %}
+{%- endfor %}
+{% endfor %}
+'''
