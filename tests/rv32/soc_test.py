@@ -2,6 +2,7 @@
 """Build RV32IM firmware, exercise the Syl SoC and synthesize its pin-level top."""
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -145,6 +146,70 @@ def native_boot(compiler, demo):
     print("PASS Rv32Soc native four-state boot", flush=True)
 
 
+def resource_delivery(compiler, work):
+    """Bind the demo once and deliver it from directories with different ROMs."""
+    demo, alternate = work / "demo", work / "exit"
+
+    def sha(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    digest = sha(demo / "firmware.hex")
+    other = sha(alternate / "firmware.hex")
+    if digest == other:
+        raise RuntimeError("expected different programs in the two working directories")
+    manifest = work / "syl.toml"
+    manifest.write_text(
+        'schema_version = 1\n[resources."firmware.hex"]\n'
+        f'path = "demo/firmware.hex"\nsha256 = "{digest}"\n', encoding="ascii"
+    )
+    project = ["--manifest", manifest, "--package-root", ROOT, "--std-root", STD,
+               ROOT / "examples/rv32/soc.syl"]
+    saved = work / "soc.json"
+    run(*compiler, "instance", *project, "--top", "Rv32Soc", "--out", saved, cwd=demo)
+    recorded = json.loads(saved.read_bytes())["resources"]
+    if recorded != [{"declared": "firmware.hex", "source": "manifest",
+                     "path": "demo/firmware.hex", "sha256": digest}]:
+        raise RuntimeError(f"unexpected firmware selection {recorded}")
+
+    def deliver(cwd):
+        out = cwd / "delivery"
+        run(*compiler, "build", *project, "--instance", saved, "--out-dir", out, cwd=cwd)
+        images = json.loads((out / "report.json").read_bytes())["memory_images"]
+        if images != [{"file": "firmware.hex", "sha256": digest}] or sha(out / "firmware.hex") != digest:
+            raise RuntimeError(f"wrong packaged image in {out}: {images}")
+        return {p.relative_to(out): sha(p) for p in out.rglob("*") if p.is_file()}
+
+    if deliver(demo) != deliver(alternate):
+        raise RuntimeError("the same instance produced different bundles across directories")
+    run(*compiler, "sim", *project, "--instance", saved, "--fail-on-x",
+        "--stimulus", demo / "boot_test.json", cwd=alternate)
+    print("PASS identical Rv32Soc bundles and pinned demo boot from the exit firmware directory",
+          flush=True)
+
+    bus = ROOT / "examples/rv32/soc_bus.syl"
+    declaration = next(i for i, line in enumerate(bus.read_text().splitlines(), 1)
+                       if '@mem_init_file("firmware.hex")' in line)
+    for command in ("sim", "build"):
+        for name in ("firmware.hex", "absent.hex"):
+            result = subprocess.run(
+                [*compiler, command, *project, "--instance", saved,
+                 "--resource", f"firmware.hex={name}", "--diagnostics-format=json"],
+                cwd=alternate, capture_output=True,
+            )
+            if result.returncode != 1 or result.stdout or (alternate / "build").exists():
+                raise RuntimeError(f"{command} did not stop before consuming {name}")
+            error = json.loads(result.stderr)["diagnostics"][0]
+            loc = error["location"]
+            expected = [str(alternate / name)]
+            if name == "firmware.hex":
+                expected.extend([digest, other])
+            if (error["code"] != "E_RESOURCE" or Path(loc["file"]).resolve() != bus
+                    or loc["start_line"] != declaration
+                    or any(token not in error["message"] for token in expected)):
+                raise RuntimeError(f"incorrect diagnostic for {name}: {error}")
+    print("PASS missing and substituted Rv32Soc images refused at their source attribute", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", action="store_true", help="also boot in Syl's four-state simulator")
@@ -180,6 +245,7 @@ def main():
             route(demo)
         if args.native:
             native_boot(compiler, demo)
+            resource_delivery(compiler, work)
 
 
 if __name__ == "__main__":
