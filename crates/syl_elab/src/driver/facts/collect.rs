@@ -16,7 +16,7 @@ use syl_span::SourceId;
 #[non_exhaustive]
 pub(crate) struct DriverFactsCollector<'a> {
     eir: &'a EirDesign,
-    opaque_summaries: OpaqueSummaryTable,
+    opaque_summaries: &'a OpaqueSummaryTable,
     objects: DriverObjectTable,
     drives: Vec<DriveFact>,
     reads: Vec<ReadFact>,
@@ -25,18 +25,10 @@ pub(crate) struct DriverFactsCollector<'a> {
 }
 
 impl<'a> DriverFactsCollector<'a> {
-    #[cfg(test)]
-    pub(crate) fn new(eir: &'a EirDesign) -> Self {
-        Self::with_opaque_summaries(eir, &OpaqueSummaryTable::new())
-    }
-
-    pub(crate) fn with_opaque_summaries(
-        eir: &'a EirDesign,
-        opaque_summaries: &OpaqueSummaryTable,
-    ) -> Self {
+    pub(crate) fn new(eir: &'a EirDesign, opaque_summaries: &'a OpaqueSummaryTable) -> Self {
         Self {
             eir,
-            opaque_summaries: opaque_summaries.clone(),
+            opaque_summaries,
             objects: DriverObjectTable::new(),
             drives: Vec::new(),
             reads: Vec::new(),

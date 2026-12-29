@@ -23,14 +23,14 @@ impl<'a> HardwareMetadataLowerer<'a> {
 
     pub(crate) fn lower(
         &self,
-        opaque_summaries: &OpaqueSummaryTable,
+        opaque_summaries: OpaqueSummaryTable,
     ) -> Result<HardwareMetadata, CompileError> {
         Ok(HardwareMetadata::new(
             self.lower_driver_facts()?,
             self.lower_read_facts()?,
             self.lower_create_facts()?,
             self.lower_cell_summaries()?,
-            opaque_summaries.clone(),
+            opaque_summaries,
         ))
     }
 

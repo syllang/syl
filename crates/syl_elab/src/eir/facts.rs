@@ -1,72 +1,71 @@
 use super::{EirBound, EirExpr, EirGuard, EirGuardFrame, EirOrigin, EirPlace};
 use super::{
     EirDesignFacts, EirDirection, EirDrive, EirDriveInput, EirDriveKind, EirInstance, EirItem,
-    EirModule, EirObject, EirObjectKind, EirRead, EirSignalActivity,
+    EirModule, EirObject, EirObjectKind, EirPort, EirRead, EirSignalActivity,
 };
 use crate::{CompileError, DriverError, EirError};
 use std::collections::{BTreeMap, BTreeSet};
 use syl_sema::OpaqueSummaryTable;
 
-#[non_exhaustive]
-pub(crate) struct EirFactCollector {
-    pub(crate) objects: Vec<EirObject>,
-    pub(crate) drives: Vec<EirDrive>,
-    pub(crate) reads: Vec<EirRead>,
-    opaque_summaries: OpaqueSummaryTable,
-    module_ports: BTreeMap<String, Vec<(String, EirDirection)>>,
-    guard_stack: Vec<EirGuardFrame>,
-    module: String,
+/// Signatures are visible throughout the design. Projection indices can
+/// additionally refer to hardware objects already declared in their module.
+struct ModuleIndex<'design> {
+    ports: BTreeMap<&'design str, &'design [EirPort]>,
+    roots: BTreeMap<&'design str, BTreeSet<&'design str>>,
 }
 
-impl EirFactCollector {
+impl<'design> ModuleIndex<'design> {
+    fn roots_for(&mut self, module: &'design str) -> &mut BTreeSet<&'design str> {
+        self.roots
+            .entry(module)
+            .or_insert_with(|| self.ports[module].iter().map(EirPort::name).collect())
+    }
+}
+
+#[non_exhaustive]
+pub(crate) struct EirFactCollector<'design, 'scope> {
+    objects: &'scope mut Vec<EirObject>,
+    drives: &'scope mut Vec<EirDrive>,
+    reads: &'scope mut Vec<EirRead>,
+    opaque_summaries: &'scope OpaqueSummaryTable,
+    index: &'scope mut ModuleIndex<'design>,
+    module: &'design str,
+    guard_stack: Vec<EirGuardFrame>,
+    guarded_roots: Vec<&'design str>,
+}
+
+impl<'design> EirFactCollector<'design, '_> {
     pub(crate) fn collect(
-        modules: &[EirModule],
+        modules: &'design [EirModule],
         opaque_summaries: &OpaqueSummaryTable,
     ) -> Result<EirDesignFacts, CompileError> {
-        let mut collector = Self::new(opaque_summaries);
-        collector.collect_modules(modules)?;
-        Ok(EirDesignFacts::new(
-            collector.objects,
-            collector.drives,
-            collector.reads,
-        ))
-    }
-
-    pub(crate) fn new(opaque_summaries: &OpaqueSummaryTable) -> Self {
-        Self {
-            objects: Vec::new(),
-            drives: Vec::new(),
-            reads: Vec::new(),
-            opaque_summaries: opaque_summaries.clone(),
-            module_ports: BTreeMap::new(),
-            guard_stack: Vec::new(),
-            module: String::new(),
-        }
-    }
-
-    pub(crate) fn collect_modules(&mut self, modules: &[EirModule]) -> Result<(), CompileError> {
-        self.index_module_ports(modules);
-        for module in modules {
-            self.module = module.name().to_string();
-            self.guard_stack.clear();
-            self.collect_items(module.items())?;
-        }
-        Ok(())
-    }
-
-    fn index_module_ports(&mut self, modules: &[EirModule]) {
-        self.module_ports.clear();
-        for module in modules {
-            let ports = module
-                .ports()
+        let mut index = ModuleIndex {
+            ports: modules
                 .iter()
-                .map(|port| (port.name().to_string(), port.direction()))
-                .collect();
-            self.module_ports.insert(module.name().to_string(), ports);
+                .map(|module| (module.name(), module.ports()))
+                .collect(),
+            roots: BTreeMap::new(),
+        };
+        let mut objects = Vec::new();
+        let mut drives = Vec::new();
+        let mut reads = Vec::new();
+        for module in modules {
+            EirFactCollector {
+                objects: &mut objects,
+                drives: &mut drives,
+                reads: &mut reads,
+                opaque_summaries,
+                index: &mut index,
+                module: module.name(),
+                guard_stack: Vec::new(),
+                guarded_roots: Vec::new(),
+            }
+            .collect_items(module.items())?;
         }
+        Ok(EirDesignFacts::new(objects, drives, reads))
     }
 
-    fn collect_items(&mut self, items: &[EirItem]) -> Result<(), CompileError> {
+    fn collect_items(&mut self, items: &'design [EirItem]) -> Result<(), CompileError> {
         for item in items {
             match item {
                 EirItem::MemoryDecl {
@@ -74,14 +73,17 @@ impl EirFactCollector {
                     elem_width,
                     origin,
                     ..
-                } => self.objects.push(EirObject::new(super::EirObjectInput {
-                    module: self.module.clone(),
-                    name: name.clone(),
-                    width: elem_width.clone(),
-                    kind: EirObjectKind::Memory,
-                    activity: EirSignalActivity::Required,
-                    origin: origin.clone(),
-                })),
+                } => {
+                    self.declare_root(name);
+                    self.objects.push(EirObject::new(super::EirObjectInput {
+                        module: self.module.to_owned(),
+                        name: name.clone(),
+                        width: elem_width.clone(),
+                        kind: EirObjectKind::Memory,
+                        activity: EirSignalActivity::Required,
+                        origin: origin.clone(),
+                    }));
+                }
                 EirItem::MemoryWrite { reads, origin, .. } => self.record_reads(reads, origin)?,
                 EirItem::StaticParam { .. } => {}
                 EirItem::Signal {
@@ -90,27 +92,33 @@ impl EirFactCollector {
                     name,
                     origin,
                     ..
-                } => self.objects.push(EirObject::new(super::EirObjectInput {
-                    module: self.module.clone(),
-                    name: name.clone(),
-                    width: width.clone(),
-                    kind: EirObjectKind::Signal,
-                    activity: *activity,
-                    origin: origin.clone(),
-                })),
+                } => {
+                    self.declare_root(name);
+                    self.objects.push(EirObject::new(super::EirObjectInput {
+                        module: self.module.to_owned(),
+                        name: name.clone(),
+                        width: width.clone(),
+                        kind: EirObjectKind::Signal,
+                        activity: *activity,
+                        origin: origin.clone(),
+                    }));
+                }
                 EirItem::Storage {
                     width,
                     name,
                     origin,
                     ..
-                } => self.objects.push(EirObject::new(super::EirObjectInput {
-                    module: self.module.clone(),
-                    name: name.clone(),
-                    width: width.clone(),
-                    kind: EirObjectKind::Storage,
-                    activity: EirSignalActivity::Required,
-                    origin: origin.clone(),
-                })),
+                } => {
+                    self.declare_root(name);
+                    self.objects.push(EirObject::new(super::EirObjectInput {
+                        module: self.module.to_owned(),
+                        name: name.clone(),
+                        width: width.clone(),
+                        kind: EirObjectKind::Storage,
+                        activity: EirSignalActivity::Required,
+                        origin: origin.clone(),
+                    }));
+                }
                 EirItem::Drive {
                     lhs,
                     rhs,
@@ -119,7 +127,7 @@ impl EirFactCollector {
                     ..
                 } => {
                     self.drives.push(EirDrive::new(EirDriveInput {
-                        module: self.module.clone(),
+                        module: self.module.to_owned(),
                         target: lhs.clone(),
                         kind: EirDriveKind::Continuous,
                         value: Some(rhs.clone()),
@@ -141,7 +149,7 @@ impl EirFactCollector {
                     ..
                 } => {
                     self.drives.push(EirDrive::new(EirDriveInput {
-                        module: self.module.clone(),
+                        module: self.module.to_owned(),
                         target: target.clone(),
                         kind: EirDriveKind::Next,
                         value: None,
@@ -194,11 +202,39 @@ impl EirFactCollector {
         Ok(())
     }
 
-    fn with_guard(&mut self, guard: EirGuardFrame, items: &[EirItem]) -> Result<(), CompileError> {
+    fn declare_root(&mut self, name: &'design str) {
+        // Only roll back names introduced by this guard. A shadowed parent
+        // root must still be visible when the guard ends.
+        if self.index.roots_for(self.module).insert(name) && !self.guard_stack.is_empty() {
+            self.guarded_roots.push(name);
+        }
+    }
+
+    fn with_guard(
+        &mut self,
+        guard: EirGuardFrame,
+        items: &'design [EirItem],
+    ) -> Result<(), CompileError> {
+        let mark = self.guarded_roots.len();
+        // A symbolic loop index is an elaboration value, even if a parent
+        // signal happens to share its physical spelling.
+        let shadowed = match &guard {
+            EirGuardFrame::Loop { index, .. } => {
+                self.index.roots_for(self.module).take(index.as_str())
+            }
+            _ => None,
+        };
         self.guard_stack.push(guard);
-        self.collect_items(items)?;
+        let result = self.collect_items(items);
         self.guard_stack.pop();
-        Ok(())
+        if mark < self.guarded_roots.len() || shadowed.is_some() {
+            let roots = self.index.roots_for(self.module);
+            for name in self.guarded_roots.drain(mark..) {
+                roots.remove(name);
+            }
+            roots.extend(shadowed);
+        }
+        result
     }
 
     fn record_reads(&mut self, reads: &[EirExpr], origin: &EirOrigin) -> Result<(), CompileError> {
@@ -211,7 +247,7 @@ impl EirFactCollector {
                 )
             })?;
             self.reads.push(EirRead::new(
-                &self.module,
+                self.module,
                 place,
                 guard.clone(),
                 origin.clone(),
@@ -221,8 +257,8 @@ impl EirFactCollector {
     }
 
     fn record_instance_facts(&mut self, instance: &EirInstance) -> Result<(), CompileError> {
-        if let Some(summary) = self.opaque_summaries.get(instance.module()).cloned() {
-            return self.record_summary_instance_facts(instance, &summary);
+        if let Some(summary) = self.opaque_summaries.get(instance.module()) {
+            return self.record_summary_instance_facts(instance, summary);
         }
         self.record_signature_instance_facts(instance)
     }
@@ -233,88 +269,38 @@ impl EirFactCollector {
     ) -> Result<(), CompileError> {
         let guard = self.guard();
         let ports = self
-            .module_ports
+            .index
+            .ports
             .get(instance.module())
-            .cloned()
+            .copied()
             .ok_or_else(|| {
                 CompileError::lowering_at(
                     DriverError::UnknownHardwareObject {
-                        module: self.module.clone(),
+                        module: self.module.to_owned(),
                         name: instance.module().to_string(),
                     },
                     instance.origin().span(),
                 )
             })?;
-        let hardware_roots = self.hardware_read_roots();
+        let origin = instance.origin();
         for connection in instance.connections() {
-            let Some((_, direction)) = ports
-                .iter()
-                .find(|(formal, _)| formal == connection.formal())
-            else {
+            let Some(port) = ports.iter().find(|port| port.name() == connection.formal()) else {
                 return Err(CompileError::lowering_at(
                     DriverError::UnknownParameter {
                         name: connection.formal().to_string(),
                         callable: instance.module().to_string(),
                     },
-                    instance.origin().span(),
+                    origin.span(),
                 ));
             };
-            match direction {
-                EirDirection::In => {
-                    for place in
-                        EirReadPlaceCollector::new(&hardware_roots).collect(connection.actual())
-                    {
-                        self.reads.push(EirRead::new(
-                            &self.module,
-                            place,
-                            guard.clone(),
-                            instance.origin().clone(),
-                        ));
-                    }
-                }
+            let actual = connection.actual();
+            match port.direction() {
+                EirDirection::In => self.record_instance_reads(actual, &guard, origin),
+                EirDirection::Out => self.record_instance_drive(actual, &guard, origin, None)?,
                 EirDirection::InOut => {
-                    for place in
-                        EirReadPlaceCollector::new(&hardware_roots).collect(connection.actual())
-                    {
-                        self.reads.push(EirRead::new(
-                            &self.module,
-                            place,
-                            guard.clone(),
-                            instance.origin().clone(),
-                        ));
-                    }
-                    let place = EirPlace::try_from(connection.actual()).map_err(|_| {
-                        CompileError::lowering_at(
-                            EirError::UnsupportedHardwareValueExpression,
-                            instance.origin().span(),
-                        )
-                    })?;
-                    self.drives.push(EirDrive::new(EirDriveInput {
-                        module: self.module.clone(),
-                        target: place,
-                        kind: EirDriveKind::Continuous,
-                        value: Some(EirExpr::Unsupported {
-                            message: "instance inout enable is unknown".to_string(),
-                        }),
-                        guard: guard.clone(),
-                        origin: instance.origin().clone(),
-                    }));
-                }
-                EirDirection::Out => {
-                    let place = EirPlace::try_from(connection.actual()).map_err(|_| {
-                        CompileError::lowering_at(
-                            EirError::UnsupportedHardwareValueExpression,
-                            instance.origin().span(),
-                        )
-                    })?;
-                    self.drives.push(EirDrive::new(EirDriveInput {
-                        module: self.module.clone(),
-                        target: place,
-                        kind: EirDriveKind::Continuous,
-                        value: None,
-                        guard: guard.clone(),
-                        origin: instance.origin().clone(),
-                    }));
+                    self.record_instance_reads(actual, &guard, origin);
+                    let unknown = EirExpr::unsupported("instance inout enable is unknown");
+                    self.record_instance_drive(actual, &guard, origin, Some(unknown))?;
                 }
             }
         }
@@ -327,40 +313,51 @@ impl EirFactCollector {
         summary: &syl_sema::OpaqueItemSummary,
     ) -> Result<(), CompileError> {
         let guard = self.guard();
-        let hardware_roots = self.hardware_read_roots();
         for path in summary.driven_fields() {
-            let actual = self.instance_connection(instance, &path.flattened())?;
-            let place = EirPlace::try_from(actual).map_err(|_| {
-                CompileError::lowering_at(
-                    EirError::UnsupportedHardwareValueExpression,
-                    instance.origin().span(),
-                )
-            })?;
-            self.drives.push(EirDrive::new(EirDriveInput {
-                module: self.module.clone(),
-                target: place,
-                kind: EirDriveKind::Continuous,
-                value: None,
-                guard: guard.clone(),
-                origin: instance.origin().clone(),
-            }));
+            let actual = Self::instance_connection(instance, &path.flattened())?;
+            self.record_instance_drive(actual, &guard, instance.origin(), None)?;
         }
         for path in summary.consumed_fields() {
-            let actual = self.instance_connection(instance, &path.flattened())?;
-            for place in EirReadPlaceCollector::new(&hardware_roots).collect(actual) {
-                self.reads.push(EirRead::new(
-                    &self.module,
-                    place,
-                    guard.clone(),
-                    instance.origin().clone(),
-                ));
-            }
+            let actual = Self::instance_connection(instance, &path.flattened())?;
+            self.record_instance_reads(actual, &guard, instance.origin());
         }
         Ok(())
     }
 
+    fn record_instance_reads(&mut self, actual: &EirExpr, guard: &EirGuard, origin: &EirOrigin) {
+        let roots = self.index.roots_for(self.module);
+        for place in EirReadPlaceCollector::new(roots).collect(actual) {
+            self.reads.push(EirRead::new(
+                self.module,
+                place,
+                guard.clone(),
+                origin.clone(),
+            ));
+        }
+    }
+
+    fn record_instance_drive(
+        &mut self,
+        actual: &EirExpr,
+        guard: &EirGuard,
+        origin: &EirOrigin,
+        value: Option<EirExpr>,
+    ) -> Result<(), CompileError> {
+        let target = EirPlace::try_from(actual).map_err(|_| {
+            CompileError::lowering_at(EirError::UnsupportedHardwareValueExpression, origin.span())
+        })?;
+        self.drives.push(EirDrive::new(EirDriveInput {
+            module: self.module.to_owned(),
+            target,
+            kind: EirDriveKind::Continuous,
+            value,
+            guard: guard.clone(),
+            origin: origin.clone(),
+        }));
+        Ok(())
+    }
+
     fn instance_connection<'a>(
-        &self,
         instance: &'a EirInstance,
         formal: &str,
     ) -> Result<&'a EirExpr, CompileError> {
@@ -380,21 +377,6 @@ impl EirFactCollector {
             })
     }
 
-    fn hardware_read_roots(&self) -> BTreeSet<String> {
-        let mut roots = BTreeSet::new();
-        if let Some(ports) = self.module_ports.get(&self.module) {
-            for (port, _) in ports {
-                roots.insert(port.clone());
-            }
-        }
-        for object in &self.objects {
-            if object.module() == self.module {
-                roots.insert(object.name().to_string());
-            }
-        }
-        roots
-    }
-
     fn guard(&self) -> EirGuard {
         if self.guard_stack.is_empty() {
             EirGuard::root()
@@ -407,11 +389,11 @@ impl EirFactCollector {
 #[non_exhaustive]
 struct EirReadPlaceCollector<'a> {
     places: Vec<EirPlace>,
-    hardware_roots: &'a BTreeSet<String>,
+    hardware_roots: &'a BTreeSet<&'a str>,
 }
 
 impl<'a> EirReadPlaceCollector<'a> {
-    fn new(hardware_roots: &'a BTreeSet<String>) -> Self {
+    fn new(hardware_roots: &'a BTreeSet<&'a str>) -> Self {
         Self {
             places: Vec::new(),
             hardware_roots,
@@ -520,7 +502,7 @@ enum RootFilter {
 }
 
 impl RootFilter {
-    fn allows(&self, place: &EirPlace, hardware_roots: &BTreeSet<String>) -> bool {
+    fn allows(&self, place: &EirPlace, hardware_roots: &BTreeSet<&str>) -> bool {
         match self {
             Self::AllowUnknown => true,
             Self::KnownOnly => EirPlaceRoot::new(place)
@@ -552,3 +534,6 @@ impl<'a> EirPlaceRoot<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
