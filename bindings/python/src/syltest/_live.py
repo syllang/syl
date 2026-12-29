@@ -146,17 +146,19 @@ class Simulation:
 
     __slots__ = (
         "_channel", "_ports", "_top", "_steps", "_cycle", "_recorder",
-        "_logs", "_logs_truncated", "_aliases", "_linked",
+        "_logs", "_logs_truncated", "_warnings", "_warnings_truncated", "_aliases", "_linked",
     )
 
-    def __init__(self, channel: Channel, ready: Json, recorder: Recorder | None = None):
+    def __init__(self, channel: Channel, ready: Json):
         self._channel = channel
         self._ports = _ports(ready)
         self._top: str = ready["top"]
         self._steps = self._cycle = 0
-        self._recorder = recorder
+        self._recorder: Recorder | None = None
         self._logs: tuple[str, ...] = ()
         self._logs_truncated = False
+        self._warnings: tuple[Json, ...] = ()
+        self._warnings_truncated = False
         self._aliases: dict[str, str] | None = None
         self._linked: dict[str, str] = {}
 
@@ -176,6 +178,15 @@ class Simulation:
     @property
     def logs_truncated(self) -> bool:
         return self._logs_truncated
+
+    @property
+    def warnings(self) -> tuple[Json, ...]:
+        """Nonfatal diagnostics from the last step, including unique-selection overlaps."""
+        return self._warnings
+
+    @property
+    def warnings_truncated(self) -> bool:
+        return self._warnings_truncated
 
     @property
     def ports(self) -> Mapping[str, Port]:
@@ -225,6 +236,15 @@ class Simulation:
             if request["op"] == "step" and (reply["ok"] or reply["terminal"]):
                 self._logs = tuple(reply.get("logs", ()))
                 self._logs_truncated = reply.get("logs_truncated", False)
+                self._warnings = tuple(reply.get("warnings", ()))
+                self._warnings_truncated = reply.get("warnings_truncated", False)
+                if (
+                    not all(isinstance(line, str) for line in self._logs)
+                    or not all(isinstance(warning, dict) for warning in self._warnings)
+                    or type(self._logs_truncated) is not bool
+                    or type(self._warnings_truncated) is not bool
+                ):
+                    raise ValueError("invalid simulator diagnostics")
             if not reply["ok"] and reply["terminal"]:
                 self._channel.stop(graceful=True)
             if self._recorder is not None:
@@ -447,10 +467,12 @@ def _session(
         stack.callback(channel.stop)
         ready = channel.exchange(None)
         header = {"schema_version": 1, "kind": "syltest.session", "ready": ready}
+        sim = Simulation(channel, ready)
         log = None
         if record is not None:
-            log = Recorder(stack.enter_context(record.open("x", encoding="utf-8", newline="\n")), header)
-        sim = Simulation(channel, ready, log)
+            file = stack.enter_context(record.open("x", encoding="utf-8", newline="\n"))
+            log = Recorder(file, header)
+            sim._recorder = log
         try:
             yield sim, header
         except BaseException as exc:

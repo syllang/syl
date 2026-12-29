@@ -43,6 +43,8 @@ class SimulationError(SylError):
         self.location: dict[str, Any] | None = error.get("location")
         self.logs: tuple[str, ...] = tuple(response.get("logs", ()))
         self.logs_truncated: bool = response.get("logs_truncated", False)
+        self.warnings: tuple[dict[str, Any], ...] = tuple(response.get("warnings", ()))
+        self.warnings_truncated: bool = response.get("warnings_truncated", False)
         self.expected: str | None = error.get("expected")
         self.actual: str | None = error.get("actual")
         super().__init__(

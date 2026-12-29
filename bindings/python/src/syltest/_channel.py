@@ -79,7 +79,9 @@ class Channel:
             raise SylcError("control a session from its owning thread")
         line = None
         if request is not None:
-            line = json.dumps(request, separators=(",", ":"), allow_nan=False).encode() + b"\n"
+            line = json.dumps(
+                request, separators=(",", ":"), allow_nan=False, ensure_ascii=False
+            ).encode("utf-8") + b"\n"
             if len(line) > 1024 * 1024 + 1:
                 raise ValueError("request exceeds 1 MiB")
         try:

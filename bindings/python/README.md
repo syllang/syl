@@ -74,6 +74,8 @@ state and no implicit reset. The [seeded queue test](tests/test_sim.py) uses a s
 - `dut.steps` counts simulator steps including clock-free settles. `dut.cycle` counts committed
   rising-edge groups. `dut.logs` holds messages from the last step transaction. Check
   `dut.logs_truncated` when a step or repeat generated more than the engine's log budget.
+  `dut.warnings` and `dut.warnings_truncated` similarly report nonfatal diagnostics, such as
+  overlapping `select unique` guards. Use `sim(strict_unique=True)` to stop at the first overlap.
 - Drive and expect unsigned integers of arbitrary width, booleans, sampled values or
   strings containing `01xz`. The simulator extends known shorter values with zeros. X/Z
   values require the full signal width. A value too wide for its signal is rejected.

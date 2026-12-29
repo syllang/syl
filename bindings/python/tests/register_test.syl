@@ -22,6 +22,10 @@ cell Wire(d: in UInt<4>) -> q: UInt<4> {
     q := d
 }
 
+cell Overlap(i: in Bit) -> y: Bit {
+    y := select unique { i => 1, i => 0, default => 0, }
+}
+
 cell Logger(clk: in Clock) {
     log("sampled")
 }

@@ -252,6 +252,60 @@ class RealSimTests(unittest.TestCase):
             self.assertTrue(dut.logs_truncated)
             self.assertEqual(len(dut.logs), 128)
 
+    def test_overlap_diagnostics_and_strict_mode(self):
+        design = Design(FIXTURE, "Overlap", cwd=self.cwd)
+        with design.sim(record="overlap.jsonl") as dut:
+            dut.poke(i=1)
+            self.assertEqual(dut.warnings[0]["code"], "W_SIM_UNIQUE")
+            self.assertEqual(dut.warnings[0]["path"], "Overlap.y")
+            self.assertFalse(dut.warnings_truncated)
+            dut.poke(i=0)
+            self.assertEqual(dut.warnings, ())
+        self.assertEqual(design.replay_session("overlap.jsonl").requests, 2)
+        with self.assertRaises(SimulationError) as raised:
+            with design.sim(strict_unique=True) as dut:
+                dut.poke(i=1)
+        self.assertTrue(raised.exception.terminal)
+        self.assertEqual(raised.exception.code, "runtime")
+
+    def test_recording_matches_source_settings_and_memory_before_driving(self):
+        source = self.cwd / "rom_test.syl"
+        source.write_text(
+            'cell Rom(clk: in Clock) -> q: UInt<8> {\n'
+            '    @mem_init_file("boot.hex") mem words: [4] UInt<8>\n'
+            '    q := mem_read_comb(words, 2)\n'
+            '}\n'
+        )
+        (self.cwd / "boot.hex").write_text("@2 5a\n")
+        (self.cwd / "other image.hex").write_text("@2 43\n")
+        rom = Design(source.name, "Rom", cwd=self.cwd)
+        with rom.sim(record="rom.jsonl") as dut:
+            dut.q.expect(0x5A)
+        with rom.sim(mem_init={"Rom.words": "other image.hex"}) as overlaid:
+            overlaid.q.expect(0x43)
+        alternate = Design(source.name, "Rom", cwd=self.cwd, resources={"boot.hex": "other image.hex"})
+        with alternate.sim() as configured:
+            configured.q.expect(0x43)
+        self.assertEqual(rom.replay_session("rom.jsonl").requests, 1)
+        with self.assertRaisesRegex(ReplayError, "selected design"):
+            alternate.replay_session("rom.jsonl")
+        with self.assertRaisesRegex(ReplayError, "selected design"):
+            rom.replay_session("rom.jsonl", fail_on_x=True)
+        # Same interface and identical expected value but different source.
+        source.write_text(source.read_text().replace("mem_read_comb(words, 2)", "0x5A"))
+        with self.assertRaisesRegex(ReplayError, "selected design"):
+            rom.replay_session("rom.jsonl")
+
+    def test_host_assertion_replays_only_accepted_requests(self):
+        with self.assertRaisesRegex(AssertionError, "host check"):
+            with self.skid.sim(record="host.jsonl") as dut:
+                dut.reset()
+                dut.buffered.head.expect(0)
+                raise AssertionError("host check")
+        report = self.skid.replay_session("host.jsonl")
+        self.assertIsNone(report.failure)
+        self.assertEqual(report.cycle, 1)
+
     def test_saved_instance_and_startup_diagnostics(self):
         cmd = [os.environ.get("SYLC", "sylc"), "instance", str(FIXTURE), "--top", "Sample"]
         subprocess.run(cmd + ["--param", "W=77", "--out", "saved.json"], cwd=self.cwd, check=True)
