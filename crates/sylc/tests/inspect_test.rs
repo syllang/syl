@@ -1,6 +1,9 @@
 #[path = "inspect_test/focus_test.rs"]
 mod focus_test;
 
+#[path = "inspect_test/pages_test.rs"]
+mod pages_test;
+
 #[path = "support/installed_test.rs"]
 mod installed_test;
 

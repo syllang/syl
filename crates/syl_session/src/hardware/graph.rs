@@ -221,13 +221,27 @@ impl Graph {
     }
 
     pub fn describe(&self, id: usize, token: &CancellationToken) -> Result<Signal> {
+        self.describe_range(id, 0..usize::MAX, token)
+    }
+
+    /// Direct dependencies are ordered by drivers, then consumers. Slice
+    /// adjacency lists before allocating any dependency descriptions.
+    pub fn describe_range(
+        &self,
+        id: usize,
+        mut range: std::ops::Range<usize>,
+        token: &CancellationToken,
+    ) -> Result<Signal> {
         check(token)?;
         let mut signal = self.nodes[id].signal.clone();
         for (direction, list) in [
             (Direction::Upstream, &mut signal.drivers),
             (Direction::Downstream, &mut signal.consumers),
         ] {
-            for &index in self.incident(id, direction) {
+            let edges = self.incident(id, direction);
+            let local = range.start.min(edges.len())..range.end.min(edges.len());
+            range = range.start.saturating_sub(edges.len())..range.end.saturating_sub(edges.len());
+            for &index in &edges[local] {
                 check(token)?;
                 let edge = &self.edges[index];
                 let site = &self.sites[edge.site];

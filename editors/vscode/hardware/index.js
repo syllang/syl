@@ -3,7 +3,8 @@
 const vscode = require('vscode')
 const { inspect, updateLockErrors } = require('./request')
 const { registerEmbeddedSources, openReport, sampleTrace, followMapping } = require('./reportView')
-const { hardwareTree, navigationTargets } = require('./model')
+const { hardwareTree, allNavigationTargets } = require('./model')
+const { stale } = require('./pages')
 const { HardwareView, revealSource, sourceLocations } = require('./view')
 
 const views = {
@@ -49,6 +50,7 @@ function registerHardware(context, client, onWatchedInput) {
   function invalidate() {
     if (pending?.kind === 'live') pending.cancel()
     if (view.origin?.document) {
+      delete view.origin.pages
       const message = lockErrors.size ? lockMessage : 'Syl project inputs changed. Refresh to inspect the current design.'
       if (view.roots.length || view.tree.message !== message) view.clear(message)
     }
@@ -96,7 +98,7 @@ function registerHardware(context, client, onWatchedInput) {
     }
   }
 
-  function run({ mode, document, selection, signal, top }) {
+  function run({ mode, document, selection, signal, top }, continuation) {
     if (lockErrors.size) throw new Error(lockMessage)
     // The active end of a forward selection lies outside a half-open symbol.
     const position = selection?.start
@@ -106,6 +108,7 @@ function registerHardware(context, client, onWatchedInput) {
       if (sendingInputs) await sendingInputs
       if (active.token.isCancellationRequested) return
       if (document.isClosed) {
+        if (continuation) throw stale()
         if (document.isUntitled) throw new Error('The source buffer is closed.')
         document = await vscode.workspace.openTextDocument(document.uri)
       }
@@ -146,7 +149,16 @@ function registerHardware(context, client, onWatchedInput) {
           })
         )
         try {
-          if (current()) return await inspect(client, params, vscode.window.showQuickPick, active.token)
+          const load = page => current()
+            ? inspect(client, params, vscode.window.showQuickPick, active.token, page)
+            : undefined
+          const result = await load(continuation)
+          if (result && (mode === 'drivers' || mode === 'consumers')) {
+            const targets = await allNavigationTargets(result, mode, load)
+            if (!targets) return
+            return { selected: result.selected, targets }
+          }
+          return result
         } finally {
           subscriptions.dispose()
         }
@@ -158,7 +170,7 @@ function registerHardware(context, client, onWatchedInput) {
       }
       if (!data) return
       if (mode === 'drivers' || mode === 'consumers') {
-        const targets = navigationTargets(data, mode)
+        const { targets } = data
         if (!targets.length) {
           vscode.window.showInformationMessage('No source locations for ' + mode + ' of ' + data.selected + '.')
         } else if (targets.length === 1) {
@@ -171,7 +183,7 @@ function registerHardware(context, client, onWatchedInput) {
         }
         return
       }
-      const origin = { mode, document, top: data.top, signal: data.selected || undefined, overlays }
+      const origin = { mode, document, top: data.top, signal: data.selected || undefined, overlays, pages: data.pages }
       const empty = mode === 'cdc' ? 'No clock domain crossings reported.' : 'No items reported.'
       await view.show(views[mode] + ' · ' + data.top, hardwareTree(mode, data), origin, empty)
     })
@@ -193,6 +205,10 @@ function registerHardware(context, client, onWatchedInput) {
       return
     }
     return run(fromEditor('signal'))
+  })
+  register('syl.hardware.page', node => {
+    const link = view.items.has(node) && view.origin?.pages?.[node.page]
+    if (link) return run(view.origin, link)
   })
   register('syl.hardware.open', node => {
     if (view.items.has(node)) return revealSource(node.location, () => view.items.has(node))

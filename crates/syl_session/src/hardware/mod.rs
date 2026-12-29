@@ -12,6 +12,7 @@ mod focus;
 mod graph;
 mod location;
 mod model;
+mod pages;
 mod paths;
 
 pub use focus::{FOCUS_SCHEMA_VERSION, FocusedInspection};
@@ -20,6 +21,9 @@ pub use model::{
     BitRange, CombinationalPath, Crossing, CrossingEvidence, CrossingKind, Dependency, Direction,
     EdgeKind, Inspection, Instance, InstanceKind, Latency, LatencyReason, PathStop, Reset,
     ResetMode, ResetPolarity, Role, SCHEMA_VERSION, Signal, SignalKind,
+};
+pub use pages::{
+    DependencyPage, DocumentPage, DocumentTarget, MAX_PAGE_SIZE, PageInfo, PageRequest,
 };
 pub use syl_elab::specialization::{Bindings, ParamValue, dimension};
 
@@ -64,6 +68,10 @@ pub enum HardwareError {
     UnknownTop { name: String },
     #[error("ambiguous hardware top. Choose one of {}", candidates.join(", "))]
     AmbiguousTop { candidates: Vec<String> },
+    #[error("invalid inspection cursor. Use the next cursor from the preceding page")]
+    InvalidCursor,
+    #[error("inspection cursor expired or belongs to a different query. Restart at the first page")]
+    StaleCursor,
     #[error("focused inspection requires a signal")]
     MissingSignal,
     #[error("unknown signal `{name}`")]
@@ -113,6 +121,7 @@ pub struct HardwareIndex {
     hierarchy: BTreeMap<String, Instance>,
     graph: Graph,
     cursor: CursorIndex,
+    page_snapshot: String,
     cdc_edges: Vec<Crossing>,
 }
 
@@ -162,12 +171,14 @@ impl HardwareIndex {
         let (mut graph, hierarchy) = builder.specialize(&top, parameters)?;
         let cdc_edges = analysis::analyze(&mut graph, token)?;
         let cursor = CursorIndex::build(snapshot, &graph, token)?;
+        let page_snapshot = pages::snapshot_id(snapshot, uri, &top, parameters, token)?;
         check(token)?;
         Ok(Self {
             top,
             hierarchy,
             graph,
             cursor,
+            page_snapshot,
             cdc_edges,
         })
     }

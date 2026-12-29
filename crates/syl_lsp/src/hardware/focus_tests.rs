@@ -15,6 +15,7 @@ async fn opt_in_focus_preserves_version_one_and_rejects_missing_selectors() {
     );
     assert_eq!(extensions["sylInspectFocus"]["version"], 2);
     assert_eq!(extensions["sylInspectFocus"]["method"], "syl/inspect");
+    assert_eq!(extensions["sylInspectFocus"]["maxPageSize"], 256);
     let reply = inspect(&mut client, 2, json!({"focus":true})).await;
     assert_eq!(reply["error"]["code"], -32602, "{reply}");
 }

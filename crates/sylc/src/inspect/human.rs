@@ -23,7 +23,20 @@ pub(super) fn render(report: &Inspection) -> Result<String, fmt::Error> {
 pub(super) fn render_focus(report: &FocusedInspection) -> Result<String, fmt::Error> {
     let mut out = String::new();
     writeln!(out, "Top module {}", report.top)?;
-    describe(&mut out, &report.signals[0])?;
+    let signal = &report.signals[0];
+    describe(&mut out, signal)?;
+    if let Some(page) = &report.page {
+        let shown = signal.drivers.len() + signal.consumers.len();
+        writeln!(
+            out,
+            "    dependencies {shown} of {}, offset {} ({} drivers, {} consumers)",
+            page.info.total, page.info.offset, page.drivers, page.consumers
+        )?;
+        writeln!(out, "    snapshot {}", page.info.snapshot)?;
+        if let Some(cursor) = &page.info.next {
+            writeln!(out, "    continue with --cursor {cursor}")?;
+        }
+    }
     paths(&mut out, &report.paths, report.truncated)?;
     writeln!(
         out,

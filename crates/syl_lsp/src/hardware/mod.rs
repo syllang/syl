@@ -10,8 +10,9 @@ use syl_query::{DocumentSymbolKind, EditorQueries};
 use syl_session::{
     AnalysisSnapshot, CancellationToken, DocumentOrigin, DocumentUri,
     hardware::{
-        Bindings, FOCUS_SCHEMA_VERSION, FocusedInspection, HardwareError, InspectOptions,
-        Inspection, ParamValue, SCHEMA_VERSION,
+        Bindings, DocumentPage, DocumentTarget, FOCUS_SCHEMA_VERSION, FocusedInspection,
+        HardwareError, InspectOptions, Inspection, MAX_PAGE_SIZE, PageInfo, PageRequest,
+        ParamValue, SCHEMA_VERSION,
     },
 };
 use syl_span::Span;
@@ -25,7 +26,7 @@ pub(super) const METHOD: &str = "syl/inspect";
 pub(super) fn capabilities() -> Value {
     json!({
         "sylInspect": {"method": METHOD, "version": SCHEMA_VERSION},
-        "sylInspectFocus": {"method": METHOD, "version": FOCUS_SCHEMA_VERSION},
+        "sylInspectFocus": {"method": METHOD, "version": FOCUS_SCHEMA_VERSION, "maxPageSize": MAX_PAGE_SIZE},
     })
 }
 
@@ -37,6 +38,8 @@ pub(super) struct InspectParams {
     signal: Option<String>,
     #[serde(default)]
     focus: bool,
+    page_size: Option<usize>,
+    cursor: Option<String>,
     top: Option<String>,
     #[serde(default)]
     parameters: BTreeMap<String, Parameter>,
@@ -69,10 +72,18 @@ impl Parameter {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(super) enum InspectReply {
-    ChooseTop { candidates: Vec<String> },
-    ChooseSignal { candidates: Vec<String> },
+    ChooseTop {
+        candidates: Vec<String>,
+    },
+    ChooseSignal {
+        candidates: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        page: Option<PageInfo>,
+    },
     NoSignal,
-    Inspection { inspection: Report },
+    Inspection {
+        inspection: Report,
+    },
 }
 
 #[derive(Serialize)]
@@ -89,6 +100,19 @@ impl SylLanguageServer {
         }
         if params.focus && params.signal.is_none() && params.position.is_none() {
             return Err(Error::invalid_params("Focus requires a signal or position"));
+        }
+        if params.page_size.is_some() && !params.focus {
+            return Err(Error::invalid_params("pageSize requires focus"));
+        }
+        if let Some(size) = params.page_size
+            && !(1..=MAX_PAGE_SIZE).contains(&size)
+        {
+            return Err(Error::invalid_params(format!(
+                "pageSize must be in 1..={MAX_PAGE_SIZE}"
+            )));
+        }
+        if params.cursor.is_some() && params.page_size.is_none() {
+            return Err(Error::invalid_params("cursor requires pageSize"));
         }
         let scheduler = Arc::clone(&self.drc_scheduler);
         self.editor_request(CancellationSlot::Hardware, move |snapshot, token| {
@@ -148,6 +172,9 @@ impl InspectParams {
         if let Err(HardwareError::UnknownTop { name }) = &index {
             let candidates = top_documents(snapshot, name, token)?;
             if candidates.len() > 1 {
+                if self.cursor.is_some() {
+                    return Err(Error::content_modified());
+                }
                 return Ok(InspectReply::ChooseTop {
                     candidates: candidates.into_keys().collect(),
                 });
@@ -159,6 +186,9 @@ impl InspectParams {
         let index = match index {
             Ok(index) => index,
             Err(HardwareError::AmbiguousTop { candidates, .. }) => {
+                if self.cursor.is_some() {
+                    return Err(Error::content_modified());
+                }
                 return Ok(InspectReply::ChooseTop { candidates });
             }
             Err(error) => return Err(hardware_error(error)),
@@ -170,6 +200,21 @@ impl InspectParams {
         if let Some(paths) = self.max_paths {
             options.max_paths = paths;
         }
+        if let Some(size) = self.page_size {
+            options.signal = self.signal;
+            let page = PageRequest {
+                size,
+                cursor: self.cursor.as_deref(),
+            };
+            let target = DocumentTarget {
+                uri: &uri,
+                position,
+            };
+            return index
+                .inspect_document_page(target, &options, page, token)
+                .map_err(hardware_error)
+                .and_then(page_reply);
+        }
         options.signal = if let Some(position) = position {
             let signals = index.signals_at(&uri, position);
             match signals.as_slice() {
@@ -177,7 +222,10 @@ impl InspectParams {
                 [signal] => Some((*signal).to_owned()),
                 _ => {
                     let candidates = signals.into_iter().map(str::to_owned).collect();
-                    return Ok(InspectReply::ChooseSignal { candidates });
+                    return Ok(InspectReply::ChooseSignal {
+                        candidates,
+                        page: None,
+                    });
                 }
             }
         } else {
@@ -195,6 +243,25 @@ impl InspectParams {
             ))
         };
         Ok(InspectReply::Inspection { inspection })
+    }
+}
+
+fn page_reply(result: DocumentPage) -> Result<InspectReply> {
+    match result {
+        DocumentPage::Inspection(inspection) => Ok(InspectReply::Inspection {
+            inspection: Report::Focused(inspection),
+        }),
+        DocumentPage::Candidates { candidates, page } => {
+            if candidates.is_empty() {
+                Ok(InspectReply::NoSignal)
+            } else {
+                Ok(InspectReply::ChooseSignal {
+                    candidates,
+                    page: Some(page),
+                })
+            }
+        }
+        _ => Err(Error::internal_error()),
     }
 }
 
@@ -226,7 +293,9 @@ fn top_documents(
 fn hardware_error(error: HardwareError) -> Error {
     match error {
         HardwareError::Cancelled => Error::request_cancelled(),
+        HardwareError::StaleCursor => Error::content_modified(),
         HardwareError::UnknownTop { .. }
+        | HardwareError::InvalidCursor
         | HardwareError::MissingSignal
         | HardwareError::UnknownSignal { .. }
         | HardwareError::InvalidLimit { .. } => Error::invalid_params(error.to_string()),

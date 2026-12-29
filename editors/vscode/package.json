@@ -117,7 +117,7 @@
       }
     }
   },
-  "scripts": { "test": "node --test tests/smoke.test.js tests/hardware.test.js tests/report.test.js" },
+  "scripts": { "test": "node --test tests/smoke.test.js tests/hardware.test.js tests/report.test.js tests/pages.test.js" },
   "dependencies": { "vscode-languageclient": "^9.0.1" },
   "devDependencies": { "vscode-jsonrpc": "8.2.0", "vscode-oniguruma": "^2.0.1", "vscode-textmate": "^9.2.0" }
 }

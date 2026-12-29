@@ -20,6 +20,19 @@
       "description": "Crossings whose source or destination data endpoint or clock is the selected signal.",
       "type": "array", "items": {"$ref": "inspect-v1.schema.json#/$defs/crossing"}
     },
-    "cdc_edges_total": {"type": "integer", "minimum": 0}
+    "cdc_edges_total": {"type": "integer", "minimum": 0},
+    "page": {
+      "description": "Present only when pagination was requested. The signal lists contain a contiguous slice of direct dependencies in v1 order, all drivers followed by all consumers. Paths and their truncation flag are independent. Without this field both dependency lists are complete.",
+      "type": "object",
+      "required": ["snapshot", "offset", "total", "next", "drivers", "consumers"],
+      "properties": {
+        "snapshot": {"type": "string", "minLength": 1, "description": "Specialized snapshot identity. Discard accumulated pages if it changes."},
+        "offset": {"type": "integer", "minimum": 0},
+        "total": {"type": "integer", "minimum": 0, "description": "Total direct dependencies across both directions."},
+        "next": {"type": ["string", "null"], "minLength": 1, "description": "Opaque continuation for the same query and page size, or null on the last page."},
+        "drivers": {"type": "integer", "minimum": 0, "description": "Total drivers over all pages."},
+        "consumers": {"type": "integer", "minimum": 0, "description": "Total consumers over all pages."}
+      }
+    }
   }
 }

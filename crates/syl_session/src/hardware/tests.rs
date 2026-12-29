@@ -543,3 +543,6 @@ fn traversal_stops_on_a_repeated_endpoint_in_each_direction() {
 
 #[path = "focus_tests.rs"]
 mod focus_tests;
+
+#[path = "pages_tests.rs"]
+mod pages_tests;

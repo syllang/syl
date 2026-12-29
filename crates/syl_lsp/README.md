@@ -70,6 +70,14 @@ version 2 can send `focus: true` with a signal ID or position. The
 `inspection` payload follows the [focused schema](../../api/inspect-v2.schema.json).
 The default request and the top and instance choice flows retain v1 behavior.
 
+If `experimental.sylInspectFocus.maxPageSize` is advertised, focused requests
+may set `pageSize` from 1 through that limit. Read `page` on `chooseSignal`
+or `inspection.page` on a signal result. Both contain `snapshot`, zero-based
+`offset`, `total` and `next`. Continue with the same parameters and `cursor`
+set to `next` until it is null. Clear the cursor before requesting a chosen
+signal. Restart after a stale continuation (`-32801`). Malformed cursors and
+unsupported limits return `-32602`.
+
 Initialization discovers the nearest `syl.toml` above the primary workspace root,
 including search roots and trusted opaque summaries. Without a manifest, every
 workspace folder is a local import root. Run `syl_lsp --no-std` to disable

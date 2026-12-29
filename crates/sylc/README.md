@@ -105,6 +105,10 @@ occurrence.
   schema](../../api/inspect-v1.schema.json). Add `--focus` with `--signal ID` to keep only
   the selected instance and its ancestors, plus crossings involving that signal.
   `--focus --json` uses the [focused schema](../../api/inspect-v2.schema.json).
+  Add `--page-size N` (1–256) to page direct drivers followed by consumers.
+  Repeat with the same options and `--cursor TOKEN` from `page.next` until
+  it is null. A changed design or selection invalidates the cursor. Path
+  enumeration has its own `--max-depth` and `--max-paths` limits.
 - `sylc trace --vcd FILE` inspects four-state signals. Passing Syl sources requires
   `--top NAME`. Repeat `--signal PATH` to select signals and add `--changes` to list
   transitions. `--compare OTHER.vcd` compares settled timestamps by default. Use `--by-tick`
