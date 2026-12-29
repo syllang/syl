@@ -147,6 +147,7 @@ impl SylcApp {
             match &mode {
                 RunMode::Instance(_) | RunMode::Sim(_) | RunMode::Check(_) | RunMode::Build(_) | RunMode::Synth(_) => {}
                 RunMode::Case(_, _) => {}
+                RunMode::Trace(options) if options.top.is_some() => {}
                 RunMode::Test(options) if options.bench.plan.is_some() => {}
                 _ => return Err("--resource requires a selected instance or a command that consumes memory images".into()),
             }

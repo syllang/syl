@@ -4,7 +4,6 @@ use super::{Result, TraceArgs, error, provenance, report::Report, rtl};
 use crate::{
     instance::Concrete,
     project::{Analysis, missing_graph},
-    sim,
     source_map::{RtlMap, SourceFile},
 };
 use serde::Serialize;
@@ -72,8 +71,14 @@ impl<'a> Links<'a> {
         let mut alternate_roots = vec![module.name().to_owned(), module.canonical_path().join(".")];
         alternate_roots.dedup();
         alternate_roots.retain(|name| !name.is_empty() && name != top);
-        let (design, bindings) = SimDesign::from_hwir_with_bindings(hwir, top, &target.parameters)
-            .map_err(sim::design_error)?;
+        let (design, bindings) = SimDesign::from_hwir_with_bindings_and_images(
+            hwir,
+            top,
+            &target.parameters,
+            |declared| analysis.read_image(declared),
+        )
+        .map_err(|e| analysis.load_error(e))?;
+        analysis.validate_resources(&design)?;
         let map = options
             .source_map
             .as_deref()

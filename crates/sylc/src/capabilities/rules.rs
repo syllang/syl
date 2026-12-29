@@ -74,6 +74,7 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
             "FILE_OR_DIR": ["--top", "--instance"], "--manifest": ["--top", "--instance"],
             "--no-std": ["--top", "--instance"], "--std-root": ["--top", "--instance"],
             "--package-root": ["--top", "--instance"], "--witness": ["--top", "--instance"],
+            "--resource": ["--top", "--instance"],
         }, "value_restrictions": [{
             "when_any": ["--witness"], "allowed_values": {"--edge": ["rising"]},
         }]}),
