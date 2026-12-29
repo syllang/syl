@@ -76,3 +76,19 @@ fn excessive_expression_trees_are_rejected_before_launching_a_tool() {
         assert!(matches!(job.prove(), Err(Error::Invalid(_))));
     }
 }
+
+#[test]
+fn repeating_an_enable_cannot_drop_an_earlier_constraint() {
+    let design = syltest::Design::new("unavailable.syl", "Top").sylc("missing-sylc");
+    for property in [
+        Property::assert("check", port("q")),
+        Property::assume("hold", port("en")),
+        Property::cover("reach", port("q")),
+    ] {
+        let bad = property.when(bits("0")).when(bits("1"));
+        let error = serde_json::to_value(&bad).unwrap_err();
+        assert!(error.to_string().contains(".and()"));
+        let result = design.formal().property(bad).prove();
+        assert!(matches!(result, Err(Error::Invalid(reason)) if reason.contains(".and()")));
+    }
+}

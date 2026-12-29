@@ -156,3 +156,22 @@ fn bad_assumptions_are_not_solver_failures() -> Result<()> {
     assert!(matches!(result, Err(Error::Process { .. })), "{result:?}");
     Ok(())
 }
+
+#[test]
+fn a_combined_false_enable_preserves_the_counterexample() -> Result<()> {
+    let tmp = tempdir()?;
+    let design = delay();
+    let assumption = Property::assume("hold", port("stall"));
+    let repeated = job(&design, tmp.path().join("repeated"))
+        .property(assumption.clone().when(bits("0")).when(bits("1")))
+        .assert("claim", port("stall"))
+        .prove();
+    assert!(matches!(repeated, Err(Error::Invalid(_))));
+    assert!(!tmp.path().join("repeated").exists());
+    let combined = job(&design, tmp.path().join("combined"))
+        .property(assumption.when(bits("0").and(bits("1"))))
+        .assert("claim", port("stall"))
+        .prove()?;
+    assert_eq!(combined.counterexample()?.failure.path, "property.claim");
+    Ok(())
+}

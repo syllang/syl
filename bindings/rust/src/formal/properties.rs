@@ -81,7 +81,35 @@ pub struct Property {
     name: String,
     expr: Expr,
     #[serde(skip_serializing_if = "Option::is_none")]
-    enable: Option<Expr>,
+    enable: Option<Enable>,
+}
+
+#[derive(Debug, Clone)]
+enum Enable {
+    Condition(Expr),
+    Repeated,
+}
+
+impl Enable {
+    fn expr(&self) -> Result<&Expr> {
+        match self {
+            Self::Condition(condition) => Ok(condition),
+            Self::Repeated => Err(Error::Invalid(
+                "property.when() may only be called once. Combine conditions with .and()".into(),
+            )),
+        }
+    }
+}
+
+impl Serialize for Enable {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        self.expr()
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -121,9 +149,13 @@ impl Property {
         matches!(self.kind, Kind::Cover).then_some(&self.name)
     }
 
-    /// Sample this property only when the enable is high.
+    /// Sample this property only when the enable is high. Set one enable
+    /// per property. Use [`Expr::and`] to combine multiple conditions.
     pub fn when(mut self, enable: Expr) -> Self {
-        self.enable = Some(enable);
+        self.enable = Some(match self.enable {
+            None => Enable::Condition(enable),
+            Some(_) => Enable::Repeated,
+        });
         self
     }
 }
@@ -141,7 +173,7 @@ pub(super) fn document(properties: &[Property]) -> Result<Option<serde_json::Val
     for property in properties {
         check_size(&property.expr, 1, &mut nodes)?;
         if let Some(enable) = &property.enable {
-            check_size(enable, 1, &mut nodes)?;
+            check_size(enable.expr()?, 1, &mut nodes)?;
         }
     }
     Ok(Some(

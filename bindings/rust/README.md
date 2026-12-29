@@ -176,7 +176,9 @@ literals using `port("q")` and `bits("0011")`. Compose expressions with
 `eq`, `neq`, `!`, `and`, `or` and `implies`. The compiler checks widths and
 names. Formal sampling occurs before active rising edges. A property with
 `past()` skips the first active sample and can refer back one edge.
-Assumptions, including their enables, may only constrain inputs. Clocks
+Use a single `.when(a.and(b))` to require both conditions. Repeating
+`.when()` on one property is an error. Assumptions, including their
+enables, may only constrain inputs. Clocks
 and resets are managed by the formal harness. Choose one coverage goal
 per cover run. One job may include up to 64 properties, with 32 levels
 of nesting and 1,024 total expression nodes including enables.
