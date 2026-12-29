@@ -620,8 +620,17 @@ cell Top<N:nat=2, M:nat=N+1>(q:in [pow2(M)]Bit, d:out Bit) {
     place Leaf<M>(q:q, d:d)
 }";
 
+fn instance_project(source: &str, top: &str, params: Value, step: Value) -> TestProject {
+    let p = TestProject::new();
+    p.write("top.syl", source);
+    let plan = json!({"schema_version":1, "top":top, "params":params, "steps":[step]});
+    p.write("plan.json", &plan.to_string());
+    p
+}
+
 #[test]
 fn plan_instance_errors_match_check_and_sim_before_writing_any_case() {
+    const JSON: &str = "--diagnostics-format=json";
     const WRITE: &str = "cell Leaf<K:nat=3>(q:inout [pow2(K)]Bit, d:in Bit) { q[7] := d }
 cell Top<N:nat=2, M:nat=N+1>(q:inout [pow2(M)]Bit, d:in Bit) {
     place Leaf<M>(q:q, d:d)
@@ -630,24 +639,12 @@ cell Top<N:nat=2, M:nat=N+1>(q:inout [pow2(M)]Bit, d:in Bit) {
         (READ, json!({"drive":{"q":0}, "expect":{"d":0}})),
         (WRITE, json!({"drive":{"d":0}, "expect":{"q":"0zzz"}})),
     ] {
-        let p = TestProject::new();
-        p.write("top.syl", source);
-        let plan = json!({"schema_version":1,"top":"Top","params":{"N":1},"steps":[step]});
-        p.write("plan.json", &plan.to_string());
+        let p = instance_project(source, "Top", json!({"N":1}), step);
         let previous = p.write("previous_test.json", "keep");
-
         let run = |cmd| {
             p.run(
                 "",
-                &[
-                    cmd,
-                    "top.syl",
-                    "--top",
-                    "Top",
-                    "--param",
-                    "N=1",
-                    "--diagnostics-format=json",
-                ],
+                &[cmd, "top.syl", "--top", "Top", "--param", "N=1", JSON],
             )
         };
         let check = run("check");
@@ -677,16 +674,11 @@ cell Top<N:nat=2, M:nat=N+1>(q:inout [pow2(M)]Bit, d:in Bit) {
 
 #[test]
 fn plan_instance_checks_preserve_top_spelling_defaults_and_failure_evidence() {
-    let p = TestProject::new();
-    p.write("top.syl", READ);
     for (top, expected) in [("Top", 0), ("top.Top", 0), ("Top", 1)] {
-        let plan = json!({
-            "schema_version":1, "top":top, "params":{"N":2},
-            "steps":[{"drive":{"q":0}, "expect":{"d":expected}}]
-        });
-        p.write("plan.json", &plan.to_string());
-        let case_name = format!("{top}_{expected}_test.json");
-        let out = test(&p, &["--case-out", &case_name]);
+        let step = json!({"drive":{"q":0}, "expect":{"d":expected}});
+        let p = instance_project(READ, top, json!({"N":2}), step);
+        let case_name = "run_test.json";
+        let out = test(&p, &["--case-out", case_name]);
         let result = results(&out);
         assert_eq!(result["top"], top);
         assert_eq!(result["ticks"], 1);
@@ -709,14 +701,9 @@ fn plan_instance_checks_preserve_top_spelling_defaults_and_failure_evidence() {
 
 #[test]
 fn plan_instance_selection_and_parameter_errors_keep_the_simulation_code() {
-    let p = TestProject::new();
-    p.write("top.syl", READ);
     for (top, params) in [("Top", json!({"UNKNOWN": 2})), ("Unknown", json!({"N": 2}))] {
-        let plan = json!({
-            "schema_version":1, "top":top, "params":params,
-            "steps":[{"drive":{"q":0}, "expect":{"d":0}}]
-        });
-        p.write("plan.json", &plan.to_string());
+        let step = json!({"drive":{"q":0}, "expect":{"d":0}});
+        let p = instance_project(READ, top, params, step);
         let out = test(&p, &[]);
         failure(&out);
         assert_eq!(report(&out)["diagnostics"][0]["code"], "E_SIM");
