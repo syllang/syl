@@ -88,6 +88,7 @@ fn hw_dimensions_keep_shift_clog2_and_ternary_spellings() {
     let env = Bindings::from([("N".into(), ParamValue::Nat(9))]);
     for (text, expected) in [
         ("$clog2(N)", 4),
+        ("call($clog2,N)", 4),
         ("$clog2((65'(N) << 65'd34))", 38),
         ("(65'(N) + 65'd4294967296)", 4294967305),
         ("65'd18446744073709551615", u64::MAX),

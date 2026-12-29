@@ -173,7 +173,7 @@ impl Parser<'_> {
     }
 
     fn atom(&mut self) -> Result<u64> {
-        if self.eat("$clog2(") {
+        if self.eat("$clog2(") || self.eat("call($clog2,") {
             let n = self.infix(0)?;
             self.expect(")")?;
             return Ok(u64::from(64 - n.saturating_sub(1).leading_zeros()));

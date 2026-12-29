@@ -1,0 +1,176 @@
+#[path = "support/packed_test.rs"]
+mod packed;
+
+#[test]
+fn specialized_inout_writes_must_fit_the_selected_bus() {
+    for write in [
+        "q[7] := d",
+        "if K <= 3 { q[7] := d } else { q[0] := d }",
+        "if K > 3 { q[0] := d } else { q[7] := d }",
+    ] {
+        let source = format!(
+            "cell Drive<K: nat = 3>(q: inout [pow2(K)] Bit, d: in Bit) {{
+                {write}
+            }}
+            cell Top(q: inout [4] Bit, d: in Bit) {{ place Drive<2>(q: q, d: d) }}"
+        );
+        packed::reject(&source, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+    }
+}
+
+#[test]
+fn inactive_write_leaves_the_other_pins_floating() {
+    let source = "cell Drive<K: nat = 3>(q: inout [pow2(K)] Bit, d: in Bit) {
+        if K == 3 { q[7] := d } else { q[0] := d }
+    }
+    cell Top(q: inout [4] Bit, d: in Bit, tap: out Bit) {
+        place Drive<2>(q: q, d: d)
+        tap := q[0]
+    }";
+    let stimulus: Vec<_> = (0..2)
+        .map(|d| serde_json::json!({"drive": {"d": d}, "expect": {"tap": d}}))
+        .collect();
+    packed::verify(
+        source,
+        &stimulus,
+        r#"module bench;
+            wire [3:0] q;
+            reg d;
+            wire tap;
+            Top dut(.*);
+            initial begin
+                for (int i = 0; i < 2; ++i) begin
+                    d = i[0];
+                    #1;
+                    if (tap !== d || q !== {3'bzzz,d}) $fatal(1, "wrong bus %b", q);
+                end
+                $finish;
+            end
+        endmodule"#,
+    );
+}
+
+const LEAF: &str = "cell Leaf<K: nat = 3>(x: in [pow2(K)] Bit, y: out Bit) { y := x[7] }";
+
+#[test]
+fn forward_explicit_parameters_and_resolve_defaults_in_their_own_scope() {
+    for (formals, actual, length, local, forwarded) in [
+        ("K: nat = 3", 2, "K", "", "K"),
+        ("N: nat = 3", 2, "N", "", "N"),
+        ("N: nat = 2, M: nat = N + 1", 1, "M", "", "M"),
+        ("N: nat = 2", 1, "N + 1", "const W: nat = N + 1", "W"),
+        ("N: nat = 8", 4, "clog2(N)", "", "clog2(N)"),
+    ] {
+        let source = format!(
+            "{LEAF}
+            cell Wrap<{formals}>(x: in [pow2({length})] Bit, y: out Bit) {{
+                {local}
+                place Leaf<{forwarded}>(x: x, y: y)
+            }}
+            cell Top(x: in [4] Bit, y: out Bit) {{ place Wrap<{actual}>(x: x, y: y) }}"
+        );
+        packed::reject(&source, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+        packed::reject(&source, "parameters supplied by this placement");
+    }
+    let top = format!(
+        "{LEAF}
+        cell Top<N: nat = 2>(x: in [pow2(N)] Bit, y: out Bit) {{ place Leaf<N>(x: x, y: y) }}"
+    );
+    packed::reject(&top, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+}
+
+#[test]
+fn selected_parents_propagate_child_conditions_and_local_signal_widths() {
+    let leaf = "cell Local<K: nat = 3, USE: bool = false>(q: out Bit) {
+        signal lanes: [pow2(K)] Bit := zero<[pow2(K)] Bit>()
+        if USE { q := lanes[7] } else { q := lanes[0] }
+    }";
+    for body in [
+        "if ACTIVE { place Local<2, true>(q: q) } else { q := zero<Bit>() }",
+        "if not ACTIVE { q := zero<Bit>() } else { place Local<2, true>(q: q) }",
+        "place Local<2, ACTIVE>(q: q)",
+    ] {
+        let source = format!(
+            "{leaf}
+            cell Wrap<ACTIVE: bool = false>(q: out Bit) {{ {body} }}
+            cell Top(a: out Bit, b: out Bit) {{
+                place Wrap<false>(q: a)
+                place Wrap<true>(q: b)
+            }}"
+        );
+        packed::reject(&source, "E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS");
+    }
+}
+
+#[test]
+fn unknown_outer_parameters_do_not_select_branches_or_capture_inner_defaults() {
+    use packed::simulation_dir::{SimulationDir, run};
+    use std::{fs, process::Command};
+
+    let work = SimulationDir::new("unknown_parent");
+    for top in [
+        "cell Top<A: bool>(x: in [4] Bit, y: out Bit) {
+            if A { place Leaf<2>(x: x, y: y) } else { y := x[0] }
+        }",
+        "cell Wrap<K: nat = 2>(x: in [pow2(K)] Bit, y: out Bit) {
+            place Leaf<K>(x: x, y: y)
+        }
+        cell Top<K: nat>(x: in [pow2(K)] Bit, y: out Bit) {
+            place Wrap<K>(x: x, y: y)
+        }",
+    ] {
+        fs::write(work.0.join("unknown_test.syl"), format!("{LEAF}\n{top}")).unwrap();
+        for args in [
+            &["check", "unknown_test.syl"][..],
+            &["emit", "unknown_test.syl", "--out", "unknown_test.sv"][..],
+        ] {
+            run(
+                Command::new(env!("CARGO_BIN_EXE_sylc"))
+                    .current_dir(&work.0)
+                    .args(args),
+                "analyze unresolved parent parameters",
+            );
+        }
+    }
+}
+
+#[test]
+fn selected_bindings_override_unused_parent_defaults_and_keep_siblings_distinct() {
+    let source = format!(
+        "{LEAF}
+        cell Wrap<K: nat = 2, ACTIVE: bool = true>(x: in [pow2(K)] Bit, y: out Bit) {{
+            if ACTIVE {{ place Leaf<K>(x: x, y: y) }} else {{ y := x[0] }}
+        }}
+        cell Top(x: in [8] Bit, z: in [4] Bit, a: out Bit, b: out Bit) {{
+            place Wrap<3, true>(x: x, y: a)
+            place Wrap<2, false>(x: z, y: b)
+        }}"
+    );
+    let stimulus: Vec<_> = (0..4)
+        .map(|i| {
+            serde_json::json!({
+                "drive": {"x": (i & 1) << 7, "z": i >> 1},
+                "expect": {"a": i & 1, "b": i >> 1}
+            })
+        })
+        .collect();
+    packed::verify(
+        &source,
+        &stimulus,
+        r#"module bench;
+            reg [7:0] x;
+            reg [3:0] z;
+            wire a, b;
+            Top dut(.*);
+            initial begin
+                for (int i = 0; i < 4; ++i) begin
+                    x = (i & 1) << 7;
+                    z = i >> 1;
+                    #1;
+                    if ({b,a} !== i[1:0]) $fatal(1, "wrong siblings at %d", i);
+                end
+                $finish;
+            end
+        endmodule"#,
+    );
+}

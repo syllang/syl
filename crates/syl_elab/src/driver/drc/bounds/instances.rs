@@ -1,13 +1,18 @@
 //! A projection checked against the declared default also has to fit
 //! each placement that supplies a concrete width.
+mod hierarchy;
+
 use super::{DriverBoundsChecker, PlaceBounds};
 use crate::{
     CompileError, DriverError,
-    driver::DriverFacts,
-    eir::{EirDesign, EirGuardFrame, EirGuardLabel, EirInstance, EirItem, EirModule, EirOrigin},
+    driver::{DriveEffect, DriverFacts},
+    eir::{
+        EirBinaryOp, EirDesign, EirExpr, EirGuardFrame, EirGuardLabel, EirInstance, EirItem,
+        EirModule, EirOrigin, EirParamBind, EirUnaryOp,
+    },
     specialization::{Bindings, ParamValue, number},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 struct Projection<'a> {
     bounds: PlaceBounds<'a>,
@@ -20,74 +25,48 @@ impl DriverBoundsChecker<'_> {
         design: &EirDesign,
         facts: &DriverFacts,
     ) -> Vec<CompileError> {
-        let projections = Projection::for_reads(facts);
+        let projections = Projection::collect(facts);
         if projections.is_empty() {
             return vec![];
         }
-
-        let modules: BTreeMap<_, _> = design.modules().iter().map(|m| (m.name(), m)).collect();
-        let mut seen = BTreeSet::new();
-        let mut errors = Vec::new();
-        for instance in direct_instances(design) {
-            let name = instance.module();
-            let (Some(checks), Some(module)) = (projections.get(name), modules.get(name)) else {
-                continue;
-            };
-            let bindings = concrete_parameters(module, instance);
-            if !seen.insert((name, bindings.clone())) {
-                continue;
-            }
-            let choices = selected_branches(module, &bindings);
-            errors.extend(
-                checks
-                    .iter()
-                    .filter_map(|p| p.check(instance, &bindings, &choices)),
-            );
-        }
-        errors
+        hierarchy::check(design, &projections)
     }
-}
-
-// Skip placements inside unresolved generate blocks. They might not
-// exist for the parent specialization that would reach them.
-fn direct_instances(design: &EirDesign) -> Vec<&EirInstance> {
-    let mut instances = Vec::new();
-    let mut pending: Vec<_> = design.modules().iter().map(EirModule::items).collect();
-    while let Some(items) = pending.pop() {
-        for item in items {
-            match item {
-                EirItem::CellExpansion(e) => pending.push(e.items()),
-                EirItem::Instance(i) if !i.params().is_empty() => instances.push(i),
-                _ => {}
-            }
-        }
-    }
-    instances
 }
 
 impl<'a> Projection<'a> {
-    fn for_reads(facts: &'a DriverFacts) -> BTreeMap<&'a str, Vec<Self>> {
+    fn collect(facts: &'a DriverFacts) -> BTreeMap<&'a str, Vec<Self>> {
         let mut projections = BTreeMap::<_, Vec<_>>::new();
-        for read in facts.reads() {
-            let bounds = PlaceBounds::new(read.source_place(), read.guard(), facts.objects());
+        let reads = facts.reads().iter().map(|read| {
+            (
+                read.module(),
+                read.source_place(),
+                read.guard(),
+                read.origin(),
+            )
+        });
+        let writes = facts.drives().iter().map(|drive| {
+            let target = match drive.effect() {
+                DriveEffect::Continuous => drive.target_place(),
+                DriveEffect::Next { storage_target } => storage_target,
+            };
+            (drive.module(), target, drive.guard(), drive.origin())
+        });
+        for (module, place, guard, origin) in reads.chain(writes) {
+            let bounds = PlaceBounds::new(place, guard, facts.objects());
             if bounds.is_unprojected_place(bounds.place) {
                 continue;
             }
             let Some(width) = bounds.root_width() else {
                 continue;
             };
-            if let Some(default) = width.default_width()
-                && bounds.fits_width(default)
-                && !bounds.symbolic_projection_is_proven()
-            {
-                projections
-                    .entry(read.module())
-                    .or_default()
-                    .push(Projection {
-                        width: width.source(),
-                        origin: read.origin(),
-                        bounds,
-                    });
+            // An access inactive in the default configuration can become
+            // active on an override, even when it exceeds the default width.
+            if width.default_width().is_some() && !bounds.symbolic_projection_is_proven() {
+                projections.entry(module).or_default().push(Projection {
+                    width: width.source(),
+                    origin,
+                    bounds,
+                });
             }
         }
         projections
@@ -96,12 +75,12 @@ impl<'a> Projection<'a> {
 
 // Evaluate explicit arguments outside the child scope. A symbolic override
 // cannot be replaced with the default or another parameter of the child.
-fn concrete_parameters(module: &EirModule, instance: &EirInstance) -> Bindings {
+fn concrete_parameters(module: &EirModule, params: &[EirParamBind], parent: &Bindings) -> Bindings {
     let mut bindings = Bindings::new();
     for param in module.params() {
-        let explicit = instance.params().iter().find(|b| b.name() == param.name());
+        let explicit = params.iter().find(|b| b.name() == param.name());
         let value = if let Some(bind) = explicit {
-            number(bind.value(), &Bindings::new()).ok()
+            number(bind.value(), parent).ok()
         } else if param.default_expr.is_some() {
             number(param.default(), &bindings).ok()
         } else {
@@ -121,13 +100,33 @@ fn concrete_parameters(module: &EirModule, instance: &EirInstance) -> Bindings {
 
 type Choices = BTreeMap<EirGuardLabel, bool>;
 
-fn selected_branches(module: &EirModule, bindings: &Bindings) -> Choices {
+pub(super) fn default_branches(module: &EirModule) -> Choices {
+    let defaults = concrete_parameters(module, &[], &Bindings::new());
+    selected_items(module, &defaults, true, |_, _| {})
+}
+
+// Each selected block inherits the parent's static bindings. A declaration
+// inside a branch or an inline cell must not leak into a sibling scope.
+fn selected_items<'a>(
+    module: &'a EirModule,
+    bindings: &Bindings,
+    visit_unknown_arms: bool,
+    mut place: impl FnMut(&'a EirInstance, &Bindings),
+) -> Choices {
     let mut choices = Choices::new();
-    let mut pending = vec![module.items()];
-    while let Some(items) = pending.pop() {
+    let mut pending = vec![(module.items(), bindings.clone())];
+    while let Some((items, mut local)) = pending.pop() {
         for item in items {
             match item {
-                EirItem::CellExpansion(e) => pending.push(e.items()),
+                EirItem::CellExpansion(e) => pending.push((e.items(), local.clone())),
+                EirItem::StaticParam { name, value, .. } => {
+                    if let Ok(n) = number(&value.fact_key(), &local) {
+                        local.insert(name.clone(), ParamValue::Nat(n));
+                    } else {
+                        local.remove(name);
+                    }
+                }
+                EirItem::Instance(instance) => place(instance, &local),
                 EirItem::SymbolicStaticIf {
                     cond,
                     label,
@@ -135,9 +134,15 @@ fn selected_branches(module: &EirModule, bindings: &Bindings) -> Choices {
                     else_items,
                     origin,
                 } => {
-                    if let Ok(value) = number(&cond.fact_key(), bindings) {
-                        choices.insert(EirGuardLabel::new(label, origin.span()), value != 0);
-                        pending.push(if value != 0 { then_items } else { else_items });
+                    if let Some(selected) = condition(cond, &local) {
+                        choices.insert(EirGuardLabel::new(label, origin.span()), selected);
+                        let branch = if selected { then_items } else { else_items };
+                        pending.push((branch, local.clone()));
+                    } else if visit_unknown_arms {
+                        // Default-width analysis can still prove a nested
+                        // arm inactive while its enclosing guard is unknown.
+                        pending.push((then_items, local.clone()));
+                        pending.push((else_items, local.clone()));
                     }
                 }
                 _ => {}
@@ -147,10 +152,39 @@ fn selected_branches(module: &EirModule, bindings: &Bindings) -> Choices {
     choices
 }
 
+// A single decisive operand is sufficient even when a required
+// parameter in the other operand has no binding yet.
+fn condition(expr: &EirExpr, bindings: &Bindings) -> Option<bool> {
+    match expr {
+        EirExpr::Unary {
+            op: EirUnaryOp::Not,
+            expr,
+        } => Some(!condition(expr, bindings)?),
+        EirExpr::Binary {
+            op: op @ (EirBinaryOp::AndAnd | EirBinaryOp::OrOr),
+            left,
+            right,
+        } => {
+            let decisive = *op == EirBinaryOp::OrOr;
+            let lhs = condition(left, bindings);
+            if lhs == Some(decisive) {
+                return lhs;
+            }
+            let rhs = condition(right, bindings);
+            if rhs == Some(decisive) {
+                rhs
+            } else {
+                lhs.and(rhs)
+            }
+        }
+        _ => number(&expr.fact_key(), bindings).ok().map(|n| n != 0),
+    }
+}
+
 impl Projection<'_> {
     fn check(
         &self,
-        instance: &EirInstance,
+        site: hierarchy::Site<'_>,
         bindings: &Bindings,
         choices: &Choices,
     ) -> Option<CompileError> {
@@ -167,21 +201,28 @@ impl Projection<'_> {
         if self.bounds.fits_width(width) {
             return None;
         }
+        let mut related = vec![(
+            self.origin.span(),
+            "projection in the instantiated cell".into(),
+        )];
+        if site.first.origin().span() != site.instance.origin().span() {
+            related.push((
+                site.first.origin().span(),
+                "parameters supplied by this placement".into(),
+            ));
+        }
         Some(CompileError::driver_error_with_related(
             DriverError::DriverPlaceOutOfBounds {
                 place: self.bounds.place.display(),
                 root: format!(
                     "{} in {} ({} bits)",
                     self.bounds.root_name(),
-                    instance.module(),
+                    site.instance.module(),
                     width
                 ),
             },
-            instance.origin().span(),
-            vec![(
-                self.origin.span(),
-                "projection in the instantiated cell".into(),
-            )],
+            site.instance.origin().span(),
+            related,
         ))
     }
 }
