@@ -157,6 +157,16 @@ def check_reproduction(out, sandbox, invoke):
     args = ["sylc", "replay", source, "--case", "case.json", "--json"]
     status = json.loads(invoke(*args, cwd=received).stdout)
     check(status["status"] == "reproduced" and status["observed"]["location"]["line"] == 26, status)
+    # A changed waveform must not publish source links, even if all its
+    # transitions and the original provenance comment still look right.
+    (received / "edited.vcd").write_bytes((out / "fault.vcd").read_bytes() + b"\n")
+    result = invoke(
+        "sylc", "trace", source, "--case", "case.json", "--vcd", "edited.vcd",
+        "--signal", "BackpressureProbe.payload", "--changes", "--json", "--diagnostics-format", "json",
+        cwd=received, status=1,
+    )
+    check(not result.stdout and json.loads(result.stderr)["diagnostics"][0]["code"] == "E_TRACE_STALE",
+          (result.stdout, result.stderr))
     with (received / source).open("ab") as changed:
         changed.write(b"\n")
     result = invoke(*args, "--diagnostics-format", "json", cwd=received, status=1)
@@ -214,11 +224,17 @@ def check_onboarding(root, sandbox, project, env, version, invoke):
     check(instance["port_widths"]["down_payload"] == 8, instance)
     ip = json.loads((out / "ip/report.json").read_bytes())
     check(ip["mode"] == "concrete" and (out / "ip/filelist.f").is_file(), "missing concrete IP")
+    check(json.loads((out / "template.map.json").read_bytes())["mode"] == "template", "missing template")
     check(report["skid"]["rtl_sha256"] == digest(out / "ip/SkidBuffer.sv"), "wrong delivered RTL")
     case = report["backpressure"]
     check((case["original_cycle"], case["replay_cycle"], case["control"]) == (19, 4, "PASS"), case)
     check(case["case_file_sha256"] == digest(out / "reproduction/case.json"), case)
     check((case["replay"], case["conflict"]) == ("reproduced", "input_mismatch"), case)
+    check((case["first_difference_cycle"], case["assertion_phase"]) == (3, "rising_pre_update"), case)
+    evidence = json.loads((out / "logs/waveforms.json").read_bytes())
+    check(evidence["status"] == "matched_samples" and evidence["limits"]["proof"] == "none", evidence)
+    check(evidence["native"]["sha256"] == digest(out / "fault.vcd") == digest(out / "reproduced.vcd"),
+          "replayed waveform differs from the recorded failure")
     check_reproduction(out, sandbox, invoke)
     check_resource(out, report["rv32"], invoke)
     check(report["scope"]["board"] == "unverified", report["scope"])

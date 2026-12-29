@@ -141,6 +141,28 @@ class OnboardingTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Wrong"):
                 exercise.verify_instance(instance | change, *selected)
 
+    def test_delivery_needs_the_selected_widths_and_files_on_disk(self):
+        ip = self.out / "ip"
+        ip.mkdir(parents=True)
+        exercise = demo.Exercise(self.root, self.out, self.manifest)
+        instance = {"module": "Probe", "parameters": {"WIDTH": "8"}, "port_widths": {"q": 8}}
+        build = {
+            "schema_version": 1, "mode": "concrete", "top": "Probe", "parameters": {"WIDTH": "8"},
+            "interface": {"ports": [{"name": "q", "effective_width": 8}]}, "filelist": ["Probe.sv"],
+        }
+        demo.write(ip / "report.json", build)
+        (ip / "filelist.f").write_bytes(b"Probe.sv\n")
+        with self.assertRaisesRegex(ValueError, "file list"):
+            exercise.verify_delivery("ip", build, instance)
+        (ip / "Probe.sv").write_bytes(b"module Probe(output [7:0] q); endmodule\n")
+        exercise.verify_delivery("ip", build, instance)
+        build["interface"]["ports"][0]["effective_width"] = 1
+        with self.assertRaisesRegex(ValueError, "Stale report"):
+            exercise.verify_delivery("ip", build, instance)
+        demo.write(ip / "report.json", build)
+        with self.assertRaisesRegex(ValueError, "Delivered interface"):
+            exercise.verify_delivery("ip", build, instance)
+
     def test_an_unrelated_error_cannot_count_as_reproducing_the_fault(self):
         self.out.mkdir()
         exercise = demo.Exercise(self.root, self.out, self.manifest)

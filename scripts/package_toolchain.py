@@ -214,9 +214,12 @@ version. To try this in place, run the following from the installation.
     cd ../..
 
 For this case, exit code 0 and status reproduced confirm the expected
-fault. The control simulation with INJECT=false passes on the same four
-steps. Changing the received source or overriding the recorded parameter
-produces input_mismatch.
+fault. The payload changes on rising edge 3. The assertion fires before
+the update on edge 4. The control simulation with INJECT=false passes
+on the same four steps. Changing the received source or supplying a
+conflicting parameter produces input_mismatch. The comparison in
+first-run/logs/waveforms.json covers the recorded and replayed samples
+through the failure. It does not prove correctness for other inputs.
 
 The RV32IM demo boots from the image pinned in first-run/system/syl.toml.
 The included ROM needs no external compiler. To rebuild it with LLVM 22.1.8
@@ -224,8 +227,9 @@ The included ROM needs no external compiler. To rebuild it with LLVM 22.1.8
 
     {python} -I -B examples/rv32/firmware/build.py rom
 
-Compare rom/firmware.hex with examples/onboarding/firmware.hex. The core
-halts on traps and omits interrupts and privileged execution. This exercise
+Compare rom/firmware.hex with examples/onboarding/firmware.hex. The demo
+writes the exit status and executes EBREAK. The core halts on traps and
+omits interrupts and privileged execution. This exercise
 does not run an RTL simulator or access a physical board. Cold-start and
 incremental measurements require a separate Linux source checkout. In the
 performance command in first-run/report.json, replace BASELINE with a

@@ -144,6 +144,17 @@ class Exercise:
         inputs = {item["path"]: item["sha256"] for item in instance["inputs"]}
         require(source in inputs and inputs.items() <= expected.items(), f"Wrong source for {module}")
 
+    def verify_delivery(self, directory, build, instance):
+        path = self.out / directory
+        require(document(path / "report.json") == build, f"Stale report in {directory}")
+        files = (path / "filelist.f").read_text().splitlines()
+        require(files == build["filelist"] and files and all((path / name).is_file() for name in files),
+                f"Wrong file list in {directory}")
+        ports = {p["name"]: p["effective_width"] for p in build["interface"]["ports"]}
+        require(build["mode"] == "concrete" and build["top"] == instance["module"]
+                and build["parameters"] == instance["parameters"] and ports == instance["port_widths"],
+                f"Delivered interface differs from {instance['module']}")
+
 
 def verify_span(path, span, token):
     raw = path.read_bytes()
@@ -169,10 +180,17 @@ def skid(job):
     selected = [SKID, "--instance", "skid.json"]
     run("check", "check", *selected)
     run("simulate", "sim", *selected, "--stimulus", "steps.json", "--vcd", "skid.vcd")
-    run("template", "emit", SKID, "--top", "SkidBuffer", "--out", "template.sv")
+    run("template", "emit", SKID, "--top", "SkidBuffer", "--out", "template.sv",
+        "--source-map", "template.map.json")
+    template = document(out / "template.map.json")
+    require(template["mode"] == "template" and template["parameters"] == {}
+            and b"parameter T_WIDTH = 1" in (out / "template.sv").read_bytes(),
+            "Expected a generic template with a 1-bit default")
     run("emit", "emit", *selected, "--out", "skid.sv",
         "--source-map", "skid.map.json")
     mapping = document(out / "skid.map.json")
+    require(mapping["mode"] == "concrete" and mapping["parameters"] == instance["parameters"],
+            "Source map does not match the concrete instance")
     stream = job.report["embedded_std_sha256"]["stream.syl"]
     require(any(src["uri"].startswith("syl-std:///") and src["sha256"] == stream
                 for src in mapping["sources"]), "Expected embedded stream.syl. Check nearby standard libraries")
@@ -195,24 +213,50 @@ def skid(job):
     verify_span(out / "skid.sv", event["rtl"], b"down_payload")
 
     ip = run("handoff", "build", *selected, "--out-dir", "ip", "--json")
-    require(mapping["mode"] == ip["mode"] == "concrete"
-            and mapping["parameters"] == ip["parameters"] == instance["parameters"],
-            "The IP and RTL must match the concrete instance")
-    ports = {p["name"]: p["effective_width"] for p in ip["interface"]["ports"]}
-    require(ports == widths, "Wrong IP port widths")
-    require((out / "ip/filelist.f").read_text().splitlines() == ip["filelist"], "Wrong IP file list")
+    job.verify_delivery("ip", ip, instance)
     rtl = digest(out / "skid.sv")
     require(digest(out / "ip/SkidBuffer.sv") == rtl, "Mapped RTL differs from the delivered module")
-    require(b"parameter T_WIDTH = 1" in (out / "template.sv").read_bytes(), "Unexpected template default")
     print("SkidBuffer passed. Two stalls, two transfers, payloads 17 and 34. See ip/filelist.f")
     return {"seed": plan["seed"], "cycles": plan["cycles"], "coverage": hits,
             "instance": "skid.json", "signal": signal, "driver": driver["signal"], "changes": changes[-2:],
             "source": SKID, "source_map": "skid.map.json", "waveform": "skid.vcd",
             "source_line": event["source"]["range"]["start"]["line"] + 1,
             "rtl_line": event["rtl"]["range"]["start"]["line"] + 1,
-            "template": "template.sv", "template_default_bits": 1, "rtl": "skid.sv",
-            "rtl_sha256": rtl,
+            "template": "template.sv", "template_map": "template.map.json", "template_default_bits": 1,
+            "rtl": "skid.sv", "rtl_sha256": rtl,
             "delivery": "ip/filelist.f", "payload_bits": 8}
+
+
+def fault_waveforms(job, source, case):
+    run, out = job.run, job.out
+    payload, clock = "BackpressureProbe.payload", "BackpressureProbe.clk"
+    selected = ["trace", source, "--case", "reproduction/case.json", "--vcd", "fault.vcd",
+                "--signal", payload, "--json"]
+    trace = run("fault-trace", *selected, "--signal", clock, "--changes")
+    signals = {s["path"]: s for s in trace["signals"]}
+    verify_span(out / source, signals[payload]["source"], b"payload")
+    evidence = run("waveforms", *selected, "--compare", "reproduced.vcd", "--clock", clock)
+    assertion = evidence["assertion"]
+    require(evidence["status"] == "matched_samples" and evidence["replay"]["canonical_sha256"] == case["sha256"]
+            and evidence["native"]["sha256"] == evidence["peer"]["sha256"] == digest(out / "fault.vcd")
+            and assertion["original_cycle"] == 19 and assertion["cycle"] == 4
+            and assertion["path"] == case["expected"]["path"] and assertion["phase"] == "rising_pre_update",
+            "The case and the two recordings disagree")
+    verify_span(out / source, assertion["source"], b"payload changed under backpressure")
+
+    # The control has a different parameter digest. Verify each history
+    # against its own configuration before locating the first changed value.
+    control = run("control-trace", "trace", source, "--top", "BackpressureProbe", "--param", "INJECT=false",
+                  "--vcd", "control.vcd", "--signal", payload, "--changes", "--json")
+    changes = signals[payload]["changes"]
+    rises = [row["time"] for row in signals[clock]["changes"] if row["value"] == "1"]
+    require(trace["vcd"]["provenance"]["status"] == control["vcd"]["provenance"]["status"] == "verified"
+            and changes[:-1] == control["signals"][0]["changes"] and changes[-2]["value"] == "00000000"
+            and changes[-1]["value"] == "00000001" and changes[-1]["time"] == rises[2],
+            "Expected the stalled payload to change on the third rising edge")
+    return {"waveform": "fault.vcd", "control_waveform": "control.vcd", "changes": changes,
+            "evidence": "logs/waveforms.json", "first_difference_cycle": 3,
+            "assertion_phase": assertion["phase"]}
 
 
 def backpressure(job):
@@ -247,7 +291,7 @@ def backpressure(job):
     # A second engineer gets only the source and the case, without the
     # original plan, reduced stimulus or command-line parameter bindings.
     replay = ["replay", source, "--case", "case.json", "--json"]
-    result = run("replay", *replay, cwd="reproduction")
+    result = run("replay", *replay, "--vcd", "../reproduced.vcd", cwd="reproduction")
     observed = result["observed"]
     require(result["status"] == "reproduced" and result["original_cycle"] == 19
             and result["replay_cycle"] == observed["cycle"] == 4
@@ -259,25 +303,20 @@ def backpressure(job):
                       error="E_REPLAY_MISMATCH")
     require(conflict["status"] == "input_mismatch" and conflict["observed"] is None,
             "A parameter override must not reproduce the case")
-    trace = run("fault-trace", "trace", source, "--top", "BackpressureProbe",
-                "--param", "INJECT=true", "--signal", "BackpressureProbe.payload",
-                "--vcd", "fault.vcd", "--changes", "--json")
-    event, = trace["signals"]
-    require(trace["vcd"]["provenance"]["status"] == "verified"
-            and event["changes"][-1]["value"] == "00000001", "Missing stalled payload change")
-    verify_span(out / source, event["source"], b"payload")
     normal = run("control", "sim", source, "--top", "BackpressureProbe", "--stimulus", "reduced.json",
-                 "--param", "INJECT=false", "--fail-on-x")
+                 "--param", "INJECT=false", "--fail-on-x", "--vcd", "control.vcd")
     require("BackpressureProbe cycles=4" in normal, "Control replay did not complete")
+    observations = fault_waveforms(job, source, case)
     print(f"Intentional fault at {source} line {location['start_line']}. "
           "Cycle 19 reproduced at 4. The same inputs pass with INJECT=false")
+    print("The payload changes on rising edge 3. The assertion fires before the update on edge 4")
     print("Share the reproduction directory to try the same case")
     return {"seed": plan["seed"], "original_cycle": failure["cycle"],
             "replay_cycle": plan["replay"]["cycle"], "assertion": failure["path"],
             "case": "reproduction/case.json", "case_file_sha256": digest(out / "reproduction/case.json"),
             "replay": result["status"], "conflict": conflict["status"], "phase": observed["phase"],
             "source": source, "line": location["start_line"], "control": "PASS",
-            "waveform": "fault.vcd", "changes": event["changes"]}
+            **observations}
 
 
 def rv32(job, firmware):
@@ -300,6 +339,7 @@ def rv32(job, firmware):
     # directory has an image named firmware.hex beside the command.
     build = run("soc", "build", "--manifest", "system/syl.toml", "--instance", "system/soc.json",
                 "--out-dir", "soc", "--json")
+    job.verify_delivery("soc", build, instance)
     require(build["memory_images"] == [{"file": "firmware.hex", "sha256": expected}]
             and digest(out / "soc/firmware.hex") == expected, "Built ROM differs from bundled ROM")
     steps = [{"drive": {"rst": 1}, "clocks": ["clk"], "expect": {"halted": 0, "exit_valid": 0}}]
@@ -313,7 +353,7 @@ def rv32(job, firmware):
     print("RV32IM boot passed after 10001 clocks. GPIO 0x54, exit 0. No board was accessed")
     return {"cycles": 10001, "gpio": 0x54, "exit_code": 0, "halted": True,
             "instance": "system/soc.json", "resource": resource, "manifest": "system/syl.toml",
-            "manifest_sha256": digest(project / "syl.toml"),
+            "manifest_sha256": digest(project / "syl.toml"), "delivery": "soc/filelist.f",
             "image_sha256": expected, "built_with": firmware["toolchain"]}
 
 
