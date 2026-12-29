@@ -1,6 +1,6 @@
 //! Decode the strict single-clock subset emitted by SMTBMC for our wrapper.
 //! Yosys packs the first signal at the least-significant end of each row.
-use super::{Result, plan::Environment, replay::invalid};
+use super::{Result, memory::InitialWords, plan::Environment, replay::invalid};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -80,6 +80,27 @@ impl Trace {
     }
 
     pub fn decode(&self, design: &SimDesign, env: &Environment) -> Result<Vec<Step>> {
+        // Standalone replay still requires concrete binary rows throughout.
+        self.decode_with_memories(design, env, &InitialWords::new())
+            .map(|(steps, _)| steps)
+    }
+
+    pub fn validate_cover(
+        &self,
+        design: &SimDesign,
+        env: &Environment,
+        words: &InitialWords,
+    ) -> Result<(usize, usize)> {
+        let (steps, unspecified) = self.decode_with_memories(design, env, words)?;
+        Ok((steps.len(), unspecified))
+    }
+
+    fn decode_with_memories(
+        &self,
+        design: &SimDesign,
+        env: &Environment,
+        words: &InitialWords,
+    ) -> Result<(Vec<Step>, usize)> {
         if self.format != "Yosys Witness Trace" || self.generator != "smtbmc" {
             return Err(invalid("expected a Yosys Witness Trace from smtbmc"));
         }
@@ -152,9 +173,10 @@ impl Trace {
             return Err(invalid(format!("missing witness input {name}")));
         }
         let mut steps = Vec::new();
+        let mut unspecified = 0;
         for (index, row) in self.steps.iter().enumerate() {
             let mut bits = row.bits.as_str();
-            if !bits.bytes().all(|b| b == b'0' || b == b'1') {
+            if !bits.bytes().all(|b| matches!(b, b'0' | b'1' | b'?')) {
                 return Err(invalid(format!(
                     "unknown or invalid witness bit in row {index}"
                 )));
@@ -164,12 +186,29 @@ impl Trace {
                 if signal.init_only && index != 0 {
                     continue;
                 }
+                // YW omits the leading run of '?' from the packed row.
+                // Only complete, independently verified initial words qualify.
+                let unobserved =
+                    || signal.init_only && words.get(&signal.path) == Some(&signal.width);
+                if bits.is_empty() && unobserved() {
+                    unspecified += signal.width as usize;
+                    continue;
+                }
                 let at = bits
                     .len()
                     .checked_sub(signal.width as usize)
                     .ok_or_else(|| invalid(format!("short witness row {index}")))?;
                 let (rest, value) = bits.split_at(at);
                 bits = rest;
+                if value.contains('?') {
+                    if !unobserved() || !value.bytes().all(|bit| bit == b'?') {
+                        return Err(invalid(format!(
+                            "unspecified witness bit in row {index} for {:?}",
+                            signal.path
+                        )));
+                    }
+                    unspecified += value.len();
+                }
                 if let Some(name) = field
                     && *name != env.clock
                 {
@@ -188,6 +227,6 @@ impl Trace {
                 clocks: vec![env.clock.clone()],
             });
         }
-        Ok(steps)
+        Ok((steps, unspecified))
     }
 }

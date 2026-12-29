@@ -5,6 +5,7 @@ mod eligibility;
 mod engine;
 mod evidence;
 mod harness;
+mod memory;
 mod native;
 mod plan;
 mod replay;
@@ -88,7 +89,8 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
     let dir = new_directory(options.out_dir.as_deref(), &plan)?;
     let protected: Vec<_> = protected.collect();
     let harness = plan.harness(design);
-    let script = plan.script();
+    let job = engine::Job::prepare(&plan, &dir);
+    let script = plan.script(job.as_ref().is_ok_and(|job| job.legacy_sby));
     write_outputs(
         vec![
             (dir.join("design.sv"), &sv),
@@ -97,7 +99,10 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
         ],
         protected.iter().copied(),
     )?;
-    let mut outcome = engine::run(&plan, design, &dir);
+    let mut outcome = match job {
+        Ok(job) => job.run(design),
+        Err(outcome) => outcome,
+    };
     let mut span = Span::default();
     let mut native_replay = None;
     let mut files = Vec::new();
@@ -171,6 +176,13 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
             writeln!(
                 stdout,
                 "assume {stream} holds valid and payload after a stall"
+            )
+            .unwrap();
+        }
+        if let Some(bits) = outcome.unspecified_initial_memory_bits {
+            writeln!(
+                stdout,
+                "cover witness leaves {bits} initial memory bits unspecified"
             )
             .unwrap();
         }
