@@ -7,7 +7,7 @@ use crate::{
     CompileError, DriverError,
     driver::{
         DriveEffect, DriveFact, ReadFact,
-        place::{DriverBound, DriverObjectTable, DriverPlace, DriverStaticRange},
+        place::{DriverBound, DriverExpr, DriverObjectTable, DriverPlace, DriverStaticRange},
     },
     eir::{EirDesign, EirExpr, EirGuard, EirGuardFrame, EirGuardLabel, EirOrigin},
 };
@@ -199,32 +199,47 @@ impl<'a> PlaceBounds<'a> {
                 self.apply_projection(base_range, relative)
             }
             DriverPlace::IndexedPartSelect { base, index, width } => {
-                let base_range = self.range_for(base);
-                // The highest possible element must fit. Each subsequent
-                // selector sees only the width of that one element.
-                let relative = self
-                    .index_upper(base, index)
-                    .and_then(|i| DriverStaticRange::element_at(i, width.value()?));
-                self.apply_projection(base_range, relative)
+                self.indexed_range(base, index, width.value())
             }
             DriverPlace::Index { base, index } => {
                 if matches!(base.as_ref(), DriverPlace::Index { .. }) {
                     return BoundsResult::Unknown;
                 }
-                let base_range = self.range_for(base);
-                let relative = self
-                    .index_upper(base, index)
-                    .map(|i| DriverStaticRange::new(i, i));
-                self.apply_projection(base_range, relative)
+                self.indexed_range(base, index, Some(1))
             }
         }
     }
 
-    fn index_upper(
+    fn indexed_range(
         &self,
         base: &DriverPlace,
-        index: &crate::driver::place::DriverExpr,
-    ) -> Option<u64> {
+        index: &DriverExpr,
+        width: Option<u64>,
+    ) -> BoundsResult {
+        let base_range = self.range_for(base);
+        // Unrolling can leave a difference of literals as the entire read index.
+        // Only fold it against a known declaration, outside instance width trials.
+        // Subtracting recursive upper bounds would be unsound.
+        let upper = if self.access == Access::Read
+            && self.concrete_width.is_none()
+            && matches!(base_range, BoundsResult::Valid(_))
+            && let DriverExpr::Binary {
+                op: crate::eir::EirBinaryOp::Sub,
+                left,
+                right,
+            } = index
+            && let (Some(a), Some(b)) = (left.as_int(), right.as_int())
+        {
+            a.checked_sub(b)
+        } else {
+            self.index_upper(base, index)
+        };
+        // Each subsequent selector sees only the width of that one element.
+        let relative = upper.and_then(|i| DriverStaticRange::element_at(i, width?));
+        self.apply_projection(base_range, relative)
+    }
+
+    fn index_upper(&self, base: &DriverPlace, index: &DriverExpr) -> Option<u64> {
         use crate::{driver::place::DriverExpr as D, eir::EirBinaryOp as B};
         match index {
             D::Int(n) => Some(*n),
