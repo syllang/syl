@@ -145,6 +145,10 @@ impl Property {
         Self::new(Kind::Cover, name, expr)
     }
 
+    pub(super) fn assertion_name(&self) -> Option<&str> {
+        matches!(self.kind, Kind::Assert).then_some(&self.name)
+    }
+
     pub(super) fn cover_name(&self) -> Option<&str> {
         matches!(self.kind, Kind::Cover).then_some(&self.name)
     }

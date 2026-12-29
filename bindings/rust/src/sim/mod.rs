@@ -77,7 +77,7 @@ impl<'a> Simulator<'a> {
         cmd.arg("--interactive").args(&self.args);
         let (pipe, hello) = Pipe::open(&mut cmd, self.timeout)?;
         let (top, ports) = response::ready(&hello)?;
-        if self.design.top.as_deref().is_some_and(|name| name != top)
+        if matches!(&self.design.selection, crate::design::Selection::Top(name) if name != &top)
             || hello["strict_unique"] != self.args.iter().any(|arg| arg == "--strict-unique")
             || hello["fail_on_x"] != self.args.iter().any(|arg| arg == "--fail-on-x")
         {

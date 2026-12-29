@@ -1,5 +1,5 @@
-use super::{Formal, Mode, Property};
-use crate::{Design, Error, Result, error::protocol};
+use super::{Formal, Mode, Property, target::Target};
+use crate::{Error, Result, error::protocol};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, process::Output};
@@ -150,7 +150,7 @@ impl ReplayReport {
     }
 }
 
-fn parse(design: &Design, result: &Output, mode: &str) -> Result<Value> {
+fn parse(target: Target<'_>, result: &Output, mode: &str) -> Result<Value> {
     let report: Value = crate::json::parse(&result.stdout).map_err(|e| {
         protocol(format!(
             "invalid {mode} JSON: {e}\n{}",
@@ -160,12 +160,10 @@ fn parse(design: &Design, result: &Output, mode: &str) -> Result<Value> {
     let top = report["top"]
         .as_str()
         .ok_or_else(|| protocol("missing target"))?;
-    if report["schema_version"] != 1
-        || report["mode"] != mode
-        || design.top.as_deref().is_some_and(|name| name != top)
-    {
+    if report["schema_version"] != 1 || report["mode"] != mode {
         return Err(protocol(format!("incompatible {mode} report for {top}")));
     }
+    target.check(&report, mode != "replay")?;
     Ok(report)
 }
 
@@ -231,26 +229,33 @@ fn verify_job(
     } else if reset["cycles"] != job.reset_cycles.unwrap_or(1) {
         return Err(protocol("formal reset length changed"));
     }
-    for (name, value) in &job.design.parameters {
-        let expected = match value.as_str() {
-            "true" => Value::Bool(true),
-            "false" => Value::Bool(false),
-            n => Value::from(n.parse::<u64>().map_err(protocol)?),
-        };
-        if raw["parameters"][name] != expected {
-            return Err(protocol(format!("formal parameter {name} changed")));
-        }
+    let assertions: Vec<&str> =
+        serde::Deserialize::deserialize(&raw["assertions"]).map_err(protocol)?;
+    if assertions.iter().any(|path| path.is_empty())
+        || (mode.name() != "cover" && assertions.is_empty())
+    {
+        return Err(protocol("missing formal assertions"));
+    }
+    // Syl assertions have hierarchical paths ending in assert[index].
+    // A host assertion is encoded as property.<identifier>.
+    let host = assertions
+        .iter()
+        .filter_map(|path| path.strip_prefix("property."))
+        .filter(|name| name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+    if !host.eq(job.properties.iter().filter_map(Property::assertion_name)) {
+        return Err(protocol("formal assertion list changed"));
     }
     Ok(())
 }
 
 pub(super) fn job(
     job: &Formal<'_>,
+    target: Target<'_>,
     out: Output,
     mode: Mode<'_>,
     properties: Option<&Value>,
 ) -> Result<Report> {
-    let raw = parse(job.design, &out, mode.name())?;
+    let raw = parse(target, &out, mode.name())?;
     verify_job(job, mode, properties, &raw)?;
     let status: Status = serde_json::from_value(raw["status"].clone()).map_err(protocol)?;
     if !match status {
@@ -300,8 +305,8 @@ pub(super) fn job(
     })
 }
 
-pub(super) fn replay(design: &Design, out: Output) -> Result<ReplayReport> {
-    let raw = parse(design, &out, "replay")?;
+pub(super) fn replay(target: Target<'_>, out: Output) -> Result<ReplayReport> {
+    let raw = parse(target, &out, "replay")?;
     let status: ReplayStatus = serde_json::from_value(raw["status"].clone()).map_err(protocol)?;
     let reproduced = status == ReplayStatus::Reproduced;
     let stderr = check_exit(&out, reproduced)?;

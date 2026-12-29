@@ -175,3 +175,64 @@ fn a_combined_false_enable_preserves_the_counterexample() -> Result<()> {
     assert_eq!(combined.counterexample()?.failure.path, "property.claim");
     Ok(())
 }
+
+#[test]
+fn saved_defaults_survive_a_compiler_verified_relocation() -> Result<()> {
+    let tmp = tempdir()?;
+    let root = tmp.path();
+    let source = "saved_test.syl";
+    std::fs::write(
+        root.join(source),
+        r#"
+cell Top<W: nat = 8, INVERT: bool = false>(
+    clk: in Clock, rst: in Reset, d: in UInt<W>,
+) -> q: UInt<W> {
+    reg held: UInt<W> reset(rst, 0)
+    next held := d
+    q := held
+}
+"#,
+    )?;
+    let saved = "params_test.json";
+    let output =
+        std::process::Command::new(std::env::var_os("SYLC").unwrap_or_else(|| "sylc".into()))
+            .current_dir(root)
+            .args([
+                "instance",
+                source,
+                "--top",
+                "Top",
+                "--param",
+                "INVERT=true",
+                "--out",
+                saved,
+            ])
+            .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::create_dir(root.join("moved"))?;
+    std::fs::rename(root.join(source), root.join("moved").join(source))?;
+    let design = Design::from_instance("moved/saved_test.syl", saved).cwd(root);
+    let job = job(&design, root.join("proof"));
+    let capture = port("q").eq(port("d").past());
+    let report = job.clone().assert("capture", capture.clone()).prove()?;
+    report.require(Status::Proved)?;
+    assert_eq!(report.raw["top"], "moved.saved_test.Top");
+    assert_eq!(
+        report.raw["parameters"],
+        serde_json::json!({"W":8,"INVERT":true})
+    );
+    let bad = job
+        .out_dir(root.join("failure"))
+        .assert("wrong", !capture)
+        .bmc()?;
+    let example = bad.counterexample()?;
+    assert_eq!(
+        design.replay(&example.witness)?.reproduced()?,
+        &example.failure
+    );
+    Ok(())
+}

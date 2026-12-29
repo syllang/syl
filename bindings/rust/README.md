@@ -189,7 +189,10 @@ exercised with `cover_stream("down")`. See the
 [real solver tests](tests/rust_formal_test.rs) for working examples.
 
 The SDK checks that a report matches the submitted properties, coverage
-goal, explicit parameters, stream assumptions and solver settings.
+goal, host assertion list, explicit parameters, stream assumptions and
+solver settings. For a saved instance, it checks the module and every
+effective parameter, including defaults. If a standalone source moved,
+the SDK confirms its new top through `sylc inspect --instance`.
 Always check the exact status or call `require`. A completed job may have
 failed, timed out or found only a bounded result. `Status::Proved` requires
 an induction proof. `Status::Bounded` means no violation within the tested

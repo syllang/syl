@@ -5,6 +5,7 @@
 //! with [`Report::require`] to turn a result into a test assertion.
 mod properties;
 mod report;
+mod target;
 
 use crate::{Design, Error, Result};
 pub use properties::{Expr, Property, bits, port};
@@ -211,7 +212,8 @@ impl<'a> Formal<'a> {
                 .map_err(crate::error::protocol)?;
             cmd.arg("--properties").arg(file.path().canonicalize()?);
         }
-        report::job(&self, run(&mut cmd)?, mode, document.as_ref())
+        let target = target::Target::bind(self.design)?;
+        report::job(&self, target, run(&mut cmd)?, mode, document.as_ref())
     }
 }
 
@@ -257,7 +259,8 @@ impl<'a> Replay<'a> {
         if let Some(path) = self.stimulus {
             cmd.arg("--stimulus-out").arg(path);
         }
-        report::replay(self.design, run(&mut cmd)?)
+        let target = target::Target::bind(self.design)?;
+        report::replay(target, run(&mut cmd)?)
     }
 }
 

@@ -74,7 +74,7 @@ fn proof() -> serde_json::Value {
     serde_json::json!({
         "schema_version":1, "top":"Top", "status":"proved", "mode":"prove",
         "message":"proof", "depth":16, "out_dir":"result", "goal":null,
-        "solver":"yices", "timeout_seconds":60, "parameters":{},
+        "solver":"yices", "timeout_seconds":60, "parameters":{}, "assertions":["Top.assert[0]"],
         "environment":{"synchronous_reset":null,"hold_valid_and_payload_after_stall":[]}
     })
 }
@@ -285,6 +285,56 @@ fn a_final_reply_does_not_cancel_the_shutdown_deadline() -> Result<()> {
                 1 + usize::from(terminal)
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn reports_must_bind_the_saved_instance_and_all_host_assertions() -> Result<()> {
+    let saved = serde_json::json!({
+        "schema_version":1, "mode":"concrete", "top":"design.Top", "module":"Top",
+        "parameters":{"WIDTH":"8","INVERT":true}
+    });
+    let mut message = proof();
+    message["top"] = "design.Top".into();
+    message["module"] = "Top".into();
+    message["parameters"] = serde_json::json!({"WIDTH":8,"INVERT":true});
+    message["properties"] = serde_json::json!({
+        "schema_version":1,
+        "properties":[{"name":"claim","kind":"assert","expr":{"port":"x"}}]
+    });
+    message["assertions"] = serde_json::json!(["design.Top.assert[0]", "property.claim"]);
+    let run = |msg: &serde_json::Value| {
+        let (tmp, _) = script(&format!("echo '{msg}'\nexit 0"));
+        fs::write(tmp.path().join("saved_test.json"), saved.to_string())?;
+        Design::from_instance("design.syl", "saved_test.json")
+            .cwd(tmp.path())
+            .sylc("/bin/sh")
+            .formal()
+            .assert("claim", syltest::formal::port("x"))
+            .prove()
+    };
+    run(&message)?.require(syltest::formal::Status::Proved)?;
+    for (field, invalid) in [
+        ("top", serde_json::json!("design.Other")),
+        ("top", serde_json::json!("other.design.Top")),
+        ("module", serde_json::json!("Other")),
+        (
+            "parameters",
+            serde_json::json!({"WIDTH":8,"INVERT":true,"NEW":1}),
+        ),
+        ("parameters", serde_json::json!({"WIDTH":8,"INVERT":1})),
+        ("parameters", serde_json::json!({"INVERT":true})),
+        ("assertions", serde_json::json!([])),
+        ("assertions", serde_json::json!(["design.Top.assert[0]"])),
+        (
+            "assertions",
+            serde_json::json!(["property.claim", "property.hidden"]),
+        ),
+    ] {
+        let mut changed = message.clone();
+        changed[field] = invalid;
+        assert!(matches!(run(&changed), Err(Error::Protocol(_))), "{field}");
     }
     Ok(())
 }

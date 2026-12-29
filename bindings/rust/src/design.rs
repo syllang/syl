@@ -9,6 +9,12 @@ use std::{
     process::Command,
 };
 
+#[derive(Debug, Clone)]
+pub(crate) enum Selection {
+    Top(String),
+    Instance(PathBuf),
+}
+
 /// A Syl source and concrete target, shared by simulation and formal runs.
 ///
 /// Paths passed to `sylc` are resolved in [`Design::cwd`] when one is set.
@@ -17,17 +23,17 @@ use std::{
 pub struct Design {
     executable: OsString,
     cwd: Option<PathBuf>,
-    pub(crate) top: Option<String>,
+    pub(crate) selection: Selection,
     args: Vec<OsString>,
     pub(crate) parameters: Vec<(String, String)>,
 }
 
 impl Design {
-    fn base(top: Option<String>) -> Self {
+    fn base(selection: Selection) -> Self {
         Self {
             executable: env::var_os("SYLC").unwrap_or_else(|| "sylc".into()),
             cwd: None,
-            top,
+            selection,
             args: Vec::new(),
             parameters: Vec::new(),
         }
@@ -35,28 +41,26 @@ impl Design {
 
     /// Select a source file or directory and a top-level cell.
     pub fn new(source: impl AsRef<Path>, top: impl Into<String>) -> Self {
-        let mut design = Self::base(Some(top.into()));
+        let mut design = Self::base(Selection::Top(top.into()));
         design.args.push(source.as_ref().as_os_str().to_owned());
         design
     }
 
     /// Select a source file or directory and a saved concrete instance.
     pub fn from_instance(source: impl AsRef<Path>, instance: impl AsRef<Path>) -> Self {
-        let mut design = Self::base(None);
+        let mut design = Self::base(Selection::Instance(instance.as_ref().to_owned()));
         design.args.push(source.as_ref().as_os_str().to_owned());
-        design.option("--instance", instance.as_ref())
+        design
     }
 
     /// Select a project by manifest without passing a positional source file.
     pub fn project(manifest: impl AsRef<Path>, top: impl Into<String>) -> Self {
-        Self::base(Some(top.into())).manifest(manifest)
+        Self::base(Selection::Top(top.into())).manifest(manifest)
     }
 
     /// Verify a saved instance against a project manifest.
     pub fn project_instance(manifest: impl AsRef<Path>, instance: impl AsRef<Path>) -> Self {
-        Self::base(None)
-            .manifest(manifest)
-            .option("--instance", instance.as_ref())
+        Self::base(Selection::Instance(instance.as_ref().to_owned())).manifest(manifest)
     }
 
     fn option(mut self, name: &str, value: impl AsRef<OsStr>) -> Self {
@@ -118,13 +122,19 @@ impl Design {
             cmd.current_dir(dir);
         }
         cmd.arg(name).args(&self.args);
-        if let Some(top) = &self.top {
-            cmd.arg("--top").arg(top);
-            for (name, value) in &self.parameters {
-                cmd.arg("--param").arg(format!("{name}={value}"));
+        match &self.selection {
+            Selection::Top(top) => {
+                cmd.arg("--top").arg(top);
+                for (name, value) in &self.parameters {
+                    cmd.arg("--param").arg(format!("{name}={value}"));
+                }
             }
-        } else if !self.parameters.is_empty() {
-            return Err(Error::Invalid("cannot override a saved instance".into()));
+            Selection::Instance(path) => {
+                if !self.parameters.is_empty() {
+                    return Err(Error::Invalid("cannot override a saved instance".into()));
+                }
+                cmd.arg("--instance").arg(path);
+            }
         }
         Ok(cmd)
     }
