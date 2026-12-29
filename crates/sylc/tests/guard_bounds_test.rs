@@ -1,6 +1,8 @@
 //! Bounds must follow the concrete instance even when the default bus is wider.
 #[path = "guard_bounds_test/fixture_test.rs"]
 mod fixture;
+#[path = "guard_bounds_test/hierarchy_test.rs"]
+mod hierarchy;
 #[path = "support/simulation_dir_test.rs"]
 mod simulation_dir;
 
@@ -8,12 +10,10 @@ use fixture::Design;
 
 type Guard = (&'static str, fn(u64) -> bool);
 const COUNTS: [u64; 3] = [1500, 2002, 4096];
-const DIRECT: [Guard; 3] = [
+const GUARDS: [Guard; 8] = [
     ("i + 1 == 1025", |i| i + 1 == 1025),
     ("1024 == i", |i| 1024 == i),
     ("2 * i == 2049", |i| 2 * i == 2049),
-];
-const ARITHMETIC: [Guard; 5] = [
     ("2 * i == 2048", |i| 2 * i == 2048),
     ("i * 2 == 2048", |i| i * 2 == 2048),
     ("i * i == 1048576", |i| i * i == 1_048_576),
@@ -45,7 +45,7 @@ fn placed(condition: &str, count: u64) -> String {
 fn native_and_rtl_specializations_agree_with_exhaustive_guard_evaluation() {
     let mut active = 0;
     let mut inactive = 0;
-    for (condition, predicate) in DIRECT.into_iter().chain(ARITHMETIC) {
+    for (condition, predicate) in GUARDS {
         // Emit the reusable cell alone. Icarus then supplies the four-bit
         // specialization independently of Syl's check of the parent.
         let generic = Design::new(drive(condition));
@@ -71,28 +71,68 @@ fn check_instance((condition, predicate): Guard, count: u64) {
     if (0..count).any(predicate) {
         top.reject();
     } else {
-        top.check();
-        top.emit("Top");
-        top.simulate("Top", &[], 4, false);
-        top.verify_floating_bus();
+        top.verify_bus(false);
     }
 }
 
 #[test]
 fn concrete_bounds_follow_the_selected_loop_body() {
-    for guard in DIRECT {
+    for guard in GUARDS {
         for count in COUNTS {
             check_instance(guard, count);
         }
     }
-    for guard in ARITHMETIC {
-        check_instance(guard, 1500);
+}
+
+#[test]
+fn only_iterations_in_the_half_open_range_select_a_drive() {
+    for count in [0, 1] {
+        check_instance(("i * 2 == 0", |i| i * 2 == 0), count);
+    }
+    for count in [0, 1, 1024, 1025, 2000, 2001, 2003] {
+        check_instance(("i * 2 == 2048", |i| i * 2 == 2048), count);
+    }
+    // Integer division selects both 1024 and 1025.
+    for start in [1023, 1024, 1025, 1026] {
+        let source = placed("i / 2 == 512", 4096).replace("0..C", &format!("{start}..C"));
+        let top = Design::new(source);
+        if (start..4096).any(|i| i / 2 == 512) {
+            top.reject();
+        } else {
+            top.verify_bus(false);
+        }
     }
 }
 
 #[test]
-fn the_iteration_at_the_exclusive_upper_bound_is_inactive() {
-    for count in [0, 1, 1024, 1025] {
-        check_instance(("i * 2 == 2048", |i| i * 2 == 2048), count);
+fn distant_intervals_in_a_hundred_million_iterations() {
+    // A single interior witness, or a short interval starting there.
+    // Neither endpoint of the generate loop can reveal the violation.
+    let witness: u64 = 78_654_321;
+    for condition in [
+        format!("2 * i == {}", witness * 2),
+        format!("{} == i * 2", witness * 2),
+        format!("i + i == {}", witness * 2),
+        format!("i / 3 == {}", witness / 3),
+        format!(
+            "i * 2 >= {} && i * 2 <= {}",
+            witness * 2 - 1,
+            witness * 2 + 1
+        ),
+    ] {
+        Design::new(placed(&condition, 100_000_000)).reject();
+    }
+    // Odd values cannot be doubles. The first index yielding quotient
+    // 33_333_334 would exceed the loop bound.
+    for condition in [
+        "2 * i == 157308643",
+        "i + i == 157308643",
+        "i / 3 == 33333334",
+        "i * 2 >= 157308641 && i * 2 <= 157308641",
+        "i * 0 == 1",
+    ] {
+        let top = Design::new(placed(condition, 100_000_000));
+        top.check();
+        top.emit("Top");
     }
 }

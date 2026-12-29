@@ -101,3 +101,16 @@ fn a_suspect_guard_is_pending_only_when_the_projection_needs_a_proof() {
     assert!(pending.message.contains("K=2"));
     assert!(pending.message.contains("i=?"));
 }
+
+#[test]
+fn an_invalid_root_default_is_reported_once() {
+    let design = output("cell Leaf<K: nat = 2>(x: in [pow2(K)] Bit, y: out Bit) { y := x[7] }");
+    assert_eq!(
+        design
+            .diagnostics()
+            .iter()
+            .filter(|d| d.code.as_deref() == Some("E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS"))
+            .count(),
+        1
+    );
+}

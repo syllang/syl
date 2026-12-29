@@ -143,7 +143,7 @@ impl Projection<'_> {
         }
         let extent = width
             .map(|n| format!("{n} bits"))
-            .unwrap_or_else(|| self.width.to_owned());
+            .unwrap_or_else(|| "width unknown".to_owned());
         let selection::Visit { detail, pending } = visit;
         let place = self.bounds.place.display();
         let root = format!(
