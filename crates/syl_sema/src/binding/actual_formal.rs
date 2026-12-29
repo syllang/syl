@@ -12,6 +12,12 @@ impl FormalBinding for HirSignatureParam {
     }
 }
 
+impl FormalBinding for String {
+    fn binding_name(&self) -> &str {
+        self
+    }
+}
+
 impl FormalBinding for (String, MirTypeRef) {
     fn binding_name(&self) -> &str {
         &self.0
@@ -39,12 +45,37 @@ impl<'a, F: FormalBinding> ActualFormalBinder<'a, F> {
         }
     }
 
+    /// Return the values in formal order, or None if a parameter is missing.
+    /// Never compress holes into a shorter positional argument list.
+    pub fn bind_in_order<'arg, T>(
+        mut self,
+        callable_name: &str,
+        args: impl IntoIterator<Item = (Option<&'arg str>, Span, T)>,
+    ) -> Result<Option<Vec<T>>, CompileError> {
+        let mut values: Vec<_> = self.formals.iter().map(|_| None).collect();
+        for (name, span, value) in args {
+            let index = self.resolve_index(callable_name, name, span)?;
+            values[index] = Some(value);
+        }
+        Ok(values.into_iter().collect())
+    }
+
     pub fn resolve(
         &mut self,
         callable_name: &str,
         arg_name: Option<&str>,
         arg_span: Span,
     ) -> Result<&'a F, CompileError> {
+        let index = self.resolve_index(callable_name, arg_name, arg_span)?;
+        Ok(&self.formals[index])
+    }
+
+    fn resolve_index(
+        &mut self,
+        callable_name: &str,
+        arg_name: Option<&str>,
+        arg_span: Span,
+    ) -> Result<usize, CompileError> {
         let index = if let Some(name) = arg_name {
             self.formals_by_name.get(name).copied().ok_or_else(|| {
                 CompileError::lowering_at(
@@ -81,7 +112,7 @@ impl<'a, F: FormalBinding> ActualFormalBinder<'a, F> {
         }
 
         self.used[index] = true;
-        Ok(&self.formals[index])
+        Ok(index)
     }
 
     pub fn is_used(&self, name: &str) -> bool {

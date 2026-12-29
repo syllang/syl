@@ -164,9 +164,7 @@ impl TypePhaseChecker {
                 TirConstTerm::Named {
                     resolution: Some(TirConstResolution::Def(def)),
                     ..
-                } if self.hir.consts().contains_key(&def) => {
-                    self.declared_def_type(def, &mut Default::default())
-                }
+                } if self.hir.consts().contains_key(&def) => self.declared_def_type(def),
                 TirConstTerm::Named {
                     resolution: Some(TirConstResolution::Local(id)),
                     ..

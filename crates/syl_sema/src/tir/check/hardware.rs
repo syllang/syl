@@ -216,7 +216,12 @@ impl TypePhaseChecker {
         } else {
             return Ok(());
         };
-        let params = if let Some(map) = self.hir.maps().get(&def) {
+        // Constant initializers share this call path. A successful fold only
+        // tells us the result, not whether the actuals match the signature.
+        let function = self.hir.fns().get(&def);
+        let params = if let Some(function) = function {
+            function.params.as_slice()
+        } else if let Some(map) = self.hir.maps().get(&def) {
             map.params.as_slice()
         } else if let Some(cell) = self.hir.callables().get(&def) {
             cell.params()
@@ -233,10 +238,19 @@ impl TypePhaseChecker {
         {
             let formal = binder.resolve(name, label, value.span())?;
             let ty = self.instantiated_type(def, &formal.ty, &bindings)?;
-            let actual = self.infer_expr_type(owner, value);
+            if function.is_some() && self.fn_expr_is_void(value) {
+                return Err(CompileError::lowering_at(
+                    TirError::TypeMismatch {
+                        expected: ty.label(),
+                        actual: "void".into(),
+                    },
+                    value.span(),
+                ));
+            }
             // Directions are checked against the actual endpoint's capabilities.
             // Type identity, payload, and array shape must still be known here.
             if matches!(ty.endpoint_element(), TirType::View { .. }) {
+                let actual = self.infer_expr_type(owner, value);
                 if !self.compatible_view_arguments(&ty, &actual) {
                     return Err(CompileError::lowering_at(
                         TirError::TypeMismatch {
@@ -249,6 +263,17 @@ impl TypePhaseChecker {
                 continue;
             }
             self.check_hardware_type(&ty, value)?;
+        }
+        if function.is_some()
+            && let Some(missing) = params.iter().find(|param| !binder.is_used(&param.name))
+        {
+            return Err(CompileError::lowering_at(
+                TirError::TypeMismatch {
+                    expected: format!("argument `{}`", missing.name),
+                    actual: "missing argument".into(),
+                },
+                callee.span(),
+            ));
         }
         // A generic branch must have a well-typed signature. Its body is
         // instantiated only if the caller's static control flow selects it.

@@ -126,7 +126,7 @@ impl TypePhaseChecker {
         Ok(ty)
     }
 
-    pub(super) fn fn_expr_is_void(&self, expr: &HirBodyExpr) -> bool {
+    pub(in crate::tir::check) fn fn_expr_is_void(&self, expr: &HirBodyExpr) -> bool {
         match &expr.node {
             HirExprNode::Group(inner) => return self.fn_expr_is_void(inner),
             HirExprNode::Block(block) if !Self::fn_expr_definitely_returns(expr) => {

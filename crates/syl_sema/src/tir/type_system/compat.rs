@@ -525,69 +525,39 @@ impl TypePhaseChecker {
         literal
     }
 
-    pub(super) fn declared_def_type(
-        &self,
-        def: syl_hir::DefId,
-        visited: &mut std::collections::BTreeSet<syl_hir::DefId>,
-    ) -> Option<TirType> {
-        if let Some(ty) = self.binding_types.get(&crate::tir::BindingRef::Def(def)) {
+    pub(super) fn declared_def_type(&self, def: DefId) -> Option<TirType> {
+        if let Some(ty) = self.binding_types.get(&BindingRef::Def(def)) {
             return self.type_table.get(*ty).cloned();
         }
-        if !visited.insert(def) {
+        let ty = if let Some(item) = self.hir.fns().get(&def) {
+            &item.ret_ty.as_ref()?.ty
+        } else if let Some(item) = self.hir.maps().get(&def) {
+            &item.ret_ty.as_ref()?.ty
+        } else {
+            let item = self.hir.consts().get(&def)?;
+            let Some(ty) = &item.ty else {
+                return self.inferred_const_type(def, &item.value);
+            };
+            ty
+        };
+        self.type_from_mir_type_ref(def, ty).ok()
+    }
+
+    fn inferred_const_type(&self, def: DefId, value: &HirBodyExpr) -> Option<TirType> {
+        // Follow forward references through the usual expression inference.
+        // A pending entry breaks cycles, including ones through nested calls.
+        if let Some(ty) = self.inferred_const_types.borrow().get(&def) {
+            return ty.clone();
+        }
+        self.inferred_const_types.borrow_mut().insert(def, None);
+        let ty = self.infer_expr_type(def, value);
+        if ty == TirType::Unknown {
+            self.inferred_const_types.borrow_mut().remove(&def);
             return None;
         }
-        let result = if let Some(item) = self.hir.fns().get(&def) {
-            item.ret_ty
-                .as_ref()
-                .and_then(|ty| self.type_from_mir_type_ref(def, &ty.ty).ok())
-        } else if let Some(item) = self.hir.maps().get(&def) {
-            item.ret_ty
-                .as_ref()
-                .and_then(|ty| self.type_from_mir_type_ref(def, &ty.ty).ok())
-        } else if let Some(item) = self.hir.consts().get(&def) {
-            if let Some(ty) = &item.ty {
-                self.type_from_mir_type_ref(def, ty).ok()
-            } else {
-                self.const_decl_expr_type(def, &item.value, visited)
-            }
-        } else {
-            None
-        };
-        visited.remove(&def);
-        result
-    }
-    fn const_decl_expr_type(
-        &self,
-        owner: syl_hir::DefId,
-        expr: &HirBodyExpr,
-        visited: &mut std::collections::BTreeSet<syl_hir::DefId>,
-    ) -> Option<TirType> {
-        use crate::hir::{HirExprNode, resolve::HirResolution};
-        match &expr.node {
-            HirExprNode::Int(_) => Some(TirType::Nat),
-            HirExprNode::Bool(_) => Some(TirType::Bool),
-            HirExprNode::Str(_) => Some(TirType::Str),
-            HirExprNode::Ident(_) => match self.hir.expr_resolution(owner, expr).ok().flatten()? {
-                HirResolution::Def(def) => self.declared_def_type(def, visited),
-                _ => None,
-            },
-            HirExprNode::Group(inner) => self.const_decl_expr_type(owner, inner, visited),
-            HirExprNode::Unary {
-                op: syl_syntax::UnaryOp::Not,
-                ..
-            } => Some(TirType::Bool),
-            HirExprNode::Unary { .. } => Some(TirType::Nat),
-            HirExprNode::Binary { op, .. } => Some(if self.binary_returns_bool(*op) {
-                TirType::Bool
-            } else {
-                TirType::Nat
-            }),
-            HirExprNode::Aggregate { ty, .. } => self.type_from_mir_type_ref(owner, ty).ok(),
-            HirExprNode::Call { callee, .. } => self.const_decl_expr_type(owner, callee, visited),
-            HirExprNode::Field { base, field } => {
-                self.field_type_for(&self.const_decl_expr_type(owner, base, visited)?, field)
-            }
-            _ => None,
-        }
+        self.inferred_const_types
+            .borrow_mut()
+            .insert(def, Some(ty.clone()));
+        Some(ty)
     }
 }

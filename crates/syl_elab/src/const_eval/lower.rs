@@ -1,11 +1,10 @@
-use std::collections::BTreeMap;
-
 use syl_hir::DefId;
+use syl_sema::ActualFormalBinder;
 use syl_sema::ir::const_mir::{ConstNamedExpr, ConstStructKind};
 
 use super::{ConstEvalEnv, ConstKind, ConstValue, ConstValueElaborator};
 use crate::{
-    CompileError, ConstEvalError, EirError, TirError,
+    CompileError, ConstEvalError, TirError,
     const_mir::{ConstExpr, ConstFunction, ConstMirProgram},
     mir::MirTypeRef,
     program::{ElabCallArg, ElabExpr, ElabExprNode, ElabNamedExpr, ElabProgram, ElabResolution},
@@ -338,26 +337,17 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
                 callee.span(),
             ));
         };
-        Ok(ConstExpr::call(
-            def,
-            self.call_args(function, args)?,
-            expr.span(),
-        ))
-    }
-
-    fn call_args(
-        &self,
-        function: &ConstFunction,
-        args: &[ElabCallArg],
-    ) -> Result<Vec<ConstExpr>, CompileError> {
-        let mut values = ElabConstArgBinder::new(self, function, args).bind()?;
-        let mut out = Vec::new();
-        for param in function.params() {
-            if let Some(value) = values.remove(param) {
-                out.push(value);
-            }
-        }
-        Ok(out)
+        let actuals = args
+            .iter()
+            .map(|arg| (arg.name.as_deref(), arg.span, &arg.value));
+        let ordered = ActualFormalBinder::new(function.params())
+            .bind_in_order(function.name(), actuals)?
+            .ok_or_else(|| self.invalid(expr))?;
+        let values = ordered
+            .into_iter()
+            .map(|value| self.lower(value))
+            .collect::<Result<_, _>>()?;
+        Ok(ConstExpr::call(def, values, expr.span()))
     }
 
     fn const_function_def(&self, callee: &ElabExpr) -> Option<DefId> {
@@ -390,72 +380,6 @@ impl<'program, 'env> ElabConstLowerer<'program, 'env> {
 
     fn invalid(&self, expr: &ElabExpr) -> CompileError {
         CompileError::lowering_at(ConstEvalError::InvalidElaborationExpression, expr.span())
-    }
-}
-
-#[non_exhaustive]
-struct ElabConstArgBinder<'program, 'env, 'args> {
-    lowerer: &'args ElabConstLowerer<'program, 'env>,
-    function: &'args ConstFunction,
-    args: &'args [ElabCallArg],
-    values: BTreeMap<String, ConstExpr>,
-    next_positional: usize,
-}
-
-impl<'program, 'env, 'args> ElabConstArgBinder<'program, 'env, 'args> {
-    fn new(
-        lowerer: &'args ElabConstLowerer<'program, 'env>,
-        function: &'args ConstFunction,
-        args: &'args [ElabCallArg],
-    ) -> Self {
-        Self {
-            lowerer,
-            function,
-            args,
-            values: BTreeMap::new(),
-            next_positional: 0,
-        }
-    }
-
-    fn bind(mut self) -> Result<BTreeMap<String, ConstExpr>, CompileError> {
-        for arg in self.args {
-            let param = self.resolve_param(arg)?.to_string();
-            self.values.insert(param, self.lowerer.lower(&arg.value)?);
-        }
-        Ok(self.values)
-    }
-
-    fn resolve_param(&mut self, arg: &ElabCallArg) -> Result<&str, CompileError> {
-        if let Some(name) = &arg.name {
-            return self
-                .function
-                .params()
-                .iter()
-                .find(|param| *param == name)
-                .map(String::as_str)
-                .ok_or_else(|| self.unknown_parameter(arg));
-        }
-        let param = self
-            .function
-            .params()
-            .get(self.next_positional)
-            .map(String::as_str)
-            .ok_or_else(|| self.unknown_parameter(arg))?;
-        self.next_positional += 1;
-        Ok(param)
-    }
-
-    fn unknown_parameter(&self, arg: &ElabCallArg) -> CompileError {
-        CompileError::lowering_at(
-            EirError::UnknownParameter {
-                name: arg
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| "<positional>".to_string()),
-                callable: self.function.name().to_string(),
-            },
-            arg.span,
-        )
     }
 }
 
