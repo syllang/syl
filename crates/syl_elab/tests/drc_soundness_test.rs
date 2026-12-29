@@ -79,6 +79,95 @@ fn dynamic_indices_select_one_element_at_each_dimension() {
 }
 
 #[test]
+fn selected_place_reads_include_each_branch_guard_and_selector() {
+    let source = |body: &str| {
+        format!(
+            "cell Top(a:in [2]UInt<4>,b:in [2]UInt<4>,s:in Bit,i:in Bit,y:out UInt<4>) {{
+                     signal q:[2]UInt<4>
+                     q[0]:=a[0]
+                     {body}
+                 }}"
+        )
+    };
+    for expr in [
+        "(select{s=>q,default=>b})[1]",
+        "(select{s=>b,default=>q})[1]",
+        "(select{s=>a,default=>select{i=>q,default=>b}})[1]",
+        "(select{q[1][0]=>a,default=>b})[i]",
+        "(select{s=>a,default=>b})[q[1][0]]",
+    ] {
+        check(
+            &source(&format!("y:={expr}")),
+            Some("E_MIDDLE_UNDRIVEN_READ"),
+        );
+    }
+    // Reading the lower lane to drive the upper lane is acyclic.
+    for (index, result) in [(0, None), (1, LOOP)] {
+        check(
+            &source(&format!(
+                "let r=select{{s=>q,default=>b}} q[1]:=r[{index}] y:=q[1]"
+            )),
+            result,
+        );
+    }
+}
+
+#[test]
+fn selected_arrays_use_the_normal_bounds_proof_in_a_generated_instance() {
+    check(
+        "cell Copy(x:in UInt<4>,y:out UInt<4>){y:=x}
+         cell Top<N:nat>(a:in [N]UInt<4>,b:in [N]UInt<4>,s:in Bit,y:out [N]UInt<4>){
+             let copies=for p in 0..N {
+                 place Copy(x:(select{s=>a, default=>b})[p], y:y[p])
+             }
+         }",
+        None,
+    );
+}
+
+#[test]
+fn memory_index_width_is_scoped_to_the_declaration_being_read() {
+    for (width, result) in [(2, None), (3, Some("E_MIDDLE_DRIVER_PLACE_OUT_OF_BOUNDS"))] {
+        check(
+            &format!(
+                "cell Top<P:bool>(a:in UInt<4>,b:in UInt<4>,s:in Bit,i:in Bit,y:out Bit) {{
+            if P {{
+                signal addresses:UInt<4> := a
+                y := (select{{s=>a,default=>b}})[addresses[i]]
+            }} else {{
+                mem addresses:[2]UInt<{width}>
+                y := (select{{s=>a,default=>b}})[addresses[i]]
+            }}
+        }}"
+            ),
+            result,
+        );
+    }
+}
+
+#[test]
+fn computed_select_arms_use_the_type_of_the_index() {
+    for (index, valid) in [
+        ("a[0]", true),
+        ("a[1:0]", true),
+        ("i == s", true),
+        ("j >> 1", true),
+        ("j", false),
+        ("4", false),
+        ("a[2:0]", false),
+    ] {
+        check(
+            &format!(
+                "cell Top(a:in UInt<4>, b:in UInt<4>, s:in Bit,i:in Bit,j:in UInt<3>,y:out Bit) {{
+                         y:=(select{{s=>a+b,default=>a-b}})[{index}]
+                     }}"
+            ),
+            (!valid).then_some("E_MIDDLE_TYPE_MISMATCH"),
+        );
+    }
+}
+
+#[test]
 fn a_drive_on_another_lane_or_another_branch_does_not_cover_a_read() {
     for body in [
         "s[0]:=x y:=s[1]",

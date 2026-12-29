@@ -24,7 +24,7 @@ where
     ) {
         match &expr.node {
             ElabExprNode::Ident(_) | ElabExprNode::Field { .. } | ElabExprNode::Index { .. } => {
-                if self.is_hardware_read_place(expr, env) {
+                if self.needs_lowered_reads(expr, env) {
                     self.collect_eir_value_read_places(&self.elab_expr(expr, env), env, reads);
                 }
                 self.collect_elab_read_children(expr, env, reads);
@@ -33,9 +33,11 @@ where
         }
     }
 
-    fn is_hardware_read_place(&self, expr: &ElabExpr, env: &Env) -> bool {
+    fn needs_lowered_reads(&self, expr: &ElabExpr, env: &Env) -> bool {
         let Some(root) = self.read_place_root(expr) else {
-            return false;
+            // A computed base such as (select { ... })[i] has no single
+            // source identifier. Its lowered operands still carry reads.
+            return true;
         };
         let ElabExprNode::Ident(name) = &root.node else {
             return false;
@@ -175,13 +177,7 @@ where
         reads: &mut BTreeMap<String, EirExpr>,
     ) {
         if let Ok(mut place) = EirPlace::try_from(expr) {
-            let mut root = expr;
-            while let EirExpr::Index { value, .. }
-            | EirExpr::Slice { value, .. }
-            | EirExpr::IndexedPartSelect { value, .. } = root
-            {
-                root = value;
-            }
+            let root = expr.projection_root();
             let captured = match root {
                 EirExpr::Ident(name) => env.captured_roots.get(name),
                 _ => None,
@@ -209,6 +205,9 @@ where
             };
             reads.entry(read.fact_key()).or_insert_with(|| read.clone());
             self.collect_eir_projection_indices(expr, env, reads);
+            return;
+        }
+        if expr.visit_selected_reads(|part| self.collect_eir_value_read_places(part, env, reads)) {
             return;
         }
         match expr {

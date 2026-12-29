@@ -156,7 +156,18 @@ impl<'a> PlaceBounds<'a> {
             D::Slice { range, .. } => 1u64
                 .checked_shl(range.static_range()?.checked_width()?.try_into().ok()?)?
                 .checked_sub(1),
-            D::Index { .. } => Some(1),
+            // Packed indexing yields a bit. An unpacked memory address
+            // selects a word whose entire value can become the next index.
+            D::Index { value, .. } => {
+                let D::Ident(name) = value.as_ref() else {
+                    return Some(1);
+                };
+                let DriverPlace::Object(obj) = self.root_place(base)? else {
+                    return None;
+                };
+                let w = self.objects.indexed_width(obj.id(), name, self.guard)?;
+                1u64.checked_shl(w.try_into().ok()?)?.checked_sub(1)
+            }
             D::IndexedPartSelect { width, .. } => 1u64
                 .checked_shl(width.value()?.try_into().ok()?)?
                 .checked_sub(1),

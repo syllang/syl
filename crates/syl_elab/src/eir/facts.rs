@@ -446,6 +446,9 @@ impl<'a> EirReadPlaceCollector<'a> {
             }
             return;
         }
+        if expr.visit_selected_reads(|part| self.collect_expr_with_root_filter(part, root_filter)) {
+            return;
+        }
         match expr {
             EirExpr::Unary { expr, .. } => self.collect_expr_with_root_filter(expr, root_filter),
             EirExpr::Binary { left, right, .. } => {
