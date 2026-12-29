@@ -8,6 +8,8 @@ mod observation_test;
 mod observers_test;
 #[path = "bench_test/replay_test.rs"]
 mod replay_test;
+#[path = "bench_test/report_compatibility_test.rs"]
+mod report_compatibility_test;
 #[path = "bench_test/reset_test.rs"]
 mod reset_test;
 #[path = "bench_test/validation_test.rs"]
@@ -36,10 +38,15 @@ fn parse(doc: &Json) -> TestPlan {
     TestPlan::parse(&serde_json::to_vec(doc).unwrap()).unwrap()
 }
 
-fn run(source: &str, doc: Json) -> TestReport {
+fn prepare(source: &str, doc: Json) -> (TestPlan, SimDesign) {
     let plan = parse(&doc);
     let output = fixture::compile(&[("bench", source)]);
     let design = plan.design(output.hwir().unwrap()).unwrap();
+    (plan, design)
+}
+
+fn run(source: &str, doc: Json) -> TestReport {
+    let (plan, design) = prepare(source, doc);
     plan.compile(&design).unwrap().run(capture()).unwrap()
 }
 

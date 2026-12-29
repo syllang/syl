@@ -1,4 +1,13 @@
 use super::*;
+use syl_sim::bench::ObservedReport;
+
+fn observe(source: &str, doc: Json) -> ObservedReport {
+    let (plan, design) = prepare(source, doc);
+    plan.compile(&design)
+        .unwrap()
+        .run_observed(capture(), None)
+        .unwrap()
+}
 
 fn counting() -> Json {
     let mut doc = counter(json!([
@@ -21,7 +30,8 @@ fn checks_waits_guards_and_ordered_samples_share_the_bound_signal() {
         "afterUpdate":{"when":{"@state":2},"expect":{"count":2}}
     });
     doc["coverage"] = json!({"reached":{"when":{"@state":2}}});
-    let report = run(COUNTER, doc);
+    let outcome = observe(COUNTER, doc);
+    let report = &outcome.report;
     assert_eq!(report.status, "PASS", "{report:?}");
     assert_eq!((report.ticks, report.cycles), (3, 3));
     assert_eq!(report.scoreboards["before"].matched, 2);
@@ -39,7 +49,7 @@ fn checks_waits_guards_and_ordered_samples_share_the_bound_signal() {
             .all(|s| s.expect.keys().all(|k| k == "count"))
     );
     assert_eq!(
-        serde_json::to_value(&report).unwrap()["observations"]["state"],
+        serde_json::to_value(&outcome).unwrap()["observations"]["state"],
         json!({
             "path":"Counter.q","value":"0010","width":4,"tick":2,"cycle":3,"phase":"post"
         })
@@ -68,7 +78,10 @@ fn failed_observations_stay_out_of_the_portable_stimulus() {
                     json!({"queue":{"clock":"clk","port":"@state","expected":[0,8]}})
             }
         }
-        let report = run(COUNTER, doc);
+        let ObservedReport {
+            report,
+            observations,
+        } = observe(COUNTER, doc);
         let f = report.failure.as_ref().unwrap();
         assert_eq!(
             (f.code, f.phase, f.tick, f.cycle),
@@ -78,11 +91,11 @@ fn failed_observations_stay_out_of_the_portable_stimulus() {
         assert_eq!(f.observed.as_deref(), Some(actual));
         assert_eq!(f.expected.as_deref(), Some("1000"));
         assert!(f.span.is_some());
-        let observed = &serde_json::to_value(&report).unwrap()["observations"]["state"];
-        assert_eq!(observed["phase"], phase);
-        assert_eq!(observed["value"], actual);
-        assert_eq!(observed["tick"], tick);
-        assert_eq!(observed["cycle"], cycle);
+        let observed = &observations["state"];
+        assert_eq!(observed.phase, phase);
+        assert_eq!(observed.value, actual);
+        assert_eq!(observed.tick, tick);
+        assert_eq!(observed.cycle, cycle);
         assert!(report.stimulus.iter().all(|s| s.expect.is_empty()));
         let replay = report.replay.unwrap();
         assert_eq!(
@@ -103,11 +116,11 @@ fn four_state_observations_preserve_bits_and_the_selected_specialization() {
         "observe":{"x":"tap"},
         "steps":[{"drive":{"i":"0xz1"},"expect":{"@x":"0xz1"}}]
     });
-    let report = run(source, doc.clone());
-    assert_eq!(report.status, "PASS");
-    let sample = &serde_json::to_value(report).unwrap()["observations"]["x"];
-    assert_eq!(sample["value"], "0xz1");
-    assert_eq!(sample["width"], 4);
+    let outcome = observe(source, doc.clone());
+    assert_eq!(outcome.report.status, "PASS");
+    let sample = &outcome.observations["x"];
+    assert_eq!(sample.value, "0xz1");
+    assert_eq!(sample.width, 4);
     doc["coverage"] = json!({"unknown":{"when":{"@x":"0001"}}});
     let f = run(source, doc).failure.unwrap();
     assert_eq!(f.code, "E_TEST_UNKNOWN");
@@ -232,16 +245,22 @@ fn child_state_and_public_transactions_are_checked_in_the_same_run() {
             "clock":"clk","when":{"down_valid":1,"down_ready":1},"port":"@out","expected":[17,34]
         }}
     });
-    let simulate = |doc: &Json| parse(doc).compile(&design).unwrap().run(capture()).unwrap();
-    let report = simulate(&doc);
+    let simulate = |doc: &Json| {
+        parse(doc)
+            .compile(&design)
+            .unwrap()
+            .run_observed(capture(), None)
+            .unwrap()
+    };
+    let ObservedReport {
+        report,
+        observations,
+    } = simulate(&doc);
     assert_eq!(report.status, "PASS", "{report:?}");
-    assert_eq!(
-        report.observations["second"].path,
-        "CheckedSkid.buffered.tail"
-    );
+    assert_eq!(observations["second"].path, "CheckedSkid.buffered.tail");
     assert_eq!(report.scoreboards["fifo"].matched, 2);
     doc["scoreboards"]["fifo"]["expected"][1] = json!(0);
-    let failed = simulate(&doc);
+    let failed = simulate(&doc).report;
     assert_eq!(failed.replay.unwrap().kind, "mismatch");
     assert_eq!(
         failed.stimulus.last().unwrap().expect["down_payload"],
@@ -249,7 +268,7 @@ fn child_state_and_public_transactions_are_checked_in_the_same_run() {
     );
     doc["steps"][2]["expect"]["@second"] = json!(0);
     let failed = simulate(&doc);
-    assert_eq!(failed.replay.unwrap().kind, "plan_only");
+    assert_eq!(failed.report.replay.unwrap().kind, "plan_only");
     assert_eq!(failed.observations["first"].value, "00010001");
     assert_eq!(failed.observations["second"].value, "00100010");
     assert_eq!(failed.observations["full"].value, "1");

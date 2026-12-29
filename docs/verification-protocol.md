@@ -315,10 +315,13 @@ cannot supply missing parameters or disambiguate a name. A mismatch between two
 valid selections produces `E_TEST_PLAN`. Templates and `test --instance` without
 a plan produce `E_CLI`.
 
-For Rust callers, `syl_sim::bench::TestReport` has a new `observations` map.
-Initialize it with `Default::default()` in existing struct literals. Destructuring
-patterns can name the new field or use `..`. Plans without observations retain
-their previous JSON shape.
+Rust callers can keep using `TestBench::run` and `run_with_failure_vcd`.
+Both check all plan conditions and return the original `syl_sim::bench::TestReport`.
+To retain selected values, call `let result = bench.run_observed(options, None)?`.
+The returned `ObservedReport` contains the usual `result.report` and one sample
+per alias in `result.observations`. Pass `Some(&mut writer)` instead of `None` to
+also capture a failure waveform. Serializing the whole result gives the same
+flat JSON as the CLI. An empty observations map is omitted.
 
 Choose an ASCII identifier for each alias. Use `@name` in a step expectation,
 `wait.until`, a monitor expectation, a scoreboard's `port` or an observer's `when`

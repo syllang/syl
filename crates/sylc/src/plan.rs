@@ -13,7 +13,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
-use syl_sim::bench::{MAX_PLAN_BYTES, RunOptions, TestPlan, TestReport};
+use syl_sim::bench::{MAX_PLAN_BYTES, ObservedReport, RunOptions, TestPlan};
 use syl_span::Diagnostic;
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -68,15 +68,16 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
         minimize: args.minimize,
     };
     let mut vcd = WaveBuffer::default();
-    let mut report = if args.failure_vcd.is_some() {
-        let writer = crate::trace::with_provenance(&mut vcd, &analysis.snapshot, &design)
-            .map_err(crate::project_error_io)?;
-        bench.run_with_failure_vcd(run_options, writer)
+    let writer: Option<&mut dyn Write> = if args.failure_vcd.is_some() {
+        Some(
+            crate::trace::with_provenance(&mut vcd, &analysis.snapshot, &design)
+                .map_err(crate::project_error_io)?,
+        )
     } else {
-        bench.run(run_options)
-    }
-    .map_err(error)?;
-
+        None
+    };
+    let mut outcome = bench.run_observed(run_options, writer).map_err(error)?;
+    let report = &mut outcome.report;
     let mut outputs = Vec::new();
     let replay;
     if let Some(file) = &args.replay {
@@ -85,7 +86,7 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
     }
     let case;
     if let Some(file) = &args.case_out {
-        case = crate::case::export(analysis, &design, &plan, bytes, &mut report)?;
+        case = crate::case::export(analysis, &design, &plan, bytes, report)?;
         outputs.push((file.clone(), Some(case.as_str())));
     }
     if let Some(file) = &args.failure_vcd {
@@ -101,11 +102,12 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
     }
 
     let result = if options.json {
-        json(&report)?
+        json(&outcome)?
     } else {
-        human(&report)
+        human(&outcome)
     };
     output::write_stdout(&result)?;
+    let report = outcome.report;
     if let Some(f) = report.failure {
         let message = format!(
             "{} step {} iteration {} tick {} ({}): {}",
@@ -171,7 +173,8 @@ fn json(value: &impl Serialize) -> Result<String> {
     Ok(text)
 }
 
-fn human(report: &TestReport) -> String {
+fn human(outcome: &ObservedReport) -> String {
+    let report = &outcome.report;
     let mut text = String::new();
     for log in &report.logs {
         writeln!(text, "{log}").unwrap();
@@ -210,7 +213,7 @@ fn human(report: &TestReport) -> String {
         )
         .unwrap();
     }
-    for (alias, sample) in &report.observations {
+    for (alias, sample) in &outcome.observations {
         writeln!(
             text,
             "observe @{alias} {}={} width={} tick={} cycle={} phase={}",

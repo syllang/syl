@@ -2,12 +2,14 @@ mod observe;
 use observe::Sample;
 
 use super::{
-    Observation, PlanError, RunOptions, StimulusStep, TestBench, TestFailure, TestReport,
-    compile::{Binding, Completion, Port, Step},
+    Observation, ObservedReport, PlanError, RunOptions, StimulusStep, TestBench, TestFailure,
+    TestReport,
+    compile::{Binding, Completion, Port, ReadSignal, Step},
 };
 use crate::{
     ClockEvent, Logic, RuntimeError, Simulator, Value, batch_stimulus_word, runtime::AssertionMode,
 };
+use std::collections::BTreeMap;
 
 type Verdict<T = ()> = Result<T, Box<TestFailure>>;
 
@@ -25,7 +27,7 @@ impl TestBench<'_> {
     /// Start a fresh simulator. Only a configuration error prevents a report.
     /// A failed DUT check is returned in the report with its first location.
     pub fn run(&self, options: RunOptions) -> Result<TestReport, PlanError> {
-        self.run_inner(options, None)
+        self.run_inner(options, None, None)
     }
 
     /// Capture a replay. On failure only, write its VCD through the failing
@@ -35,7 +37,24 @@ impl TestBench<'_> {
         options: RunOptions,
         out: &mut dyn std::io::Write,
     ) -> Result<TestReport, PlanError> {
-        self.run_inner(options, Some(out))
+        self.run_inner(options, Some(out), None)
+    }
+
+    /// Execute the same checks as [`Self::run`] and retain values for the
+    /// aliases in `observe`. Pass a writer to capture a failure waveform as
+    /// in [`Self::run_with_failure_vcd`]. Snapshots always use the original
+    /// run, even when the replay is minimized.
+    pub fn run_observed(
+        &self,
+        options: RunOptions,
+        out: Option<&mut dyn std::io::Write>,
+    ) -> Result<ObservedReport, PlanError> {
+        let mut observations = BTreeMap::new();
+        let report = self.run_inner(options, out, Some(&mut observations))?;
+        Ok(ObservedReport {
+            report,
+            observations,
+        })
     }
 
     pub(super) fn simulator(&self) -> Result<Simulator<'_>, PlanError> {
@@ -51,6 +70,7 @@ impl TestBench<'_> {
         &self,
         options: RunOptions,
         out: Option<&mut dyn std::io::Write>,
+        observations: Option<&mut BTreeMap<String, Observation>>,
     ) -> Result<TestReport, PlanError> {
         let capture = options.capture || options.minimize || out.is_some();
         if capture && self.capture_cost > 64 * 1024 * 1024 {
@@ -74,7 +94,6 @@ impl TestBench<'_> {
             monitors: Default::default(),
             scoreboards: Default::default(),
             coverage: Default::default(),
-            observations: Default::default(),
             logs: Vec::new(),
             omitted_logs: 0,
             failure: None,
@@ -102,24 +121,10 @@ impl TestBench<'_> {
         if let AssertionMode::Test { checked, .. } = run.sim.assertions {
             run.report.assertions = checked;
         }
-        // Sample only once, before independent replay or minimization can
-        // change the time or values. The finish checks see the last post state.
-        for (alias, signal) in &self.observations {
-            run.report.observations.insert(
-                alias.clone(),
-                Observation {
-                    path: signal.name.into(),
-                    width: signal.width,
-                    value: run.sim.read(signal.id).to_binary(),
-                    tick: run.report.ticks - 1,
-                    cycle: run.report.cycles,
-                    phase: if run.phase == "finish" {
-                        "post"
-                    } else {
-                        run.phase
-                    },
-                },
-            );
+        if let Some(samples) = observations {
+            for (alias, signal) in &self.observations {
+                samples.insert(alias.clone(), run.snapshot(*signal));
+            }
         }
         drop(run.sim);
         if capture {
@@ -143,6 +148,22 @@ struct Execution<'d> {
 }
 
 impl Execution<'_> {
+    fn snapshot(&self, signal: ReadSignal<'_>) -> Observation {
+        Observation {
+            path: signal.name.into(),
+            width: signal.width,
+            value: self.sim.read(signal.id).to_binary(),
+            tick: self.report.ticks - 1,
+            cycle: self.report.cycles,
+            // Finish checks see the last settled state.
+            phase: if self.phase == "finish" {
+                "post"
+            } else {
+                self.phase
+            },
+        }
+    }
+
     fn fail(&self, code: &'static str, message: impl Into<String>) -> Box<TestFailure> {
         Box::new(TestFailure {
             code,

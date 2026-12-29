@@ -24,6 +24,8 @@
 //! Use `@first` in expectations, wait conditions, guards and scoreboards.
 //! A path must identify an exact signal in this specialization. An alias
 //! never grants write access or changes the direction of a top port.
+//! All run methods check aliases. Use [`TestBench::run_observed`] to retain
+//! their four-state values at completion or the first failure.
 //!
 //! Monitors, ordered scoreboards and coverage bins with a `clock` sample
 //! before that clock's rising edge. Without a clock they sample settled
@@ -304,13 +306,21 @@ pub struct TestReport {
     pub monitors: BTreeMap<String, u64>,
     pub scoreboards: BTreeMap<String, ScoreboardReport>,
     pub coverage: BTreeMap<String, CoverageReport>,
-    /// One snapshot per requested alias, independent of replay capture.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub observations: BTreeMap<String, Observation>,
     pub logs: Vec<String>,
     pub omitted_logs: u64,
     pub failure: Option<Box<TestFailure>>,
     pub replay: Option<ReplayReport>,
     #[serde(skip)]
     pub stimulus: Vec<StimulusStep>,
+}
+
+/// The ordinary test report and one snapshot per requested alias.
+/// JSON keeps the fields of [`TestReport`] at the top level and omits
+/// `observations` when the plan declares no aliases.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ObservedReport {
+    #[serde(flatten)]
+    pub report: TestReport,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub observations: BTreeMap<String, Observation>,
 }
