@@ -73,7 +73,7 @@ impl ParametricHwDesign {
         self.modules
             .iter()
             .flat_map(ParametricHwModule::leaf_items)
-            .filter_map(|item| match item {
+            .filter_map(|(item, _)| match item {
                 HwItem::MemoryDecl { init_file, .. } => init_file.as_deref(),
                 _ => None,
             })
@@ -157,17 +157,17 @@ impl ParametricHwModule {
 
     /// Visit hardware leaves under both parametric and core generate constructs.
     /// Traverse ordinary flat modules without allocating a work list.
-    pub(crate) fn leaf_items(&self) -> impl Iterator<Item = &HwItem> {
+    pub(crate) fn leaf_items(&self) -> impl Iterator<Item = (&HwItem, &HwOrigin)> {
         let mut roots = self.items.iter();
         let mut pending = Vec::new();
         let mut core = Vec::new();
         std::iter::from_fn(move || {
             loop {
-                let item = if let Some(item) = core.pop() {
+                let (item, origin) = if let Some(item) = core.pop() {
                     item
                 } else {
                     match pending.pop().or_else(|| roots.next())? {
-                        ParametricHwItem::Core { item, .. } => item,
+                        ParametricHwItem::Core { item, origin } => (item, origin),
                         ParametricHwItem::StaticIf {
                             then_items,
                             else_items,
@@ -188,10 +188,18 @@ impl ParametricHwModule {
                         else_items,
                         ..
                     } => {
-                        core.extend(then_items.iter().chain(else_items).rev());
+                        core.extend(
+                            then_items
+                                .iter()
+                                .chain(else_items)
+                                .rev()
+                                .map(|i| (i, origin)),
+                        );
                     }
-                    HwItem::StaticFor { items, .. } => core.extend(items.iter().rev()),
-                    _ => return Some(item),
+                    HwItem::StaticFor { items, .. } => {
+                        core.extend(items.iter().rev().map(|i| (i, origin)))
+                    }
+                    _ => return Some((item, origin)),
                 }
             }
         })

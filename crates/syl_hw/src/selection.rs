@@ -1,4 +1,4 @@
-use crate::{HwInstance, HwItem, ParametricHwDesign, ParametricHwModule};
+use crate::{HwInstance, HwItem, HwOrigin, ParametricHwDesign, ParametricHwModule};
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
@@ -36,6 +36,21 @@ impl<'a> HwSelection<'a> {
     /// parameter specialization disables some memories. Does not open any files.
     pub fn memory_init_files(&self) -> &[&'a str] {
         &self.memory_init_files
+    }
+
+    /// Locate a declaration for an image diagnostic. Shared files use the
+    /// first occurrence in dependency order, including generated declarations.
+    pub fn memory_init_origin(&self, declared: &str) -> Option<&'a HwOrigin> {
+        self.modules
+            .iter()
+            .flat_map(|module| module.leaf_items())
+            .find_map(|(item, origin)| match item {
+                HwItem::MemoryDecl {
+                    init_file: Some(file),
+                    ..
+                } if file == declared => Some(origin),
+                _ => None,
+            })
     }
 
     /// Resolve an instance within the selection, checking its canonical identity.
@@ -223,7 +238,7 @@ fn dependencies<'a>(
     module: &'a ParametricHwModule,
 ) -> Result<Dependencies<'a>, HwSelectionError> {
     let mut found = Dependencies::default();
-    for item in module.leaf_items() {
+    for (item, _) in module.leaf_items() {
         match item {
             HwItem::Instance(instance) => {
                 let target = resolve(names, instance)?;

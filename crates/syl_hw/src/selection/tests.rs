@@ -247,10 +247,10 @@ fn selected_images_cover_both_generate_arms_and_nested_dependencies_once() {
             ],
         ),
     ]);
-    assert_eq!(
-        design.select_top("Top").unwrap().memory_init_files(),
-        ["backup.hex", "shared.hex"]
-    );
+    let top = design.select_top("Top").unwrap();
+    assert_eq!(top.memory_init_files(), ["backup.hex", "shared.hex"]);
+    assert_eq!(top.memory_init_origin("backup.hex"), Some(&origin()));
+    assert_eq!(top.memory_init_origin("other.hex"), None);
     assert_eq!(
         design.select_top("Leaf").unwrap().memory_init_files(),
         ["shared.hex"]
