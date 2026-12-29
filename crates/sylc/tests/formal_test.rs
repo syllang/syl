@@ -420,6 +420,10 @@ fn rejects_unsupported_clock_and_reset_semantics_before_invoking_sby() {
 
 #[path = "formal_test/replay_test.rs"]
 mod replay_test;
+#[path = "formal_test/trace_case_test.rs"]
+mod trace_case_test;
+#[path = "formal_test/trace_evidence_test.rs"]
+mod trace_evidence_test;
 #[path = "formal_test/workflow_test.rs"]
 mod workflow_test;
 
@@ -628,6 +632,14 @@ fn public_stream_example_replays_both_designs_and_preserves_a_completed_run() {
         assert_eq!(aligned["fixed_equal"], true);
         assert_eq!(aligned["stale_map_rejected"], true);
         assert_eq!(aligned["samples"], 4);
+        let evidence = &trace["evidence"];
+        assert_eq!(evidence["assertion"], value["failure"]["path"]);
+        assert_eq!(evidence["assertion_cycle"], 4);
+        assert_eq!(evidence["assertion_phase"], "rising_pre_update");
+        assert_eq!(evidence["first_difference"]["phase"], "after_rising");
+        assert_eq!(evidence["first_difference"]["cycle"], 3);
+        assert_eq!(evidence["first_difference"]["native_value"], diff["fault"]);
+        assert_eq!(evidence["first_difference"]["peer_value"], diff["fixed"]);
         for key in ["trace_overwrite", "trace_rtl_pair"] {
             let path = value["artifacts"][key].as_str().unwrap();
             let report: Value =

@@ -49,12 +49,10 @@ pub(crate) fn run(
             }
             workflow::format(&project, check)
         }
-        RunMode::Trace(args) => match args.top.as_deref() {
-            Some(top) => resolve()?.with_analysis(report, |analysis, _| {
-                trace::linked(&args, top, &analysis.snapshot)
-            }),
-            None => trace::raw(&args, &common),
-        },
+        RunMode::Trace(args) if args.requires_analysis(&common) => {
+            resolve()?.with_analysis(report, |analysis, _| trace::linked(&args, analysis))
+        }
+        RunMode::Trace(args) => trace::raw(&args, &common),
         RunMode::Check(options) => {
             resolve()?.with_analysis(report, |analysis, _| options.run(analysis))
         }

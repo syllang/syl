@@ -9,7 +9,7 @@ use std::{any::TypeId, collections::BTreeSet, path::PathBuf};
 
 const SCHEMA_VERSION: u32 = 1;
 const INSTANCE_COMMANDS: &[&str] = &[
-    "build", "check", "cover", "emit", "inspect", "prove", "replay", "sim", "synth",
+    "build", "check", "cover", "emit", "inspect", "prove", "replay", "sim", "synth", "trace",
 ];
 
 #[derive(Debug, PartialEq, Eq, clap::Args)]
@@ -41,8 +41,9 @@ pub(crate) fn render(options: &Options) -> String {
             "instance_commands": INSTANCE_COMMANDS,
             "resource_commands": {
                 "with_instance": INSTANCE_COMMANDS,
-                "without_instance": ["build", "check", "instance", "replay", "sim", "synth", "test"],
+                "without_instance": ["build", "check", "instance", "replay", "sim", "synth", "test", "trace"],
                 "requires_without_instance": {"check": "--top", "replay": "--case", "test": "--plan"},
+                "requires_any_without_instance": {"trace": ["--top", "--case"]},
             },
             "output_conditions": "all",
         },

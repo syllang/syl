@@ -2,7 +2,7 @@
 //! intended assertion. Stop at the first failure, before register updates.
 use super::{Result, io_error, plan::Environment, replay::mismatch, witness::Step};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, io::Write};
 use syl_sim::{
     AssertionFailure, ClockEvent, Logic, RuntimeError, SimDesign, Simulator, Value, VcdWriter,
 };
@@ -38,14 +38,13 @@ pub(super) struct Run {
     pub failure: AssertionFailure,
     pub observed: Failure,
     pub ports: BTreeMap<String, String>,
-    pub vcd: Option<String>,
 }
 
 pub(super) fn first_failure(
     design: &SimDesign,
     env: &Environment,
     steps: &[Step],
-    record_vcd: Option<&syl_session::AnalysisSnapshot>,
+    record_vcd: Option<&mut dyn Write>,
 ) -> Result<Run> {
     let runtime =
         |e: RuntimeError| mismatch(Span::default(), format!("native simulation failed: {e}"));
@@ -56,10 +55,7 @@ pub(super) fn first_failure(
     sim.drive_named(&env.clock, Value::zero(1))
         .map_err(runtime)?;
     let mut vcd = record_vcd
-        .map(|snapshot| {
-            let output = crate::trace::with_provenance(Vec::new(), snapshot, design)?;
-            VcdWriter::new(output, design)
-        })
+        .map(|output| VcdWriter::new(output, design))
         .transpose()
         .map_err(io_error)?;
     let mut stalled = BTreeMap::new();
@@ -89,17 +85,13 @@ pub(super) fn first_failure(
                     .iter()
                     .map(|p| (p.name.clone(), sim.read(p.signal).to_binary()))
                     .collect();
-                let vcd = vcd
-                    .map(|w| {
-                        let bytes = w.finish().map_err(io_error)?;
-                        String::from_utf8(bytes).map_err(io_error)
-                    })
-                    .transpose()?;
+                if let Some(writer) = vcd {
+                    writer.finish().map_err(io_error)?;
+                }
                 return Ok(Run {
                     failure,
                     observed,
                     ports,
-                    vcd,
                 });
             }
             Err(other) => return Err(runtime(other)),

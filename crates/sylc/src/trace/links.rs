@@ -2,13 +2,13 @@
 //! Never guess an instance from a leaf name, a suffix, or a VCD code.
 use super::{Result, TraceArgs, error, provenance, report::Report, rtl};
 use crate::{
-    project::missing_graph,
-    sim,
+    instance::Concrete,
+    project::{Analysis, missing_graph},
     source_map::{RtlMap, SourceFile},
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
-use syl_session::{AnalysisSnapshot, hardware::SourceLocation};
+use syl_session::hardware::SourceLocation;
 use syl_sim::SimDesign;
 use syl_span::{SourceId, SourceMap, Span};
 
@@ -48,7 +48,7 @@ struct Target {
 
 pub(super) struct Links<'a> {
     pub digest: String,
-    top: String,
+    pub top: String,
     alternate_roots: Vec<String>,
     sources: &'a SourceMap,
     targets: BTreeMap<String, Target>,
@@ -57,20 +57,34 @@ pub(super) struct Links<'a> {
 }
 
 impl<'a> Links<'a> {
-    pub fn new(snapshot: &'a AnalysisSnapshot, top: &str, options: &TraceArgs) -> Result<Self> {
+    pub fn new(
+        analysis: &'a Analysis,
+        options: &TraceArgs,
+        target: Concrete<'_>,
+    ) -> Result<(Self, SimDesign)> {
+        let top = target.top()?;
+        let snapshot = &analysis.snapshot;
         let hwir = snapshot.hwir().ok_or_else(missing_graph)?;
         // A modeled extern top has declared ports that can be linked to an
         // existing waveform. No model is started and no internal nets are inferred.
         let selected = hwir
             .select_top_including_extern(top)
             .map_err(|err| error(err.to_string()))?;
+        analysis
+            .resources
+            .validate(&selected)
+            .map_err(crate::instance::diagnostic)?;
         let module = selected.top();
         let mut alternate_roots = vec![module.name().to_owned(), module.canonical_path().join(".")];
         alternate_roots.dedup();
         alternate_roots.retain(|name| !name.is_empty() && name != top);
-        let params = sim::parameters(&options.params)?;
-        let (design, bindings) =
-            SimDesign::from_hwir_with_bindings(hwir, top, &params).map_err(sim::design_error)?;
+        let (design, bindings) = SimDesign::from_hwir_with_bindings_and_images(
+            hwir,
+            top,
+            &target.parameters,
+            |declared| analysis.read_image(declared),
+        )
+        .map_err(|e| analysis.load_error(e))?;
         let map = options
             .source_map
             .as_deref()
@@ -99,7 +113,7 @@ impl<'a> Links<'a> {
                 return Err(error(format!("ambiguous Syl signal path {path}")));
             }
         }
-        Ok(Self {
+        let links = Self {
             digest,
             top: top.to_owned(),
             alternate_roots,
@@ -107,7 +121,8 @@ impl<'a> Links<'a> {
             targets,
             generated,
             map,
-        })
+        };
+        Ok((links, design))
     }
 
     pub fn resolve(&self, path: &str, width: u32, native: bool) -> Result<Option<&str>> {
@@ -161,6 +176,17 @@ impl<'a> Links<'a> {
 
     pub fn span(&self, path: &str) -> Span {
         self.targets[path].span
+    }
+
+    pub fn source(&self, span: Span, files: &mut BTreeMap<SourceId, SourceFile>) -> Result<Source> {
+        Source::resolve(self.sources, span, files)
+            .ok_or_else(|| error("cannot resolve the selected source range"))
+    }
+
+    pub fn generated(&self, path: &str) -> Option<rtl::Rtl> {
+        self.map
+            .as_ref()
+            .and_then(|map| self.targets[path].rtl.location(map))
     }
 }
 

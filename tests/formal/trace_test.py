@@ -141,4 +141,59 @@ def verify_traces(run, out: Path, design: Path, std: Path, mutant: Path,
     summary["rtl"] = {"status": "compared", "clock": fixed["clock"], "samples": int(fixed["samples"]),
                       "fixed_equal": fixed["equal"], "fault_pre_update_difference": final,
                       "first_difference": overwrite, "stale_map_rejected": True}
+    summary["evidence"] = verify_evidence(run, out, mutant, clock, pins, overwrite, files)
     return summary, files
+
+
+def verify_evidence(run, out, mutant, clock, pins, overwrite, files):
+    """Correlate one failed bounded job with both external RTL recordings."""
+    witness = out / "bmc/counterexample.json"
+    job = json.loads((out / "bmc/result.json").read_bytes())
+    failure = job["native_replay"]["failure"]
+    native = out / "fault.vcd"
+    rtl = out / "rtl"
+    difference = {
+        "path": overwrite["path"], "cycle": 3, "phase": "after_rising",
+        "native_tick": "7", "peer_tick": "7",
+        "native_value": overwrite["right"], "peer_value": overwrite["left"],
+    }
+    for version, status in [("fault", "matched_samples"), ("fixed", "different_samples")]:
+        name = f"evidence-{version}"
+        files[f"evidence_{version}"] = f"logs/{name}.json"
+        peer = rtl / f"{version}.vcd"
+        report = run(name, "trace", "--witness", witness, "--vcd", native, "--compare", peer,
+                     "--compare-scope", "Tb", "--clock", clock, "--source-map", rtl / "fault.map.json",
+                     std=mutant, error="E_TRACE_MISMATCH" if version == "fixed" else None, status=status)
+        require(report["clock"] == clock, name)
+        for key, file in [("replay", witness), ("native", native), ("peer", peer)]:
+            require(report[key]["sha256"] == hashlib.sha256(file.read_bytes()).hexdigest(), name)
+        matches(report["limits"], {
+            "scope": "finite_replay_prefix", "proof": "none", "solver_depth": None,
+            "peer_origin": "unverified", "native_waveform": "exact_replay",
+            "external_models": "not_run", "initial_state": "native_four_state",
+            "final_post_update": "omitted_assertion_abort",
+        }, name)
+        matches(report["replay"], {"kind": "formal_witness", "environment": job["environment"],
+                                  "witness_steps": job["native_replay"]["witness_steps"]}, name)
+        assertion = report["assertion"]
+        matches(assertion, {k: failure[k] for k in ("module", "message", "cycle", "path")}, name)
+        matches(assertion, {"phase": "rising_pre_update", "id": 1, "native_tick": "10",
+                            "peer_tick": "10", "original_cycle": 4}, name)
+        matches(assertion["source"], {k: failure[k] for k in ("byte_start", "byte_end")}, name)
+        require(b"Stream payload changed" in linked_bytes(assertion["source"], mutant / "contract.syl"),
+                "the assertion must link to the exact StreamStable payload check")
+        signals = {s["path"]: s for s in report["signals"]}
+        require(set(signals) == set(pins), "expected every nonclock top pin")
+        for path, pin in pins.items():
+            signal = signals[path]
+            matches(signal, {"input": pin in INPUTS, "native_path": path,
+                             "peer_path": f"{SCOPE}.{pin}"}, name)
+            require(linked_bytes(signal["native_rtl"], rtl / "fault.sv") == pin.encode(), name)
+        matches(report["comparison"], {
+            "before_rising": 4, "after_rising": 3, "known_pairs": 18,
+            "initial_x": sorted(path for path, pin in pins.items() if pin in OUTPUTS),
+            "first_input_conflict": None, "first_unknown": None,
+            "first_difference": difference if version == "fixed" else None,
+        }, name)
+    return {"first_difference": difference, "assertion": failure["path"],
+            "assertion_cycle": failure["cycle"], "assertion_phase": "rising_pre_update"}

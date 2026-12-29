@@ -15,8 +15,13 @@ use crate::{
     project::Analysis,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::Path};
-use syl_sim::SimDesign;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{Read, Write},
+    path::Path,
+};
+use syl_sim::{AssertionFailure, SimDesign};
 use syl_span::{Diagnostic, Span};
 
 #[derive(Serialize, Deserialize)]
@@ -167,8 +172,63 @@ pub(super) fn run(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis)
 }
 
 fn reproduce(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis) -> Result<Observation> {
+    let mut vcd = Vec::new();
+    let record = args.vcd.as_ref().map(|_| &mut vcd as &mut dyn Write);
     let file = fs::File::open(&args.witness)
         .map_err(|e| invalid(format!("{}: {e}", args.witness.display())))?;
+    let Verified {
+        observation, steps, ..
+    } = verify(
+        file,
+        args.target.name(design),
+        design,
+        &analysis.snapshot,
+        record,
+    )?;
+    let mut outputs = Vec::new();
+    let json;
+    if let Some(path) = &args.stimulus_out {
+        json = pretty_json(&steps)?;
+        outputs.push((path.clone(), json.as_str()));
+    }
+    if let Some(path) = &args.vcd {
+        outputs.push((path.clone(), std::str::from_utf8(&vcd).map_err(io_error)?));
+    }
+    if !outputs.is_empty() {
+        write_outputs(
+            outputs,
+            analysis.protected().chain([args.witness.as_path()]),
+        )?;
+    }
+    Ok(observation)
+}
+
+/// A witness records a finite set of choices, not the original solver bound
+/// or its result. Internal choices are never injected into the reference run.
+#[derive(Serialize)]
+pub(crate) struct WitnessInfo {
+    environment: Environment,
+    witness_steps: usize,
+    ignored_symbolic_drivers: usize,
+    ignored_initial_bits: u64,
+}
+
+pub(crate) struct Verified {
+    pub failure: AssertionFailure,
+    pub info: WitnessInfo,
+    observation: Observation,
+    steps: Vec<super::witness::Step>,
+}
+
+/// Verify before publishing any recorded bytes. The caller chooses whether
+/// to buffer the waveform for export or stream it into a digest.
+pub(crate) fn verify(
+    file: impl Read,
+    top: &str,
+    design: &SimDesign,
+    snapshot: &syl_session::AnalysisSnapshot,
+    record: Option<&mut dyn Write>,
+) -> Result<Verified> {
     let case: Counterexample = super::schema::read(file)
         .map_err(|e| invalid(format!("expected a Syl counterexample.json: {e}")))?;
     if case.schema_version != 1 {
@@ -177,7 +237,7 @@ fn reproduce(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis) -> R
             case.schema_version
         )));
     }
-    if case.top != args.target.name(design) || case.parameters != plan::parameters(design)? {
+    if case.top != top || case.parameters != plan::parameters(design)? {
         return Err(invalid(
             "counterexample top or parameters do not match the selected design",
         ));
@@ -195,7 +255,10 @@ fn reproduce(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis) -> R
         ));
     }
     let mut steps = case.witness.decode(design, env)?;
-    let record = args.vcd.as_ref().map(|_| &analysis.snapshot);
+    let record = record
+        .map(|writer| crate::trace::with_provenance(writer, snapshot, design))
+        .transpose()
+        .map_err(io_error)?;
     let run = native::first_failure(design, env, &steps, record)?;
     if run.observed != case.expected {
         return Err(mismatch(
@@ -219,20 +282,15 @@ fn reproduce(args: &ReplayOptions, design: &SimDesign, analysis: &Analysis) -> R
     // Deterministic simulation stops at the first violation. No proper prefix
     // can contain the expected failure, so there is no quadratic prefix search.
     steps.truncate(run.failure.cycle as usize);
-    let mut outputs = Vec::new();
-    let json;
-    if let Some(path) = &args.stimulus_out {
-        json = pretty_json(&steps)?;
-        outputs.push((path.clone(), json.as_str()));
-    }
-    if let (Some(path), Some(vcd)) = (&args.vcd, &run.vcd) {
-        outputs.push((path.clone(), vcd.as_str()));
-    }
-    if !outputs.is_empty() {
-        write_outputs(
-            outputs,
-            analysis.protected().chain([args.witness.as_path()]),
-        )?;
-    }
-    Ok(Observation::new(run, witness_steps, &case.witness))
+    Ok(Verified {
+        failure: run.failure.clone(),
+        info: WitnessInfo {
+            environment: case.environment,
+            witness_steps,
+            ignored_symbolic_drivers: case.witness.symbolic_internal_count(),
+            ignored_initial_bits: case.witness.initial_bits(),
+        },
+        observation: Observation::new(run, witness_steps, &case.witness),
+        steps,
+    })
 }

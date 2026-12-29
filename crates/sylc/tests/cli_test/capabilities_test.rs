@@ -76,12 +76,16 @@ fn inventory_distinguishes_globals_flags_positional_arity_and_command_defaults()
     assert_eq!(choices["with_instance"], rules["instance_commands"]);
     let direct = choices["without_instance"].as_array().unwrap();
     for command in [
-        "build", "check", "instance", "replay", "sim", "synth", "test",
+        "build", "check", "instance", "replay", "sim", "synth", "test", "trace",
     ] {
         assert!(direct.contains(&json!(command)));
     }
     assert!(!direct.contains(&json!("emit")));
     assert_eq!(choices["requires_without_instance"]["test"], "--plan");
+    assert_eq!(
+        choices["requires_any_without_instance"]["trace"],
+        json!(["--top", "--case"])
+    );
     assert_eq!(choices["requires_without_instance"]["check"], "--top");
     assert_eq!(choices["requires_without_instance"]["replay"], "--case");
     assert_eq!(named(globals, "--no-std")["max_values"], 0);

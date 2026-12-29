@@ -12,6 +12,8 @@ mod replay;
 mod schema;
 mod witness;
 
+pub(crate) use replay::{WitnessInfo, verify as verify_witness};
+
 use crate::{
     cli_error,
     output::{write_outputs, write_stdout},

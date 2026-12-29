@@ -1,6 +1,7 @@
 //! Inspect four-state VCD data without loading the whole waveform into memory.
 mod budget;
 mod compare;
+mod evidence;
 mod input;
 mod links;
 mod provenance;
@@ -35,22 +36,29 @@ enum Edge {
     Falling,
 }
 
-#[derive(Debug, PartialEq, Eq, Args)]
+#[derive(Clone, Debug, PartialEq, Eq, Args)]
+#[command(group(clap::ArgGroup::new("selected").args(["top", "instance", "case"]).multiple(true)))]
+#[command(group(clap::ArgGroup::new("binding").args(["top", "case"]).multiple(true)))]
 pub(crate) struct TraceArgs {
     /// Four-state VCD from sylc sim or an external simulator.
     #[arg(long, value_name = "PATH")]
     vcd: PathBuf,
-    /// Link signals to Syl. Use full paths beginning with this exact top name.
-    /// The report counts unmatched VCD names.
-    #[arg(long, value_name = "CELL")]
-    pub(crate) top: Option<String>,
+    /// Link signals to Syl. Start paths with this exact top name or the
+    /// canonical top recorded by --instance.
+    #[arg(long, value_name = "CELL", conflicts_with = "instance")]
+    top: Option<String>,
     /// Specialize the selected Syl cell, as for sim. Repeat for more parameters.
-    #[arg(long = "param", value_name = "K=V", requires = "top")]
+    #[arg(
+        long = "param",
+        value_name = "K=V",
+        requires = "binding",
+        conflicts_with = "instance"
+    )]
     params: Vec<String>,
     /// Check an emit --source-map file against RTL regenerated in memory.
     /// The CLI never opens files named inside the map. Verify the reported
     /// SHA-256 digests before navigating to the generated ranges.
-    #[arg(long, value_name = "PATH", requires = "top")]
+    #[arg(long, value_name = "PATH", requires = "selected")]
     source_map: Option<PathBuf>,
     /// Strip this enclosing VCD scope before selecting paths (for example TOP).
     #[arg(long, value_name = "PREFIX")]
@@ -79,6 +87,18 @@ pub(crate) struct TraceArgs {
     /// Compare after each known edge of this clock, paired by ordinal.
     #[arg(long, value_name = "PATH", requires = "compare")]
     clock: Option<String>,
+    /// Verify the exact native replay VCD against a counterexample.json.
+    /// Requires --top or --instance. For --compare, use rising --clock to
+    /// check every input and the selected signals (default top outputs).
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["scope", "context", "by_tick"])]
+    witness: Option<PathBuf>,
+    /// Verify a recorded assertion or output expectation from test --case-out.
+    /// Use the native replay scope in --signal and --clock. Any explicit
+    /// --top or --param must agree with the recorded instance.
+    /// As with --witness, --compare requires rising --clock.
+    #[arg(long, value_name = "PATH",
+        conflicts_with_all = ["instance", "witness", "scope", "context", "by_tick"])]
+    case: Option<PathBuf>,
     /// Edge for --clock (default rising).
     #[arg(long, value_enum, requires = "clock")]
     edge: Option<Edge>,
@@ -94,7 +114,19 @@ pub(crate) struct TraceArgs {
     json: bool,
 }
 
+impl TraceArgs {
+    pub(crate) fn requires_analysis(&self, common: &CommonArgs) -> bool {
+        self.top.is_some() || self.case.is_some() || common.instance.is_some()
+    }
+}
+
 pub(crate) fn raw(options: &TraceArgs, common: &CommonArgs) -> Result<()> {
+    if options.witness.is_some() {
+        return Err(cli_error(
+            "E_CLI",
+            "trace --witness requires --top or --instance and Syl sources",
+        ));
+    }
     if common.manifest.is_some()
         || !common.std_roots.is_empty()
         || !common.package_roots.is_empty()
@@ -108,12 +140,26 @@ pub(crate) fn raw(options: &TraceArgs, common: &CommonArgs) -> Result<()> {
     run(options, None)
 }
 
-pub(crate) fn linked(
-    options: &TraceArgs,
-    top: &str,
-    snapshot: &syl_session::AnalysisSnapshot,
-) -> Result<()> {
-    let links = Links::new(snapshot, top, options)?;
+pub(crate) fn linked(options: &TraceArgs, analysis: &crate::project::Analysis) -> Result<()> {
+    if options.compare.is_some()
+        && options.clock.is_none()
+        && (options.case.is_some() || options.witness.is_some())
+    {
+        return Err(cli_error(
+            "E_CLI",
+            "trace evidence comparison requires --clock",
+        ));
+    }
+    if let Some(path) = &options.case {
+        return evidence::case(options, analysis, path);
+    }
+    let target =
+        crate::instance::Concrete::select(analysis, options.top.as_deref(), &options.params)?;
+    let (links, design) = Links::new(analysis, options, target)?;
+    if let Some(path) = &options.witness {
+        return evidence::witness(options, &analysis.snapshot, &links, &design, path);
+    }
+    drop(design);
     run(options, Some(&links))
 }
 
@@ -153,7 +199,7 @@ struct History {
     changes: Vec<Change>,
 }
 
-fn query(input: Input, options: &TraceArgs) -> Result<Report> {
+fn query(input: Input<impl std::io::Read>, options: &TraceArgs) -> Result<Report> {
     let mut budget = Budget::new(options.max_value_bytes);
     let mut ids = BTreeSet::new();
     for binding in input.bindings.values() {

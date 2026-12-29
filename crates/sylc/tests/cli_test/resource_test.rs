@@ -95,6 +95,59 @@ fn project_images_and_saved_instances_ignore_working_directory_decoys() {
 }
 
 #[test]
+fn trace_uses_the_verified_image_and_rejects_a_decoy_before_linking() {
+    let p = fixture(true);
+    success(&p.run(
+        "first",
+        &["instance", "--top", "Rom", "--out", "../rom.json"],
+    ));
+    success(&p.run("first", &[SIM, &["--vcd", "../rom.vcd"]].concat()));
+    let instance: Value = serde_json::from_slice(&fs::read(p.0.join("rom.json")).unwrap()).unwrap();
+    let top = instance["top"].as_str().unwrap();
+    let run = |extra: &[&str]| {
+        p.run(
+            "second",
+            &[&["trace", "--vcd", "../rom.vcd", "--json", JSON][..], extra].concat(),
+        )
+    };
+    let linked = run(&["--instance", "../rom.json", "--signal", &format!("{top}.q")]);
+    success(&linked);
+    let data: Value = serde_json::from_slice(&linked.stdout).unwrap();
+    assert_eq!(data["vcd"]["provenance"]["status"], "verified");
+    assert_eq!(data["signals"][0]["value"], "01011010");
+    let bad = run(&[
+        "--top",
+        "Rom",
+        "--signal",
+        "Rom.q",
+        "--resource",
+        "fw.hex=fw.hex",
+    ]);
+    image_failure(&bad, "second");
+    assert!(bad.stdout.is_empty());
+    p.write("second/copy.hex", IMAGE);
+    success(&run(&[
+        "--top",
+        "Rom",
+        "--signal",
+        "Rom.q",
+        "--resource",
+        "fw.hex=copy.hex",
+    ]));
+    failure(&run(&["--resource", "fw.hex=copy.hex"]));
+    // A typo must be diagnosed before consulting the now missing default image.
+    fs::remove_file(p.0.join("images/real fw.hex")).unwrap();
+    let typo = run(&["--top", "Rom", "--resource", "fW.hex=copy.hex"]);
+    failure(&typo);
+    assert!(typo.stdout.is_empty());
+    let message = report(&typo)["diagnostics"][0]["message"].to_string();
+    assert!(
+        message.contains("fW.hex") && message.contains("not declared"),
+        "{message}"
+    );
+}
+
+#[test]
 fn pinned_override_and_memory_overlay_cannot_hide_a_missing_or_wrong_file() {
     let p = fixture(true);
     let result = p.run(

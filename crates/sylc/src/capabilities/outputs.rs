@@ -77,13 +77,7 @@ pub(super) fn describe(path: &[&str]) -> Value {
              "schema_version": 1, "schema_path": "api/inspect-v1.schema.json",
              "fields": ["schema_version", "top", "selected", "hierarchy", "signals", "cdc_edges", "paths", "truncated"]},
         ]),
-        ["trace"] => json!([
-            text(),
-            {"stream": "stdout", "format": "json", "when_present": ["--json"],
-             "schema_version": 1, "schema_path": "api/trace-v1.schema.json", "kind": "syl.trace",
-             "fields": ["kind", "schema_version", "top", "sources", "vcd", "at", "signals", "comparison", "mismatch"],
-             "timestamp_type": "decimal_string", "failure_diagnostics": ["E_TRACE_MISMATCH"]},
-        ]),
+        ["trace"] => trace(),
         ["test"] => verification::test(),
         ["sim"] => verification::sim(),
         ["prove"] => verification::formal(false),
@@ -98,4 +92,32 @@ pub(super) fn describe(path: &[&str]) -> Value {
 
 fn text() -> Value {
     json!({"stream": "stdout", "format": "text", "when_absent": ["--json"]})
+}
+
+fn trace() -> Value {
+    let ordinary = |present: &[&str], absent: &[&str]| {
+        json!({
+            "stream": "stdout", "format": "json", "when_present": present, "when_absent": absent,
+            "schema_version": 1, "schema_path": "api/trace-v1.schema.json", "kind": "syl.trace",
+            "fields": ["kind", "schema_version", "top", "sources", "vcd", "at", "signals", "comparison", "mismatch"],
+            "timestamp_type": "decimal_string", "failure_diagnostics": ["E_TRACE_MISMATCH"],
+        })
+    };
+    let evidence = |selector: &str| {
+        json!({
+            "stream": "stdout", "format": "json", "when_present": ["--json", "--compare", selector],
+            "schema_version": 1, "schema_path": "api/trace-evidence-v1.schema.json", "kind": "syl.trace-evidence",
+            "fields": ["kind", "schema_version", "status", "top", "clock", "sources", "signals", "replay",
+                       "assertion", "expectation", "native", "peer", "comparison", "limits"],
+            "timestamp_type": "decimal_string",
+            "failure_diagnostics": ["E_TRACE_INPUT", "E_TRACE_MISMATCH", "E_TRACE_UNKNOWN"],
+        })
+    };
+    json!([
+        text(),
+        ordinary(&["--json"], &["--compare"]),
+        ordinary(&["--json", "--compare"], &["--witness", "--case"]),
+        evidence("--witness"),
+        evidence("--case"),
+    ])
 }
