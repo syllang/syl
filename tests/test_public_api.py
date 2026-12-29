@@ -108,14 +108,14 @@ class ConsumerPolicyTests(unittest.TestCase):
 
 
 class RustdocLayoutTests(unittest.TestCase):
-    def test_cross_build_cannot_read_a_stale_default_target_snapshot(self):
+    def contract_surface(self, source):
         with tempfile.TemporaryDirectory() as tmp:
             workspace = Path(tmp)
             (workspace / "Cargo.toml").write_text(
                 '[package]\nname = "probe-api"\nversion = "0.1.0"\nedition = "2024"\n'
                 '[lib]\nname = "contract"\npath = "lib.rs"\n'
             )
-            (workspace / "lib.rs").write_text("pub struct Current;\n")
+            (workspace / "lib.rs").write_text(source)
             target = workspace / "separate output"
             stale = target / "doc"
             stale.mkdir(parents=True)
@@ -127,4 +127,36 @@ class RustdocLayoutTests(unittest.TestCase):
                 "CARGO_NET_OFFLINE": "true",
             }
             with patch.dict(os.environ, env), patch.object(api, "WORKSPACE", workspace):
-                self.assertIn("probe-api|struct|contract::Current|public", api.current_surface())
+                return api.current_surface()
+
+    def test_cross_build_cannot_read_a_stale_default_target_snapshot(self):
+        records = self.contract_surface("pub struct Current;\n")
+        self.assertIn("probe-api|struct|contract::Current|public", records)
+
+    def test_associated_equalities_and_bounds_survive_rustdoc_extraction(self):
+        records = self.contract_surface("""
+            pub trait Family<X> { type Value<T>; type Error; }
+
+            pub fn convert(x: impl Family<u8, Value<u16> = Option<i32>, Error: Send + Sync>)
+                -> impl Iterator<Item = Result<u8, u16>>
+            {
+                std::iter::empty::<Result<u8, u16>>()
+            }
+
+            pub fn consume(x: &dyn Iterator<Item = u32>) {}
+        """)
+        self.assertIn(
+            "probe-api|function|contract::convert|fn(x: impl Family<u8, "
+            "Value<u16> = Option<i32>, Error: Send + Sync>) -> impl Iterator<Item = Result<u8, u16>>",
+            records,
+        )
+        self.assertIn(
+            "probe-api|function|contract::consume|fn(x: &dyn Iterator<Item = u32>)",
+            records,
+        )
+
+    def test_associated_constants_and_unknown_binding_forms(self):
+        item = {"name": "SIZE", "binding": {"equality": {"constant": {"expr": "32"}}}}
+        self.assertEqual(api.associated_constraint(item), "SIZE = 32")
+        with self.assertRaisesRegex(SystemExit, "unsupported rustdoc associated binding"):
+            api.associated_constraint({"name": "Item", "binding": {"unknown": {}}})
