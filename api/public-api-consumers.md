@@ -285,6 +285,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_emit|enum|syl_emit::VerilogError|public` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|field|syl_emit::files::EmitOptions::header_comment|bool` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|field|syl_emit::files::EmitOptions::source_comments|bool` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|function|syl_emit::binding::bound_parameter_attribute|fn(name: &str) -> String` - The CLI binds concrete top parameters and checks their evaluated values in the Yosys netlist.
 - `syl_emit|function|syl_emit::symbols::generate_else_label|fn(label: &str) -> String` - The trace command resolves generated VCD scopes using the labels emitted by the backend.
 - `syl_emit|method|syl_emit::CompileError::invalid_hwir|fn(report: syl_hw::HwValidationReport) -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::CompileError::unsupported_hwir|fn(message: impl Into<String>) -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
@@ -298,6 +299,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::emit|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<String, CompileError>` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::SystemVerilogBackend::new|fn() -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
+- `syl_emit|method|syl_emit::SystemVerilogBackend::with_top_parameters|fn(self: Self, parameters: BTreeMap<String, ParamValue>) -> Self` - The CLI binds concrete top parameters and checks their evaluated values in the Yosys netlist.
 - `syl_emit|method|syl_emit::files::EmitOptions::new|fn() -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::files::EmitOptions::with_header_comment|fn(self: Self, enabled: bool) -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|method|syl_emit::files::EmitOptions::with_source_comments|fn(self: Self, enabled: bool) -> Self` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
@@ -349,6 +351,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_emit|use|SourceLocation|named|source=files::SourceLocation` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|use|SvModuleMap|named|source=symbols::SvModuleMap` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
 - `syl_emit|use|SvSymbol|named|source=symbols::SvSymbol` - Source maps and trace tools link generated identifiers to Syl definitions, widths and instance paths.
+- `syl_emit|use|bound_parameter_attribute|named|source=binding::bound_parameter_attribute` - The CLI binds concrete top parameters and checks their evaluated values in the Yosys netlist.
 - `syl_emit|use|generate_else_label|named|source=symbols::generate_else_label` - The trace command resolves generated VCD scopes using the labels emitted by the backend.
 - `syl_emit|variant|syl_emit::CompileError::InvalidHwir|{ report: syl_hw::HwValidationReport }` - CLI, facade, and backend tests that emit or validate SystemVerilog from normalized HWIR.
 - `syl_emit|variant|syl_emit::CompileError::Top|(syl_hw::HwSelectionError)` - CLI and build integrations emit one dependency-ordered top closure with source locations and external RTL references.

@@ -120,6 +120,22 @@ impl<'a> SvPrinter<'a> {
         self.failure_groups = 0;
         self.doc(0, module.doc.as_deref());
         self.attrs("", &module.attrs);
+        if module
+            .params
+            .first()
+            .is_some_and(|p| matches!(p.default, SvParamDefault::Bound(_)))
+        {
+            // Preserve the elaborated values in Yosys JSON for an independent
+            // comparison with simulation. Some other tools reject forward
+            // references in module attributes.
+            self.out.push_str("`ifdef YOSYS\n");
+            for param in &module.params {
+                let key = crate::bound_parameter_attribute(&param.name);
+                let value = identifier(&param.name);
+                self.out.push_str(&format!("(* {key} = {value} *)\n"));
+            }
+            self.out.push_str("`endif\n");
+        }
         self.out.push_str("module ");
         self.identifier("module", &module.name, |_| {});
         if !module.params.is_empty() {
@@ -179,6 +195,10 @@ impl<'a> SvPrinter<'a> {
 
     fn param(&mut self, param: &SvParam, comma: &str) {
         let default = match &param.default {
+            SvParamDefault::Bound(value) => match *value {
+                syl_hw::ParamValue::Nat(n) => decimal_literal(n),
+                syl_hw::ParamValue::Bool(b) => format!("1'b{}", u8::from(b)),
+            },
             SvParamDefault::Text(text) => symbolic(text).into_owned(),
             SvParamDefault::String(text) => {
                 self.doc(4, param.doc.as_deref());
@@ -196,7 +216,11 @@ impl<'a> SvPrinter<'a> {
             SvParamDefault::ComputedNat(expr) => self.computed_nat(&param.name, expr, "    ", ","),
         };
         self.doc(4, param.doc.as_deref());
-        self.out.push_str("    parameter ");
+        if matches!(param.default, SvParamDefault::Bound(_)) {
+            self.out.push_str("    localparam ");
+        } else {
+            self.out.push_str("    parameter ");
+        }
         self.identifier("parameter", &param.name, |_| {});
         self.out.push_str(&format!(" = {default}{comma}\n"));
     }

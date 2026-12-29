@@ -31,6 +31,7 @@ impl EmittedSvSource {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SvModuleMap {
+    template_of: Option<String>,
     name: String,
     canonical_path: Vec<String>,
     symbols: Vec<SvSymbol>,
@@ -49,7 +50,7 @@ impl SvModuleMap {
     }
 
     pub(super) fn bind(&mut self, hardware: &Modules<'_>) {
-        let module = hardware[self.name.as_str()];
+        let module = hardware[self.template_of.as_deref().unwrap_or(&self.name)];
         let ports = module
             .ports()
             .iter()
@@ -261,6 +262,7 @@ pub(super) struct Recorder {
 impl Recorder {
     pub(super) fn module(&mut self, module: &SvModule) {
         self.modules.push(SvModuleMap {
+            template_of: module.template_of.clone(),
             name: module.name.clone(),
             canonical_path: module.canonical_path.clone(),
             symbols: vec![],
@@ -337,7 +339,8 @@ impl SystemVerilogBackend {
         lookup: Option<&dyn SourceLocationLookup>,
     ) -> Result<EmittedSvSource, CompileError> {
         let mut recorder = Recorder::default();
-        let content = Self::emit_text(hwir, top, options, lookup, Some(&mut recorder))?;
+        let design = self.compile_sv_design(hwir, top, options.source_comments, lookup)?;
+        let content = Self::emit_text(&design, options.header_comment, Some(&mut recorder))?;
         let hardware = by_name(hwir);
         for module in &mut recorder.modules {
             module.bind(&hardware);

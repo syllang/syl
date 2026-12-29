@@ -197,6 +197,7 @@ syl_emit|enum|syl_emit::CompileError|public
 syl_emit|enum|syl_emit::VerilogError|public
 syl_emit|field|syl_emit::files::EmitOptions::header_comment|bool
 syl_emit|field|syl_emit::files::EmitOptions::source_comments|bool
+syl_emit|function|syl_emit::binding::bound_parameter_attribute|fn(name: &str) -> String
 syl_emit|function|syl_emit::symbols::generate_else_label|fn(label: &str) -> String
 syl_emit|method|syl_emit::CompileError::invalid_hwir|fn(report: syl_hw::HwValidationReport) -> Self
 syl_emit|method|syl_emit::CompileError::unsupported_hwir|fn(message: impl Into<String>) -> Self
@@ -210,6 +211,7 @@ syl_emit|method|syl_emit::SystemVerilogBackend::emit_top_with_options|fn(self: &
 syl_emit|method|syl_emit::SystemVerilogBackend::emit_with_options|fn(self: &Self, hwir: &ParametricHwDesign, options: &EmitOptions, lookup: Option<&dyn SourceLocationLookup>) -> Result<String, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::emit|fn(self: &Self, hwir: &ParametricHwDesign) -> Result<String, CompileError>
 syl_emit|method|syl_emit::SystemVerilogBackend::new|fn() -> Self
+syl_emit|method|syl_emit::SystemVerilogBackend::with_top_parameters|fn(self: Self, parameters: BTreeMap<String, ParamValue>) -> Self
 syl_emit|method|syl_emit::files::EmitOptions::new|fn() -> Self
 syl_emit|method|syl_emit::files::EmitOptions::with_header_comment|fn(self: Self, enabled: bool) -> Self
 syl_emit|method|syl_emit::files::EmitOptions::with_source_comments|fn(self: Self, enabled: bool) -> Self
@@ -261,6 +263,7 @@ syl_emit|use|SourceLocationLookup|named|source=files::SourceLocationLookup
 syl_emit|use|SourceLocation|named|source=files::SourceLocation
 syl_emit|use|SvModuleMap|named|source=symbols::SvModuleMap
 syl_emit|use|SvSymbol|named|source=symbols::SvSymbol
+syl_emit|use|bound_parameter_attribute|named|source=binding::bound_parameter_attribute
 syl_emit|use|generate_else_label|named|source=symbols::generate_else_label
 syl_emit|variant|syl_emit::CompileError::InvalidHwir|{ report: syl_hw::HwValidationReport }
 syl_emit|variant|syl_emit::CompileError::Top|(syl_hw::HwSelectionError)
