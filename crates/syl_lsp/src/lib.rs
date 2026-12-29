@@ -6,6 +6,7 @@ mod editor_adapter;
 mod editor_handlers;
 mod hardware;
 mod mapping;
+mod snapshot;
 mod sync;
 mod workspace;
 

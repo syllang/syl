@@ -145,6 +145,8 @@ def smoke(root, sandbox, project, env, version):
 
     for name in ["sylc", "syl_lsp"]:
         check(invoke(name, "--version").stdout.strip() == f"{name} {version}", name)
+        help_text = invoke(name, "--help").stdout
+        check(f"Usage: {name}" in help_text and "--version" in help_text, f"{name} --help")
     invoke("sylc", "check", "increment.syl")
     invoke("sylc", "fmt", "--check", "increment.syl")
     disabled = invoke(
