@@ -10,12 +10,16 @@ mod rtl;
 pub(crate) use provenance::with_provenance;
 
 use crate::{cli::CommonArgs, cli_error};
-use budget::{Budget, DEFAULT_VALUE_BYTES};
+use budget::Budget;
 use clap::{Args, ValueEnum};
 use input::Input;
 use links::Links;
 use report::{Change, Report, Signal};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
+use syl_sim::vcd::compare::DEFAULT_VALUE_BYTES;
 use syl_span::Diagnostic;
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -114,25 +118,12 @@ pub(crate) fn linked(
 }
 
 fn run(options: &TraceArgs, links: Option<&Links<'_>>) -> Result<()> {
-    let mut budget = Budget::new(options.max_value_bytes);
-    let input = Input::open(
-        &options.vcd,
-        options.scope.as_deref(),
-        options,
-        links,
-        &mut budget,
-    )?;
+    let input = Input::open(&options.vcd, options.scope.as_deref(), options, links)?;
     let mut report = if let Some(path) = &options.compare {
-        let other = Input::open(
-            path,
-            options.compare_scope.as_deref(),
-            options,
-            links,
-            &mut budget,
-        )?;
-        compare::run(input, other, options, &mut budget)?
+        let other = Input::open(path, options.compare_scope.as_deref(), options, links)?;
+        compare::run(input, other, options)?
     } else {
-        query(input, options, &mut budget)?
+        query(input, options)?
     };
     if let Some(links) = links {
         links.annotate(&mut report);
@@ -162,7 +153,15 @@ struct History {
     changes: Vec<Change>,
 }
 
-fn query(mut input: Input, options: &TraceArgs, budget: &mut Budget) -> Result<Report> {
+fn query(input: Input, options: &TraceArgs) -> Result<Report> {
+    let mut budget = Budget::new(options.max_value_bytes);
+    let mut ids = BTreeSet::new();
+    for binding in input.bindings.values() {
+        budget.signal(binding.signal.width)?;
+        ids.insert(binding.signal.id);
+    }
+    let mut stream = input.reader.select(|_, signal| ids.contains(&signal.id));
+    let mut range = None;
     let mut values = BTreeMap::new();
     let mut histories = BTreeMap::new();
     if options.changes {
@@ -173,7 +172,8 @@ fn query(mut input: Input, options: &TraceArgs, budget: &mut Budget) -> Result<R
                 .aliases += 1;
         }
     }
-    while let Some(tick) = input.next()? {
+    while let Some(tick) = stream.next_tick().map_err(|err| input.source.error(err))? {
+        range.get_or_insert((tick.time, tick.time)).1 = tick.time;
         if options.at.is_some_and(|at| tick.time > at) {
             // Keep validating the rest of the dump, even for an early query.
             continue;
@@ -192,11 +192,11 @@ fn query(mut input: Input, options: &TraceArgs, budget: &mut Budget) -> Result<R
             values.insert(id, value);
         }
     }
-    let at = options.at.unwrap_or(input.end);
-    if !(input.start..=input.end).contains(&at) {
+    let (start, end) = range.ok_or_else(|| input.source.error("no VCD timestamps or values"))?;
+    let at = options.at.unwrap_or(end);
+    if !(start..=end).contains(&at) {
         return Err(error(format!(
-            "tick {at} is outside the recorded interval {}..={}",
-            input.start, input.end
+            "tick {at} is outside the recorded interval {start}..={end}"
         )));
     }
     let signals = input
@@ -216,5 +216,9 @@ fn query(mut input: Input, options: &TraceArgs, budget: &mut Budget) -> Result<R
             signal
         })
         .collect();
-    Ok(Report::new(input.metadata(), at, signals))
+    Ok(Report::new(
+        input.source.recording((start, end)),
+        at,
+        signals,
+    ))
 }

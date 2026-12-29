@@ -1,9 +1,37 @@
-//! One short VCD token can represent a million unknown bits. Bound logical
-//! expansion independently of the file size and number of timestamps.
+//! Limit expanded query values independently of recording length.
 use super::Result;
 use crate::cli_error;
 
-pub(super) const DEFAULT_VALUE_BYTES: u64 = 64 * 1024 * 1024;
+pub(super) enum Limit {
+    Signals,
+    Changes,
+    Comparison,
+}
+
+impl Limit {
+    pub fn error(self, limit: u64) -> Box<syl_span::Diagnostic> {
+        let (activity, hint) = match self {
+            Self::Signals => (
+                "Selected signal values",
+                "Narrow the selection with --signal or --scope",
+            ),
+            Self::Changes => (
+                "Selected change entries",
+                "Choose fewer --signal paths or an earlier --at",
+            ),
+            Self::Comparison => (
+                "Comparison values",
+                "Choose fewer --signal paths or reduce --context",
+            ),
+        };
+        cli_error(
+            "E_TRACE_LIMIT",
+            format!(
+                "{activity} exceed the {limit}-byte expanded value budget. {hint}. Increase the budget with --max-value-bytes if needed"
+            ),
+        )
+    }
+}
 
 pub(super) struct Budget {
     limit: u64,
@@ -18,27 +46,17 @@ impl Budget {
         }
     }
 
-    fn charge(&mut self, bytes: u64, activity: &str, hint: &str) -> Result<()> {
-        self.remaining = self.remaining.checked_sub(bytes).ok_or_else(|| {
-            cli_error(
-                "E_TRACE_LIMIT",
-                format!(
-                    "{activity} exceed the {}-byte expanded value budget. {hint}. Increase the budget with --max-value-bytes if needed",
-                    self.limit,
-                ),
-            )
-        })?;
+    fn charge(&mut self, bytes: u64, activity: Limit) -> Result<()> {
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes)
+            .ok_or_else(|| activity.error(self.limit))?;
         Ok(())
     }
 
-    /// One ASCII byte per bit in every reported value. Reserve both timelines
-    /// independently, including aliases, before selecting any changes.
+    /// One ASCII byte per bit in every reported value, including aliases.
     pub fn signal(&mut self, width: u32) -> Result<()> {
-        self.charge(
-            u64::from(width),
-            "Selected signal values",
-            "Narrow the selection with --signal or --scope",
-        )
+        self.charge(u64::from(width), Limit::Signals)
     }
 
     /// Charge one compact JSON row per alias, including the quoted decimal
@@ -47,24 +65,6 @@ impl Budget {
         const FIELDS: u64 = r#"{"time":"","value":""},"#.len() as u64;
         let digits = u64::from(tick.checked_ilog10().unwrap_or_default()) + 1;
         let row = u64::from(width) + digits + FIELDS;
-        self.charge(
-            row.saturating_mul(aliases),
-            "Selected change entries",
-            "Choose fewer --signal paths or an earlier --at",
-        )
-    }
-
-    /// A packed Value has data and unknown planes over 64-bit words. An
-    /// overwritten history slot is reused and never charged twice.
-    pub fn history(&mut self, width: u32) -> Result<()> {
-        self.comparison(u64::from(width).div_ceil(64) * 16)
-    }
-
-    pub fn comparison(&mut self, bytes: u64) -> Result<()> {
-        self.charge(
-            bytes,
-            "Comparison values",
-            "Choose fewer --signal paths or reduce --context",
-        )
+        self.charge(row.saturating_mul(aliases), Limit::Changes)
     }
 }
