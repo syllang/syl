@@ -41,6 +41,13 @@ impl Term {
         }
     }
 
+    fn references(&self, index: &str) -> bool {
+        match self {
+            Self::Literal(_) => false,
+            Self::Name(name) | Self::Successor(name) | Self::Predecessor(name) => name == index,
+        }
+    }
+
     fn relative_to(&self, index: &str, point: LoopEndpoint<'_>) -> Option<u64> {
         // At i = 0 use the literal values. At i = N - 1 subtract N - 1
         // from both operands. The loop is active, so N >= 1 and i + 1
@@ -71,6 +78,10 @@ impl StaticComparison {
         })
     }
 
+    pub(super) fn references(&self, index: &str) -> bool {
+        self.left.references(index) || self.right.references(index)
+    }
+
     fn at(&self, index: &str, point: LoopEndpoint<'_>) -> Option<bool> {
         let left = self.left.relative_to(index, point)?;
         let right = self.right.relative_to(index, point)?;
@@ -90,6 +101,7 @@ impl StaticChoice {
     pub(crate) fn at_loop_endpoint(&self, index: &str, point: LoopEndpoint<'_>) -> Option<bool> {
         let value = match (&self.test, point) {
             (StaticTest::Equals(i, n), LoopEndpoint::First) if i == index => *n == 0,
+            (StaticTest::Before(i, bound), LoopEndpoint::First) if i == index => *bound != 0,
             (StaticTest::Comparison(comparison), _) => comparison.at(index, point)?,
             _ => return None,
         };

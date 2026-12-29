@@ -3,6 +3,7 @@
 //! the declared stride. Width equality by itself does not identify a lane.
 mod conditions;
 mod neighbor;
+mod replication;
 
 use super::{guard::DriverGuardSet, loop_bounds::DriverLoopGuard};
 use crate::{
@@ -46,22 +47,27 @@ pub(super) enum ProjectionStep<'a> {
     },
 }
 
+fn selectors(place: &DriverPlace) -> Option<(ObjectId, Vec<&DriverPlace>)> {
+    let mut current = place;
+    let mut selectors = Vec::new();
+    let root = loop {
+        match current {
+            DriverPlace::Object(object) => break object.id(),
+            DriverPlace::Slice { base, .. }
+            | DriverPlace::IndexedPartSelect { base, .. }
+            | DriverPlace::Index { base, .. } => {
+                selectors.push(current);
+                current = base;
+            }
+            DriverPlace::Expr(_) => return None,
+        }
+    };
+    Some((root, selectors))
+}
+
 impl<'a> PackedProjection<'a> {
     pub(super) fn resolve(place: &'a DriverPlace, objects: &'a DriverObjectTable) -> Option<Self> {
-        let mut current = place;
-        let mut selectors = Vec::new();
-        let root = loop {
-            match current {
-                DriverPlace::Object(object) => break object.id(),
-                DriverPlace::Slice { base, .. }
-                | DriverPlace::IndexedPartSelect { base, .. }
-                | DriverPlace::Index { base, .. } => {
-                    selectors.push(current);
-                    current = base;
-                }
-                DriverPlace::Expr(_) => return None,
-            }
-        };
+        let (root, mut selectors) = selectors(place)?;
         let (name, mut layout) = objects.layout(root)?;
         let mut steps = Vec::with_capacity(selectors.len());
         while let Some(selector) = selectors.pop() {
@@ -168,27 +174,19 @@ impl<'a> PackedProjection<'a> {
         right: &'a DriveFact,
         objects: &'a DriverObjectTable,
     ) -> bool {
-        let opposite = DriverGuardSet::new(left.guard(), right.guard()).opposite_position();
-        if opposite == Some(0) {
+        if let Some(position) = DriverGuardSet::new(left.guard(), right.guard()).opposite_position()
+            && (position == 0 || replication::same_decision(left, right, position, objects))
+        {
             return true;
         }
         let (Some(a), Some(b)) = (
             Self::resolve(left.target_place(), objects),
             Self::resolve(right.target_place(), objects),
         ) else {
-            return opposite.is_some();
+            return false;
         };
         if a.root != b.root {
             return false;
-        }
-        // Opposite branches of the same if are exclusive in one iteration.
-        // At a transposed or shifted destination, a different iteration can
-        // take the other branch and still address the same projected field.
-        if let Some(pos) = opposite
-            && !conditions::selects_lane(&a, left.guard(), pos, objects)
-            && !conditions::selects_lane(&b, right.guard(), pos, objects)
-        {
-            return true;
         }
         for (first, second) in a.steps.iter().zip(&b.steps) {
             match (first, second) {

@@ -13,7 +13,68 @@ use crate::{
 pub(in crate::driver::drc) enum Predicate<'a> {
     Source(&'a EirGuardLabel),
     Parameter(&'a str),
-    Lane { dimension: usize, point: u64 },
+    Lane { dimension: usize, range: LaneRange },
+}
+
+/// Half-open interval in destination coordinates, with at most one
+/// excluded point for a negated equality. The actual loop may end earlier.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub(in crate::driver::drc) struct LaneRange {
+    pub(in crate::driver::drc) low: u64,
+    pub(in crate::driver::drc) end: Option<u64>,
+    pub(in crate::driver::drc) except: Option<u64>,
+}
+
+impl LaneRange {
+    fn new(offset: u64, test: &StaticTest, positive: bool) -> Option<Self> {
+        let mut range = Self {
+            low: offset,
+            end: None,
+            except: None,
+        };
+        match test {
+            StaticTest::Equals(_, n) => {
+                let point = offset.checked_add(*n)?;
+                if positive {
+                    range.low = point;
+                    range.end = Some(point.checked_add(1)?);
+                } else {
+                    range.except = Some(point);
+                }
+            }
+            StaticTest::Before(_, n) => {
+                let boundary = offset.checked_add(*n)?;
+                if positive {
+                    range.end = Some(boundary);
+                } else {
+                    range.low = boundary;
+                }
+            }
+            _ => return None,
+        }
+        Some(range)
+    }
+
+    fn contains(&self, index: u64) -> bool {
+        index >= self.low && self.end.is_none_or(|end| index < end) && self.except != Some(index)
+    }
+
+    fn disjoint(&self, other: &Self) -> bool {
+        // The lowest common point can be excluded by either interval.
+        let mut low = self.low.max(other.low);
+        let mut exceptions = [self.except, other.except];
+        exceptions.sort_unstable();
+        for point in exceptions.into_iter().flatten() {
+            if point == low {
+                let Some(next) = low.checked_add(1) else {
+                    return true;
+                };
+                low = next;
+            }
+        }
+        !self.contains(low) || !other.contains(low)
+    }
 }
 
 impl<'a> Predicate<'a> {
@@ -34,7 +95,7 @@ impl<'a> Predicate<'a> {
             StaticTest::Parameter(name) if loops.named_loop(name).is_none() => {
                 Self::Parameter(name)
             }
-            StaticTest::Equals(name, value) => {
+            StaticTest::Equals(name, _) | StaticTest::Before(name, _) => {
                 let (pos, bounds) = loops.named_loop(name)?;
                 if pos >= position {
                     return None;
@@ -48,7 +109,7 @@ impl<'a> Predicate<'a> {
                     })?;
                 Self::Lane {
                     dimension,
-                    point: offset.checked_add(*value)?,
+                    range: LaneRange::new(offset, &choice.test, choice.positive == then)?,
                 }
             }
             _ => return None,
@@ -58,40 +119,40 @@ impl<'a> Predicate<'a> {
 }
 
 impl Predicate<'_> {
-    fn excludes(&self, positive: bool, other: &PackedProjection<'_>) -> bool {
-        let Self::Lane { dimension, point } = self else {
+    fn excludes(&self, other: &PackedProjection<'_>, guard: &EirGuard) -> bool {
+        let Self::Lane { dimension, range } = self else {
             return false;
         };
         let Some(ProjectionStep::Lane { index, .. }) = other.steps.get(*dimension) else {
             return false;
         };
-        index
-            .constant_index()
-            .is_some_and(|fixed| (fixed == *point) != positive)
+        if let Some(fixed) = index.constant_index() {
+            return !range.contains(fixed);
+        }
+        let Some((name, _)) = index.index_with_offset() else {
+            return false;
+        };
+        DriverLoopGuard::new(guard)
+            .named_loop(name)
+            .and_then(|(_, bounds)| bounds.offset(index))
+            .is_some_and(|offset| range.end.is_some_and(|end| end <= offset))
     }
 
     fn incompatible(&self, positive: bool, other: &Self, sign: bool) -> bool {
-        if self == other {
-            return positive != sign;
+        match (self, other) {
+            (
+                Self::Lane {
+                    dimension: a,
+                    range: x,
+                },
+                Self::Lane {
+                    dimension: b,
+                    range: y,
+                },
+            ) => a == b && x.disjoint(y),
+            _ => self == other && positive != sign,
         }
-        matches!(
-            (self, other),
-            (Self::Lane { dimension: x, .. }, Self::Lane { dimension: y, .. })
-                if x == y && positive && sign
-        )
     }
-}
-
-pub(super) fn selects_lane(
-    target: &PackedProjection<'_>,
-    guard: &EirGuard,
-    position: usize,
-    objects: &DriverObjectTable,
-) -> bool {
-    matches!(
-        Predicate::at(target, guard, position, objects),
-        Some((Predicate::Lane { .. }, _))
-    )
 }
 
 pub(super) fn exclusive(
@@ -105,9 +166,9 @@ pub(super) fn exclusive(
         (0..left_guard.frames().len()).filter_map(|i| Predicate::at(left, left_guard, i, objects));
     let b = (0..right_guard.frames().len())
         .filter_map(|i| Predicate::at(right, right_guard, i, objects));
-    b.clone().any(|(test, sign)| test.excludes(sign, left))
+    b.clone().any(|(test, _)| test.excludes(left, left_guard))
         || a.any(|(test, positive)| {
-            test.excludes(positive, right)
+            test.excludes(right, right_guard)
                 || b.clone()
                     .any(|(other, sign)| test.incompatible(positive, &other, sign))
         })
