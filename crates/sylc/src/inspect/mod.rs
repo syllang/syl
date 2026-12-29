@@ -5,7 +5,7 @@ mod locations;
 use crate::{cli_error, output::write_stdout, project::Analysis};
 use syl_session::{
     CancellationToken,
-    hardware::{HardwareError, HardwareIndex, InspectOptions},
+    hardware::{HardwareError, HardwareIndex, InspectOptions, PageRequest},
 };
 use syl_span::Diagnostic;
 
@@ -23,6 +23,12 @@ pub(crate) struct Options {
     /// Show the selected signal, its ancestors and incident crossings. JSON uses inspect-v2.
     #[arg(long, requires = "signal")]
     focus: bool,
+    /// Page direct dependencies with --focus, drivers first, then consumers (1..=256).
+    #[arg(long, requires = "focus", value_name = "N")]
+    page_size: Option<usize>,
+    /// Resume the same query with its previous next cursor and page size.
+    #[arg(long, requires = "page_size", value_name = "TOKEN")]
+    cursor: Option<String>,
     /// Maximum edges in a combinational path (1..=256).
     #[arg(long, default_value_t = InspectOptions::default().max_depth)]
     max_depth: usize,
@@ -53,9 +59,18 @@ pub(crate) fn run(args: &Options, analysis: &Analysis) -> Result<(), Box<Diagnos
     };
     let sources = analysis.snapshot.source_map();
     if args.focus {
-        let mut report = index
-            .inspect_focused(&request, &token)
-            .map_err(focus_diagnostic)?;
+        let mut report = match args.page_size {
+            Some(size) => index.inspect_focused_page(
+                &request,
+                PageRequest {
+                    size,
+                    cursor: args.cursor.as_deref(),
+                },
+                &token,
+            ),
+            None => index.inspect_focused(&request, &token),
+        }
+        .map_err(focus_diagnostic)?;
         locations::stabilize(
             sources,
             &mut report.hierarchy,
@@ -102,7 +117,9 @@ fn focus_diagnostic(error: HardwareError) -> Box<Diagnostic> {
     if matches!(error, HardwareError::UnknownSignal { .. }) {
         return cli_error(
             "E_INSPECT_SIGNAL",
-            format!("{error}. Omit --focus and --signal to list available IDs."),
+            format!(
+                "{error}. Omit --focus and --signal together with any paging options to list available IDs."
+            ),
         );
     }
     diagnostic(error)

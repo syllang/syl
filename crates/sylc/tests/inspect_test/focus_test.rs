@@ -194,6 +194,8 @@ fn capabilities_distinguish_focused_and_global_json_contracts() {
         .find(|c| c["name"] == "inspect")
         .unwrap();
     assert_eq!(command["requires"]["--focus"], "--signal");
+    assert_eq!(command["requires"]["--page-size"], "--focus");
+    assert_eq!(command["requires"]["--cursor"], "--page-size");
     let outputs = command["outputs"].as_array().unwrap();
     for (version, present) in [(1, json!(["--json"])), (2, json!(["--json", "--focus"]))] {
         let contract = outputs
@@ -209,6 +211,14 @@ fn capabilities_distinguish_focused_and_global_json_contracts() {
         )
         .unwrap();
         assert_eq!(schema["required"], contract["fields"]);
+        if version == 2 {
+            assert_eq!(contract["max_page_size"], 256);
+            assert_eq!(contract["optional_fields"], json!(["page"]));
+            assert_eq!(
+                contract["page_fields"],
+                schema["properties"]["page"]["required"]
+            );
+        }
         assert_eq!(schema["properties"]["schema_version"]["const"], version);
     }
 }

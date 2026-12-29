@@ -2824,6 +2824,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|assoc_const|syl_session::manifest::ProjectManifest::FILE_NAME|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|constant|syl_session::hardware::focus::FOCUS_SCHEMA_VERSION|u32` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|constant|syl_session::hardware::model::SCHEMA_VERSION|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|constant|syl_session::hardware::pages::MAX_PAGE_SIZE|usize` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|constant|syl_session::instance::SCHEMA_VERSION|u32` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
 - `syl_session|constant|syl_session::manifest::MANIFEST_FILE_NAME|&str` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|constant|syl_session::manifest::dependencies::lock::LOCK_FILE_NAME|&str` - The language server watches locked inputs and the CLI protects them from recursive workspace edits.
@@ -2842,6 +2843,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|enum|syl_session::hardware::model::ResetPolarity|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|enum|syl_session::hardware::model::Role|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|enum|syl_session::hardware::model::SignalKind|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|enum|syl_session::hardware::pages::DocumentPage|public` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|enum|syl_session::instance::InstanceError|public` - CLI and replay clients distinguish invalid parameters, stale instances, and located design errors.
 - `syl_session|enum|syl_session::instance::InstanceMode|public` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
 - `syl_session|enum|syl_session::instance::inputs::InputKind|public` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
@@ -2853,6 +2855,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|field|syl_session::hardware::focus::FocusedInspection::cdc_edges|Vec<super::Crossing>` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|field|syl_session::hardware::focus::FocusedInspection::hierarchy_total|usize` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|field|syl_session::hardware::focus::FocusedInspection::hierarchy|Vec<super::Instance>` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
+- `syl_session|field|syl_session::hardware::focus::FocusedInspection::page|Option<super::DependencyPage>` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|field|syl_session::hardware::focus::FocusedInspection::paths|Vec<super::CombinationalPath>` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|field|syl_session::hardware::focus::FocusedInspection::schema_version|u32` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|field|syl_session::hardware::focus::FocusedInspection::selected|String` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
@@ -2922,6 +2925,17 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|field|syl_session::hardware::model::Signal::source|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|field|syl_session::hardware::model::Signal::unknown_clock|bool` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|field|syl_session::hardware::model::Signal::width|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::pages::DependencyPage::consumers|usize` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|field|syl_session::hardware::pages::DependencyPage::drivers|usize` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|field|syl_session::hardware::pages::DependencyPage::info|PageInfo` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|field|syl_session::hardware::pages::DocumentTarget::position|Option<syl_span::SourcePosition>` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|field|syl_session::hardware::pages::DocumentTarget::uri|&crate::DocumentUri` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|field|syl_session::hardware::pages::PageInfo::next|Option<String>` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|field|syl_session::hardware::pages::PageInfo::offset|usize` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|field|syl_session::hardware::pages::PageInfo::snapshot|String` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|field|syl_session::hardware::pages::PageInfo::total|usize` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|field|syl_session::hardware::pages::PageRequest::cursor|Option<&str>` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|field|syl_session::hardware::pages::PageRequest::size|usize` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|field|syl_session::instance::inputs::InstanceInput::kind|InputKind` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
 - `syl_session|field|syl_session::instance::inputs::InstanceInput::module|Option<String>` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
 - `syl_session|field|syl_session::instance::inputs::InstanceInput::path|String` - Replay clients identify changed source, dependency, and manifest inputs when checking a saved design.
@@ -3011,6 +3025,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|method|syl_session::error::ProjectError::dependency_code|fn(self: &Self) -> Option<&str>` - The CLI and language server surface consistent machine-readable dependency failures.
 - `syl_session|method|syl_session::hardware::HardwareIndex::build|fn(snapshot: &AnalysisSnapshot, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|method|syl_session::hardware::HardwareIndex::for_uri|fn(snapshot: &AnalysisSnapshot, uri: &DocumentUri, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|method|syl_session::hardware::HardwareIndex::inspect_document_page|fn(self: &Self, target: DocumentTarget<'_>, options: &InspectOptions, page: PageRequest<'_>, token: &CancellationToken) -> std::result::Result<DocumentPage, HardwareError>` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|method|syl_session::hardware::HardwareIndex::inspect_focused_page|fn(self: &Self, options: &InspectOptions, page: PageRequest<'_>, token: &CancellationToken) -> std::result::Result<FocusedInspection, HardwareError>` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|method|syl_session::hardware::HardwareIndex::inspect_focused|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<FocusedInspection, HardwareError>` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|method|syl_session::hardware::HardwareIndex::inspect|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<Inspection, HardwareError>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|method|syl_session::hardware::HardwareIndex::signals_at|fn(self: &Self, uri: &DocumentUri, position: SourcePosition) -> Vec<&str>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
@@ -3209,6 +3225,10 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|struct|syl_session::hardware::model::Latency|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|struct|syl_session::hardware::model::Reset|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|struct|syl_session::hardware::model::Signal|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|struct|syl_session::hardware::pages::DependencyPage|public` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|struct|syl_session::hardware::pages::DocumentTarget|public` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|struct|syl_session::hardware::pages::PageInfo|public` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|struct|syl_session::hardware::pages::PageRequest|public` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|struct|syl_session::host::AnalysisHost|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::import_resolver::ImportResolver|public` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|struct|syl_session::instance::Instance|public` - The instance exporter, checker, and replay clients share a versioned top selection for templates and concrete hardware.
@@ -3258,9 +3278,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|DependencyLock|named|source=dependencies::DependencyLock` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
 - `syl_session|use|DependencyLock|named|source=lock::DependencyLock` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
 - `syl_session|use|DependencyLock|named|source=manifest::DependencyLock` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
+- `syl_session|use|DependencyPage|named|source=pages::DependencyPage` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|use|Dependency|named|source=model::Dependency` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|Direction|named|source=model::Direction` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|DocumentOrigin|named|source=document::DocumentOrigin` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|DocumentPage|named|source=pages::DocumentPage` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|use|DocumentTarget|named|source=pages::DocumentTarget` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|use|DocumentUri|named|source=uri::DocumentUri` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|DocumentVersion|named|source=document::DocumentVersion` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|EdgeKind|named|source=model::EdgeKind` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
@@ -3286,12 +3309,15 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|LockedPackage|named|source=lock::LockedPackage` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
 - `syl_session|use|LockedPackage|named|source=manifest::LockedPackage` - CI clients and the CLI inspect portable package identities, dependency aliases and precise content pins.
 - `syl_session|use|MANIFEST_FILE_NAME|named|source=manifest::MANIFEST_FILE_NAME` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|MAX_PAGE_SIZE|named|source=pages::MAX_PAGE_SIZE` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|use|PackageGraph|named|source=snapshot::PackageGraph` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageGraph|named|source=workspace::PackageGraph` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageImport|named|source=snapshot::PackageImport` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageImport|named|source=workspace::PackageImport` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageStageDiagnostics|named|source=model::PackageStageDiagnostics` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|PackageStageDiagnostics|named|source=snapshot::PackageStageDiagnostics` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|PageInfo|named|source=pages::PageInfo` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|use|PageRequest|named|source=pages::PageRequest` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|use|ParamValue|named|source=syl_elab::specialization::ParamValue` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|PathStop|named|source=model::PathStop` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|ProjectConfigBuilder|named|source=config::ProjectConfigBuilder` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
@@ -3351,10 +3377,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|variant|syl_session::error::ProjectError::StaleDocumentVersion|{ uri: String, requested: u64, current: u64 }` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|variant|syl_session::hardware::HardwareError::AmbiguousTop|{ candidates: Vec<String> }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::HardwareError::Cancelled|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::HardwareError::InvalidCursor|unit` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|variant|syl_session::hardware::HardwareError::InvalidDesign|(String)` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::HardwareError::InvalidLimit|{ name: &str, max: usize }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::HardwareError::LimitExceeded|(&str)` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::HardwareError::MissingSignal|unit` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
+- `syl_session|variant|syl_session::hardware::HardwareError::StaleCursor|unit` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|variant|syl_session::hardware::HardwareError::Unavailable|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::HardwareError::UnknownSignal|{ name: String }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::HardwareError::UnknownTop|{ name: String }` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
@@ -3422,6 +3450,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|variant|syl_session::hardware::model::SignalKind::Output|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::model::SignalKind::Register|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|variant|syl_session::hardware::model::SignalKind::Wire|unit` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|variant|syl_session::hardware::pages::DocumentPage::Candidates|{ candidates: Vec<String>, page: PageInfo }` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
+- `syl_session|variant|syl_session::hardware::pages::DocumentPage::Inspection|(Box<super::FocusedInspection>)` - CLI and editor clients page signal candidates or direct dependencies, bound to the same source snapshot and request.
 - `syl_session|variant|syl_session::instance::InstanceError::Diagnostic|(Box<syl_span::Diagnostic>)` - CLI and replay clients distinguish invalid parameters, stale instances, and located design errors.
 - `syl_session|variant|syl_session::instance::InstanceError::Invalid|(String)` - CLI and replay clients distinguish invalid parameters, stale instances, and located design errors.
 - `syl_session|variant|syl_session::instance::InstanceError::Mismatch|(String)` - CLI and replay clients distinguish invalid parameters, stale instances, and located design errors.

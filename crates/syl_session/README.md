@@ -199,6 +199,13 @@ exhaustive.
 `hierarchy_total` and `cdc_edges_total` with their list lengths to see how much
 design context was omitted. The `truncated` flag still refers only to paths.
 
+For a bounded result, pass a `PageRequest` to `inspect_focused_page()` or
+`inspect_document_page()`. A document query can return candidate IDs or a
+focused signal. The dependency page covers drivers first, then consumers.
+Repeat the identical query with `PageInfo::next` until it is absent. Discard
+accumulated results on `HardwareError::StaleCursor`. A malformed token returns
+`InvalidCursor`. Page size ranges from 1 to `MAX_PAGE_SIZE`.
+
 Handle `HardwareError::Cancelled` separately from `Unavailable`. Other outcomes include
 `UnknownTop`, `AmbiguousTop` with sorted candidate names, `UnknownSignal`, `InvalidLimit`,
 `InvalidDesign`, and `LimitExceeded`.

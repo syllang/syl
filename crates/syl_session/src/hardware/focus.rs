@@ -1,8 +1,8 @@
 //! A bounded context for a particular signal. Follow instance identities,
 //! including inlined cells, instead of parsing the signal's dotted spelling.
 use super::{
-    CombinationalPath, Crossing, HardwareError, HardwareIndex, InspectOptions, Instance, Result,
-    Signal, check, paths,
+    CombinationalPath, Crossing, DependencyPage, HardwareError, HardwareIndex, InspectOptions,
+    Instance, Result, Signal, check, pages::Window, paths,
 };
 use crate::CancellationToken;
 use serde::Serialize;
@@ -29,6 +29,9 @@ pub struct FocusedInspection {
     pub hierarchy_total: usize,
     pub cdc_edges: Vec<Crossing>,
     pub cdc_edges_total: usize,
+    /// Present only for an explicit dependency page, including its last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<DependencyPage>,
 }
 
 impl HardwareIndex {
@@ -40,10 +43,34 @@ impl HardwareIndex {
         options: &InspectOptions,
         token: &CancellationToken,
     ) -> Result<FocusedInspection> {
+        self.focused(options, None, token)
+    }
+
+    pub(super) fn focused(
+        &self,
+        options: &InspectOptions,
+        window: Option<Window>,
+        token: &CancellationToken,
+    ) -> Result<FocusedInspection> {
         let id = self
             .selection(options, token)?
             .ok_or(HardwareError::MissingSignal)?;
-        let signal = self.graph.describe(id, token)?;
+        let (signal, page) = if let Some(window) = window {
+            let node = &self.graph.nodes[id];
+            let drivers = node.incoming.len();
+            let consumers = node.outgoing.len();
+            let (range, info) = window.slice(drivers + consumers)?;
+            (
+                self.graph.describe_range(id, range, token)?,
+                Some(DependencyPage {
+                    info,
+                    drivers,
+                    consumers,
+                }),
+            )
+        } else {
+            (self.graph.describe(id, token)?, None)
+        };
         let (paths, truncated) = paths::enumerate(&self.graph, id, options, token)?;
         let mut hierarchy = Vec::new();
         let mut parent = Some(signal.instance.as_str());
@@ -79,6 +106,7 @@ impl HardwareIndex {
             hierarchy_total: self.hierarchy.len(),
             cdc_edges,
             cdc_edges_total: self.cdc_edges.len(),
+            page,
         })
     }
 }

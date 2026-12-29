@@ -2736,6 +2736,7 @@ syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveLow|
 syl_session|assoc_const|syl_session::manifest::ProjectManifest::FILE_NAME|public
 syl_session|constant|syl_session::hardware::focus::FOCUS_SCHEMA_VERSION|u32
 syl_session|constant|syl_session::hardware::model::SCHEMA_VERSION|u32
+syl_session|constant|syl_session::hardware::pages::MAX_PAGE_SIZE|usize
 syl_session|constant|syl_session::instance::SCHEMA_VERSION|u32
 syl_session|constant|syl_session::manifest::MANIFEST_FILE_NAME|&str
 syl_session|constant|syl_session::manifest::dependencies::lock::LOCK_FILE_NAME|&str
@@ -2754,6 +2755,7 @@ syl_session|enum|syl_session::hardware::model::ResetMode|public
 syl_session|enum|syl_session::hardware::model::ResetPolarity|public
 syl_session|enum|syl_session::hardware::model::Role|public
 syl_session|enum|syl_session::hardware::model::SignalKind|public
+syl_session|enum|syl_session::hardware::pages::DocumentPage|public
 syl_session|enum|syl_session::instance::InstanceError|public
 syl_session|enum|syl_session::instance::InstanceMode|public
 syl_session|enum|syl_session::instance::inputs::InputKind|public
@@ -2765,6 +2767,7 @@ syl_session|field|syl_session::hardware::focus::FocusedInspection::cdc_edges_tot
 syl_session|field|syl_session::hardware::focus::FocusedInspection::cdc_edges|Vec<super::Crossing>
 syl_session|field|syl_session::hardware::focus::FocusedInspection::hierarchy_total|usize
 syl_session|field|syl_session::hardware::focus::FocusedInspection::hierarchy|Vec<super::Instance>
+syl_session|field|syl_session::hardware::focus::FocusedInspection::page|Option<super::DependencyPage>
 syl_session|field|syl_session::hardware::focus::FocusedInspection::paths|Vec<super::CombinationalPath>
 syl_session|field|syl_session::hardware::focus::FocusedInspection::schema_version|u32
 syl_session|field|syl_session::hardware::focus::FocusedInspection::selected|String
@@ -2834,6 +2837,17 @@ syl_session|field|syl_session::hardware::model::Signal::reset|Option<Reset>
 syl_session|field|syl_session::hardware::model::Signal::source|Option<super::SourceLocation>
 syl_session|field|syl_session::hardware::model::Signal::unknown_clock|bool
 syl_session|field|syl_session::hardware::model::Signal::width|u32
+syl_session|field|syl_session::hardware::pages::DependencyPage::consumers|usize
+syl_session|field|syl_session::hardware::pages::DependencyPage::drivers|usize
+syl_session|field|syl_session::hardware::pages::DependencyPage::info|PageInfo
+syl_session|field|syl_session::hardware::pages::DocumentTarget::position|Option<syl_span::SourcePosition>
+syl_session|field|syl_session::hardware::pages::DocumentTarget::uri|&crate::DocumentUri
+syl_session|field|syl_session::hardware::pages::PageInfo::next|Option<String>
+syl_session|field|syl_session::hardware::pages::PageInfo::offset|usize
+syl_session|field|syl_session::hardware::pages::PageInfo::snapshot|String
+syl_session|field|syl_session::hardware::pages::PageInfo::total|usize
+syl_session|field|syl_session::hardware::pages::PageRequest::cursor|Option<&str>
+syl_session|field|syl_session::hardware::pages::PageRequest::size|usize
 syl_session|field|syl_session::instance::inputs::InstanceInput::kind|InputKind
 syl_session|field|syl_session::instance::inputs::InstanceInput::module|Option<String>
 syl_session|field|syl_session::instance::inputs::InstanceInput::path|String
@@ -2923,6 +2937,8 @@ syl_session|method|syl_session::document::SourceDocument::version|fn(self: &Self
 syl_session|method|syl_session::error::ProjectError::dependency_code|fn(self: &Self) -> Option<&str>
 syl_session|method|syl_session::hardware::HardwareIndex::build|fn(snapshot: &AnalysisSnapshot, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
 syl_session|method|syl_session::hardware::HardwareIndex::for_uri|fn(snapshot: &AnalysisSnapshot, uri: &DocumentUri, top: Option<&str>, token: &CancellationToken) -> std::result::Result<Self, HardwareError>
+syl_session|method|syl_session::hardware::HardwareIndex::inspect_document_page|fn(self: &Self, target: DocumentTarget<'_>, options: &InspectOptions, page: PageRequest<'_>, token: &CancellationToken) -> std::result::Result<DocumentPage, HardwareError>
+syl_session|method|syl_session::hardware::HardwareIndex::inspect_focused_page|fn(self: &Self, options: &InspectOptions, page: PageRequest<'_>, token: &CancellationToken) -> std::result::Result<FocusedInspection, HardwareError>
 syl_session|method|syl_session::hardware::HardwareIndex::inspect_focused|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<FocusedInspection, HardwareError>
 syl_session|method|syl_session::hardware::HardwareIndex::inspect|fn(self: &Self, options: &InspectOptions, token: &CancellationToken) -> std::result::Result<Inspection, HardwareError>
 syl_session|method|syl_session::hardware::HardwareIndex::signals_at|fn(self: &Self, uri: &DocumentUri, position: SourcePosition) -> Vec<&str>
@@ -3121,6 +3137,10 @@ syl_session|struct|syl_session::hardware::model::Instance|public
 syl_session|struct|syl_session::hardware::model::Latency|public
 syl_session|struct|syl_session::hardware::model::Reset|public
 syl_session|struct|syl_session::hardware::model::Signal|public
+syl_session|struct|syl_session::hardware::pages::DependencyPage|public
+syl_session|struct|syl_session::hardware::pages::DocumentTarget|public
+syl_session|struct|syl_session::hardware::pages::PageInfo|public
+syl_session|struct|syl_session::hardware::pages::PageRequest|public
 syl_session|struct|syl_session::host::AnalysisHost|public
 syl_session|struct|syl_session::import_resolver::ImportResolver|public
 syl_session|struct|syl_session::instance::Instance|public
@@ -3170,9 +3190,12 @@ syl_session|use|DatabaseRevision|named|source=revision::DatabaseRevision
 syl_session|use|DependencyLock|named|source=dependencies::DependencyLock
 syl_session|use|DependencyLock|named|source=lock::DependencyLock
 syl_session|use|DependencyLock|named|source=manifest::DependencyLock
+syl_session|use|DependencyPage|named|source=pages::DependencyPage
 syl_session|use|Dependency|named|source=model::Dependency
 syl_session|use|Direction|named|source=model::Direction
 syl_session|use|DocumentOrigin|named|source=document::DocumentOrigin
+syl_session|use|DocumentPage|named|source=pages::DocumentPage
+syl_session|use|DocumentTarget|named|source=pages::DocumentTarget
 syl_session|use|DocumentUri|named|source=uri::DocumentUri
 syl_session|use|DocumentVersion|named|source=document::DocumentVersion
 syl_session|use|EdgeKind|named|source=model::EdgeKind
@@ -3198,12 +3221,15 @@ syl_session|use|LockedPackage|named|source=dependencies::LockedPackage
 syl_session|use|LockedPackage|named|source=lock::LockedPackage
 syl_session|use|LockedPackage|named|source=manifest::LockedPackage
 syl_session|use|MANIFEST_FILE_NAME|named|source=manifest::MANIFEST_FILE_NAME
+syl_session|use|MAX_PAGE_SIZE|named|source=pages::MAX_PAGE_SIZE
 syl_session|use|PackageGraph|named|source=snapshot::PackageGraph
 syl_session|use|PackageGraph|named|source=workspace::PackageGraph
 syl_session|use|PackageImport|named|source=snapshot::PackageImport
 syl_session|use|PackageImport|named|source=workspace::PackageImport
 syl_session|use|PackageStageDiagnostics|named|source=model::PackageStageDiagnostics
 syl_session|use|PackageStageDiagnostics|named|source=snapshot::PackageStageDiagnostics
+syl_session|use|PageInfo|named|source=pages::PageInfo
+syl_session|use|PageRequest|named|source=pages::PageRequest
 syl_session|use|ParamValue|named|source=syl_elab::specialization::ParamValue
 syl_session|use|PathStop|named|source=model::PathStop
 syl_session|use|ProjectConfigBuilder|named|source=config::ProjectConfigBuilder
@@ -3263,10 +3289,12 @@ syl_session|variant|syl_session::error::ProjectError::Read|{ path: std::path::Pa
 syl_session|variant|syl_session::error::ProjectError::StaleDocumentVersion|{ uri: String, requested: u64, current: u64 }
 syl_session|variant|syl_session::hardware::HardwareError::AmbiguousTop|{ candidates: Vec<String> }
 syl_session|variant|syl_session::hardware::HardwareError::Cancelled|unit
+syl_session|variant|syl_session::hardware::HardwareError::InvalidCursor|unit
 syl_session|variant|syl_session::hardware::HardwareError::InvalidDesign|(String)
 syl_session|variant|syl_session::hardware::HardwareError::InvalidLimit|{ name: &str, max: usize }
 syl_session|variant|syl_session::hardware::HardwareError::LimitExceeded|(&str)
 syl_session|variant|syl_session::hardware::HardwareError::MissingSignal|unit
+syl_session|variant|syl_session::hardware::HardwareError::StaleCursor|unit
 syl_session|variant|syl_session::hardware::HardwareError::Unavailable|unit
 syl_session|variant|syl_session::hardware::HardwareError::UnknownSignal|{ name: String }
 syl_session|variant|syl_session::hardware::HardwareError::UnknownTop|{ name: String }
@@ -3334,6 +3362,8 @@ syl_session|variant|syl_session::hardware::model::SignalKind::Memory|unit
 syl_session|variant|syl_session::hardware::model::SignalKind::Output|unit
 syl_session|variant|syl_session::hardware::model::SignalKind::Register|unit
 syl_session|variant|syl_session::hardware::model::SignalKind::Wire|unit
+syl_session|variant|syl_session::hardware::pages::DocumentPage::Candidates|{ candidates: Vec<String>, page: PageInfo }
+syl_session|variant|syl_session::hardware::pages::DocumentPage::Inspection|(Box<super::FocusedInspection>)
 syl_session|variant|syl_session::instance::InstanceError::Diagnostic|(Box<syl_span::Diagnostic>)
 syl_session|variant|syl_session::instance::InstanceError::Invalid|(String)
 syl_session|variant|syl_session::instance::InstanceError::Mismatch|(String)
