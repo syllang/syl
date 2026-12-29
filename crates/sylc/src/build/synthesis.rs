@@ -6,12 +6,12 @@ use super::{
     resources::{Resources, Target},
     tool::Workspace,
 };
-use crate::cli_error;
+use crate::{cli_error, project::Analysis};
 use clap::Args;
 use netlist::Netlist;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fmt::Write, path::Path};
-use syl_session::AnalysisSnapshot;
+use std::{collections::BTreeMap, fmt::Write};
+use syl_session::{AnalysisSnapshot, instance::InstanceMode};
 use syl_sim::{ParamValue, SimDesign, SimError};
 use syl_span::Diagnostic;
 
@@ -25,9 +25,6 @@ pub(crate) struct SynthOptions {
     /// Run nextpnr-ice40 using --board and write routed.asc and route.json.
     #[arg(long)]
     place_route: bool,
-    /// Override a top-level natural number or boolean parameter. Repeat for multiple parameters.
-    #[arg(long = "param", value_name = "NAME=VALUE")]
-    params: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -60,6 +57,15 @@ pub(super) enum ParameterValue {
     Bool(bool),
 }
 
+impl From<ParamValue> for ParameterValue {
+    fn from(value: ParamValue) -> Self {
+        match value {
+            ParamValue::Nat(n) => Self::Nat(n),
+            ParamValue::Bool(b) => Self::Bool(b),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RtlPath {
@@ -71,18 +77,27 @@ pub(super) fn error(message: impl Into<String>) -> Box<Diagnostic> {
     cli_error("E_SYNTH", message)
 }
 
-pub(crate) fn synthesize<'a>(
-    snapshot: &AnalysisSnapshot,
-    options: &SynthOptions,
-    protected: impl Iterator<Item = &'a Path>,
-) -> Result<()> {
+pub(crate) fn synthesize(analysis: &Analysis, options: &SynthOptions) -> Result<()> {
     if options.place_route && options.build.board.is_none() {
         return Err(board::error("--place-route requires --board"));
     }
-    let mut bundle = Bundle::emit(snapshot, &options.build)?;
-    let params = crate::sim::parameters(&options.params).map_err(|e| error(e.message))?;
+    let target = options.build.target(analysis).map_err(|e| {
+        if e.code.as_deref() == Some("E_CLI") {
+            error(e.message)
+        } else {
+            e
+        }
+    })?;
+    if analysis.instance().is_some() && target.mode == InstanceMode::Template {
+        return Err(error("synthesis requires a concrete instance"));
+    }
+    let mut bundle = Bundle::emit(analysis, &options.build, target)?;
     let concrete = {
-        let design = specialize(snapshot, &bundle.report.top, &params)?;
+        let design = specialize(
+            &analysis.snapshot,
+            bundle.selected_top(),
+            &bundle.target.parameters,
+        )?;
         bundle.canonicalize_images(&design)?;
         ConcreteTop::from_design(&design)?
     };
@@ -96,7 +111,7 @@ pub(crate) fn synthesize<'a>(
         return Err(board::error("--target does not match the selected board"));
     }
     let target = options.target.or(board_target).unwrap_or(Target::Generic);
-    let script = build_script(&bundle.report, target, &params);
+    let script = build_script(&bundle.report, target);
     bundle.files.push(("synth.ys".into(), script));
     let workspace = Workspace::new(bundle.artifacts())?;
     let log = workspace.run("yosys", &["-Q", "-T", "-q", "-s", "synth.ys"])?;
@@ -106,7 +121,7 @@ pub(crate) fn synthesize<'a>(
     let top = &bundle.report.top;
     let netlist = Netlist::read(&rtl, top)?;
     let design = netlist.top(top)?;
-    design.verify(&bundle.report.interface, &concrete)?;
+    design.verify(&bundle.report.interface, &concrete, bundle.target.mode)?;
     let post = Netlist::read(&mapped, top)?;
     let cells = post.top(top)?.cells();
     let warnings = log
@@ -134,7 +149,7 @@ pub(crate) fn synthesize<'a>(
     if options.place_route {
         bundle.place_and_route(&workspace)?;
     }
-    bundle.publish(snapshot, &options.build, protected)
+    bundle.publish(&analysis.snapshot, &options.build, analysis.protected())
 }
 
 /// Use the native specializer before synthesis. In SV a zero bit width can
@@ -176,13 +191,7 @@ impl ConcreteTop {
         let parameters = family
             .parameters
             .iter()
-            .map(|(name, value)| {
-                let value = match *value {
-                    ParamValue::Bool(value) => ParameterValue::Bool(value),
-                    ParamValue::Nat(value) => ParameterValue::Nat(value),
-                };
-                (name.clone(), value)
-            })
+            .map(|(name, value)| (name.clone(), ParameterValue::from(*value)))
             .collect();
         Ok(Self {
             parameters,
@@ -193,11 +202,7 @@ impl ConcreteTop {
 
 // Script tokens come only from the validated backend filelist, identifiers, numeric
 // values and closed target enum. No user-supplied path or unparsed option is interpolated.
-fn build_script(
-    report: &report::BuildReport,
-    target: Target,
-    params: &BTreeMap<String, ParamValue>,
-) -> String {
+fn build_script(report: &report::BuildReport, target: Target) -> String {
     let top = &report.top;
     let mut script = String::new();
     // A module's defaults can trip a guard even when all its instances are valid.
@@ -205,24 +210,8 @@ fn build_script(
     for file in &report.filelist {
         writeln!(script, "read_verilog -sv -defer {file}").unwrap();
     }
-    if !params.is_empty() {
-        script.push_str("chparam");
-        for param in &report.interface.parameters {
-            let Some(&value) = params.get(&param.name) else {
-                continue;
-            };
-            let literal = match value {
-                ParamValue::Bool(b) => format!("1'b{}", u8::from(b)),
-                // Match the SV backend's signed decimal width for large positive naturals.
-                ParamValue::Nat(n) if n > i32::MAX as u64 => {
-                    format!("{}'sd{n}", 65 - n.leading_zeros())
-                }
-                ParamValue::Nat(n) => n.to_string(),
-            };
-            write!(script, " -set {} {literal}", param.name).unwrap();
-        }
-        writeln!(script, " {top}").unwrap();
-    }
+    // The emitted root already binds explicit choices. An external
+    // override here could synthesize a different design from the delivery.
     writeln!(script, "hierarchy -check -simcheck -top {top}").unwrap();
     // Lower internal tri-state muxes before checking for conflicting drivers.
     script.push_str("proc\nflatten\ntribuf -logic\nopt\n");

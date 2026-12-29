@@ -20,6 +20,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+use syl_session::{hardware::Bindings, instance::InstanceMode};
+use syl_sim::ParamValue;
 use syl_span::Diagnostic;
 
 #[derive(Debug, PartialEq, Eq, Args)]
@@ -53,6 +55,11 @@ pub(super) fn error(message: impl Into<String>) -> Box<Diagnostic> {
 pub(super) struct BuildReport {
     pub schema_version: u32,
     pub top: String,
+    /// Reports predating concrete delivery described open RTL templates.
+    #[serde(default = "crate::rtl::template")]
+    pub mode: InstanceMode,
+    #[serde(default, with = "syl_session::instance::parameters")]
+    pub parameters: Bindings,
     /// Dependency order from the backend. Only the selected modules have generated SV.
     pub modules: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -126,13 +133,51 @@ impl BuildReport {
             ));
         }
         image::validate(&self.memory_images, &self.filelist)?;
+        let concrete = self.mode == InstanceMode::Concrete;
+        let expected = if concrete {
+            self.interface.parameters.len()
+        } else {
+            0
+        };
+        if self.parameters.len() != expected {
+            return Err(error("parameter count differs from the RTL mode"));
+        }
         let mut names = BTreeSet::new();
         for parameter in &self.interface.parameters {
+            if concrete {
+                let Some(&value) = self.parameters.get(&parameter.name) else {
+                    return Err(error("missing concrete top parameter"));
+                };
+                if parameter.is_bool != matches!(value, ParamValue::Bool(_))
+                    || self.synthesis.as_ref().is_some_and(|s| {
+                        s.parameters.get(&parameter.name) != Some(&ParameterValue::from(value))
+                    })
+                {
+                    return Err(error("inconsistent concrete top parameter"));
+                }
+            }
             if !identifier(&parameter.name) || !names.insert(&parameter.name) {
                 return Err(error("invalid parameter in build report"));
             }
         }
         for port in &self.interface.ports {
+            if concrete {
+                let width = syl_session::hardware::dimension(&port.width_expr, &self.parameters)
+                    .map_err(error)?;
+                if port.effective_width != Some(u64::from(width))
+                    || self
+                        .synthesis
+                        .as_ref()
+                        .is_some_and(|s| s.port_widths.get(&port.name) != Some(&width))
+                {
+                    return Err(error(format!(
+                        "inconsistent effective width of {}",
+                        port.name
+                    )));
+                }
+            } else if port.effective_width.is_some() {
+                return Err(error("template port has a fixed width in the report"));
+            }
             if !identifier(&port.name)
                 || !names.insert(&port.name)
                 || port
@@ -156,6 +201,29 @@ impl BuildReport {
             self.modules.len(),
             self.interface.ports.len()
         );
+        match self.mode {
+            InstanceMode::Template => text.push_str("  RTL mode  template\n"),
+            InstanceMode::Concrete => {
+                text.push_str("  RTL mode  concrete\n");
+                for (name, value) in &self.parameters {
+                    match value {
+                        ParamValue::Nat(n) => writeln!(text, "  {name} = {n}"),
+                        ParamValue::Bool(b) => writeln!(text, "  {name} = {b}"),
+                    }
+                    .unwrap();
+                }
+                for port in &self.interface.ports {
+                    if let Some(bits) = port.effective_width {
+                        writeln!(
+                            text,
+                            "  {}  width {} = {bits} bits",
+                            port.name, port.width_expr
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        }
         for image in &self.memory_images {
             writeln!(text, "  Memory image {}", image.file).unwrap();
         }

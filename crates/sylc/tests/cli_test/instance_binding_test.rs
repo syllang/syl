@@ -308,3 +308,152 @@ fn failed_bindings_never_publish_or_truncate_existing_outputs() {
     failure(&p.run("", &["emit", "--param", "T_WIDTH=8", "--out-dir", "new"]));
     assert!(!p.0.join("new").exists());
 }
+
+#[test]
+fn build_delivers_the_same_instance_in_rtl_markdown_and_json() {
+    let p = design();
+    for width in [1, 8, 32] {
+        let saved = select(&p, width);
+        let out = p.run(
+            "",
+            &[
+                "build",
+                "--instance",
+                "selected.json",
+                "--source-map",
+                "b.json",
+                "--json",
+            ],
+        );
+        success(&out);
+        let report = read_json(&p, "build/report.json");
+        assert_eq!(report["mode"], "concrete");
+        assert_eq!(report["parameters"], saved["parameters"]);
+        assert_eq!(read_json(&p, "b.json")["parameters"], saved["parameters"]);
+        let interface = &report["interface"];
+        assert!(interface["parameters"][0]["default_expr"].is_null());
+        for port in interface["ports"].as_array().unwrap() {
+            let name = port["name"].as_str().unwrap();
+            assert_eq!(port["effective_width"], saved["port_widths"][name]);
+            if name.ends_with("payload") {
+                assert_eq!(port["width_expr"], "T_WIDTH");
+            }
+        }
+        let markdown = fs::read_to_string(p.0.join("build/interface.md")).unwrap();
+        assert!(markdown.contains("**concrete**"));
+        assert!(markdown.contains(&format!("| `T_WIDTH` | {width} |")));
+        let direct = p.run(
+            "",
+            &[
+                "build",
+                "--top",
+                "SkidBuffer",
+                "--param",
+                &format!("T_WIDTH={width}"),
+                "--out-dir",
+                "direct",
+                "--json",
+            ],
+        );
+        success(&direct);
+        assert_eq!(out.stdout, direct.stdout);
+        let reread = p.run("", &["report", "--json"]);
+        success(&reread);
+        assert_eq!(out.stdout, reread.stdout);
+        let emitted = p.run("", &["emit", "--instance", "selected.json"]);
+        success(&emitted);
+        assert_eq!(
+            emitted.stdout,
+            fs::read(p.0.join("build/SkidBuffer.sv")).unwrap()
+        );
+        measure_skid(&p, "build/SkidBuffer.sv", width, "");
+    }
+}
+
+#[test]
+fn report_rechecks_dimensions_and_accepts_pre_binding_templates() {
+    let p = design();
+    select(&p, 8);
+    success(&p.run("", &["build", "--instance", "selected.json"]));
+    let base = read_json(&p, "build/report.json");
+    for (pointer, replacement) in [
+        ("/parameters/T_WIDTH", json!("9")),
+        ("/parameters/T_WIDTH", json!(false)),
+        ("/mode", json!("template")),
+        ("/interface/ports/0/effective_width", json!(5)),
+        ("/interface/ports/0/width_expr", json!("(".repeat(10000))),
+    ] {
+        let mut altered = base.clone();
+        *altered.pointer_mut(pointer).unwrap() = replacement;
+        p.write("invalid.json", &altered.to_string());
+        let output = p.run("", &["report", "invalid.json", JSON]);
+        failure(&output);
+        assert_eq!(report(&output)["diagnostics"][0]["code"], "E_REPORT");
+    }
+    success(&p.run("", &["build", "--top", "SkidBuffer"]));
+    let mut template = read_json(&p, "build/report.json");
+    assert_eq!(template["mode"], "template");
+    assert_eq!(template["parameters"], json!({}));
+    assert!(
+        fs::read_to_string(p.0.join("build/interface.md"))
+            .unwrap()
+            .contains("**template**")
+    );
+    for key in ["mode", "parameters"] {
+        template.as_object_mut().unwrap().remove(key);
+    }
+    p.write("legacy.json", &template.to_string());
+    success(&p.run("", &["report", "legacy.json", "--json"]));
+    measure_skid(&p, "build/SkidBuffer.sv", 32, "#(.T_WIDTH(32))");
+}
+
+#[test]
+fn yosys_checks_the_delivered_parameters_including_dependent_defaults() {
+    if !super::synth_test::available("yosys", "-V") {
+        return;
+    }
+    let p = TestProject::new();
+    p.write(
+        "top.syl",
+        r#"
+cell Top<N:nat,W:nat=N+1,EN:bool=true>(x:in UInt<W>) -> y:UInt<W> {
+    if EN { y := x } else { y := 0 }
+}
+"#,
+    );
+    success(&p.run(
+        "",
+        &[
+            "instance",
+            "top.syl",
+            "--top",
+            "Top",
+            "--param",
+            "N=7",
+            "--param",
+            "EN=false",
+            "--out",
+            "selected.json",
+        ],
+    ));
+    success(&p.run("", &["synth", "top.syl", "--instance", "selected.json"]));
+    let report = read_json(&p, "build/report.json");
+    assert_eq!(report["parameters"], json!({"N":"7","W":"8","EN":false}));
+    assert_eq!(
+        report["synthesis"]["parameters"],
+        json!({"N":7,"W":8,"EN":false})
+    );
+    assert_eq!(report["synthesis"]["port_widths"], json!({"x":8, "y":8}));
+    assert!(
+        !fs::read_to_string(p.0.join("build/synth.ys"))
+            .unwrap()
+            .contains("chparam")
+    );
+    let emitted = p.run("", &["emit", "top.syl", "--instance", "selected.json"]);
+    success(&emitted);
+    assert_eq!(emitted.stdout, fs::read(p.0.join("build/Top.sv")).unwrap());
+    let mut mismatch = report;
+    mismatch["synthesis"]["parameters"]["EN"] = json!(true);
+    p.write("mismatch.json", &mismatch.to_string());
+    failure(&p.run("", &["report", "mismatch.json"]));
+}

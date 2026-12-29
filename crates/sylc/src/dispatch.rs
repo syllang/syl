@@ -62,12 +62,12 @@ pub(crate) fn run(
             resolve()?.with_analysis(report, |analysis, _| options.run(analysis))
         }
         RunMode::Report(options) => build::report(&options),
-        RunMode::Build(options) => resolve()?.with_analysis(report, |analysis, _| {
-            build::run(&analysis.snapshot, &options, analysis.protected())
-        }),
-        RunMode::Synth(options) => resolve()?.with_analysis(report, |analysis, _| {
-            build::synthesize(&analysis.snapshot, &options, analysis.protected())
-        }),
+        RunMode::Build(options) => {
+            resolve()?.with_analysis(report, |analysis, _| build::run(analysis, &options))
+        }
+        RunMode::Synth(options) => {
+            resolve()?.with_analysis(report, |analysis, _| build::synthesize(analysis, &options))
+        }
         RunMode::Inspect(options) => {
             resolve()?.with_analysis(report, |analysis, _| inspect::run(&options, analysis))
         }

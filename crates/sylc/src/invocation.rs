@@ -141,6 +141,8 @@ impl SylcApp {
                 mode,
                 RunMode::Check(_)
                     | RunMode::Emit(_)
+                    | RunMode::Build(_)
+                    | RunMode::Synth(_)
                     | RunMode::Inspect(_)
                     | RunMode::Sim(_)
                     | RunMode::Formal(_)

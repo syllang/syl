@@ -12,7 +12,9 @@ mod tool;
 use crate::{
     cli_error,
     output::{write_outputs, write_stdout},
+    project::Analysis,
     project_error_io,
+    rtl::Target,
     source_map::{Artifact, SourceLookup},
 };
 use clap::Args;
@@ -23,18 +25,22 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
-use syl_emit::{EmitOptions, EmittedSvBundle, SystemVerilogBackend};
-use syl_session::AnalysisSnapshot;
+use syl_emit::{EmitOptions, EmittedSvBundle};
+use syl_session::{AnalysisSnapshot, instance::InstanceMode};
 use syl_span::Diagnostic;
 pub(crate) use synthesis::{SynthOptions, synthesize};
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
 #[derive(Debug, PartialEq, Eq, Args)]
+#[command(group(clap::ArgGroup::new("selected").args(["top", "instance"]).required(true)))]
 pub(crate) struct BuildOptions {
     /// Select an emitted module name or dotted Syl path.
     #[arg(long, value_name = "NAME")]
-    top: String,
+    top: Option<String>,
+    /// Fix a nat or bool parameter on --top. Repeat for multiple parameters.
+    #[arg(long = "param", value_name = "NAME=VALUE", conflicts_with = "instance")]
+    params: Vec<String>,
     /// Write the selected RTL, filelist.f, interface.md and report.json here.
     #[arg(long, default_value = "build", value_name = "DIR")]
     out_dir: PathBuf,
@@ -55,18 +61,33 @@ pub(crate) struct BuildOptions {
     json: bool,
 }
 
-pub(crate) fn run<'a>(
-    snapshot: &AnalysisSnapshot,
-    options: &BuildOptions,
-    protected: impl Iterator<Item = &'a Path>,
-) -> Result<()> {
-    let mut bundle = Bundle::emit(snapshot, options)?;
+impl BuildOptions {
+    fn target(&self, analysis: &Analysis) -> Result<Target> {
+        Target::select(analysis, self.top.as_deref(), &self.params)
+    }
+}
+
+pub(crate) fn run(analysis: &Analysis, options: &BuildOptions) -> Result<()> {
+    let target = options.target(analysis)?;
+    if options.board.is_some()
+        && analysis.instance().is_some()
+        && target.mode == InstanceMode::Template
+    {
+        return Err(board::error(
+            "board constraints require a concrete instance",
+        ));
+    }
+    let mut bundle = Bundle::emit(analysis, options, target)?;
     if let Some(path) = &options.board {
-        let design = synthesis::specialize(snapshot, &bundle.report.top, &Default::default())
-            .map_err(|e| board::error(e.message))?;
+        let design = synthesis::specialize(
+            &analysis.snapshot,
+            bundle.selected_top(),
+            &bundle.target.parameters,
+        )
+        .map_err(|e| board::error(e.message))?;
         bundle.attach_board(path, &synthesis::port_widths(&design))?;
     }
-    bundle.publish(snapshot, options, protected)
+    bundle.publish(&analysis.snapshot, options, analysis.protected())
 }
 
 fn error(message: impl Into<String>) -> Box<Diagnostic> {
@@ -80,6 +101,7 @@ fn identifier(name: &str) -> bool {
 }
 
 struct Bundle {
+    target: Target,
     report: BuildReport,
     sv: EmittedSvBundle,
     files: Vec<(String, String)>,
@@ -87,12 +109,21 @@ struct Bundle {
 }
 
 impl Bundle {
-    fn emit(snapshot: &AnalysisSnapshot, options: &BuildOptions) -> Result<Self> {
+    fn selected_top(&self) -> &str {
+        self.target.top.as_deref().unwrap_or(&self.report.top)
+    }
+
+    fn emit(analysis: &Analysis, options: &BuildOptions, target: Target) -> Result<Self> {
+        let snapshot = &analysis.snapshot;
+        let selector = target
+            .top
+            .as_deref()
+            .ok_or_else(|| error("expected --top or --instance"))?;
         let hwir = snapshot
             .hwir()
             .ok_or_else(|| error("missing hardware graph"))?;
         let selection = hwir
-            .select_top(&options.top)
+            .select_top(selector)
             .map_err(|e| error(e.to_string()))?;
         let top = selection.top();
         let imports = binding::Imports::resolve(
@@ -104,10 +135,11 @@ impl Bundle {
                 .filter(|m| m.is_extern())
                 .map(|m| (m.name(), m.origin().map(|origin| origin.source()))),
         )?;
-        let sv = SystemVerilogBackend::new()
+        let sv = target
+            .backend()
             .emit_top_files_with_options(
                 hwir,
-                &options.top,
+                selector,
                 &EmitOptions::new().with_source_comments(options.source_comments),
                 Some(&SourceLookup(snapshot.source_map())),
             )
@@ -132,6 +164,7 @@ impl Bundle {
                     source_name: port.source_name().into(),
                     direction: port.direction().try_into()?,
                     width_expr: port.width().into(),
+                    effective_width: target.port_widths.get(port.name()).copied(),
                     role: Role::from_domain(domain.is_clock(), domain.reset())?,
                     domain: domain.name().map(str::to_owned),
                     documentation: port.doc().map(str::to_owned),
@@ -141,6 +174,8 @@ impl Bundle {
         let mut files = imports.files;
         let report = BuildReport {
             schema_version: 1,
+            mode: target.mode,
+            parameters: target.parameters.clone(),
             synthesis: None,
             board: None,
             place_route: None,
@@ -168,9 +203,10 @@ impl Bundle {
         files.push(("filelist.f".into(), report.filelist.join("\n") + "\n"));
         files.push((
             "interface.md".into(),
-            report.interface.markdown(&report.top),
+            report.interface.markdown(&report.top, &target),
         ));
         let mut bundle = Self {
+            target,
             report,
             sv,
             files,
@@ -215,7 +251,7 @@ impl Bundle {
             map = Artifact::Split(&self.sv).json(
                 snapshot.source_map(),
                 Some(&directory),
-                &crate::rtl::Target::template(Some(&options.top)),
+                &self.target,
                 options.source_comments,
             )?;
             outputs.push((path.clone(), map.as_str()));

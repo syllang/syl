@@ -2,7 +2,8 @@
 use super::{Result, error};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
-use syl_sim::{HwDirection, HwResetMode, HwResetPolarity};
+use syl_session::instance::InstanceMode;
+use syl_sim::{HwDirection, HwResetMode, HwResetPolarity, ParamValue};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +30,8 @@ pub(super) struct Port {
     pub source_name: String,
     pub direction: Direction,
     pub width_expr: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_width: Option<u64>,
     pub role: Role,
     pub domain: Option<String>,
     pub documentation: Option<String>,
@@ -121,18 +124,26 @@ impl Role {
 }
 
 impl Interface {
-    pub fn markdown(&self, top: &str) -> String {
+    pub fn markdown(&self, top: &str, target: &crate::rtl::Target) -> String {
         let mut out = format!("# `{top}` interface\n\n");
+        out.push_str(match target.mode {
+            InstanceMode::Template => {
+                "RTL mode **template**. Downstream instantiations can override parameters.\n\n"
+            }
+            InstanceMode::Concrete => {
+                "RTL mode **concrete**. Top parameters are fixed in the delivered RTL.\n\n"
+            }
+        });
         if let Some(doc) = &self.documentation {
             writeln!(out, "{}\n", escape(doc)).unwrap();
         }
         if !self.parameters.is_empty() {
             out.push_str("## Parameters\n\n");
-            out.push_str("| Name | Type | Default expression | Description |\n|---|---|---|---|\n");
+            out.push_str("| Name | Type | Default expression | Effective value | Description |\n|---|---|---|---|---|\n");
             for param in &self.parameters {
                 writeln!(
                     out,
-                    "| `{}` | {} | {} | {} |",
+                    "| `{}` | {} | {} | {} | {} |",
                     param.name,
                     if param.is_bool { "bool" } else { "nat" },
                     param
@@ -140,6 +151,11 @@ impl Interface {
                         .as_deref()
                         .map(code)
                         .unwrap_or_else(|| "required".into()),
+                    match target.parameters.get(&param.name) {
+                        Some(ParamValue::Nat(n)) => n.to_string(),
+                        Some(ParamValue::Bool(b)) => b.to_string(),
+                        None => "open".into(),
+                    },
                     escape(param.documentation.as_deref().unwrap_or("")),
                 )
                 .unwrap();
@@ -151,16 +167,18 @@ impl Interface {
             out.push_str("This top has no ports.\n");
             return out;
         }
-        out.push_str("| RTL port | Syl name | Direction | Width (bits) | Role | Declared domain | Description |\n");
-        out.push_str("|---|---|---|---|---|---|---|\n");
+        out.push_str("| RTL port | Syl name | Direction | Declared width | Effective bits | Role | Declared domain | Description |\n");
+        out.push_str("|---|---|---|---|---|---|---|---|\n");
         for port in &self.ports {
             writeln!(
                 out,
-                "| `{}` | {} | {} | {} | {} | {} | {} |",
+                "| `{}` | {} | {} | {} | {} | {} | {} | {} |",
                 port.name,
                 code(&port.source_name),
                 port.direction.label(),
                 code(&port.width_expr),
+                port.effective_width
+                    .map_or_else(|| "—".into(), |width| width.to_string()),
                 port.role.label(),
                 escape(port.domain.as_deref().unwrap_or("")),
                 escape(port.documentation.as_deref().unwrap_or("")),

@@ -40,9 +40,12 @@ pub(super) fn import() -> Value {
 pub(super) fn build(name: &str) -> Value {
     let mut report = json!({
         "stream": "stdout", "format": "json", "when_present": ["--json"], "schema_version": 1,
-        "fields": ["schema_version", "top", "modules", "filelist", "interface", "board", "synthesis", "place_route"],
+        "fields": ["schema_version", "top", "mode", "parameters", "modules", "filelist", "interface", "board", "synthesis", "place_route"],
         "optional_fields": ["bindings", "memory_images"],
         "nullable": ["board", "synthesis", "place_route"],
+        "modes": ["template", "concrete"],
+        "parameter_values": ["decimal_string", "boolean"],
+        "concrete_port_fields": ["width_expr", "effective_width"],
         "interface_fields": ["canonical_path", "documentation", "parameters", "ports"],
         "synthesis_fields": ["target", "yosys", "parameters", "port_widths", "memories", "rtl_path", "resources", "cells", "warnings"],
         "place_route_fields": ["nextpnr", "seed", "utilization", "timing", "warnings"],
