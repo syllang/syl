@@ -181,3 +181,99 @@ fn rechecking_relocated_hir_moves_both_duplicate_field_locations() {
     assert_eq!(error.span, name_at("left:not a"));
     assert_eq!(error.related[0].span, name_at("left:a"));
 }
+
+#[test]
+fn wide_literals_report_only_the_first_missing_field_in_declaration_order() {
+    use std::fmt::Write;
+
+    for (kind, ty) in [("bundle", "Bit"), ("struct", "nat")] {
+        let mut source = format!("{kind} Packet {{ head:{ty}, zed:{ty}, alpha:{ty},");
+        for index in 3..128 {
+            write!(source, " x{index}:{ty},").unwrap();
+        }
+        source.push_str(" }\n");
+        let mut expected = Vec::new();
+        for index in 0..128 {
+            if kind == "bundle" {
+                write!(source, "map f{index}()->Packet = ").unwrap();
+            } else {
+                write!(source, "const C{index}:Packet = ").unwrap();
+            }
+            let (literal, missing) = if index % 2 == 0 {
+                ("Packet { head:1 }", "zed")
+            } else {
+                ("Packet { zed:1 }", "head")
+            };
+            expected.push((source.len(), literal, missing));
+            writeln!(source, "{literal}").unwrap();
+        }
+        let errors = diagnostics(&source);
+        assert_eq!(errors.len(), expected.len(), "{kind}");
+        for (error, (start, literal, missing)) in errors.iter().zip(expected) {
+            assert_eq!(
+                error.code.as_deref(),
+                Some("E_MIDDLE_MISSING_AGGREGATE_FIELD")
+            );
+            assert_eq!(
+                error.message,
+                format!("aggregate field {missing} is missing for Packet")
+            );
+            assert_eq!(error.span.start, start);
+            assert_eq!(&source[start..error.span.end], literal);
+        }
+    }
+}
+
+#[test]
+fn limiting_omissions_keeps_duplicate_and_unknown_field_diagnostics() {
+    let errors = diagnostics(
+        "bundle Packet { head:Bit, zed:Bit, alpha:Bit }
+        map make()->Packet = Packet { head:0, head:1, typo:1 }",
+    );
+    let codes: Vec<_> = errors
+        .iter()
+        .map(|error| error.code.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            "E_MIDDLE_DUPLICATE_AGGREGATE_FIELD",
+            "E_MIDDLE_UNKNOWN_AGGREGATE_FIELD",
+            "E_MIDDLE_MISSING_AGGREGATE_FIELD",
+        ]
+    );
+    assert!(errors[2].message.contains("zed"));
+}
+
+#[test]
+fn reordered_fields_keep_their_instantiated_type_after_an_omission() {
+    for (source, bad_value) in [
+        (
+            "bundle Frame<T> { tag:Bit, valid:Bit, payload:T }
+             map build(x:Bit)->Frame<UInt<5>> = Frame<UInt<5>> { payload:x, valid:0 }",
+            "x",
+        ),
+        (
+            "struct Frame<T> { tag:nat, valid:bool, payload:T }
+             const V:Frame<nat> = Frame<nat> { payload:false, valid:true }",
+            "false",
+        ),
+        (
+            "struct Frame<T> { tag:nat, valid:bool, payload:T }
+             fn build()->Frame<nat> { Frame<nat> { payload:false, valid:true } }",
+            "false",
+        ),
+    ] {
+        let errors = diagnostics(source);
+        let [missing, mismatch] = errors.as_slice() else {
+            panic!("{source}\n{errors:?}");
+        };
+        assert_eq!(
+            missing.code.as_deref(),
+            Some("E_MIDDLE_MISSING_AGGREGATE_FIELD")
+        );
+        assert!(missing.message.contains("tag"));
+        assert_eq!(mismatch.code.as_deref(), Some("E_MIDDLE_TYPE_MISMATCH"));
+        assert_eq!(&source[mismatch.span.start..mismatch.span.end], bad_value);
+    }
+}

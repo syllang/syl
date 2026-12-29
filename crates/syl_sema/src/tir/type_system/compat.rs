@@ -317,13 +317,22 @@ impl TypePhaseChecker {
         let field_ty = self
             .hir
             .member_field_type(def, base.selected_view(), field)?;
+        self.field_type_from_decl(base, &field_ty)
+    }
+
+    pub(in crate::tir) fn field_type_from_decl(
+        &self,
+        base: &TirType,
+        field_ty: &syl_hir::MirTypeRef,
+    ) -> Option<TirType> {
+        let def = base.definition()?;
         let generics = self.signature_generics(def);
         let bindings = generics
             .iter()
             .zip(base.generic_args())
             .filter_map(|(generic, arg)| Some((generic.id?, arg.clone())))
             .collect();
-        self.instantiated_type(def, &field_ty, &bindings).ok()
+        self.instantiated_type(def, field_ty, &bindings).ok()
     }
 
     pub(in crate::tir) fn instantiated_type(

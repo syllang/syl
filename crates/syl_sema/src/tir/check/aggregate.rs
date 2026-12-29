@@ -4,8 +4,8 @@ use crate::{
     hir::{HirFieldDecl, HirNamedExpr},
     tir::TirType,
 };
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
-use syl_hir::DefId;
+use std::collections::{BTreeMap, btree_map::Entry};
+use syl_hir::{DefId, HirDesign, MirTypeRef};
 use syl_span::Span;
 
 impl TypePhaseChecker {
@@ -29,19 +29,20 @@ impl TypePhaseChecker {
 
     // Only the field names are common to hardware and elaboration literals.
     // Each caller still checks field values under its own typing rules.
-    pub(super) fn check_aggregate_literal(
-        &self,
+    // Borrow the declaration types from the HIR so callers can keep checking
+    // nested expressions without scanning the record again for every value.
+    pub(super) fn check_aggregate_literal<'a>(
+        hir: &'a HirDesign,
         ty: &TirType,
         fields: &[HirNamedExpr],
         span: Span,
         errors: &mut Vec<CompileError>,
-    ) {
+    ) -> BTreeMap<&'a str, &'a MirTypeRef> {
         let Some(declarations) = ty.definition().and_then(|def| {
-            self.hir
-                .bundles()
+            hir.bundles()
                 .get(&def)
                 .map(|item| &item.fields)
-                .or_else(|| self.hir.structs().get(&def).map(|item| &item.fields))
+                .or_else(|| hir.structs().get(&def).map(|item| &item.fields))
         }) else {
             if !matches!(ty, TirType::Unknown) {
                 errors.push(CompileError::lowering_at(
@@ -49,7 +50,7 @@ impl TypePhaseChecker {
                     span,
                 ));
             }
-            return;
+            return BTreeMap::new();
         };
         let label = ty.label();
         let provided = check_field_names(
@@ -57,12 +58,20 @@ impl TypePhaseChecker {
             fields.iter().map(|f| (f.name.as_str(), f.span())),
             errors,
         );
-        let declared = declarations
-            .iter()
-            .map(|f| f.name.as_str())
-            .collect::<BTreeSet<_>>();
+        let mut declared = BTreeMap::new();
+        let mut missing = None;
+        for field in declarations {
+            if provided.contains_key(field.name.as_str()) {
+                declared.entry(field.name.as_str()).or_insert(&field.ty);
+            } else if missing.is_none() {
+                missing = Some(field);
+            }
+            if missing.is_some() && declared.len() == provided.len() {
+                break;
+            }
+        }
         for field in fields {
-            if !declared.contains(field.name.as_str()) {
+            if !declared.contains_key(field.name.as_str()) {
                 errors.push(CompileError::lowering_at(
                     TirError::UnknownAggregateField {
                         ty: label.clone(),
@@ -72,17 +81,18 @@ impl TypePhaseChecker {
                 ));
             }
         }
-        for field in declarations {
-            if !provided.contains_key(field.name.as_str()) {
-                errors.push(CompileError::lowering_at(
-                    TirError::MissingAggregateField {
-                        ty: label.clone(),
-                        field: field.name.clone(),
-                    },
-                    span,
-                ));
-            }
+        // Omitted fields all point at the same literal. Report the first in
+        // declaration order so wide records produce one omission per literal.
+        if let Some(field) = missing {
+            errors.push(CompileError::lowering_at(
+                TirError::MissingAggregateField {
+                    ty: label,
+                    field: field.name.clone(),
+                },
+                span,
+            ));
         }
+        declared
     }
 }
 

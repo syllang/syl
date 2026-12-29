@@ -594,9 +594,12 @@ impl TypePhaseChecker {
                 span,
             ));
         }
-        self.check_aggregate_literal(&base, fields, span, errors);
+        let declared = Self::check_aggregate_literal(&self.hir, &base, fields, span, errors);
         for field in fields {
-            if let Some(ty) = self.field_type_for(&base, &field.name) {
+            if let Some(ty) = declared
+                .get(field.name.as_str())
+                .and_then(|ty| self.field_type_from_decl(&base, ty))
+            {
                 Self::record_recoverable(errors, self.check_hardware_type(&ty, &field.value));
             }
         }
