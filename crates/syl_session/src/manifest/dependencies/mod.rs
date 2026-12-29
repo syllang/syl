@@ -14,8 +14,10 @@ use std::{
     sync::Arc,
 };
 
+pub(super) use files::location;
 pub(super) use graph::RawDependency;
 pub(crate) use imports::{ImportScope, PackageCatalog};
+pub(crate) use lock::digest;
 pub use lock::{DependencyLock, LOCK_FILE_NAME, LockedPackage};
 pub use source::GitDependency;
 pub(super) use source::Operation;

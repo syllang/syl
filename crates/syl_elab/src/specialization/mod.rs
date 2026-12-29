@@ -29,7 +29,7 @@ pub fn bindings(module: &ParametricHwModule, overrides: &Bindings) -> Result<Bin
     let mut out = Bindings::new();
     for p in module.params() {
         let value = if let Some(value) = overrides.get(p.name()) {
-            if matches!(value, ParamValue::Bool(_)) != p.is_bool() {
+            if p.is_string() || matches!(value, ParamValue::Bool(_)) != p.is_bool() {
                 return invalid(format!(
                     "wrong parameter type for {}.{}",
                     module.name(),
@@ -76,6 +76,12 @@ pub fn instance_parameters(
             .iter()
             .find(|p| p.name() == bind.name())
             .ok_or_else(|| format!("unknown parameter {path}.{}", bind.name()))?;
+        if formal.is_string() {
+            return invalid(format!(
+                "cannot bind string parameter {path}.{}",
+                bind.name()
+            ));
+        }
         params.insert(
             bind.name().into(),
             typed(number(bind.value(), parent)?, formal.is_bool())?,

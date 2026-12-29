@@ -123,6 +123,9 @@ fn lint_filelist(dir: &Path, list: &str) {
 #[path = "cli_test/project_test.rs"]
 mod project_test;
 
+#[path = "cli_test/instance_test.rs"]
+mod instance_test;
+
 #[path = "cli_test/ip_discovery_test.rs"]
 mod ip_discovery_test;
 

@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl hardware instance v1",
+  "description": "A snapshot of a selected top. Verify the record against independently supplied project inputs. Paths in the record never select files for compilation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "tool_version", "mode", "top", "module", "parameters", "defaulted", "port_widths", "inputs", "resources"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "tool_version": {"type": "string", "minLength": 1},
+    "mode": {"enum": ["concrete", "template"]},
+    "top": {"type": "string", "minLength": 1, "description": "Canonical dotted Syl path."},
+    "module": {"type": "string", "minLength": 1, "description": "Emitted HWIR module name."},
+    "parameters": {
+      "type": "object",
+      "description": "Effective top-level parameters. Naturals are decimal strings in the unsigned 64-bit range.",
+      "additionalProperties": {"oneOf": [
+        {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$"},
+        {"type": "boolean"}
+      ]}
+    },
+    "defaulted": {
+      "type": "array",
+      "description": "Parameter names whose values came from source defaults, in lexical order.",
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "port_widths": {
+      "type": "object",
+      "description": "Widths by physical top port name, in bits.",
+      "additionalProperties": {"type": "integer", "minimum": 1, "maximum": 4294967295}
+    },
+    "inputs": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/input"}
+    },
+    "resources": {
+      "type": "array",
+      "description": "Unique image declarations reachable in the selected RTL, including open generate branches.",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/resource"}
+    }
+  },
+  "if": {"properties": {"mode": {"const": "template"}}},
+  "then": {"properties": {
+    "parameters": {"maxProperties": 0},
+    "defaulted": {"maxItems": 0},
+    "port_widths": {"maxProperties": 0}
+  }},
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "path": {"type": "string", "minLength": 1, "pattern": "^(?!/)[^:\\\\\\u0000-\\u001f\\u007f]+$"},
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "path", "sha256"],
+      "properties": {
+        "kind": {"enum": ["source", "standard_library", "dependency", "manifest", "dependency_lock", "opaque_summary"]},
+        "path": {
+          "$ref": "#/$defs/path",
+          "description": "Path relative to the project manifest. Standalone and standard library sources use their logical module paths."
+        },
+        "module": {"type": "string", "minLength": 1},
+        "sha256": {
+          "$ref": "#/$defs/digest",
+          "description": "SHA-256 over snapshot UTF-8 bytes or the compact canonical JSON of the verified dependency lock."
+        }
+      },
+      "if": {"properties": {"kind": {"enum": ["source", "standard_library", "dependency"]}}},
+      "then": {"required": ["module"]},
+      "else": {"not": {"required": ["module"]}}
+    },
+    "resource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["declared", "source", "path"],
+      "properties": {
+        "declared": {"$ref": "#/$defs/path"},
+        "source": {"const": "declaration", "description": "Unpinned path as written in the memory attribute."},
+        "path": {"$ref": "#/$defs/path"},
+        "sha256": {"$ref": "#/$defs/digest"}
+      }
+    }
+  }
+}

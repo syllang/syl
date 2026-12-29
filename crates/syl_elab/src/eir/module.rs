@@ -126,6 +126,7 @@ enum EirModuleKind {
 #[non_exhaustive]
 pub(crate) struct EirParam {
     pub(crate) is_bool: bool,
+    pub(crate) is_string: bool,
     pub(crate) default_expr: Option<(EirExpr, syl_span::Span)>,
     doc: Option<String>,
     name: String,
@@ -139,6 +140,7 @@ impl EirParam {
             name: name.into(),
             default: default.into(),
             is_bool: false,
+            is_string: false,
             default_expr: None,
         }
     }

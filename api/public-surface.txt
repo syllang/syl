@@ -955,11 +955,13 @@ syl_hw|method|syl_hw::design::HwParam::default_expr|fn(self: &Self) -> Option<&H
 syl_hw|method|syl_hw::design::HwParam::default|fn(self: &Self) -> &str
 syl_hw|method|syl_hw::design::HwParam::doc|fn(self: &Self) -> Option<&str>
 syl_hw|method|syl_hw::design::HwParam::is_bool|fn(self: &Self) -> bool
+syl_hw|method|syl_hw::design::HwParam::is_string|fn(self: &Self) -> bool
 syl_hw|method|syl_hw::design::HwParam::name|fn(self: &Self) -> &str
 syl_hw|method|syl_hw::design::HwParam::new|fn(name: impl Into<String>, default: impl Into<String>) -> Self
 syl_hw|method|syl_hw::design::HwParam::with_bool|fn(self: Self, is_bool: bool) -> Self
 syl_hw|method|syl_hw::design::HwParam::with_default_expr|fn(self: Self, expr: Option<HwExpr>) -> Self
 syl_hw|method|syl_hw::design::HwParam::with_doc|fn(self: Self, doc: Option<String>) -> Self
+syl_hw|method|syl_hw::design::HwParam::with_string|fn(self: Self) -> Self
 syl_hw|method|syl_hw::design::HwParamBind::name|fn(self: &Self) -> &str
 syl_hw|method|syl_hw::design::HwParamBind::new|fn(name: impl Into<String>, value: impl Into<String>) -> Self
 syl_hw|method|syl_hw::design::HwParamBind::value|fn(self: &Self) -> &str
@@ -2727,6 +2729,7 @@ syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveHigh
 syl_sema|variant|syl_sema::tir::type_system::reset::TirResetPolarity::ActiveLow|unit
 syl_session|assoc_const|syl_session::manifest::ProjectManifest::FILE_NAME|public
 syl_session|constant|syl_session::hardware::model::SCHEMA_VERSION|u32
+syl_session|constant|syl_session::instance::SCHEMA_VERSION|u32
 syl_session|constant|syl_session::manifest::MANIFEST_FILE_NAME|&str
 syl_session|constant|syl_session::manifest::dependencies::lock::LOCK_FILE_NAME|&str
 syl_session|enum|syl_session::config::ProjectConfigBuilderError|public
@@ -2744,6 +2747,10 @@ syl_session|enum|syl_session::hardware::model::ResetMode|public
 syl_session|enum|syl_session::hardware::model::ResetPolarity|public
 syl_session|enum|syl_session::hardware::model::Role|public
 syl_session|enum|syl_session::hardware::model::SignalKind|public
+syl_session|enum|syl_session::instance::InstanceError|public
+syl_session|enum|syl_session::instance::InstanceMode|public
+syl_session|enum|syl_session::instance::inputs::InputKind|public
+syl_session|enum|syl_session::instance::resources::ResourceSource|public
 syl_session|field|syl_session::hardware::InspectOptions::max_depth|usize
 syl_session|field|syl_session::hardware::InspectOptions::max_paths|usize
 syl_session|field|syl_session::hardware::InspectOptions::signal|Option<String>
@@ -2810,6 +2817,10 @@ syl_session|field|syl_session::hardware::model::Signal::reset|Option<Reset>
 syl_session|field|syl_session::hardware::model::Signal::source|Option<super::SourceLocation>
 syl_session|field|syl_session::hardware::model::Signal::unknown_clock|bool
 syl_session|field|syl_session::hardware::model::Signal::width|u32
+syl_session|field|syl_session::instance::inputs::InstanceInput::kind|InputKind
+syl_session|field|syl_session::instance::inputs::InstanceInput::module|Option<String>
+syl_session|field|syl_session::instance::inputs::InstanceInput::path|String
+syl_session|field|syl_session::instance::inputs::InstanceInput::sha256|String
 syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::dependencies|std::collections::BTreeMap<String, String>
 syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::ip_files|std::collections::BTreeMap<String, String>
 syl_session|field|syl_session::manifest::dependencies::lock::DependencyLock::packages|Vec<LockedPackage>
@@ -2828,6 +2839,11 @@ syl_session|field|syl_session::manifest::dependencies::source::GitDependency::gi
 syl_session|field|syl_session::manifest::dependencies::source::GitDependency::local_repository|Option<std::path::PathBuf>
 syl_session|field|syl_session::manifest::dependencies::source::GitDependency::package|String
 syl_session|field|syl_session::manifest::dependencies::source::GitDependency::rev|String
+syl_session|function|syl_session::instance::inputs::source_digest|fn(snapshot: &crate::AnalysisSnapshot) -> String
+syl_session|function|syl_session::instance::parameters::deserialize|fn(de: D) -> Result<syl_elab::specialization::Bindings, Error>
+syl_session|function|syl_session::instance::parameters::serialize|fn(values: &syl_elab::specialization::Bindings, serializer: S) -> Result<Ok, Error>
+syl_session|function|syl_session::instance::parse_parameters|fn(args: &[String]) -> std::result::Result<syl_elab::specialization::Bindings, String>
+syl_session|function|syl_session::instance::specialize|fn(snapshot: &crate::AnalysisSnapshot, top: &str, overrides: &syl_elab::specialization::Bindings) -> std::result::Result<(syl_elab::specialization::Bindings, std::collections::BTreeMap<String, u64>), InstanceError>
 syl_session|method|syl_session::cancel::CancellationToken::cancel|fn(self: &Self)
 syl_session|method|syl_session::cancel::CancellationToken::is_cancelled|fn(self: &Self) -> bool
 syl_session|method|syl_session::cancel::CancellationToken::new|fn() -> Self
@@ -2924,6 +2940,24 @@ syl_session|method|syl_session::import_resolver::ImportResolver::new|fn(config: 
 syl_session|method|syl_session::import_resolver::ImportResolver::resolve_use|fn(self: &Self, parts: &[String], overlay_exists: F) -> Option<PathBuf>
 syl_session|method|syl_session::import_resolver::ImportResolver::vfs|fn(self: &Self) -> &V
 syl_session|method|syl_session::import_resolver::ImportResolver::with_vfs|fn(config: ProjectConfig, vfs: V) -> Self
+syl_session|method|syl_session::instance::Instance::compare_sources|fn(self: &Self, snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>) -> std::result::Result<Self, InstanceError>
+syl_session|method|syl_session::instance::Instance::defaulted|fn(self: &Self) -> &[String]
+syl_session|method|syl_session::instance::Instance::digest|fn(self: &Self) -> String
+syl_session|method|syl_session::instance::Instance::inputs|fn(self: &Self) -> &[InstanceInput]
+syl_session|method|syl_session::instance::Instance::mode|fn(self: &Self) -> InstanceMode
+syl_session|method|syl_session::instance::Instance::module|fn(self: &Self) -> &str
+syl_session|method|syl_session::instance::Instance::overrides|fn(self: &Self) -> Bindings
+syl_session|method|syl_session::instance::Instance::parameters|fn(self: &Self) -> &Bindings
+syl_session|method|syl_session::instance::Instance::port_widths|fn(self: &Self) -> &BTreeMap<String, u64>
+syl_session|method|syl_session::instance::Instance::resolve|fn(snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>, top: &str, overrides: &Bindings, mode: InstanceMode) -> std::result::Result<Self, InstanceError>
+syl_session|method|syl_session::instance::Instance::resources|fn(self: &Self) -> &[InstanceResource]
+syl_session|method|syl_session::instance::Instance::top|fn(self: &Self) -> &str
+syl_session|method|syl_session::instance::Instance::verified|fn(self: &Self, snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>) -> std::result::Result<Self, InstanceError>
+syl_session|method|syl_session::instance::Instance::verify|fn(self: &Self, snapshot: &AnalysisSnapshot, manifest: Option<&ProjectManifest>) -> std::result::Result<(), InstanceError>
+syl_session|method|syl_session::instance::resources::InstanceResource::declared|fn(self: &Self) -> &str
+syl_session|method|syl_session::instance::resources::InstanceResource::path|fn(self: &Self) -> &str
+syl_session|method|syl_session::instance::resources::InstanceResource::sha256|fn(self: &Self) -> Option<&str>
+syl_session|method|syl_session::instance::resources::InstanceResource::source|fn(self: &Self) -> ResourceSource
 syl_session|method|syl_session::manifest::ProjectManifest::dependency_inputs|fn(self: &Self) -> &[PathBuf]
 syl_session|method|syl_session::manifest::ProjectManifest::dependency_lock|fn(self: &Self) -> &DependencyLock
 syl_session|method|syl_session::manifest::ProjectManifest::dependency_roots|fn(self: &Self) -> &[PathBuf]
@@ -3057,6 +3091,9 @@ syl_session|struct|syl_session::hardware::model::Reset|public
 syl_session|struct|syl_session::hardware::model::Signal|public
 syl_session|struct|syl_session::host::AnalysisHost|public
 syl_session|struct|syl_session::import_resolver::ImportResolver|public
+syl_session|struct|syl_session::instance::Instance|public
+syl_session|struct|syl_session::instance::inputs::InstanceInput|public
+syl_session|struct|syl_session::instance::resources::InstanceResource|public
 syl_session|struct|syl_session::manifest::ProjectManifest|public
 syl_session|struct|syl_session::manifest::dependencies::lock::DependencyLock|public
 syl_session|struct|syl_session::manifest::dependencies::lock::LockedPackage|public
@@ -3111,8 +3148,11 @@ syl_session|use|GitDependency|named|source=dependencies::GitDependency
 syl_session|use|GitDependency|named|source=manifest::GitDependency
 syl_session|use|GitDependency|named|source=source::GitDependency
 syl_session|use|ImportResolver|named|source=import_resolver::ImportResolver
+syl_session|use|InputKind|named|source=inputs::InputKind
 syl_session|use|Inspection|named|source=model::Inspection
+syl_session|use|InstanceInput|named|source=inputs::InstanceInput
 syl_session|use|InstanceKind|named|source=model::InstanceKind
+syl_session|use|InstanceResource|named|source=resources::InstanceResource
 syl_session|use|Instance|named|source=model::Instance
 syl_session|use|LOCK_FILE_NAME|named|source=dependencies::LOCK_FILE_NAME
 syl_session|use|LOCK_FILE_NAME|named|source=lock::LOCK_FILE_NAME
@@ -3143,6 +3183,7 @@ syl_session|use|ResetPolarity|named|source=model::ResetPolarity
 syl_session|use|Reset|named|source=model::Reset
 syl_session|use|ResolvedSnapshot|named|source=model::ResolvedSnapshot
 syl_session|use|ResolvedSnapshot|named|source=snapshot::ResolvedSnapshot
+syl_session|use|ResourceSource|named|source=resources::ResourceSource
 syl_session|use|Role|named|source=model::Role
 syl_session|use|SCHEMA_VERSION|named|source=model::SCHEMA_VERSION
 syl_session|use|SignalKind|named|source=model::SignalKind
@@ -3159,6 +3200,7 @@ syl_session|use|WorkspacePackage|named|source=snapshot::WorkspacePackage
 syl_session|use|WorkspacePackage|named|source=workspace::WorkspacePackage
 syl_session|use|WorkspaceSnapshot|named|source=snapshot::WorkspaceSnapshot
 syl_session|use|WorkspaceSnapshot|named|source=workspace::WorkspaceSnapshot
+syl_session|use|source_digest|named|source=inputs::source_digest
 syl_session|variant|syl_session::config::ProjectConfigBuilderError::UninitializedField|(&str)
 syl_session|variant|syl_session::config::ProjectConfigBuilderError::ValidationError|(::derive_builder::export::core::string::String)
 syl_session|variant|syl_session::document::DocumentOrigin::Disk|unit
@@ -3252,6 +3294,18 @@ syl_session|variant|syl_session::hardware::model::SignalKind::Memory|unit
 syl_session|variant|syl_session::hardware::model::SignalKind::Output|unit
 syl_session|variant|syl_session::hardware::model::SignalKind::Register|unit
 syl_session|variant|syl_session::hardware::model::SignalKind::Wire|unit
+syl_session|variant|syl_session::instance::InstanceError::Diagnostic|(Box<syl_span::Diagnostic>)
+syl_session|variant|syl_session::instance::InstanceError::Invalid|(String)
+syl_session|variant|syl_session::instance::InstanceError::Mismatch|(String)
+syl_session|variant|syl_session::instance::InstanceMode::Concrete|unit
+syl_session|variant|syl_session::instance::InstanceMode::Template|unit
+syl_session|variant|syl_session::instance::inputs::InputKind::DependencyLock|unit
+syl_session|variant|syl_session::instance::inputs::InputKind::Dependency|unit
+syl_session|variant|syl_session::instance::inputs::InputKind::Manifest|unit
+syl_session|variant|syl_session::instance::inputs::InputKind::OpaqueSummary|unit
+syl_session|variant|syl_session::instance::inputs::InputKind::Source|unit
+syl_session|variant|syl_session::instance::inputs::InputKind::StandardLibrary|unit
+syl_session|variant|syl_session::instance::resources::ResourceSource::Declaration|unit
 syl_sim|constant|syl_sim::bench::MAX_PLAN_BYTES|usize
 syl_sim|constant|syl_sim::vcd::compare::DEFAULT_VALUE_BYTES|u64
 syl_sim|enum|syl_sim::backend::CpuSimdMode|public

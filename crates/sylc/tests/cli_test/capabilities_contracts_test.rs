@@ -95,6 +95,23 @@ fn commands_and_options_are_available_in_the_installed_cli() {
 }
 
 #[test]
+fn instance_stdout_and_file_follow_the_same_contract() {
+    let project = TestProject::new();
+    project.write("top.syl", TOP);
+    let data = inventory(&project);
+    let args = ["instance", "--top", "Top", "top.syl"];
+    let document = checked(&project, &data, &args);
+    let to_file = project.run("", &[&args[..], &["--out", "selection.json"]].concat());
+    success(&to_file);
+    assert!(to_file.stdout.is_empty());
+    let file = read(&project.0.join("selection.json"));
+    verify(output(&data, "instance", "file", &["--out"]), &file);
+    assert_eq!(file, document);
+    assert_eq!(file["mode"], "concrete");
+    assert_eq!(file["tool_version"], env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
 fn a_failing_plan_emits_a_versioned_verdict_a_replay_and_a_debuggable_trace() {
     let p = TestProject::new();
     let data = inventory(&p);

@@ -1,0 +1,152 @@
+//! CLI transport for the shared, snapshot-bound instance contract.
+use crate::{
+    cli_error,
+    output::{write_outputs, write_stdout},
+    project::Analysis,
+};
+use clap::Args;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use syl_session::instance::{Instance, InstanceError, InstanceMode, parse_parameters};
+use syl_span::Diagnostic;
+
+type Result<T> = std::result::Result<T, Box<Diagnostic>>;
+
+pub(crate) fn diagnostic(error: InstanceError) -> Box<Diagnostic> {
+    match error {
+        InstanceError::Diagnostic(diagnostic) => diagnostic,
+        other => cli_error("E_CLI", other.to_string()),
+    }
+}
+
+/// Preserve the path for output protection. The description has no authority
+/// to select the workspace, supply source files, or change a search path.
+pub(crate) struct Saved {
+    path: PathBuf,
+    description: Instance,
+}
+
+impl Saved {
+    pub(crate) fn load(path: &Path) -> Result<Self> {
+        let bytes = fs::read(path).map_err(|e| {
+            cli_error(
+                "E_IO",
+                format!("cannot read instance {}: {e}", path.display()),
+            )
+        })?;
+        let description = serde_json::from_slice(&bytes)
+            .map_err(|e| cli_error("E_CLI", format!("invalid instance {}: {e}", path.display())))?;
+        Ok(Self {
+            path: path.to_owned(),
+            description,
+        })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn description(&self) -> &Instance {
+        &self.description
+    }
+
+    pub(crate) fn verify(
+        &mut self,
+        snapshot: &syl_session::AnalysisSnapshot,
+        manifest: Option<&syl_session::ProjectManifest>,
+    ) -> Result<()> {
+        self.description = self
+            .description
+            .verified(snapshot, manifest)
+            .map_err(diagnostic)?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Default, Args)]
+pub(crate) struct CheckOptions {
+    /// Check one concrete top in addition to the usual project checks.
+    #[arg(long, value_name = "NAME", conflicts_with = "instance")]
+    top: Option<String>,
+    /// Bind one nat or bool parameter on the selected top.
+    #[arg(
+        long = "param",
+        value_name = "K=V",
+        requires = "top",
+        conflicts_with = "instance"
+    )]
+    params: Vec<String>,
+}
+
+impl CheckOptions {
+    pub(crate) fn run(&self, analysis: &Analysis) -> Result<()> {
+        if let Some(top) = &self.top {
+            resolve(analysis, top, &self.params, InstanceMode::Concrete)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Args)]
+pub(crate) struct Export {
+    /// Select a module name or an unambiguous dotted Syl path.
+    #[arg(long, value_name = "NAME")]
+    top: String,
+    /// Set a nat or bool parameter. Source defaults fill in omitted values.
+    #[arg(long = "param", value_name = "K=V", conflicts_with = "template")]
+    params: Vec<String>,
+    /// Leave parameters open for downstream specialization.
+    #[arg(long)]
+    template: bool,
+    /// Write the instance to a file instead of stdout.
+    #[arg(long, value_name = "PATH")]
+    out: Option<PathBuf>,
+    /// Write compact single-line JSON instead of indented JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+impl Export {
+    pub(crate) fn run(&self, analysis: &Analysis) -> Result<()> {
+        let mode = if self.template {
+            InstanceMode::Template
+        } else {
+            InstanceMode::Concrete
+        };
+        let instance = resolve(analysis, &self.top, &self.params, mode)?;
+        let mut text = if self.json {
+            serde_json::to_string(&instance)
+        } else {
+            serde_json::to_string_pretty(&instance)
+        }
+        .map_err(|err| cli_error("E_CLI", format!("cannot encode instance: {err}")))?;
+        text.push('\n');
+        if let Some(path) = &self.out {
+            write_outputs(vec![(path.clone(), &text)], analysis.protected())
+        } else {
+            write_stdout(&text)
+        }
+    }
+}
+
+pub(crate) fn resolve(
+    analysis: &Analysis,
+    top: &str,
+    params: &[String],
+    mode: InstanceMode,
+) -> Result<Instance> {
+    if analysis.instance().is_some() {
+        return Err(cli_error("E_CLI", "cannot override a saved instance"));
+    }
+    let bindings = parse_parameters(params).map_err(|e| cli_error("E_CLI", e))?;
+    Instance::resolve(
+        &analysis.snapshot,
+        analysis.project.manifest.as_ref(),
+        top,
+        &bindings,
+        mode,
+    )
+    .map_err(diagnostic)
+}

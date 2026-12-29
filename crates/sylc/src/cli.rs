@@ -17,6 +17,9 @@ pub(crate) struct CommonArgs {
     /// Use this project manifest instead of searching for syl.toml.
     #[arg(long = "manifest", value_name = "PATH", global = true)]
     pub manifest: Option<PathBuf>,
+    /// Verify a saved instance against the selected project before checking it.
+    #[arg(long, value_name = "JSON", global = true)]
+    pub instance: Option<PathBuf>,
     /// Search this standard library root before manifest roots.
     #[arg(long = "std-root", value_name = "PATH", global = true)]
     pub std_roots: Vec<PathBuf>,
@@ -60,8 +63,20 @@ pub(crate) enum SylcCommand {
     Capabilities(crate::capabilities::Options),
     /// Explain a diagnostic code and show a checked example correction.
     Explain(crate::explain::Options),
-    /// Type-check and run elaboration DRC without emitting SystemVerilog.
-    Check(CheckArgs),
+    /// Type-check and run elaboration DRC, optionally for a concrete top.
+    Check {
+        #[command(flatten)]
+        options: crate::instance::CheckOptions,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
+    /// Export a selected top, effective parameters and input digests as JSON.
+    Instance {
+        #[command(flatten)]
+        options: crate::instance::Export,
+        #[command(flatten)]
+        files: CheckArgs,
+    },
     /// Bind a SystemVerilog module to an extern cell using Verilator.
     ImportSv {
         #[command(flatten)]
@@ -279,7 +294,8 @@ pub(crate) enum RunMode {
     Fmt(bool),
     Test(TestOptions),
     Formal(Box<formal::Command>),
-    Check,
+    Check(crate::instance::CheckOptions),
+    Instance(crate::instance::Export),
     Inspect(crate::inspect::Options),
     Emit(OutputArgs),
     Sim(Box<SimArgs>),

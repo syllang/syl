@@ -9,6 +9,7 @@ mod error;
 pub mod hardware;
 mod host;
 mod import_resolver;
+pub mod instance;
 mod manifest;
 mod query;
 mod resolver;

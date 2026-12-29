@@ -302,12 +302,19 @@ impl HwModule {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ParamKind {
+    Nat,
+    Bool,
+    String,
+}
+
 /// A parameter on an elaborated hardware module.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct HwParam {
     default_expr: Option<HwExpr>,
-    is_bool: bool,
+    kind: ParamKind,
     doc: Option<String>,
     name: String,
     default: String,
@@ -325,11 +332,28 @@ impl HwParam {
     }
 
     pub fn with_bool(mut self, is_bool: bool) -> Self {
-        self.is_bool = is_bool;
+        self.kind = if is_bool {
+            ParamKind::Bool
+        } else {
+            ParamKind::Nat
+        };
         self
     }
     pub fn is_bool(&self) -> bool {
-        self.is_bool
+        self.kind == ParamKind::Bool
+    }
+
+    /// Mark a string declaration even when the default references another parameter.
+    pub fn with_string(mut self) -> Self {
+        self.kind = ParamKind::String;
+        self
+    }
+
+    /// Accept both declared kinds and the literal defaults used by older HWIR producers.
+    pub fn is_string(&self) -> bool {
+        self.kind == ParamKind::String
+            || matches!(self.default_expr(), Some(HwExpr::Str(_)))
+            || (self.default_expr().is_none() && self.default == "\"\"")
     }
 
     pub fn new(name: impl Into<String>, default: impl Into<String>) -> Self {
@@ -337,7 +361,7 @@ impl HwParam {
             doc: None,
             name: name.into(),
             default: default.into(),
-            is_bool: false,
+            kind: ParamKind::Nat,
             default_expr: None,
         }
     }

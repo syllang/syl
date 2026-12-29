@@ -62,10 +62,14 @@ impl<'a> HwLowerer<'a> {
             .as_ref()
             .map(|(e, span)| self.lower_expr(e, *span))
             .transpose()?;
-        Ok(HwParam::new(param.name(), param.default())
+        let formal = HwParam::new(param.name(), param.default())
             .with_default_expr(default_expr)
-            .with_bool(param.is_bool)
-            .with_doc(param.doc().map(ToOwned::to_owned)))
+            .with_doc(param.doc().map(ToOwned::to_owned));
+        Ok(if param.is_string {
+            formal.with_string()
+        } else {
+            formal.with_bool(param.is_bool)
+        })
     }
 
     fn lower_port(&self, port: &EirPort) -> Result<HwPort, CompileError> {

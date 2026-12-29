@@ -245,28 +245,21 @@ where
                 );
                 continue;
             }
+            let kind = param.kind.as_ref().and_then(|ty| self.static_type_name(ty));
+            let is_string = matches!(kind, Some("string" | "Str"));
             let default_expr = param.default.as_ref().map(|e| {
-                let natural = param.kind.as_ref().and_then(|k| k.path_name()) == Some("nat");
+                let natural = kind == Some("nat");
                 let value = self.parameter_default(e, env, natural);
                 (value, e.span())
             });
             let default = default_expr
                 .as_ref()
                 .map(|(e, _)| e.fact_key())
-                .unwrap_or_else(|| {
-                    if matches!(
-                        param.kind.as_ref().and_then(|k| k.path_name()),
-                        Some("string" | "Str")
-                    ) {
-                        "\"\"".into()
-                    } else {
-                        "1".into()
-                    }
-                });
+                .unwrap_or_else(|| if is_string { "\"\"" } else { "1" }.into());
             let mut formal = EirParam::new(&param.name, default).with_doc(param.doc.clone());
             formal.default_expr = default_expr;
-            formal.is_bool =
-                param.kind.as_ref().and_then(|ty| self.static_type_name(ty)) == Some("bool");
+            formal.is_bool = kind == Some("bool");
+            formal.is_string = is_string;
             out.push(formal);
         }
         out

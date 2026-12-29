@@ -45,7 +45,8 @@ impl SylcApp {
         T: Into<OsString>,
     {
         let mut command = Self::command();
-        let args = explicit_option_values(&command, args.into_iter().map(Into::into));
+        let mut args = explicit_option_values(&command, args.into_iter().map(Into::into));
+        normalize_instance(&mut command, &mut args)?;
         let mut matches = command.try_get_matches_from_mut(&args)?;
         let mut app =
             Self::from_arg_matches_mut(&mut matches).map_err(|error| error.format(&mut command))?;
@@ -116,7 +117,10 @@ impl SylcApp {
                 let inputs = vec![args.input.clone()];
                 (RunMode::Sim(args), inputs)
             }
-            Some(SylcCommand::Check(args)) => (RunMode::Check, args.inputs),
+            Some(SylcCommand::Check { options, files }) => (RunMode::Check(options), files.inputs),
+            Some(SylcCommand::Instance { options, files }) => {
+                (RunMode::Instance(options), files.inputs)
+            }
             Some(SylcCommand::Emit(args)) => (
                 RunMode::Emit(self.legacy.output.merge(args.output)?),
                 args.inputs,
@@ -125,6 +129,9 @@ impl SylcApp {
         };
         if let RunMode::Emit(output) = &mode {
             output.validate()?;
+        }
+        if self.common.instance.is_some() && !matches!(mode, RunMode::Check(_)) {
+            return Err("--instance is not supported by this command".into());
         }
         Ok(CliInvocation {
             common: self.common,
@@ -146,8 +153,8 @@ impl SylcApp {
         let message = match command {
             SylcCommand::Emit(_) if !has_inputs => return Ok(()),
             SylcCommand::Emit(_) => "unexpected positional arguments before `emit`",
-            SylcCommand::Check(_) if has_output => "output options are only valid for `emit`",
-            SylcCommand::Check(_) => "unexpected positional arguments before `check`",
+            SylcCommand::Check { .. } if has_output => "output options are only valid for `emit`",
+            SylcCommand::Check { .. } => "unexpected positional arguments before `check`",
             SylcCommand::Sim(_) => "unexpected emit arguments before sim",
             _ => "unexpected emit arguments before subcommand",
         };
@@ -182,4 +189,35 @@ fn explicit_option_values(
         normalized.push(arg);
     }
     normalized
+}
+
+// Clap checks conflicts and required alternatives before propagating parent
+// globals into a subcommand. Move an explicit instance there before parsing,
+// while values are still unambiguous --name=value arguments.
+fn normalize_instance(command: &mut Command, args: &mut [OsString]) -> Result<(), clap::Error> {
+    let prefix = args
+        .iter()
+        .enumerate()
+        .skip(1)
+        .take_while(|(_, arg)| *arg != "--");
+    let mut paths = prefix
+        .clone()
+        .filter(|(_, arg)| arg.as_encoded_bytes().starts_with(b"--instance="));
+    let Some((index, _)) = paths.next() else {
+        return Ok(());
+    };
+    if paths.next().is_some() {
+        return Err(command.error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "--instance cannot be used multiple times",
+        ));
+    }
+    if let Some((subcommand, _)) = prefix.into_iter().find(|(_, arg)| {
+        arg.to_str()
+            .is_some_and(|value| command.find_subcommand(value).is_some())
+    }) && index < subcommand
+    {
+        args[index..=subcommand].rotate_left(1);
+    }
+    Ok(())
 }
