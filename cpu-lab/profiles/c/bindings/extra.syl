@@ -1,0 +1,5 @@
+// P's optional two-source operation uses the existing ALU writeback slot.
+map p_two_read(w: UInt<32>) -> Bit = (w and 0xffff8000) eq 0xfc020000
+
+map p_execute(w: UInt<32>, lhs: UInt<32>, rhs: UInt<32>) -> UInt<32> =
+    select priority { p_two_read(w) => lhs xor rhs, default => 0, }
