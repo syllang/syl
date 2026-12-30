@@ -87,7 +87,7 @@ def pack(args):
         trees.extend(PRODUCTS)
         for name in PRODUCTS:
             require((lab / "cores" / Path(name).name).is_dir(), f"missing core for {name}")
-    if args.lsp or args.base_lsp:
+    if args.debug:
         trees.extend(DEBUG)
     if args.system:
         trees.extend(SYSTEM)
@@ -221,6 +221,7 @@ def main():
     for name in ("lab", "sylc", "sylc-c", "assembly", "out", "lsp"):
         p.add_argument("--" + name, type=Path, required=name in {"lab", "out"})
     p.add_argument("--base-lsp", type=Path)
+    p.add_argument("--debug", action="store_true", help="include tools/debug and events")
     p.add_argument("--system", action="store_true")
     p.add_argument("--validation", action="store_true")
     p.add_argument("--products", action="store_true")

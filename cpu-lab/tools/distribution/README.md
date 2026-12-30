@@ -58,7 +58,7 @@ cargo build --offline --locked --release -p sylc -p syl_lsp
 cargo install --locked --offline --path cpu-lab/tools/assembly --root "$TOOLS"
 python3 cpu-lab/tools/distribution/install.py pack --lab cpu-lab \
     --sylc "$MAIN" --sylc-c "$NATIVE" --assembly "$TOOLS/bin/syl-assembly" \
-    --base-lsp "$MAIN_LSP" --lsp "$NATIVE_LSP" --validation --system --out sdk.tar.gz
+    --base-lsp "$MAIN_LSP" --lsp "$NATIVE_LSP" --validation --out sdk.tar.gz
 ```
 
 `MAIN` and `MAIN_LSP` are built at 0296e999. `NATIVE` and `NATIVE_LSP`
@@ -75,6 +75,8 @@ Use `install --only B` or `install --only C` to require that exact archive.
 The installer rejects projects for absent candidates. The assembly
 debugger uses an external generator only when verifying a B profile.
 
+* `--debug` adds the debugger and events package. It requires `tools/debug`.
+  Both language servers work independently of this option.
 * `--validation` adds the comparison matrix for use in `$SDK/cpu-lab`.
 * `--system` adds the SRAM/UART interconnect, oracle and wired system replay.
   These tests require Icarus Verilog with vvp.
