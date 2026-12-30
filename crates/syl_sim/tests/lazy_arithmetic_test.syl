@@ -25,8 +25,9 @@ cell Storage<D: Domain>(clk: in Clock<D>, rst: in Reset<D, Sync, ActiveLow>,
     next value := select priority { en => x / y, default => value, }
     q := value
     mem words: [2] UInt<64>
-    mem_write(words, clk, en, irq, x * y)
-    saved := words[irq]
+    signal addr: UInt<1> := select priority { irq => 1, default => 0, }
+    mem_write(words, clk, en, addr, x * y)
+    saved := words[addr]
     signal rem_value: UInt<64> := x % y
     path := select priority { en => rem_value, default => x, }
     assert(not (irq and (rem_value eq 1)))
