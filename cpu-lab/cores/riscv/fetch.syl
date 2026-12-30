@@ -67,7 +67,7 @@ cell Fetch<X: nat = 64, C: bool = true, CACHE: bool = true, PREDICT: bool = true
     signal found: Bit := cacheable and present[slot] and (addresses[slot] eq lookup)
     signal plow: UInt<32> := truncate<32>(p)
     signal misalign: Bit := plow[0] or (not compressed and plow[1])
-    signal cached: Bit := (fetching or idle) and found and (lookup eq actual)
+    signal cached: Bit := (fetching or idle) and not invalidate and found and (lookup eq actual)
     signal request: Bit := fetching and not found and not rst
     iv := request
     ia := actual
@@ -120,7 +120,7 @@ cell Fetch<X: nat = 64, C: bool = true, CACHE: bool = true, PREDICT: bool = true
     signal idx: UInt<4> := following[5:2]
     signal neighbor: UInt<32> := lines[idx]
     signal pair_c: Bit := is_c and (word[17:16] != 3)
-    signal pair_i: Bit := not is_c and cacheable and present[idx] and
+    signal pair_i: Bit := not is_c and cacheable and not invalidate and present[idx] and
         (addresses[idx] eq following) and (neighbor[1:0] eq 3)
     next paired := select priority {
         complete => not plow[1] and (pair_c or pair_i), default => paired,

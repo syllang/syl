@@ -1,0 +1,229 @@
+use cores.inorder.hazard.Producer
+use cores.inorder.hazard.ReadOld
+use packages.mul.killable_mul_lo.KillableMulLo
+
+// Reserve space until in-order retirement. The producer's ID follows
+// the transaction through the multiplier even if its queue slot moves.
+bundle Entry {
+    pc: UInt<64>, insn: UInt<32>, rd: UInt<5>,
+    value: UInt<64>, complete: Bit, tag: UInt<32>,
+}
+
+map arrive(entry: Entry, valid: Bit, tag: UInt<32>, value: UInt<64>) -> Entry =
+    Entry {
+        pc: entry.pc, insn: entry.insn, rd: entry.rd, tag: entry.tag,
+        complete: entry.complete or (valid and (entry.tag eq tag)),
+        value: select priority {
+            valid and (entry.tag eq tag) => value, default => entry.value,
+        },
+    }
+
+// RV64 low product = a0*b0 + ((a1*b0 + a0*b1) << 32). The shared
+// multiplier delivers a0*b0. Delay a separately calculated upper half
+// by the same number of always-advancing edges. Only the paired token
+// from the shared multiplier permits a reservation to complete.
+cell LongProduct<X: nat, LATENCY: nat>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    start: in Bit, a: in UInt<X>, b: in UInt<X>, tag: in UInt<32>,
+    ready: out Bit, done: out Bit, result: out UInt<64>, token: out UInt<32>,
+) {
+    signal lo: UInt<32>
+    signal go: Bit
+    signal complete: Bit
+    signal id: UInt<32>
+    place KillableMulLo<32,LATENCY>(
+        clk: clk, rst: rst, req_valid: start, req_ready: go,
+        req_lhs: a[31:0], req_rhs: b[31:0], req_token: tag,
+        rsp_valid: complete, rsp_ready: 1, rsp_value: lo, rsp_token: id,
+        kill_valid: 0, kill_token: 0, stall: 0, flush: 0,
+    )
+    signal hi: UInt<32>
+    if X == 64 {
+        signal aa: UInt<64> := zext<64>(a)
+        signal bb: UInt<64> := zext<64>(b)
+        signal ab: UInt<64> := zext<64>(aa[31:0]) * zext<64>(bb[31:0])
+        signal high: UInt<32> := ab[63:32] + (aa[63:32] * bb[31:0]) + (aa[31:0] * bb[63:32])
+        place Upper<LATENCY>(clk: clk, rst: rst, value: high, delayed: hi)
+    } else { hi := 0 }
+    ready := go
+    done := complete
+    result := (zext<64>(hi) << 32) or zext<64>(lo)
+    token := id
+}
+
+cell Upper<LATENCY: nat>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>, value: in UInt<32>, delayed: out UInt<32>,
+) {
+    reg saved: UInt<32> reset(rst, 0)
+    next saved := value
+    if LATENCY > 1 {
+        const REST: nat = LATENCY - 1
+        place Upper<REST>(clk: clk, rst: rst, value: saved, delayed: delayed)
+    } else { delayed := saved }
+}
+
+// Replicate the two-bank RF per read. Each bank has one write port.
+// For a synchronous read the owner/present bitmaps already reflect writes
+// on the read edge, so both collision muxes must use those same writes.
+cell Operand<X: nat, RF: nat, BYPASS: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    src: in UInt<5>, owner: in UInt<32>, present: in UInt<32>,
+    rd: in UInt<5>, data: in UInt<X>, rd1: in UInt<5>, data1: in UInt<X>,
+    va: in Bit, vb: in Bit, first: in Entry, second: in Entry,
+    value: out UInt<X>, blocked: out Bit,
+) {
+    mem left: [32] UInt<X>
+    mem right: [32] UInt<X>
+    mem_write(left, clk, rd != 0, rd, data)
+    mem_write(right, clk, rd1 != 0, rd1, data1)
+    signal l: UInt<X>
+    signal r: UInt<X>
+    if RF == 1 {
+        signal l_old: UInt<X>
+        signal r_old: UInt<X>
+        mem_read_sync(left, clk, 1, src, l_old)
+        mem_read_sync(right, clk, 1, src, r_old)
+        reg wa: UInt<5> reset(rst, 0)
+        reg wb: UInt<5> reset(rst, 0)
+        reg la: UInt<X> reset(rst, 0)
+        reg rb: UInt<X> reset(rst, 0)
+        next wa := rd
+        next wb := rd1
+        next la := data
+        next rb := data1
+        signal ca: Bit
+        signal cb: Bit
+        place ReadOld<X>(src: src, wr: wa != 0, address: wa, value: la, original: l_old,
+            collision: ca, resolved: l)
+        place ReadOld<X>(src: src, wr: wb != 0, address: wb, value: rb, original: r_old,
+            collision: cb, resolved: r)
+    } else {
+        l := left[src]
+        r := right[src]
+    }
+    signal hit_a: Bit
+    signal hit_b: Bit
+    place Producer<BYPASS>(
+        src: src, va: va, vb: vb, rd_a: first.rd, rd_b: second.rd,
+        complete_a: first.complete, complete_b: second.complete,
+        hit_a: hit_a, hit_b: hit_b, blocked: blocked,
+    )
+    value := select priority {
+        hit_a => truncate<X>(first.value), hit_b => truncate<X>(second.value),
+        not present[src] => 0, owner[src] => r, default => l,
+    }
+}
+
+cell Scheduler<X: nat, RF: nat, BYPASS: bool, LATENCY: nat, DUAL: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    running: in Bit, simple: in Bit, multiply: in Bit,
+    ra: in UInt<5>, rb: in UInt<5>, rc: in UInt<5>, re: in UInt<5>,
+    a: out UInt<X>, b: out UInt<X>, c: out UInt<X>, e: out UInt<X>,
+    empty: out Bit, ready: out Bit, ready1: out Bit,
+    issue: in Bit, issue1: in Bit,
+    p: in UInt<X>, raw: in UInt<32>, dest: in UInt<5>, result: in UInt<X>,
+    fall: in UInt<X>, young: in UInt<32>, other: in UInt<5>, alu1: in UInt<X>,
+    retire: out Bit, pc: out UInt<X>, insn: out UInt<32>, rd: out UInt<5>, data: out UInt<X>,
+    retire1: out Bit, pc1: out UInt<X>, insn1: out UInt<32>, rd1: out UInt<5>, data1: out UInt<X>,
+) {
+    reg oldest: Entry reset(rst, zero<Entry>())
+    reg newest: Entry reset(rst, zero<Entry>())
+    reg va: Bit reset(rst, 0)
+    reg vb: Bit reset(rst, 0)
+    reg token: UInt<32> reset(rst, 0)
+    signal go: Bit
+    signal done: Bit
+    signal product: UInt<64>
+    signal id: UInt<32>
+    signal lhs: UInt<X>
+    signal rhs: UInt<X>
+    place LongProduct<X,LATENCY>(
+        clk: clk, rst: rst, start: issue and multiply, a: lhs, b: rhs, tag: token,
+        ready: go, done: done, result: product, token: id,
+    )
+    let first = arrive(oldest, done, id, product)
+    let second = arrive(newest, done, id, product)
+    let pop = va and first.complete
+    signal dual_retire: Bit
+    if DUAL { dual_retire := 1 } else { dual_retire := 0 }
+    let pop1 = dual_retire and pop and vb and second.complete and
+        ((first.rd eq 0) or (first.rd != second.rd))
+    let survive_a = va and not pop
+    let survive_b = vb and not pop1
+    let occupied = survive_a or survive_b
+    let serial = not (simple or multiply)
+    let direct = issue and serial
+    let push = issue and not serial
+    let head = Entry { pc: zext<64>(p), insn: raw, rd: dest, tag: token,
+        value: zext<64>(result), complete: not multiply, }
+    let tail = Entry { pc: zext<64>(fall), insn: young, rd: other, tag: token + 1,
+        value: zext<64>(alu1), complete: 1, }
+    next va := occupied or push
+    next vb := (survive_a and survive_b) or (occupied and push) or issue1
+    next oldest := select priority { survive_a => first, survive_b => second, default => head, }
+    next newest := select priority { issue1 => tail, push => head, default => second, }
+    next token := select priority { issue1 => token + 2, push => token + 1, default => token, }
+
+    reg owner: UInt<32> reset(rst, 0)
+    reg present: UInt<32> reset(rst, 0)
+    signal wa: UInt<5> := select priority { pop => first.rd, direct => dest, default => 0, }
+    signal wb: UInt<5> := select priority { pop1 => second.rd, default => 0, }
+    signal wd: UInt<X> := select priority { pop => truncate<X>(first.value), default => result, }
+    signal wd1: UInt<X> := truncate<X>(second.value)
+    signal mask: UInt<32> := (UInt<32>(1) << wa) and 0xfffffffe
+    signal mask1: UInt<32> := (UInt<32>(1) << wb) and 0xfffffffe
+    next present := present or mask or mask1
+    next owner := (owner and not mask) or mask1
+    signal block_a: Bit
+    signal block_b: Bit
+    signal block_c: Bit
+    signal block_e: Bit
+    place Operand<X,RF,BYPASS>(
+        clk: clk, rst: rst, src: ra, owner: owner, present: present,
+        rd: wa, data: wd, rd1: wb, data1: wd1,
+        va: va, vb: vb, first: first, second: second, value: lhs, blocked: block_a,
+    )
+    place Operand<X,RF,BYPASS>(
+        clk: clk, rst: rst, src: rb, owner: owner, present: present,
+        rd: wa, data: wd, rd1: wb, data1: wd1,
+        va: va, vb: vb, first: first, second: second, value: rhs, blocked: block_b,
+    )
+    place Operand<X,RF,BYPASS>(
+        clk: clk, rst: rst, src: rc, owner: owner, present: present,
+        rd: wa, data: wd, rd1: wb, data1: wd1,
+        va: va, vb: vb, first: first, second: second, value: c, blocked: block_c,
+    )
+    place Operand<X,RF,BYPASS>(
+        clk: clk, rst: rst, src: re, owner: owner, present: present,
+        rd: wa, data: wd, rd1: wb, data1: wd1,
+        va: va, vb: vb, first: first, second: second, value: e, blocked: block_e,
+    )
+    a := lhs
+    b := rhs
+    signal sampled: Bit
+    if RF == 1 {
+        reg reading: Bit reset(rst, 0)
+        next reading := running and not issue
+        sampled := reading
+    } else { sampled := 1 }
+    empty := not va
+    ready := sampled and not (block_a or block_b) and not (survive_a and survive_b) and
+        (not multiply or go) and (not serial or not va)
+    ready1 := not (occupied or block_c or block_e)
+    retire := pop or direct
+    retire1 := pop1
+    pc := select priority { pop => truncate<X>(first.pc), default => p, }
+    pc1 := truncate<X>(second.pc)
+    insn := select priority { pop => first.insn, default => raw, }
+    insn1 := second.insn
+    rd := wa
+    rd1 := wb
+    data := wd
+    data1 := wd1
+    assert(not vb or va, "retirement queue hole")
+    assert(not (push and survive_a and survive_b), "reservation overflow")
+    assert(not (issue1 and occupied), "pair lacks two reservations")
+    assert(not (direct and va), "effect before queue drained")
+    assert(not done or (va and (oldest.tag eq id)) or (vb and (newest.tag eq id)),
+        "unowned multiplier response")
+}

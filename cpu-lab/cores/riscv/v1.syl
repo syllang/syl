@@ -4,8 +4,11 @@ use cores.riscv.execute.Integer
 use cores.riscv.execute.MultiplyDivide
 use cores.riscv.execute.Registers
 use cores.inorder.prefix.Prefix
+use cores.riscv.scheduler.Scheduler
 
-cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT: bool = true, DUAL: bool = true, ADD4: bool = false, A: bool = false, F: bool = false, D: bool = false>(
+cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT: bool = true, DUAL: bool = true, ADD4: bool = false, A: bool = false, F: bool = false, D: bool = false,
+    QUEUE: bool = false, RF: nat = 0, LATENCY: nat = 1, BYPASS: bool = true,
+>(
  clk: in Clock, rst: in Reset<Sync, ActiveHigh>, boot: in UInt<X>,
  iv: out Bit, ia: out UInt<X>, ir: in Bit, idata: in UInt<32>, ifault: in Bit,
  dv: out Bit, da: out UInt<X>, dw: out Bit, ds: out UInt<2>, wd: out UInt<X>, dr: in Bit, rdata: in UInt<X>, dfault: in Bit,
@@ -21,6 +24,11 @@ cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT
     if X != 32 && X != 64 { compile_error("V1 requires XLEN 32 or 64") }
     if D && !F { compile_error("D requires F") }
     if D && X != 64 { compile_error("D requires a 64-bit memory port") }
+    if RF > 1 { compile_error("RF must be zero or one") }
+    if !QUEUE && (RF != 0 || LATENCY != 1 || !BYPASS) {
+        compile_error("RF, LATENCY and BYPASS tuning require QUEUE")
+    }
+    if QUEUE && F { compile_error("F requires direct retirement for external FpUnit") }
     signal wide: Bit
     if X == 64 { wide := 1 } else { wide := 0 }
     signal compressed: Bit
@@ -29,7 +37,17 @@ cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT
     signal p: UInt<X>
     signal raw: UInt<32>
     signal younger: UInt<32>
+    signal running: Bit
     signal active: Bit
+    signal idle: Bit
+    signal empty: Bit
+    signal available: Bit
+    signal available1: Bit
+    reg pending: Bit reset(rst, 0)
+    reg pending_cause: UInt<6> reset(rst, 0)
+    reg pending_tval: UInt<X> reset(rst, 0)
+    active := running and available and not pending
+    boundary := idle and empty
     signal half: Bit
     signal pair: Bit
     signal fault: Bit
@@ -46,9 +64,9 @@ cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT
     place Fetch<X,C,CACHE,PREDICT>(
         clk: clk, rst: rst, boot: boot, iv: iv, ia: ia, ir: ir, idata: idata, ifault: ifault, ipage: ipage,
         advance: commit, sequential: sequential, resolved: resolved, control: control, taken: taken,
-        redirect: redirect, target: target, invalidate: purge, active: active, pc: p, insn: raw,
+        redirect: redirect, target: target, invalidate: purge, active: running, pc: p, insn: raw,
         short: half, candidate: pair, second: younger, fault: fault, page: page, badpc: badpc,
-        fault_va: fault_va, prediction: prediction, miss: miss, hit: hit, boundary: boundary,
+        fault_va: fault_va, prediction: prediction, miss: miss, hit: hit, boundary: idle,
     )
     let first_c = place Expand(h: raw[15:0], wide: wide)
     let second_c = place Expand(h: younger[15:0], wide: wide)
@@ -56,10 +74,6 @@ cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT
     signal j: UInt<32> := select priority { half => second_c, default => younger, }
     signal increment: UInt<X> := select priority { half => 2, default => 4, }
     signal fall: UInt<X> := p + increment
-    pc := p
-    pc1 := fall
-    insn := raw
-    insn1 := younger
     expanded := i
 
     signal a: UInt<X>
@@ -70,10 +84,6 @@ cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT
     signal other: UInt<5>
     signal result: UInt<X>
     signal second_y: UInt<X>
-    place Registers<X>(
-        clk: clk, rst: rst, rd: dest, rd1: other, data: result, data1: second_y,
-        ra: i[19:15], rb: i[24:20], rc: j[19:15], re: j[24:20], a: a, b: b, c: c, e: e,
-    )
     src1 := a
     src2 := b
     signal simple: Bit
@@ -167,16 +177,25 @@ cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT
 
     signal legal: Bit := simple or md or control or memory or fp or fence or (system_op and sys_ok)
     signal trap: Bit := badpc or fault or not legal or misjump or badaddr or derror
-    exception := active and trap
-    cause := select priority {
+    // A faulting transfer consumes the response exactly once. Keep the
+    // trap record stable even after the device removes its fault flags.
+    signal observe: Bit := active and trap
+    signal reason: UInt<6> := select priority {
         badpc => 0, page => 12, fault => 1, ec => 11, brk => 3, not legal => 2,
         misjump => 0, badaddr and writing => 6, badaddr => 4,
         dpage and writing => 15, dpage => 13, writing => 7, default => 5,
     }
-    tval := select priority {
+    signal bad: UInt<X> := select priority {
         badpc => p, fault => fault_va, ec => 0, brk => p, not legal => zext<X>(raw),
         misjump => address, default => ea,
     }
+
+    next pending := (observe or pending) and not redirect
+    next pending_cause := select priority { observe => reason, default => pending_cause, }
+    next pending_tval := select priority { observe => bad, default => pending_tval, }
+    exception := observe or (pending and not rst)
+    cause := select priority { pending => pending_cause, default => reason, }
+    tval := select priority { pending => pending_tval, default => bad, }
 
     signal writes: Bit := simple or md or jump or atomic or (load and not fp) or
         (fp and fp_write_x) or (system_op and (f != 0))
@@ -185,7 +204,7 @@ cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT
     signal waw_dep: Bit
     place Prefix<DUAL>(
         valid0: active, ready0: not trap and (not memory or dr), rd0: rd0,
-        valid1: pair, ready1: simple1, rd1: j[11:7], rs1: rc, rs2: re,
+        valid1: pair, ready1: simple1 and available1, rd1: j[11:7], rs1: rc, rs2: re,
         stop: not simple, grant0: commit, grant1: commit1, raw: raw_dep, waw: waw_dep,
     )
     dest := select priority { commit => rd0, default => 0, }
@@ -194,12 +213,38 @@ cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT
         jump => fall, md => md_y, fp => fp_result, memory => loaded,
         system_op => sys_data, default => alu,
     }
-    retire := commit
-    retire1 := commit1
-    rd := dest
-    rd1 := other
-    data := result
-    data1 := second_y
+    if QUEUE {
+        signal mul_lo: Bit := md and (op eq 0x33) and (f eq 0)
+        signal sa: UInt<5> := select priority { simple => ra, default => i[19:15], }
+        signal sb: UInt<5> := select priority { simple => rb, default => i[24:20], }
+        place Scheduler<X,RF,BYPASS,LATENCY,DUAL>(
+            clk: clk, rst: rst, running: running, simple: simple, multiply: mul_lo,
+            ra: sa, rb: sb, rc: rc, re: re, a: a, b: b, c: c, e: e,
+            empty: empty, ready: available, ready1: available1, issue: commit, issue1: commit1,
+            p: p, raw: raw, dest: dest, result: result, fall: fall, young: younger,
+            other: other, alu1: second_y,
+            retire: retire, pc: pc, insn: insn, rd: rd, data: data,
+            retire1: retire1, pc1: pc1, insn1: insn1, rd1: rd1, data1: data1,
+        )
+    } else {
+        place Registers<X>(
+            clk: clk, rst: rst, rd: dest, rd1: other, data: result, data1: second_y,
+            ra: i[19:15], rb: i[24:20], rc: j[19:15], re: j[24:20], a: a, b: b, c: c, e: e,
+        )
+        retire := commit
+        retire1 := commit1
+        rd := dest
+        rd1 := other
+        data := result
+        data1 := second_y
+        pc := p
+        pc1 := fall
+        insn := raw
+        insn1 := younger
+        empty := 1
+        available := 1
+        available1 := 1
+    }
     assert(not commit1 or (commit and not (raw_dep or waw_dep)), "invalid paired retirement")
     assert(not (commit and trap), "faulting instruction retired")
 }

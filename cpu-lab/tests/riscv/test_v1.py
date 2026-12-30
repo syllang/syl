@@ -126,10 +126,10 @@ def compile_rtl(folder, config, seed):
                         HERE/"test_device.sv", "v1.sv"], cwd=folder, check=True, stderr=log)
 
 
-def simulate(folder, image, fault=0, turn=0, log="rtl.txt"):
+def simulate(folder, image, fault=0, turn=0, log="rtl.txt", fast=False):
     words = image.ljust(65536, b"\0")
     (folder/"image.hex").write_text("\n".join(f"{b:02x}" for b in words) + "\n")
-    proc = subprocess.run(["vvp", "test_sim", f"+FAULT={fault}", f"+TURN={turn}"],
+    proc = subprocess.run(["vvp", "test_sim", f"+FAULT={fault}", f"+TURN={turn}", *(["+FAST"] if fast else [])],
                           cwd=folder, capture_output=True, text=True, timeout=30)
     (folder/log).write_text(proc.stdout + proc.stderr)
     if proc.returncode:

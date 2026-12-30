@@ -1,13 +1,16 @@
 # V1 integer core
 
 Compile from the repository root with a concrete top. The package root includes
-`cores/inorder/prefix.syl` and `extensions/fx.syl`, shared with the in-order host.
+`cores/inorder/{prefix,hazard}.syl`, `extensions/fx.syl` and
+`packages/mul/killable_mul_lo.syl`, shared with the in-order host.
 
 ```sh
 sylc emit --package-root cpu-lab cpu-lab/cores/riscv/v1.syl --top V1 \
   --param X=64 --param M=true --param C=true --out /tmp/v1.sv
 SYLC=sylc python3 -B cpu-lab/tests/riscv/test_v1.py --full
 SYLC=sylc python3 -B cpu-lab/tests/riscv/test_faults.py
+SYLC=sylc python3 -B cpu-lab/tests/riscv/test_queue.py --full
+SYLC=sylc python3 -B cpu-lab/tests/riscv/test_native.py
 ```
 
 Use Python 3 with unicorn 2.1.4, Clang with RISC-V targets, LLD, Icarus and
@@ -24,12 +27,16 @@ hazards and self-modification with FENCE.I.
 | Parameter | Contract |
 |---|---|
 | X | 32 or 64. Base integer ISA including FENCE and Zifencei. |
-| M | All multiply/divide variants, including RV64 W forms. Combinational datapath. |
+| M | All multiply/divide variants, including RV64 W forms. Combinational except queued MUL. |
 | C | Expand compressed encodings. Without C, IALIGN is four bytes. |
 | ADD4 | Enable `extensions.fx` custom-0 packed byte addition. RV64 uses low 32 bits and clears upper bits. |
 | DUAL | Shared Prefix grants a second simple integer operation on an independent pair. Two compressed instructions in a word or two aligned 32-bit instructions with a cached neighbor can pair. With neither CACHE nor C, fetch supplies only one instruction. |
 | CACHE | Direct mapped, 16 aligned 32-bit words. Use only for a flat executable address space. Disable with external translation or protection checks. |
 | PREDICT | Last-taken tagged target table. The guess selects an early cache lookup. Mispredictions refetch at the resolved PC, speculative addresses never reach the external port. In uncached mode the predictor still trains and exposes counters but cannot accelerate fetch. |
+| QUEUE | Reserve two ordered result slots for simple ALU operations and tagged MUL. Other instructions drain the queue before execution, including exceptions. FpUnit requires direct retirement. |
+| RF | Queued operand reads use 0 for combinational, 1 for synchronous read-old with same-edge correction. |
+| LATENCY | Queued MUL uses the shared 32-bit multiplier set to 1, 3 or 6 advancing edges. RV64 adds upper cross terms. |
+| BYPASS | In queued mode forward from the youngest matching entry only when its result arrives. Disabled consumers wait for writeback. |
 | A | Decode LR/SC and AMOs. Requires external atomic memory service. |
 | F, D | External FpUnit must validate expanded encodings and FS before asserting fp_ok. D requires F and a 64-bit bus. |
 | SYSTEM | External privilege unit via sys, sys_ok and sys_data. ECALL reports cause 11 for mode adjustment by the privilege unit. |
@@ -56,3 +63,25 @@ waiting for either bus. Invalidate on address space changes. Retirement
 has two lanes, pc/insn are the original instruction, expanded supplies the
 32-bit execution encoding and rd=0 means no integer write. Trap outputs
 remain asserted until redirected or reset.
+
+## Ordered execution
+
+The default direct path commits at execution. To select the scheduler,
+append `--param QUEUE=true --param RF=1 --param LATENCY=6` to the emit
+command. Prefix determines the admissible issue group. Both lanes
+reserve destinations before issue. Independent younger ALU work can
+execute while a product is pending. The two ordered slots permit up to
+two retirements on a dual profile and one on a single profile. A pair
+that names the same nonzero destination retires in separate cycles.
+Only the oldest matching instruction is visible at the head. Operand
+selection instead starts with the youngest matching prior instruction.
+The V11 Producer and ReadOld cells enforce these two operand rules.
+
+The full scheduler test crosses both widths, both RF choices, single
+and dual issue, three multiplier latencies and bypass enabled or disabled.
+Each of the 48 profiles repeats the IMC and ADD4 program under backpressure.
+A second, always-ready stream checks WAW and RAW around delayed products
+and compares enabled and disabled bypass timing. Native simulation separately
+uses Syl's four-state interactive engine on a short cross-word program.
+The externally connected privilege and Linux profiles use the direct
+path. Their results do not cover the ordered queue.

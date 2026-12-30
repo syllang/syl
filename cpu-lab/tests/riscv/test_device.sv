@@ -12,8 +12,8 @@ module test_device;
   wire [1:0] ds;
   reg [7:0] ram[0:65535];
   reg [31:0] random_state = `SEED;
-  wire ir = random_state[0] | random_state[3];
-  wire dr = random_state[4] & random_state[1];
+  wire ir = $test$plusargs("FAST") || random_state[0] || random_state[3];
+  wire dr = $test$plusargs("FAST") || (random_state[4] && random_state[1]);
   reg [31:0] idata;
   reg [X-1:0] rdata;
   integer fault=0, turn=0;
@@ -31,6 +31,8 @@ module test_device;
       .fp_ok(1'b0), .fp_store({X{1'b0}}), .fp_write_x(1'b0), .fp_result({X{1'b0}}));
   integer cycles, k, pairs=0, predictions=0, misses=0, hits=0, reads=0, stalls=0;
   reg iwait=0, dwait=0;
+  reg [5:0] held_cause;
+  reg [X-1:0] held_pc, held_tval;
   reg [X-1:0] saved_ia, saved_da, saved_wd;
   reg [2:0] saved_mode;
   task automatic trace(input [X-1:0] p, input [31:0] i, input [4:0] r, input [X-1:0] d);
@@ -51,12 +53,17 @@ module test_device;
       for(k=0;k<4;k=k+1) idata[k*8+:8]=ram[ia[15:0]+k];
       for(k=0;k<X/8;k=k+1) rdata[k*8+:8]=ram[da[15:0]+k];
       #2;
+      if (fault==5 && boundary && reads==1) begin
+        invalidate=1;
+        {ram[3],ram[2],ram[1],ram[0]}=32'h00100073;
+      end
       if (turn!=0 && boundary && pc==BASE+turn) begin
         target=BASE+turn+4;
         redirect=1;
         turn=0;
       end
       #2;
+      if (invalidate && hit) $fatal(1,"stale hit during invalidation");
       if (iwait && !(iv && ia==saved_ia)) $fatal(1,"changed stalled fetch");
       if (dwait && !(dv && da==saved_da && wd==saved_wd && {dw,ds}==saved_mode))
         $fatal(1,"changed stalled memory request");
@@ -89,10 +96,28 @@ module test_device;
         if(retire || retire1 || rd!=0 || rd1!=0) $fatal(1,"imprecise trap");
         $display("T %h %h %h",pc,cause,tval);
         $display("END %0d %0d %0d %0d %0d %0d %0d",cycles,pairs,predictions,misses,hits,reads,stalls);
+        held_cause=cause;
+        held_tval=tval;
+        held_pc=pc;
+        repeat(4) begin
+          #2 clk=1; #2 clk=0;
+          fault=0;
+          random_state=32'hffffffff;
+          #2;
+          if(!exception || retire || retire1 || iv || dv || cause!==held_cause ||
+             tval!==held_tval || pc!==held_pc) $fatal(1,"lost or replayed pending trap");
+        end
+        redirect=1;
+        target=BASE+64;
+        #2 clk=1; #2 clk=0;
+        redirect=0;
+        #2;
+        if(exception || !boundary || pc!==BASE+64) $fatal(1,"trap recovery failed");
         $finish;
       end
       #2 clk=1; #2 clk=0;
       redirect=0;
+      invalidate=0;
       random_state={random_state[30:0],random_state[31]^random_state[21]^random_state[1]^random_state[0]};
     end
     $fatal(1,"timeout");

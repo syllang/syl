@@ -68,6 +68,7 @@ def main(out, seed):
                 case(words(0x2000ef), 0, 0, BASE+2, [])
                 # BNE x0,x0,+2 falls through without a misalignment trap.
                 case(words(0x1163, brk), 3, 4, BASE+4, [0])
+            case(words(0x6f), 3, 0, BASE, [0], fault=5)
             # Execute at BASE, overwrite its cached ADDI with EBREAK, then
             # FENCE.I and jump back into the same virtual address.
             code = words(0x100093, 0x117, 0x1001b7, 0x7318193, 0xfe312e23,
