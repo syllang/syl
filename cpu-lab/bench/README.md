@@ -44,7 +44,10 @@ python3 -B cpu-lab/bench/xc7.py design.sv --top DUT --output /tmp/dut-xc7
 
 The flow records flattened mapped primitive counts, RTL size and hashes, and the exact tool and script. BRAM18 equivalents are BRAM18 + 2 × BRAM36. Under `meter.py`, use `--output mapped` and `"metrics_file": "mapped/metrics.json"` to collect the numeric fields. This flow covers mapped resource counts. Route separately under a common device and SDC to measure timing slack and constrained throughput.
 
-## Real W2 cost runs
+## Historical W2 cost runs
+
+Use the [archived W2 tree](../tools/choice/README.md) for the paired cost
+commands below. The production tree omits the B generator and its adapter.
 
 Use an integrated, frozen cpu-lab containing the public matrix adapters under `tools/matrix`. Put pinned release paths in `SYLC`, `SYLC_C`, `ASSEMBLY` and `YOSYS`. Generate the six paired workloads, then run from the repository root.
 

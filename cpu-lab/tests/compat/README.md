@@ -30,10 +30,10 @@ python3 -IB cpu-lab/tests/compat/distribution_test.py "$ARCHIVE" \
   --sha256 "$EXPECTED" --out "$DIST" --system
 ```
 
-Use `--only B` or `--only C` for a single-route archive. The test starts
+The SDK installs C only. The test starts
 with an empty HOME and the SDK plus system tools in PATH. It verifies the
 digest, creates external projects, builds all three hosts, removes and
-restores one ADD4 installation on each CPU for B/C and rejects stale replay.
+restores one ADD4 installation on each CPU and rejects stale replay.
 The optional system run checks four core configurations with ADD4 enabled
 and disabled, including SRAM fault injection. It needs `iverilog` and
 `vvp` installed under /usr/bin or /bin. Results include the command log,

@@ -44,83 +44,40 @@ def check(args):
     installer = [*PYTHON, sdk / "install.py"]
     lock = sdk / "lock.json"
     initial = lock.read_bytes()
-    selected = args.only or "ABC"
-    require(json.loads(initial)["variants"] == selected, "wrong variants")
-    for other in set("ABC") - set(selected):
+    require(json.loads(initial)["variants"] == "C", "wrong variants")
+    for other in ("A", "B"):
         run(*installer, "init", other, root / other, reject="candidate not installed")
-    for variant in selected:
-        work = root / variant
-        run(*installer, "init", variant, work)
-        env.update(SYLC=str(sdk / "bin" / ("sylc-c" if variant == "C" else "sylc")),
-                   CPU_LAB=str(work))
-        for name in ("cores", "packages", "dma"):
-            require((work / name).resolve() == sdk / "cpu-lab" / name, name)
-        for host, source in HOSTS.items():
-            dest = root / f"{variant}-{host}"
-            if variant == "A":
-                cmd = ["sylc", "build", "--package-root", ".", "--package-root", "manual",
-                       source if host != "D" else "manual/" + source, "--top",
-                       host if host != "D" else "DmaTop", "--param",
-                       "LATENCY=1" if host != "D" else "N=2", "--out-dir", dest]
-                run(*cmd, cwd=work)
-                require(list(dest.glob("*.sv")), "missing manually wired RTL")
-            elif variant == "B":
-                profile = work / "profiles/b" / (("dma" if host == "D" else host.lower()) + ".profile")
-                run("syl-assembly", "build", profile, dest, cwd=work)
-                run("syl-assembly", "verify", profile, dest, cwd=work)
-                if host != "D":
-                    original = profile.read_text()
-                    edits = [line for line in original.splitlines() if not line.startswith("install high ")]
-                    require(len(edits) + 1 == len(original.splitlines()), "expected high installation")
-                    profile.write_text("\n".join(edits) + "\n")
-                    run("syl-assembly", "verify", profile, dest, cwd=work, reject="stale")
-                    changed = root / f"B-{host}-single"
-                    run("syl-assembly", "build", profile, changed, cwd=work)
-                    require((dest / "design.sv").read_bytes() != (changed / "design.sv").read_bytes(),
-                            "removing ADD4 installation left RTL unchanged")
-                    profile.write_text(original)
-                    run("syl-assembly", "verify", profile, dest, cwd=work)
-            else:
-                cmd = [*PYTHON, "profiles/c/install.py", "--profile", host, "--lab", work]
-                record = dest / "assembly.json"
-                run(*cmd, "--out", dest, cwd=work)
-                if host != "D":
-                    edit = [*cmd, "--param", "ADD1=false"]
-                    run(*edit, "--out", root / f"C-{host}-stale", "--verify", record,
-                        reject="stale", cwd=work)
-                    changed = root / f"C-{host}-single"
-                    run(*edit, "--out", changed, cwd=work)
-                    require(json.loads(record.read_bytes())["rtl_sha256"] !=
-                            json.loads((changed / "assembly.json").read_bytes())["rtl_sha256"],
-                            "removing ADD4 installation left RTL unchanged")
-                run(*cmd, "--out", root / f"C-{host}-again", "--verify", record, cwd=work)
-        run(*installer, "verify", sdk)
-        print(f"{variant} passed", flush=True)
-
+        require(not (root / other).exists(), "rejected init created files")
+    work = root / "C"
+    run(*installer, "init", "C", work)
+    env.update(SYLC=str(sdk / "bin/sylc-c"), CPU_LAB=str(work))
+    for name in ("cores", "packages", "dma"):
+        require((work / name).resolve() == sdk / "cpu-lab" / name, name)
+    for host, source in HOSTS.items():
+        dest = root / f"C-{host}"
+        cmd = [*PYTHON, "profiles/c/install.py", "--profile", host, "--lab", work]
+        record = dest / "assembly.json"
+        run(*cmd, "--out", dest, cwd=work)
+        if host != "D":
+            edit = [*cmd, "--param", "ADD1=false"]
+            run(*edit, "--out", root / f"C-{host}-stale", "--verify", record,
+                reject="stale", cwd=work)
+            changed = root / f"C-{host}-single"
+            run(*edit, "--out", changed, cwd=work)
+            require(json.loads(record.read_bytes())["rtl_sha256"] !=
+                    json.loads((changed / "assembly.json").read_bytes())["rtl_sha256"],
+                    "removing ADD4 installation left RTL unchanged")
+        run(*cmd, "--out", root / f"C-{host}-again", "--verify", record, cwd=work)
+    run(*installer, "verify", sdk)
     if args.system:
-        for variant in selected:
-            work = root / variant
-            env.update(SYLC=str(sdk / "bin" / ("sylc-c" if variant == "C" else "sylc")),
-                       CPU_LAB=str(work))
-            if variant == "B":
-                bindings = root / "generated"
-                (bindings / "bindings").mkdir(parents=True)
-                for host in ("V0", "P0"):
-                    for source in (root / f"B-{host}/src/bindings").glob("*.syl"):
-                        dest = bindings / "bindings" / source.name
-                        if dest.exists():
-                            require(source.read_bytes() == dest.read_bytes(), f"conflict {source}")
-                        else:
-                            dest.symlink_to(source)
-            else:
-                bindings = work / ("manual" if variant == "A" else "profiles/c")
-            for enabled in (True, False):
-                out = root / f"system-{variant}-{enabled}"
-                run(*PYTHON, "tests/system/system_test.py", "--lab", work, "--bindings", bindings,
-                    "--out", out, *([] if enabled else ["--no-add4"]), cwd=work)
-                for host in ("v11", "p"):
-                    run(*PYTHON, "tests/system/replay_test.py", out / host, "--inject",
-                        "--out", root / f"replay-{variant}-{enabled}-{host}", cwd=work)
+        bindings = work / "profiles/c"
+        for enabled in (True, False):
+            out = root / f"system-C-{enabled}"
+            run(*PYTHON, "tests/system/system_test.py", "--lab", work, "--bindings", bindings,
+                "--out", out, *([] if enabled else ["--no-add4"]), cwd=work)
+            for host in ("v11", "p"):
+                run(*PYTHON, "tests/system/replay_test.py", out / host, "--inject",
+                    "--out", root / f"replay-C-{enabled}-{host}", cwd=work)
     run(*installer, "verify", sdk)
     require(lock.read_bytes() == initial, "SDK lock changed")
     (root / "sdk.json").write_text(json.dumps(dict(archive_sha256=args.sha256,
@@ -133,5 +90,5 @@ if __name__ == "__main__":
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--system", action="store_true")
-    parser.add_argument("--only", choices=("B", "C"))
+    parser.add_argument("--only", choices=("C",))
     check(parser.parse_args())

@@ -1,8 +1,0 @@
-package rv 1
-source cores/inorder/v0.syl
-op rv.ADD4 fe00707f 0000000b 2 gpr
-op rv.DIV fe00707f 0000100b 2 gpr
-op rv.CFU0 fe00707f 0000200b 2 command
-op rv.CFU1 fe00707f 0200200b 2 command
-op rv.MUL fe00707f 02000033 2 gpr
-source cores/inorder/prefix.syl

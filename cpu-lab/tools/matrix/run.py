@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run public A/B/C × V0/P0/D differential checks with auditable replay artifacts."""
+"""Run public A/C × V0/P0/D differential checks with auditable replay artifacts."""
 
 import argparse
 import json
@@ -44,37 +44,29 @@ def evaluate(lab, out, candidate, host, config, seed, perm, mutate):
 
 def inputs(lab, candidates):
     binaries = [os.environ.get('SYLC', 'sylc'), 'iverilog', 'vvp']
-    if 'B' in candidates:
-        binaries.append(os.environ.get('ASSEMBLY', 'syl-assembly'))
     if 'C' in candidates:
         binaries.append(os.environ.get('SYLC_C', binaries[0]))
     files = {name: digest(Path(location).read_bytes()) if (location := shutil.which(name)) else None
              for name in binaries}
-    for key in ('manual', 'profiles/b', 'profiles/c', 'cores/inorder', 'cores/ooo', 'dma',
+    for key in ('manual', 'profiles/c', 'cores/inorder', 'cores/ooo', 'dma',
                 'packages/mul', 'extensions', 'tests/oracle', 'events'):
         for path in (lab/key).rglob('*'):
-            if path.is_file() and path.suffix in ('.syl', '.pkg', '.profile', '.py'):
+            if path.is_file() and path.suffix in ('.syl', '.py'):
                 files[str(path.relative_to(lab))] = digest(path.read_bytes())
     return files
 
 
 def contribution_hash(out, candidate, host):
-    if candidate == 'C':
-        files = sorted((out/'src/bindings').glob('*.syl'))
-    else:
-        profile = out/'profiles'/(HOSTS[host][2]+'.profile')
-        files = [profile]
-        for line in profile.read_text().splitlines():
-            if line.startswith('use '):
-                files.append(profile.with_name(line.split()[1]+'.pkg'))
-    return digest(b'\0'.join(path.read_bytes() for path in sorted(files)))
+    check(candidate == 'C', 'unexpected-binding-source')
+    files = sorted((out/'src/bindings').glob('*.syl'))
+    return digest(b'\0'.join(path.read_bytes() for path in files))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--lab', type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--candidate', action='append', choices=list('ABC'))
+    parser.add_argument('--candidate', action='append', choices=list('AC'))
     parser.add_argument('--host', action='append', choices=list(HOSTS))
     parser.add_argument('--seed', type=int, default=20261230)
     parser.add_argument('--mutate', action='store_true')
@@ -86,7 +78,7 @@ def main():
     sys.path[:0] = [str(lab), str(lab/'tests')]
     root.mkdir(parents=True)
     results, endpoints = {}, {}
-    candidates = opts.candidate or 'ABC'
+    candidates = opts.candidate or 'AC'
     frozen = inputs(lab, candidates)
     save(root/'inputs.json', frozen)
     for candidate in candidates:

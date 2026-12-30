@@ -177,7 +177,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('results', nargs='+', type=Path)
     parser.add_argument('--lab', type=Path, default=HERE)
-    parser.add_argument('--candidate', action='append', choices=list('ABC'))
+    parser.add_argument('--candidate', action='append', choices=list('AC'))
     parser.add_argument('--host', action='append', choices=['V0', 'P0', 'D'])
     parser.add_argument('--seed', type=int, default=20261230)
     parser.add_argument('--out', type=Path, required=True)
@@ -185,7 +185,7 @@ if __name__ == '__main__':
     sys.path[:0] = [str(opts.lab), str(opts.lab/'tests')]
     opts.out.mkdir(parents=True)
     results = {}
-    for candidate in opts.candidate or 'ABC':
+    for candidate in opts.candidate or 'AC':
         for host in opts.host or ['V0', 'P0', 'D']:
             prefix = f'{candidate}-{host}'
             key = prefix + ('-base' if host == 'D' else '-slow')

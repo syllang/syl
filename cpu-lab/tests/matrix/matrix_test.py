@@ -29,10 +29,6 @@ def rows(path):
 def binding_view(out, candidate):
     if candidate == 'A':
         return None
-    if candidate == 'B':
-        plan = read(out/'generated/plan.json')
-        check(plan == read(out/'normalized.json'), 'normalized-plan', out)
-        return plan
     inspect, = [json.loads(line) for line in (out/'build.log').read_text().splitlines()
                 if line.startswith('{') and '"hierarchy"' in line]
     connections = []
@@ -138,7 +134,7 @@ def audit(opts):
     sys.path[:0] = [str(opts.lab), str(opts.lab/'tests')]
     index, images, first_runs = {}, {}, {}
     comparisons = {}
-    for candidate in opts.candidate or 'ABC':
+    for candidate in opts.candidate or 'AC':
         for host in opts.host or HOSTS:
             key = f'{candidate}-{host}'
             roots = [root for root in opts.results if (root/(key+'-base')).is_dir()]
@@ -191,7 +187,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('results', nargs='+', type=Path)
     parser.add_argument('--lab', type=Path, default=HERE)
-    parser.add_argument('--candidate', action='append', choices=list('ABC'))
+    parser.add_argument('--candidate', action='append', choices=list('AC'))
     parser.add_argument('--host', action='append', choices=list(HOSTS))
     parser.add_argument('--permutations', type=int, default=20)
     parser.add_argument('--seed', type=int, default=20261230)

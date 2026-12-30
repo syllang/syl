@@ -38,56 +38,27 @@ def shuffle(path, random, predicate):
     path.write_text('\n'.join(lines) + '\n')
 
 
-def generate(lab, out, stem, config, random):
-    profiles = out / 'profiles'
-    profiles.mkdir()
-    for path in (lab / 'profiles/b').iterdir():
-        if path.suffix in {'.profile', '.pkg'}:
-            shutil.copyfile(path, profiles / path.name)
-    profile = profiles / (stem + '.profile')
-    if config.get('LATENCY') == 3:
-        edit(profiles / 'mul.pkg', 'KillableMulLo 1 wait', 'KillableMulLo 3 wait')
-    if config.get('RF'):
-        edit(profile, " 0 exclusive", " 1 exclusive")
-    if config.get('ADD1') is False:
-        edit(profile, "install high " + ("rv" if stem == "v0" else "la") + ".ADD4 fx.add4 early1", "")
-    if config.get('N') == 3:
-        edit(profile, '1 1 round 0', '1 3 fixed 0\ninstall ch2 dma.COPY dma.client channel2')
-    if random:
-        for path in sorted(profiles.iterdir()):
-            shuffle(path, random, lambda line: line and not line.startswith('#'))
-    dest = out / 'generated'
-    command(out, [os.getenv('ASSEMBLY', 'syl-assembly'), 'generate', profile, dest],
-            env=dict(os.environ, CPU_LAB=str(lab)))
-    return dest / 'src'
-
-
 def prepare(lab, out, candidate, host, config, perm=None):
     source, top, stem = HOSTS[host]
     compiler = os.getenv('SYLC', 'sylc')
     random = Random(perm) if perm is not None else None
-    if candidate == 'B':
-        root = generate(lab, out, stem, config, random)
-        source, top = 'top.syl', 'B' + stem
-    else:
-        root = out / 'src'
-        bindings = lab / ('manual' if candidate == 'A' else 'profiles/c') / 'bindings'
-        name = ('d' if host == 'D' else stem) + '.syl'
-        (root / 'bindings').mkdir(parents=True)
-        shutil.copyfile(bindings / name, root / 'bindings' / name)
-        if candidate == 'C':
-            compiler = os.getenv('SYLC_C', compiler)
-            if random:
-                shuffle(root / 'bindings' / name, random,
-                        lambda line: line.startswith(('@offer(', '@request(', '@depends(',
-                                                     '@partition(', '@disjoint(')))
-        for part in (['dma'] if host == 'D' else
-                     ['cores/inorder' if host == 'V0' else 'cores/ooo', 'packages/mul', 'extensions']):
-            shutil.copytree(lab / part, root / part,
-                            ignore=shutil.ignore_patterns('standalone', 'syl.toml', 'build', 'tests'))
+    check(candidate in ('A', 'C'), 'unknown-candidate', candidate)
+    root = out / 'src'
+    bindings = lab / ('manual' if candidate == 'A' else 'profiles/c') / 'bindings'
+    name = ('d' if host == 'D' else stem) + '.syl'
+    (root / 'bindings').mkdir(parents=True)
+    shutil.copyfile(bindings / name, root / 'bindings' / name)
+    if candidate == 'C':
+        compiler = os.getenv('SYLC_C', compiler)
+        if random:
+            shuffle(root / 'bindings' / name, random,
+                    lambda line: line.startswith(('@offer(', '@request(', '@depends(',
+                                                 '@partition(', '@disjoint(')))
+    for part in (['dma'] if host == 'D' else
+                 ['cores/inorder' if host == 'V0' else 'cores/ooo', 'packages/mul', 'extensions']):
+        shutil.copytree(lab / part, root / part,
+                        ignore=shutil.ignore_patterns('standalone', 'syl.toml', 'build', 'tests'))
     params = [x for key, value in config.items() for x in ('--param', f'{key}={str(value).lower()}')]
-    if candidate == 'B':
-        params = []
     args = ['--package-root', str(root), str(root / source), '--top', top, *params]
     hashes = {str(path.relative_to(root)): digest(path.read_bytes()) for path in root.rglob('*.syl')}
     if host != 'D':
@@ -122,20 +93,16 @@ def bindings(out, candidate, compiler, args):
     source_check(json.loads((out/'map.json').read_text()), endpoint['source'])
     if candidate == 'A':
         return None
-    if candidate == 'B':
-        plan = json.loads((out/'generated/plan.json').read_text())
-        check(plan, 'empty-plan')
-    else:
-        inspect = json.loads(command(out, [compiler, 'inspect', '--json', *args]))
-        result = []
-        for item in inspect['hierarchy']:
-            for edge in item.get('assembly', []):
-                for side in ('offer', 'request'):
-                    loc = edge[side]
-                    check(loc['byte_end'] > loc['byte_start'] and loc['uri'], 'missing-origin', edge)
-                result.append((item['id'], edge['key'], edge['src'], edge['dst'],
-                               edge['priority'], edge['capacity'], edge['rejected']))
-        check(result, 'empty-native-bindings')
-        plan = sorted(result)
+    inspect = json.loads(command(out, [compiler, 'inspect', '--json', *args]))
+    result = []
+    for item in inspect['hierarchy']:
+        for edge in item.get('assembly', []):
+            for side in ('offer', 'request'):
+                loc = edge[side]
+                check(loc['byte_end'] > loc['byte_start'] and loc['uri'], 'missing-origin', edge)
+            result.append((item['id'], edge['key'], edge['src'], edge['dst'],
+                           edge['priority'], edge['capacity'], edge['rejected']))
+    check(result, 'empty-native-bindings')
+    plan = sorted(result)
     save(out/'normalized.json', plan)
     return digest((out/'normalized.json').read_bytes())

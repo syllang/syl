@@ -11,11 +11,11 @@ import tarfile
 import tempfile
 
 HERE = Path(__file__).resolve()
-CANDIDATES = {"A": "manual", "B": "profiles/b", "C": "profiles/c"}
+PROFILE = "profiles/c"
 SHARED = ("cores", "packages", "dma")
 DEBUG = ("tools/debug", "events")
-VALIDATION = ("tools/matrix", "tests/matrix", "tests/manual", "tests/dma",
-              "tests/oracle", "events", "tests/assembly", "tests/native", "tests/cbind")
+VALIDATION = ("tools/matrix", "tests/matrix", "tests/dma",
+              "tests/oracle", "events", "tests/native", "tests/cbind")
 PRODUCTS = ("tests/parallax", "tests/riscv", "tests/privileged")
 SYSTEM = ("interconnect", "soc/system", "events", "tests/oracle", "tests/system")
 REQUIRED = ("cores/inorder/v0.syl", "cores/inorder/prefix.syl", "cores/ooo/p0.syl",
@@ -36,52 +36,23 @@ def mode(name):
     return 0o555 if name.startswith("bin/") else 0o444
 
 
-def check_sources(lab, variants):
-    for name in REQUIRED:
+def check_sources(lab):
+    for name in (*REQUIRED, f"{PROFILE}/install.py"):
         require((lab / name).is_file(), f"missing {name}")
-    if "C" in variants:
-        require((lab / "profiles/c/install.py").is_file(), "missing C installer")
-    for name in ("v0", "p0", "dma"):
-        for variant in ("A", "C"):
-            if variant in variants:
-                unit = "d" if name == "dma" else name
-                path = lab / CANDIDATES[variant] / f"bindings/{unit}.syl"
-                require(path.is_file(), f"missing {path}")
-        if "B" in variants:
-            profile = lab / "profiles/b" / f"{name}.profile"
-            require(profile.is_file(), f"missing {profile}")
-            lock = json.loads(profile.with_suffix(".lock").read_bytes())
-            require(lock["format"] == 1, "unsupported profile lock")
-            for group, root in (("sources", lab), ("packages", profile.parent)):
-                for key, expected in lock[group].items():
-                    path = root / key
-                    require(path.resolve().is_relative_to(root.resolve()), f"bad path {key}")
-                    require(digest(path.read_bytes()) == expected, f"stale {name}.lock for {key}")
+    for unit in ("v0", "p0", "d"):
+        path = lab / PROFILE / f"bindings/{unit}.syl"
+        require(path.is_file(), f"missing {path}")
 
 
 def pack(args):
     lab = args.lab.resolve()
-    variants = args.only or "ABC"
-    check_sources(lab, variants)
-    files = {"install.py": HERE, "README.md": HERE.with_name("README.md")}
-    trees = [*SHARED, "extensions", *(CANDIDATES[v] for v in variants)]
-    if "B" in variants:
-        require(args.sylc and args.assembly, "B needs --sylc and --assembly")
-        files.update({"bin/sylc": args.sylc, "bin/syl-assembly": args.assembly})
-        trees.append("tools/assembly")
-        if args.base_lsp:
-            files["bin/syl_lsp-base"] = args.base_lsp
-    else:
-        require(not any((args.sylc, args.assembly, args.base_lsp)), "unexpected B tools")
-    if "C" in variants:
-        require(args.sylc_c, "C needs --sylc-c")
-        files["bin/sylc-c"] = args.sylc_c
-        if args.lsp:
-            files["bin/syl_lsp"] = args.lsp
-    else:
-        require(not (args.sylc_c or args.lsp), "unexpected C tools")
+    check_sources(lab)
+    files = {"install.py": HERE, "README.md": HERE.with_name("README.md"),
+             "bin/sylc-c": args.sylc_c}
+    if args.lsp:
+        files["bin/syl_lsp"] = args.lsp
+    trees = [*SHARED, "extensions", PROFILE]
     if args.validation:
-        require(not args.only, "matrix requires all candidates")
         trees.extend(VALIDATION)
     if args.products:
         trees.extend(PRODUCTS)
@@ -118,7 +89,7 @@ def pack(args):
             data = path.read_bytes()
             lock[name] = digest(data)
             add(name, data)
-        add("lock.json", (json.dumps({"schema": 1, "variants": variants, "files": lock}, indent=2) + "\n").encode())
+        add("lock.json", (json.dumps({"schema": 1, "variants": "C", "files": lock}, indent=2) + "\n").encode())
     print(digest(args.out.read_bytes()))
 
 
@@ -142,23 +113,20 @@ def verify(root):
     changed = sorted(k for k in found.keys() | lock["files"].keys()
                      if lock["files"].get(k) != found.get(k))
     require(not changed, f"SDK differs from lock: {changed}")
-    variants = lock["variants"]
-    require(variants in ("ABC", "B", "C"), "bad selection")
-    for key, name in CANDIDATES.items():
-        require((root / "cpu-lab" / name).exists() == (key in variants), name)
-    for name, key in (("sylc", "B"), ("syl-assembly", "B"), ("sylc-c", "C")):
-        require((root / "bin" / name).exists() == (key in variants), name)
-    check_sources(root / "cpu-lab", variants)
-    return variants
+    require(lock["variants"] == "C", "wrong archive selection")
+    require((root / "bin/sylc-c").is_file(), "missing native compiler")
+    for item in ("bin/syl-assembly", "bin/sylc", "bin/syl_lsp-base",
+                 "cpu-lab/tools/assembly", "cpu-lab/profiles/b", "cpu-lab/manual"):
+        require(not (root / item).exists(), f"unexpected SDK entry {item}")
+    check_sources(root / "cpu-lab")
 
 
 def install(args):
     raw = args.archive.read_bytes()
     require(digest(raw) == args.sha256, "archive checksum mismatch")
-    if args.only:
-        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as package:
-            selection = json.load(package.extractfile("lock.json"))["variants"]
-            require(selection == args.only, "wrong archive selection")
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as package:
+        selection = json.load(package.extractfile("lock.json"))["variants"]
+        require(selection == "C", "wrong archive selection")
     prefix = args.prefix.absolute()
     prefix.mkdir(parents=True)
     with tempfile.TemporaryDirectory(dir=prefix) as scratch:
@@ -185,10 +153,11 @@ def install(args):
 
 def init(args):
     sdk = HERE.parent
-    require(args.variant in verify(sdk), "candidate not installed")
+    verify(sdk)
+    require(args.variant == "C", "candidate not installed")
     lab = sdk / "cpu-lab"
     args.work.mkdir(parents=True)
-    for name in sorted(set(SHARED + DEBUG + SYSTEM + PRODUCTS + ("tools/assembly",))):
+    for name in sorted(set(SHARED + DEBUG + SYSTEM + PRODUCTS)):
         if (lab / name).is_dir():
             target = args.work / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -205,7 +174,7 @@ def init(args):
                     shutil.copyfile(source, target / source.name)
             else:
                 shutil.copyfile(lab / src, target)
-    for name in ("extensions", CANDIDATES[args.variant]):
+    for name in ("extensions", PROFILE):
         # copytree would also copy read-only directory modes.
         for src in (lab / name).rglob("*"):
             if src.is_file():
@@ -218,26 +187,25 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(required=True)
     p = commands.add_parser("pack")
-    for name in ("lab", "sylc", "sylc-c", "assembly", "out", "lsp"):
-        p.add_argument("--" + name, type=Path, required=name in {"lab", "out"})
-    p.add_argument("--base-lsp", type=Path)
+    for name in ("lab", "sylc-c", "out", "lsp"):
+        p.add_argument("--" + name, type=Path, required=name in {"lab", "out", "sylc-c"})
     p.add_argument("--debug", action="store_true", help="include tools/debug and events")
     p.add_argument("--system", action="store_true")
     p.add_argument("--validation", action="store_true")
     p.add_argument("--products", action="store_true")
-    p.add_argument("--only", choices=("B", "C"))
+    p.add_argument("--only", choices=("C",))
     p.set_defaults(run=pack)
     p = commands.add_parser("install")
     p.add_argument("archive", type=Path)
     p.add_argument("--sha256", required=True)
     p.add_argument("--prefix", type=Path, required=True)
-    p.add_argument("--only", choices=("B", "C"))
+    p.add_argument("--only", choices=("C",))
     p.set_defaults(run=install)
     p = commands.add_parser("verify")
     p.add_argument("prefix", type=Path)
     p.set_defaults(run=lambda args: verify(args.prefix))
     p = commands.add_parser("init")
-    p.add_argument("variant", choices=CANDIDATES)
+    p.add_argument("variant", choices=("A", "B", "C"))
     p.add_argument("work", type=Path)
     p.set_defaults(run=init)
     args = cli.parse_args()

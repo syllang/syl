@@ -1,4 +1,4 @@
-"""Export candidate identities and configuration digests for an installed comparison SDK."""
+"""Export candidate identities and configuration digests for an installed validation SDK."""
 import argparse
 import hashlib
 import json
@@ -21,23 +21,18 @@ def freeze(sdk):
 
     tools = {k: v for k, v in files.items() if k.startswith("bin/")}
     common = ("cores/", "packages/", "extensions/", "dma/")
-    paths = {"A": "manual/", "B": "profiles/b/", "C": "profiles/c/"}
+    sources = {p: h for p, h in files.items()
+               if p.removeprefix("cpu-lab/").startswith(common + ("profiles/c/",))}
     cases = {}
-    for key, route in paths.items():
-        sources = {p: h for p, h in files.items()
-                   if p.removeprefix("cpu-lab/").startswith(common + (route,))}
-        compiler = tools["bin/sylc-c" if key == "C" else "bin/sylc"]
-        identity = dict(compiler=compiler, source_tree=digest(sources))
-        if key == "B":
-            identity["assembly"] = tools["bin/syl-assembly"]
-        for host in HOSTS:
-            configs = variants(host)
-            case = dict(candidate=key, host=host, **identity)
-            case["configs"] = {
-                config: {"parameters": params, "sha256": digest(dict(case, params=params))}
-                for config, params in configs.items()
-            }
-            cases[f"{key}-{host}"] = case
+    identity = dict(compiler=tools["bin/sylc-c"], source_tree=digest(sources))
+    for host in HOSTS:
+        configs = variants(host)
+        case = dict(candidate='C', host=host, **identity)
+        case["configs"] = {
+            config: {"parameters": params, "sha256": digest(dict(case, params=params))}
+            for config, params in configs.items()
+        }
+        cases[f"C-{host}"] = case
     return dict(schema=1, sdk_lock=hashlib.sha256(lock).hexdigest(), tools=tools,
                 cases=cases, cases_sha256=digest(cases))
 

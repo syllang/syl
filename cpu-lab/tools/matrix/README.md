@@ -1,14 +1,12 @@
 # Public CPU and DMA matrix
 
 Run from the repository root with Python 3.11+, Icarus Verilog (`iverilog` and
-`vvp`), an installed Syl toolchain, and the offline assembly package. Use
+`vvp`), an installed native Syl toolchain. Use
 absolute executable paths or names from PATH. Point `SYLC_C` at a compiler
 supporting native assembly and `inspect --json` binding origins. It defaults to
 `SYLC` when running an integrated compiler.
 
 ```sh
-cargo install --locked --offline --path cpu-lab/tools/assembly --root "$PWD/build/matrix-tools"
-export ASSEMBLY="$PWD/build/matrix-tools/bin/syl-assembly"
 export SYLC=sylc
 python3 -IB cpu-lab/tools/matrix/run.py --out build/matrix --mutate --permutations 20
 python3 -IB cpu-lab/tests/matrix/matrix_test.py build/matrix --index build/matrix-index.json
@@ -18,16 +16,14 @@ Use a new output directory. Both programs accept `--lab PATH` for a separate
 snapshot of the common packages, cores, profiles, event library and public
 oracles. Keep the snapshot and binaries unchanged throughout a run. Input
 and tool hashes are saved before the first run and checked again at exit.
-For a short test, pass `--candidate A --host V0` to both commands. For B or
-C a smoke test can set `--permutations 0` on both commands. The audit accepts
+For a short test, pass `--candidate A --host V0` to both commands. For C a smoke test can set `--permutations 0` on both commands. The audit accepts
 multiple result directories for disjoint selections.
 
 ## Evidence
 
-The runner compiles the hand wiring in `manual`, the generated top of B,
-or the native bindings from C. A and C have separate package roots. B uses
-`syl-assembly generate` with edited profile copies so its generated top owns
-the effective parameter values. CPU cases check the shared multiplier digest.
+The runner compiles the A hand wiring in `manual` and the C native bindings
+in `profiles/c` in separate package roots. For a validation SDK containing
+only C, pass `--candidate C` to the runner and both auditors.
 The runner never invokes any candidate's acceptance tests.
 
 For each host, start the interactive four-state reference simulator. Drive
@@ -53,7 +49,7 @@ Both counters execute with unequal backpressure, a same-edge response, a
 delayed response and one idle local reset. The core tests do not reset a
 busy external CFU. The standalone extension tests cover that protocol.
 
-Each B/C host repeats its base configuration after other variants and
+Each C host repeats its base configuration after other variants and
 compares normalized bindings and the entire post-reset trace. Twenty seeded
 declaration permutations per host recompile, simulate and compare the same
 evidence. The separate audit checks C capacity, priority and rejected offers

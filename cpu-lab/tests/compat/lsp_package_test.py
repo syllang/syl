@@ -1,4 +1,4 @@
-"""Test independent language servers in a comparison package without the debugger."""
+"""Test the native language server in a validation package without the debugger."""
 import argparse
 import json
 from pathlib import Path
@@ -60,30 +60,26 @@ def check_server(server, work):
 
 
 def check(lab, tools, out):
-    if (lab / "tools/debug").exists():
-        raise ValueError("stage the comparison inputs without tools/debug")
     out.mkdir(parents=True)
     cmd = [sys.executable, "-IB", INSTALL]
-    package = out / "comparison.tar.gz"
-    pack = [*cmd, "pack", "--lab", lab, "--sylc", tools / "sylc",
-            "--sylc-c", tools / "sylc-c", "--assembly", tools / "syl-assembly",
-            "--base-lsp", tools / "syl_lsp-base", "--lsp", tools / "syl_lsp",
-            "--validation", "--out", package]
-    failure = subprocess.run([*pack, "--debug"], text=True, capture_output=True, timeout=60)
-    if failure.returncode <= 0 or "missing tools/debug" not in failure.stderr or package.exists():
-        raise AssertionError(failure)
+    package = out / "native.tar.gz"
+    pack = [*cmd, "pack", "--lab", lab, "--sylc-c", tools / "sylc-c",
+            "--lsp", tools / "syl_lsp", "--validation", "--out", package]
+    if not (lab / "tools/debug").exists():
+        failure = subprocess.run([*pack, "--debug"], text=True, capture_output=True, timeout=60)
+        if failure.returncode <= 0 or "missing tools/debug" not in failure.stderr or package.exists():
+            raise AssertionError(failure)
     checksum = subprocess.check_output(pack, text=True, timeout=90).strip()
     sdk = out / "sdk"
     subprocess.run([*cmd, "install", package, "--sha256", checksum, "--prefix", sdk],
                    check=True, timeout=90)
     if (sdk / "cpu-lab/tools/debug").exists() or not (sdk / "cpu-lab/tools/matrix/run.py").is_file():
-        raise AssertionError("unexpected comparison contents")
-    for variant, name in (("B", "syl_lsp-base"), ("C", "syl_lsp")):
-        work = out / variant
-        subprocess.run([sys.executable, "-IB", sdk / "install.py", "init", variant, work],
-                       check=True, timeout=30)
-        check_server(sdk / "bin" / name, work)
-    print("comparison archive", checksum)
+        raise AssertionError("unexpected validation contents")
+    work = out / "C"
+    subprocess.run([sys.executable, "-IB", sdk / "install.py", "init", "C", work],
+                   check=True, timeout=30)
+    check_server(sdk / "bin/syl_lsp", work)
+    print("native archive", checksum)
 
 
 if __name__ == "__main__":
