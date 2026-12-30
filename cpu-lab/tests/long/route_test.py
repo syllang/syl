@@ -58,6 +58,15 @@ class RouteTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stale"):
             route.stage(self.path, self.path, False)
 
+    def test_timing_failure_retains_evidence_without_success_percentiles(self):
+        row = dict(profile="dual", backend="ecp5", device="chip", version="a", yosys="b",
+                   seed=2026, clock_sha256="clock", timing_ok=False, hold_checked=False)
+        report = series.summarize([row])
+        self.assertEqual(report["rows"], [row])
+        self.assertEqual(report["failures"], {"dual": 1})
+        self.assertEqual(report["metrics"], {"dual": {}})
+        self.assertFalse(report["all_timing_ok"])
+
     def test_mixed_samples(self):
         row = dict(profile="dual", rtl={}, params={}, image="image", cycles=42, backend="ecp5",
                    device="chip", version="a", yosys="b", seed=17, clock_sha256="clock")

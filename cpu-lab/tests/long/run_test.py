@@ -63,10 +63,58 @@ def generate(folder, ooo, count, seed):
             f.write(struct.pack("<I", first[index] if index < 4 else word))
 
 
+def selected_binding(args, profile):
+    if args.binding_set is None:
+        return args.binding or args.lab / "manual", None
+    package = args.binding_set / profile
+    src = package / "src"
+    top, core, params = PROFILES[profile]
+    unit = "p0" if core == "ooo" else "v0"
+    required = [package / "instance.json", package / "assembly.json", package / "syl.lock",
+                package / "syl.toml", src / "bindings" / (unit + ".syl"),
+                src / "cores" / core / (top.lower() + ".syl")]
+    if top == "V11":
+        required.extend([src / "bindings/v11.syl", src / "cores/inorder/reserved.syl"])
+    if top == "P":
+        required.append(src / "bindings" / "extra.syl")
+    for path in required:
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"missing installed input for {profile}: {path}")
+    record = json.loads((package / "assembly.json").read_text())
+    instance = json.loads((package / "instance.json").read_text())
+    if not isinstance(instance, dict) or not instance:
+        raise ValueError(f"invalid instance for {profile}")
+    module = "PInstalled" if top == "P" else top
+    current = (record["kind"] == "syl.nativeAssembly" and record["profile"] == top
+               and record["compiler_sha256"] == args.compiler_sha
+               and record["instance"] == instance and instance["module"] == module)
+    for item in params:
+        key, value = item.split("=")
+        if str(instance["parameters"].get(key)).lower() != value:
+            raise ValueError(f"wrong installed parameter {item} for {profile}")
+    sources = {p.relative_to(package).as_posix(): digest(p)
+               for base in (src, package / "vendor") for p in base.rglob("*") if p.is_file()}
+    if not current or sources != record["sources"]:
+        raise ValueError(f"wrong host, compiler, instance or stale installed sources for {profile}")
+    deps = subprocess.check_output([args.sylc, "deps", "check", "--offline", "--json"], cwd=package)
+    if json.loads(deps) != record["dependencies"]:
+        raise ValueError(f"wrong package lock for {profile}")
+    # Package verification belongs to the installer. A verified vendor
+    # dependency must still match the common host tree used in this run.
+    vendor = package / "vendor"
+    for item in vendor.rglob("*.syl"):
+        if digest(item) != digest(args.lab / item.relative_to(vendor)):
+            raise ValueError(f"conflicting vendor input: {item}")
+    receipt = {item.name: digest(item) for item in package.iterdir()
+               if item.is_file() and item.suffix in (".json", ".lock", ".toml")}
+    return src, receipt
+
+
 def build(args, profile, root):
     top, core, params = PROFILES[profile]
     source = root / "src"
-    shutil.copytree(args.binding, source, ignore=shutil.ignore_patterns("__pycache__"))
+    binding, receipt = selected_binding(args, profile)
+    shutil.copytree(binding, source, ignore=shutil.ignore_patterns("__pycache__"))
     # copytree preserves permissions of a read-only installed SDK. Make
     # only the new staging directories writable, leaving files untouched.
     for folder, _, _ in os.walk(source):
@@ -107,6 +155,9 @@ def build(args, profile, root):
              "--prefix", "V" + top, TOOLS / "driver.cpp", "-o", root / "run"], rtl)
     save(root / "configuration.json", dict(
         profile=profile, top=top, params=params, build_seconds=time.monotonic()-start,
+        package_files=receipt, sylc_sha256=args.compiler_sha,
+        kernel=os.uname().release, affinity=sorted(os.sched_getaffinity(0)), load=os.getloadavg(),
+        binaries={name: digest(Path(shutil.which(name))) for name in ("verilator", "make", "g++")},
         verilator=subprocess.check_output(["verilator", "--version"], text=True).strip(),
         sylc=subprocess.check_output([args.sylc, "--version"], text=True).strip(),
         sources={str(f.relative_to(root)): digest(f) for f in source.rglob("*.syl")},
@@ -141,12 +192,14 @@ def replay(folder):
     return first
 
 
-def run_case(folder, profile, count, seed, mode="batch", fault="none", image=None):
+def run_case(folder, profile, count, seed, mode="batch", fault="none", image=None, baseline=None):
     folder.mkdir()
     if image:
         shutil.copyfile(image, folder / "image.bin")
     else:
         generate(folder, profile.startswith("ooo"), count, seed)
+    load = os.getloadavg()
+    start = time.monotonic_ns()
     result = invoke(folder, profile, seed, mode, fault)
     paths = ["image.bin", "inputs.bin", "retire.bin", "../run", "../configuration.json",
              "../map.json", "../native.json"]
@@ -167,8 +220,17 @@ def run_case(folder, profile, count, seed, mode="batch", fault="none", image=Non
                   event_bytes=(folder / "retire.bin").stat().st_size)
     if result["event_bytes"] != 10 * count or result["input_bytes"] != result["cycles"]:
         raise RuntimeError("truncated event or input tape")
-    if result["retired"] != count or not result["drained"]:
+    if result["retired"] != count or not result["drained"] or result["unmatched"]:
         raise RuntimeError(result)
+    meta = verify(folder)
+    if baseline is not None and any(meta["sha256"][key] != baseline[key]
+                                    for key in ("image.bin", "inputs.bin", "retire.bin")):
+        raise RuntimeError("non-deterministic replay")
+    # The second, offline Python oracle remains separate.
+    result["launch_checked_ns"] = time.monotonic_ns() - start
+    result["load_before_launch"] = load
+    result["launch_cycles_per_second"] = result["cycles"] * 1e9 / result["launch_checked_ns"]
+    result["launch_retired_per_second"] = count * 1e9 / result["launch_checked_ns"]
     save(folder / "stats.json", result)
     return result
 
@@ -194,18 +256,15 @@ def suite(args, profile):
         save(root / fault / "protocol.json", native_replay(root / fault, args.sylc))
     for size in (1, 2):
         run_case(root / f"tail-{size}", profile, size, args.seed)
-    rows = []
+    rows, baseline = [], None
     for i in range(args.runs):
         folder = root / f"run-{i}"
         image = root / "run-0" / "image.bin" if i else None
-        result = run_case(folder, profile, args.count, args.seed, image=image)
-        meta = verify(folder)
-        tapes = [meta["sha256"][name] for name in ("inputs.bin", "retire.bin")]
+        result = run_case(folder, profile, args.count, args.seed, image=image, baseline=baseline)
         if i == 0:
-            baseline = tapes
+            meta = verify(folder)
+            baseline = meta["sha256"]
             save(folder / "oracle.json", oracle(folder, meta))
-        elif tapes != baseline:
-            raise RuntimeError("non-deterministic replay")
         print(profile, i, result, flush=True)
         if args.count >= 1_000_000 and not profile.endswith("single") and result["double_accept"] == 0:
             raise RuntimeError("missing dual dispatch")
@@ -213,7 +272,8 @@ def suite(args, profile):
             raise RuntimeError("missing dual retirement")
         rows.append(result)
     metrics = {}
-    for field in ("seconds", "cycles_per_second", "retired_per_second", "peak_rss_kib"):
+    for field in ("seconds", "cycles_per_second", "retired_per_second", "peak_rss_kib",
+                  "launch_checked_ns", "launch_cycles_per_second", "launch_retired_per_second"):
         values = sorted(r[field] for r in rows)
         metrics[field] = dict(p50=statistics.median(values), p95=values[math.ceil(.95*len(rows))-1])
     save(root / "summary.json", dict(profile=profile, cross=checks, metrics=metrics, rows=rows))
@@ -222,22 +282,30 @@ def suite(args, profile):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--lab", type=Path, default=LAB)
-    p.add_argument("--binding", type=Path)
+    sources = p.add_mutually_exclusive_group()
+    sources.add_argument("--binding", type=Path)
+    sources.add_argument("--binding-set", type=Path,
+                         help="verified packages under ROOT/<profile>/{instance.json,src}")
     p.add_argument("--sylc", default=os.environ.get("SYLC", "sylc"))
     p.add_argument("--profile", choices=[*PROFILES, "all"], default="all")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--count", type=int, default=1_000_000)
-    p.add_argument("--seed", type=int, default=17)
+    p.add_argument("--seed", type=int)
     p.add_argument("--runs", type=int, default=7)
     args = p.parse_args()
+    if args.seed is None:
+        args.seed = 2026 if args.binding_set else 17
     if not 1 <= args.count <= 0x3fffffff or args.runs < 1 or not 0 <= args.seed <= 0xffffffff:
         p.error("invalid count, runs or seed")
     sys.path.insert(0, str(args.lab.resolve() / "tests"))
     args.out = args.out.resolve()
+    args.sylc = str(Path(shutil.which(args.sylc) or args.sylc).resolve(strict=True))
+    args.compiler_sha = digest(Path(args.sylc))
+    profiles = list(PROFILES) if args.profile == "all" else [args.profile]
+    for profile in profiles:
+        selected_binding(args, profile)
     args.out.mkdir(parents=True)
-    args.binding = args.binding or args.lab / "manual"
-    args.sylc = str(Path(shutil.which(args.sylc) or args.sylc).resolve())
-    for profile in PROFILES if args.profile == "all" else [args.profile]:
+    for profile in profiles:
         suite(args, profile)
 
 

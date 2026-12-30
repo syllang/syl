@@ -16,7 +16,7 @@ python3 -IB cpu-lab/tests/long/mutation_test.py --out /tmp/bad-product --sylc /p
 ```
 
 For one profile pass `--profile dual` etc. For a short smoke test use
-`--count 4096 --runs 1`. Each full profile uses `--seed 17 --count 1000000
+`--count 4096 --runs 1`. Each manual control uses `--seed 17 --count 1000000
 --runs 7`. All repetitions use identical stimuli so the runner can detect
 nondeterminism in both tapes. Change the seed and output directory to vary
 the program. To swap in another installation pass `--binding ROOT`, with
@@ -114,14 +114,34 @@ Branch recovery, memory, privilege, Linux, board operation and different
 production interfaces need their own tests. A short four-state comparison
 does not establish absence of unknowns on every long-run cycle.
 
-To run a generated installation, build the chosen assembly tool first.
-With `syl-assembly` and `sylc` on PATH, from the repository root run
+## Production measurements
+
+Install and verify the selected package for each row above with the same
+release compiler and common hardware tree. Set `SET` to a directory containing
+one directory per profile (for example `$SET/v11-dual`). Each must contain
+`instance.json`, the installed `src` tree and the native installation record
+(`assembly.json`). Keep the package lock and the independent
+installation verification log. The runner checks record hashes for installed
+Syl files, compiler and instance before building. A missing profile fails
+without falling back to manual bindings. The P host needs both `p0.syl`
+and `extra.syl` under `src/bindings`. V11 delegates through both
+`v11.syl` and `v0.syl` and uses `cores/inorder/reserved.syl`.
 
 ```sh
-(cd cpu-lab && CPU_LAB="$PWD" syl-assembly generate profiles/b/v0.profile /tmp/generated-v)
-python3 -IB cpu-lab/tests/long/run_test.py --profile dual --binding /tmp/generated-v/src --out /tmp/dual-b
+python3 -IB cpu-lab/tests/long/install_test.py --lab "$CPU_LAB" --sylc "$SYLC" --out "$OUT/install"
+SET="$OUT/install/set"
+python3 -IB cpu-lab/tests/long/run_test.py --lab "$CPU_LAB" --sylc "$SYLC" \
+    --binding-set "$SET" --seed 2026 --runs 7 --count 1000000 --out "$OUT/cpu"
+python3 -IB cpu-lab/tools/long/series.py "$OUT"/cpu/* --backend ecp5 --out "$OUT/physical"
 ```
 
-Use `p0.profile` and `--profile ooo` for the out-of-order host. Generate
-each candidate from the same common hardware snapshot used by this runner.
-The selected host parameters come from the long-test profile.
+Each measurement elaborates the common host top with the parameters above
+and the verified package's bindings. Installed wrapper tops may expose extra
+ports or fix other defaults. Verify those wrappers separately. The runner
+records package digests and actual host parameters in `configuration.json`.
+The `launch_checked_ns` interval includes simulation launch, retirement
+checks, tape and source checks, and comparison with the first run for later
+repetitions. The independent offline Python pass runs outside this interval.
+Use `launch_cycles_per_second` and `launch_retired_per_second`
+for the registered measurement. The shorter engine-only values remain
+available for diagnosis.

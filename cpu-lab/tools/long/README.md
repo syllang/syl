@@ -18,13 +18,19 @@ python3 -IB cpu-lab/tools/long/series.py /tmp/retire/v11-dual /tmp/retire/ooo-p 
 
 For measured runs reserve a quiet machine and drop `--calibrate` for seven
 serial rounds rotating the starting profile. Each profile must have its
-own distinct name and a verified million-retirement run. Keep backend,
+own distinct name and seven verified million-retirement runs at seed 2026.
+For production pass all eight directories from the verified binding set.
+Keep backend,
 device, tool versions, constraints, stimuli seed and the measurement
 boundary fixed. Compare architectures within their own workload. The
 two ISA images exercise similar operations, with different encodings.
 The runner records raw measurements in samples.jsonl, grouped p50 and
 nearest-rank p95 in summary.json. Wall time spans the entire job. Peak
 RSS is Linux wait4's high-water mark, not simultaneous aggregate usage.
+ECP5 reports independent Yosys synthesis and nextpnr place-and-route times
+as well as the complete process wall time including checked extraction.
+Timing misses stay in the raw results, increment the failure count and
+block acceptance. Successful percentiles exclude them.
 The preprocessor and implementation processes have a 16,000,000 KiB
 address-space limit. The runner stops below 8 GiB system memory available.
 

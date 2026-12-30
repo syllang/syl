@@ -55,7 +55,10 @@ def run(directory, name, command):
                     raise ValueError(f"critical implementation warning, see {log}")
                 if available() < MIN_KIB:
                     raise MemoryError("less than 8 GiB available during " + name)
-                time.sleep(.25)
+                try:
+                    child.wait(timeout=.25)
+                except subprocess.TimeoutExpired:
+                    pass
         finally:
             if child.poll() is None:
                 os.killpg(child.pid, signal.SIGTERM)
@@ -166,8 +169,18 @@ def physical(profile, dest, backend):
                "--out-of-context", "--json", "synthesis.json", "--report", "report.json",
                "--sdc", "clock.sdc", "--seed", "2026", "--timing-allow-fail", "--threads", "1"]
     meta["command"] = cmd
+    meta["tools_sha256"] = {exe: sha(Path(shutil.which(exe))) for exe in ("yosys", cmd[0])}
+    meta["prepare_sha256"] = sha(dest/"prepare.ys")
+    if not xilinx:
+        meta["pnr_seed"] = 2026
+        meta["synthesis_seconds"] = meta["preparation_seconds"]
+        meta["netlist_sha256"] = sha(dest/"synthesis.json")
+    save(dest/"job.json", meta)
     meta["implementation_seconds"] = run(dest, "implement", cmd)
     meta.update(vivado(dest) if xilinx else ecp5(dest))
+    if not xilinx:
+        meta["place_route_seconds"] = meta["implementation_seconds"]
+        meta["report_sha256"] = sha(dest/"report.json")
     meta["setup_met"] = meta["setup_slack_ns"] >= 0
     meta["hold_checked"] = meta["hold_slack_ns"] is not None
     meta["estimated_setup_mhz"] = 1000/(meta["period_ns"] - meta["setup_slack_ns"])
