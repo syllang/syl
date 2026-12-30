@@ -1,14 +1,46 @@
 """Probe data integrity without requesting a measurement window."""
 
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bench"))
+import feedback
+import interactive
 import mvp
 
 
 class TrialTests(unittest.TestCase):
+    def test_failed_trial_is_excluded_and_blocks_its_scenario(self):
+        row = {"ok": True, "record": {"samples_ns": [500_000_000]}, "peak_rss_kib": 100}
+        self.assertTrue(interactive.summary([row], "body", 1)["ok"])
+        result = interactive.summary([row, {"ok": False}], "body", 2)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(result["p95_ns"], 500_000_000)
+        row["record"]["samples_ns"][0] += 1
+        self.assertFalse(interactive.summary([row], "signature", 1)["ok"])
+
+    def test_reject_stale_design_and_debug_records(self):
+        payload = {"profile": "release", "scenario": "signature", "record": {
+            "queries": {"parsed_file": 1, "unit_elaboration": 1, "workspace_elaboration": 0},
+            "memory": {"rss_kib": 10, "hwm_kib": 20},
+        }}
+
+        def parse():
+            return interactive.parse_session("SYL_PERF_PRODUCT " + json.dumps(payload), "signature")
+
+        self.assertEqual(parse(), payload["record"])
+        payload["profile"] = "debug"
+        with self.assertRaisesRegex(ValueError, "profile"):
+            parse()
+        payload["profile"] = "release"
+        payload["record"]["queries"]["unit_elaboration"] = 0
+        with self.assertRaisesRegex(ValueError, "new design"):
+            parse()
+
     def test_mvp_budget_inclusive_and_measured_to_nanoseconds(self):
         times = [31_000_000] * 6 + [42_000_000]
         data = {"SESSION": {"four_snapshot_rss_kb": 40_000, "four_snapshot_hwm_kb": 40_000,
@@ -33,6 +65,31 @@ class TrialTests(unittest.TestCase):
         times.pop()
         with self.assertRaisesRegex(ValueError, "hwir"):
             mvp.assess(data)
+
+    def test_unmatched_configuration_rejects_existing_rtl(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            report = {"top": "V11", "mode": "concrete", "modules": ["V11"],
+                      "parameters": {"DUAL": True}, "filelist": ["V11.sv"],
+                      "interface": {"canonical_path": ["V11"], "ports": [{"name": "clk", "effective_width": 1}]}}
+            selected = {"top": "V11", "parameters": {"DUAL": True}, "port_widths": {"clk": 1}}
+            (folder / "filelist.f").write_text("V11.sv\n")
+            (folder / "V11.sv").write_text("module V11; endmodule\n")
+            (folder / "report.json").write_text(json.dumps(report))
+            self.assertIn("V11.sv", interactive.check_rtl(folder, "V11", selected))
+            with self.assertRaisesRegex(ValueError, "concrete ports"):
+                interactive.check_rtl(folder, "V11", dict(selected, port_widths={"clk": 2}))
+            with self.assertRaisesRegex(ValueError, "selected instance"):
+                interactive.check_rtl(folder, "V11", {"parameters": {"DUAL": False}})
+
+    def test_feedback_requires_an_unambiguous_location(self):
+        source = "out_tag: out UInt<T>, result: out UInt<32>,\nreg quotient: Bit\nresult := quotient"
+        spec, changed, _, lines = feedback.spec_for("fx.syl", source, "signature")
+        self.assertEqual(lines, {0})
+        self.assertEqual(spec["definition"]["line"], 1)
+        self.assertIn("MissingResult", changed)
+        with self.assertRaises(ValueError):
+            feedback.spec_for("fx.syl", source + "\nresult := quotient", "body")
 
 
 if __name__ == "__main__":
