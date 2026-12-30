@@ -71,3 +71,32 @@ python3 -IB "$runner" reference --limi "$LIMI" --out out/reference
   See run.log, host.hex, expected.hex, memory.hex (nonzero words at byte
   offsets) and result.json. This is a two-state system simulation with a
   behavioral asynchronous SRAM sampled at mid-cycle, without analog delays.
+
+## Store queue diagnostic
+
+From the same repository root, set SCALA_SOC to the regenerated
+CoreNSCSCC.v directory from reference/limi.
+
+```sh
+python3 -IB cpu-lab/tests/psoc/flush_test.py --limi "$LIMI" \
+    --scala-soc "$SCALA_SOC" --out out/flush
+```
+
+This replays the **same eight instruction words** on the two upstream
+builds and the two Syl queue profiles for 1400 cycles. The loop bound
+is 4, 5 or 35. Each program clears N words, then continuously stores
+zero to word N. Memory starts with an A5 sentinel over the watched
+region. The upstream runs also record the first 3000 cycles of the
+original supervisor on direct SRAM buses. Cycle 0 is the first active
+CPU edge after reset. STORE records every asserted SRAM WE sample,
+including multiple samples from one pulse. Results include commit PCs,
+the first visible write per word, queue and flush events on the references
+and the final 64 words. Trace paths are relative to the fresh output
+directory, for example rtl/n5.log and syl32/n4.log.
+
+The reference results are observations, including failures. Exit success
+requires the Syl runs to progress, preserve all clear stores and retain the
+surrounding sentinels. It does not certify upstream behavior. On the pinned
+RTL the five-word case shows a response coincident with a flush application
+while the queue head continues to wait. The firmware also stresses two
+pending AGU outputs on a redirect. The diagnostic never edits upstream RTL.
