@@ -68,7 +68,8 @@ def pack(args):
     if args.system:
         trees.extend(SYSTEM)
         helpers = ("tools/matrix/sim.py", "tests/ooo/extension_test.py",
-                   "tests/ooo/recovery_test.py", "tests/system/binding_test.py",
+                   "tests/ooo/recovery_test.py", "tests/ooo/pin_test.py",
+                   "tests/system/binding_test.py",
                    "tests/native/system_test.py", "tests/native/products_test.py")
         for name in helpers:
             require((lab / name).is_file(), f"missing system dependency {name}")
