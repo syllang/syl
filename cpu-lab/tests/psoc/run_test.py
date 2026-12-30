@@ -46,12 +46,15 @@ def units(out):
         run(out, "vvp", name)
 
 
-def candidate(out, board, div, queues):
+def candidate(out, board, div, queues, pipeline=0):
     lq, sq = map(int, queues.split("/"))
     mul = (BOARD if board else LAB) / "packages/mul/killable_mul_lo.syl"
     sources = [*sorted((LAB / "cores/parallax").glob("*.syl")),
                LAB / "cores/lsu/lsu.syl", LAB / "cores/lsu/queue.syl", mul]
-    emit(out, "Parallax", "core.sv", sources, {"LQ": lq, "SQ": sq}, board)
+    params = {"LQ": lq, "SQ": sq}
+    if pipeline:
+        params["PIPE"] = pipeline
+    emit(out, "Parallax", "core.sv", sources, params, board)
     emit(out, "Peripherals", "peripherals.sv", [SOC / "peripherals.syl"], {"DIVISOR": div})
     if board != ("mult_gen_0 " in (out / "core.sv").read_text()):
         raise ValueError("wrong multiplier binding")
@@ -112,7 +115,10 @@ def main():
     p.add_argument("--limi", type=Path)
     p.add_argument("--queues", choices=("8/8", "32/16"), default="8/8")
     p.add_argument("--div", type=int, default=15625, choices=(256, 15625))
+    p.add_argument("--pipeline", type=int, default=0, choices=(0, 1, 2))
     args = p.parse_args()
+    if args.pipeline and args.mode in ("reference", "units"):
+        p.error("--pipeline requires a Syl CPU")
     out = args.out.resolve()
     out.mkdir(parents=True)
     if args.mode == "units":
@@ -127,7 +133,7 @@ def main():
             p.error("committed RTL has 8/8 queues")
         files = reference(out, limi, args.div)
     else:
-        files = candidate(out, args.mode != "portable", args.div, args.queues)
+        files = candidate(out, args.mode != "portable", args.div, args.queues, args.pipeline)
         if args.mode == "normalized":
             files = normalize(out)
     if args.mode == "reference":
@@ -141,7 +147,7 @@ def main():
     run(out, *binary, f"+div={args.div}", f"+nhost={len(h)}",
         f"+ntx={len(t)}", log="run.log")
     result = check(out, h, t, mem)
-    result.update(mode=args.mode, queues=args.queues, divisor=args.div)
+    result.update(mode=args.mode, queues=args.queues, divisor=args.div, pipeline=args.pipeline)
     (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(result["stats"], result["memory_sha256"])
 

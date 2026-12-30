@@ -43,9 +43,14 @@ python3 -IB "$runner" portable --limi "$LIMI" --out out/portable
 python3 -IB "$runner" board --limi "$LIMI" --out out/board
 python3 -IB "$runner" board --queues 32/16 --limi "$LIMI" --out out/large
 python3 -IB "$runner" normalized --limi "$LIMI" --out out/rtl
+python3 -IB "$runner" normalized --pipeline 2 --limi "$LIMI" --out out/staged
 python3 -IB "$runner" reference --limi "$LIMI" --out out/reference
 ```
 
+* Use the default pipeline for the baseline. With a core exposing PIPE,
+  --pipeline 1 registers LSU issue and --pipeline 2 also stages the
+  selection and execution path. Each run records its own configuration
+  in result.json. Use the corresponding output directory for device runs.
 * Portable uses the ordinary Syl multiplier. Board binds the same CPU
   interface to a six-edge signed multiplier via a separate package root.
   It reserves one operation until its response or cancellation, retaining
