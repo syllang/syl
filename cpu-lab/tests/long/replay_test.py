@@ -48,7 +48,7 @@ def oracle(folder, meta):
     return dict(retired=order, last_cycle=cycle)
 
 
-def drives(folder, ooo):
+def drives(folder, ooo, v11):
     image = (folder / "image.bin").read_bytes()
     n = len(image)//4
     pos = 0
@@ -58,6 +58,8 @@ def drives(folder, ooo):
             d["advance"] = int(not (flags & 1))
         else:
             d.update(freeze=flags & 1, flush=0, wb_ready=int(not (flags & 2)))
+            if v11:
+                d.update(cmd_ready=1, rsp_valid=0, rsp_data=0, rsp_err=0, rsp_id=0)
         for lane in range(2):
             pc = 4*(pos+lane)
             valid = cycle != 0 and pos+lane < n
@@ -76,7 +78,8 @@ def native_replay(folder, sylc):
     config = json.loads((root / "configuration.json").read_text())
     ooo = meta["profile"].startswith("ooo")
     src = root / "src"
-    host = "ooo/p0.syl" if ooo else "inorder/v0.syl"
+    v11 = config["top"] == "V11"
+    host = "ooo/p0.syl" if ooo else "inorder/" + config["top"].lower() + ".syl"
     cmd = [sylc, "sim", "--package-root", src, src / "cores" / host,
            "--top", config["top"], "--interactive"]
     for p in config["params"]:
@@ -93,7 +96,7 @@ def native_replay(folder, sylc):
         inputs = [p["name"] for p in hello["ports"] if p["direction"] == "in" and not p["clock"]]
         outputs = [p["name"] for p in hello["ports"] if p["direction"] == "out"]
         try:
-            for cycle, drive in enumerate(drives(folder, ooo)):
+            for cycle, drive in enumerate(drives(folder, ooo, v11)):
                 if cycle < start:
                     rpc(child, op="step", drive=drive, clocks=["clk"])
                     continue

@@ -103,7 +103,8 @@ int main(int argc, char **argv) {
     bool replay = std::string(argv[2]) == "replay";
     s.fault = argv[3];
     uint64_t start_wave = std::stoull(argv[4]);
-    bool single = std::string(argv[5]) == "single";
+    std::string profile = argv[5];
+    bool single = profile == "single" || profile == "v11-single";
     std::fstream tape("inputs.bin", std::ios::binary | (replay ? std::ios::in : std::ios::out));
     std::ofstream samples;
     if (cross || replay) {
@@ -159,6 +160,10 @@ int main(int argc, char **argv) {
         d.freeze = flags & 1;
         d.wb_ready = !(flags & 2);
         d.flush = 0;
+#ifdef V11_HOST
+        d.cmd_ready = 1;
+        d.rsp_valid = d.rsp_err = d.rsp_id = d.rsp_data = 0;
+#endif
 #endif
         tick(false);
         bool log = cross || (replay && s.cycle >= start_wave);
@@ -182,7 +187,14 @@ int main(int argc, char **argv) {
             bool a = d.take0, b = d.take1;
             s.check("trap", 0, d.trap, d.token);
             s.check("dispatch-prefix", 0, b && (!a || single));
-            if (d.retire) s.commit({d.token,d.pc,d.insn,d.pc+4u,d.rd,d.data});
+#ifdef V11_HOST
+            s.check("redirect", 0, d.redirect, d.token);
+            s.check("unexpected-memory", 0, d.cmd_valid, d.token);
+            Word next = d.next_pc;
+#else
+            Word next = d.pc + 4u;
+#endif
+            if (d.retire) s.commit({d.token,d.pc,d.insn,next,d.rd,d.data});
             if (a) s.accept(d.tag0);
             if (b) s.accept(d.tag1);
 #endif
@@ -205,6 +217,8 @@ int main(int argc, char **argv) {
     s.check("retired", n, s.order);
 #ifdef OOO
     s.check("empty", 1, d.empty);
+#elif defined(V11_HOST)
+    s.check("reservations", 0, d.reserved);
 #endif
     s.check("count0", s.model.cfu[0], d.count0);
     s.check("count1", s.model.cfu[1], d.count1);

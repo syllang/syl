@@ -36,7 +36,7 @@ def load_rows(folder, ooo):
                 tag = sample[f"tag{n}" if ooo else "token"]
                 pc = sample[f"retire_pc{n}" if ooo else "pc"]
                 insn = sample[f"retire_insn{n}" if ooo else "insn"]
-                next_pc = sample[f"next_pc{n}"] if ooo else pc + 4
+                next_pc = sample[f"next_pc{n}"] if ooo else sample.get("next_pc", pc + 4)
                 rd = sample[f"rd{n}" if ooo else "rd"]
                 data = sample[f"data{n}" if ooo else "data"]
                 debug.append(events.debug(n, f"h0-{tag}", "commit"))

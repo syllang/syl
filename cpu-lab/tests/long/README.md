@@ -12,6 +12,7 @@ python3 -IB cpu-lab/tests/long/replay_test.py /tmp/retire/dual/run-0
 python3 -IB cpu-lab/tests/long/replay_test.py /tmp/retire/ooo/flip --sylc /path/to/sylc
 python3 -IB cpu-lab/tests/long/trace_test.py /tmp/retire/ooo --out /tmp/ooo-events
 python3 -IB cpu-lab/events replay /tmp/ooo-events/prefix
+python3 -IB cpu-lab/tests/long/mutation_test.py --out /tmp/bad-product --sylc /path/to/sylc
 ```
 
 For one profile pass `--profile dual` etc. For a short smoke test use
@@ -28,6 +29,8 @@ versions are an error. `--lab` locates the common CPU lab tree.
 |---|---|---|---:|---|
 | single | V0 | combinational | 1 | one |
 | dual | V0 | synchronous | 3 | up to two |
+| v11-single | V11 | combinational | 1 | one |
+| v11-dual | V11, late ALU | synchronous | 3 | up to two |
 | ooo | P0 | combinational | 3 | up to two |
 | ooo-sync | P0 | synchronous | 3 | up to two |
 
@@ -52,6 +55,9 @@ versions are an error. `--lab` locates the common CPU lab tree.
   data, ordered dynamic tokens and P0 next PC. V0 has no next-PC tap, so its
   straight-line successor is inferred and the next observed PC is checked.
   Data for a discarded write to register zero has no architectural effect.
+  V11 uses the actual next-PC pin, requires zero reservations at drain
+  and rejects unexpected memory commands or redirects. Its memory bus
+  is ready with no responses because this workload has no loads or stores.
   Both CFU counts must agree at drain. P0 must report empty. The driver
   watches for extra retirements for 64 quiet cycles after the last record.
   The first and inter-retirement watchdogs allow 512 empty cycles. The first
@@ -74,6 +80,10 @@ versions are an error. `--lab` locates the common CPU lab tree.
   interactive protocol and compare the raw RTL window. Run `replay_test.py`
   on a failing directory for the same pin check or a successful one for an
   offline Python model check. Replaying millions of native cycles is slow.
+* `mutation_test.py` modifies a temporary copy of the manual V0 binding
+  so the multiplier returns its product plus one. A real RTL disagreement
+  must prevent long-run measurements. Both Verilator and the native engine
+  must reproduce the erroneous pin value. No observer fault is enabled.
 * `trace_test.py` converts the short capture to `syl.cpu.events/1` using
   pre-edge acceptance and retirement and post-edge outputs. It checks
   against independent ISA frames, corrupts one register write, verifies
@@ -93,7 +103,7 @@ two commits in one cycle. PC, word and destination are verified online and
 derivable from the image on success. The tapes are private files of this
 harness. The interactive protocol is unchanged.
 
-This suite measures straight-line arithmetic on the V0/P0 interfaces.
+This suite measures straight-line arithmetic on the V0, V11 and P0 interfaces.
 Branch recovery, memory, privilege, Linux, board operation and different
 production interfaces need their own tests. A short four-state comparison
 does not establish absence of unknowns on every long-run cycle.

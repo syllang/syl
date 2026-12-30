@@ -24,6 +24,8 @@ PROFILES = {
     "single": ("V0", "inorder", ["RF=0", "DUAL=false", "LATENCY=1"]),
     "dual": ("V0", "inorder", ["RF=1", "DUAL=true", "LATENCY=3"]),
     "ooo": ("P0", "ooo", ["RF=0", "LATENCY=3"]),
+    "v11-single": ("V11", "inorder", ["RF=0", "DUAL=false", "LATENCY=1"]),
+    "v11-dual": ("V11", "inorder", ["RF=1", "DUAL=true", "LATE=true", "LATENCY=3"]),
     "ooo-sync": ("P0", "ooo", ["RF=1", "LATENCY=3"]),
 }
 
@@ -85,6 +87,8 @@ def build(args, profile, root):
         run([args.sylc, "build", *options, "--out-dir", rtl, "--source-map", root / "map.json"], root)
         ports = make_adapter(cmd, top, root)
         flags = "-I" + str(root) + (" -DOOO" if profile.startswith("ooo") else "")
+        if top == "V11":
+            flags += " -DV11_HOST"
         run(["verilator", "--cc", "--exe", "--build", "-j", "2", "--trace", "--assert",
              "-Wno-fatal", "--top-module", top, "-f", "filelist.f", "-CFLAGS", flags,
              "--prefix", "V" + top, TOOLS / "driver.cpp", "-o", root / "run"], rtl)
@@ -190,7 +194,7 @@ def suite(args, profile):
         elif tapes != baseline:
             raise RuntimeError("non-deterministic replay")
         print(profile, i, result, flush=True)
-        if args.count >= 1_000_000 and profile != "single" and result["double_accept"] == 0:
+        if args.count >= 1_000_000 and not profile.endswith("single") and result["double_accept"] == 0:
             raise RuntimeError("missing dual dispatch")
         if args.count >= 1_000_000 and profile.startswith("ooo") and result["double_retire"] == 0:
             raise RuntimeError("missing dual retirement")
