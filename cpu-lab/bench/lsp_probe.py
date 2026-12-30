@@ -17,13 +17,15 @@ from meter import digest, rank, write_json
 
 
 class Session:
-    def __init__(self, process, transcript, timeout, trace_log=None):
+    def __init__(self, process, transcript, timeout, trace_log=None, healthy=False):
         self.process = process
         self.transcript = transcript
         self.timeout_ns = int(timeout * 1e9)
         self.trace_log = trace_log
         self.received = Queue()
         self.sequence = 0
+        self.healthy = healthy
+        self.expected_error = None
         Thread(target=self.listen, daemon=True).start()
 
     def listen(self):
@@ -68,30 +70,51 @@ class Session:
             message["params"] = params
         return self.send_message(message)
 
+    def receive(self, remaining):
+        arrived, reply = self.received.get(timeout=max(0, remaining))
+        if isinstance(reply, Exception):
+            raise reply
+        self.record("server", arrived, reply)
+        if self.healthy and reply.get("method") == "textDocument/publishDiagnostics":
+            params = reply["params"]
+            for diagnostic in params["diagnostics"]:
+                identity = params["uri"], params.get("version"), diagnostic.get("code")
+                if diagnostic.get("severity", 1) == 1 and identity != self.expected_error:
+                    raise ValueError(f"unexpected workspace diagnostic: {identity!r}")
+        if "id" in reply and "method" in reply:
+            method = reply["method"]
+            response = {"jsonrpc": "2.0", "id": reply["id"]}
+            if method == "workspace/configuration":
+                response["result"] = [None] * len(reply["params"]["items"])
+            elif method in ("client/registerCapability", "window/workDoneProgress/create"):
+                response["result"] = None
+            else:
+                response["error"] = {"code": -32601, "message": "Unsupported client request"}
+            self.send_message(response)
+        return arrived, reply
+
     def wait(self, started, match):
         deadline = started + self.timeout_ns
         while True:
             remaining = (deadline - monotonic_ns()) / 1e9
             try:
-                arrived, reply = self.received.get(timeout=max(0, remaining))
+                arrived, reply = self.receive(remaining)
             except Empty as error:
                 raise TimeoutError("language server response deadline exceeded") from error
-            if isinstance(reply, Exception):
-                raise reply
-            self.record("server", arrived, reply)
             if match(reply):
                 return (arrived - started) / 1e6, reply
-            if "id" in reply and "method" in reply:
-                # Workspace configuration requests have no client overrides in this fixture.
-                method = reply["method"]
-                response = {"jsonrpc": "2.0", "id": reply["id"]}
-                if method == "workspace/configuration":
-                    response["result"] = [None] * len(reply["params"]["items"])
-                elif method in ("client/registerCapability", "window/workDoneProgress/create"):
-                    response["result"] = None
-                else:
-                    response["error"] = {"code": -32601, "message": "Unsupported client request"}
-                self.send_message(response)
+
+    def health_window(self):
+        if not self.healthy:
+            return
+        milliseconds = 750
+        deadline = monotonic_ns() + milliseconds * 1_000_000
+        while monotonic_ns() < deadline:
+            try:
+                self.receive((deadline - monotonic_ns()) / 1e9)
+            except Empty:
+                break
+        self.record("probe", monotonic_ns(), {"phase": "workspace_warmed", "observation_ms": milliseconds})
 
     def request(self, method, params):
         self.sequence += 1
@@ -160,7 +183,10 @@ def client(root, executable, log, transcript, args):
     env = dict(os.environ, SYL_QUERY_TRACE="1" if args.trace_queries else "0")
     process = Popen([executable, "--stdio"], cwd=root, stdin=PIPE, stdout=PIPE, stderr=log, env=env)
     try:
-        session = Session(process, transcript, args.timeout, log if args.trace_queries else None)
+        session = Session(
+            process, transcript, args.timeout, log if args.trace_queries else None,
+            healthy=getattr(args, "require_healthy_workspace", False),
+        )
         yield session
         session.request("shutdown", None)
         session.send("exit", None)
@@ -185,6 +211,7 @@ def measure(root, source, spec, executable, log, transcript, args):
     with connect() as session:
         doc = open_fixture(root, source, base, session)
         navigate(root, spec, session, doc)
+        session.health_window()
         raw = {
             "navigation": [
                 navigate(root, spec, session, doc, f"navigation/{index + 1}")
@@ -201,9 +228,11 @@ def measure(root, source, spec, executable, log, transcript, args):
             with connect() as session:
                 doc = open_fixture(root, source, base, session)
                 navigate(root, spec, session, doc)
+                session.health_window()
                 label = f"{name}/{index + 1}"
                 session.mark(label, "begin")
                 doc["version"] += 1
+                session.expected_error = doc["uri"], doc["version"], edit["code"]
                 start = session.send(
                     "textDocument/didChange", {"textDocument": doc, "contentChanges": [{"text": changed}]}
                 )
@@ -247,6 +276,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--timeout", type=float, default=15.0)
     parser.add_argument("--trace-queries", action="store_true")
+    parser.add_argument("--require-healthy-workspace", action="store_true")
     args = parser.parse_args()
     root = args.root.resolve()
     spec = json.loads(args.spec.read_bytes())
@@ -261,6 +291,7 @@ def main():
         "lsp_sha256": digest(executable),
         "lsp_path": str(executable),
         "traced": args.trace_queries,
+        "required_healthy_workspace": args.require_healthy_workspace,
     })
     server_log = args.output / "server.log"
     with server_log.open("ab", buffering=0) as log, (args.output / "lsp.jsonl").open("w") as transcript:
