@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
+import shutil
 
 HERE = Path(__file__).resolve().parent
 LAB = Path(os.getenv('CPU_LAB', HERE.parents[1])).resolve()
@@ -15,6 +17,25 @@ def run(*command, **kwargs):
 
 
 def qemu(tmp, fp):
+    # This specific program has no self-edges before the shutdown store.
+    # TCG sometimes logs the same pre-instruction snapshot on TB re-entry.
+    # Reject that whole reference run before starting any RTL comparison.
+    for attempt in range(5):
+        snapshots, traps = capture(tmp, fp)
+        duplicate = next((i for i in range(1, len(snapshots))
+                          if snapshots[i] == snapshots[i-1]
+                          and i not in {t[3] for t in traps}), None)
+        if duplicate is None:
+            return snapshots, [(pc, cause, addr, snapshots[n][0])
+                               for pc, cause, addr, n in traps]
+        log = Path(tempfile.mkdtemp(prefix='test_qemu_rejected_'))/'trace.log'
+        shutil.copyfile(tmp/'test_qemu.log', log)
+        print(f'rejected QEMU run {attempt+1}, repeated state at event {duplicate}, '
+              f'pc={snapshots[duplicate][0]:#x}, saved {log}', file=sys.stderr)
+    raise AssertionError('five unusable QEMU traces')
+
+
+def capture(tmp, fp):
     run('clang', '--target=riscv64', '-fuse-ld=lld', '-march=rv64imafd_zicsr_zifencei',
         '-mabi=lp64', '-nostdlib', '-Wl,-Ttext=0x80000000,--oformat=binary',
         '-DFP' if fp else '-UFP', '-o', 'test.bin', HERE/'test_stream.S', cwd=tmp)
@@ -46,7 +67,7 @@ def qemu(tmp, fp):
             irq, cause, epc, badaddr = (int(f, 16) for f in row)
             traps.append((epc, cause | irq << 63, badaddr, len(snapshots)))
     assert traps and len(snapshots) > 100
-    return snapshots, [(epc, cause, addr, snapshots[n][0]) for epc, cause, addr, n in traps]
+    return snapshots, traps
 
 
 def simulate(tmp, cache, fp, ext=False):
