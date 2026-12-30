@@ -9,7 +9,7 @@ use std::fmt::Write;
 mod tests;
 
 // Bound generated nesting and avoid adding a branch for every tiny select.
-const MAX_DEPTH: usize = 4;
+const MAX_DEPTH: usize = 3;
 const MIN_WORK: usize = 64;
 
 struct Gate {

@@ -199,3 +199,18 @@ fn never_partition_effectful_phases() {
         ops.pop();
     }
 }
+
+#[test]
+fn deep_conditions_collapse_without_losing_inner_selections() {
+    let mut ops = vec![];
+    chain(&mut ops, 8, 4);
+    for cond in [0, 1, 2, 3, 0, 1] {
+        ops.push(Op::Mux {
+            dst: 8,
+            cond,
+            a: 8,
+            b: 6,
+        });
+    }
+    evaluate(&ops, &[8], super::MAX_DEPTH);
+}
