@@ -1,0 +1,78 @@
+// Low product modulo 2^WIDTH has the same bits for signed and unsigned inputs.
+// LATENCY counts advancing edges from request sampling to response availability.
+cell KillableMulLo<WIDTH: nat, LATENCY: nat>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    req_valid: in Bit, req_ready: out Bit,
+    req_lhs: in UInt<WIDTH>, req_rhs: in UInt<WIDTH>,
+    req_token: in UInt<32>,
+    rsp_valid: out Bit, rsp_ready: in Bit,
+    rsp_value: out UInt<WIDTH>, rsp_token: out UInt<32>,
+    kill_valid: in Bit, kill_token: in UInt<32>,
+    stall: in Bit, flush: in Bit,
+) {
+    if WIDTH != 32 {
+        compile_error("KillableMulLo requires WIDTH = 32")
+    }
+    if LATENCY != 1 && LATENCY != 3 && LATENCY != 6 {
+        compile_error("KillableMulLo requires LATENCY in {1, 3, 6}")
+    }
+
+    let clear = not (rst eq zero<Reset<Sync, ActiveHigh>>()) or flush
+    let kill_request = kill_valid and (req_token eq kill_token)
+    signal pending: Bit
+    let advance = not clear and not stall and (not pending or rsp_ready)
+
+    req_ready := advance and not kill_request
+    rsp_valid := not clear and pending
+
+    place MulLoDelay<WIDTH, LATENCY>(
+        clk: clk, rst: rst, flush: flush, advance: advance,
+        kill_valid: kill_valid, kill_token: kill_token,
+        in_valid: req_valid and not kill_request, in_value: req_lhs * req_rhs,
+        in_token: req_token, out_valid: pending,
+        out_value: rsp_value, out_token: rsp_token, drain: rsp_ready,
+    )
+}
+
+// Every resident stage observes kill even when advancement is blocked. Only
+// the final stage sees drain, so a consumer can empty it while stall is high.
+cell MulLoDelay<WIDTH: nat, SLOTS: nat>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    flush: in Bit, advance: in Bit, drain: in Bit,
+    kill_valid: in Bit, kill_token: in UInt<32>,
+    in_valid: in Bit, in_value: in UInt<WIDTH>, in_token: in UInt<32>,
+    out_valid: out Bit, out_value: out UInt<WIDTH>, out_token: out UInt<32>,
+) {
+    reg valid: Bit reset(rst, 0)
+    reg value: UInt<WIDTH> reset(rst, 0)
+    reg token: UInt<32> reset(rst, 0)
+
+    let live = valid and not (kill_valid and (token eq kill_token))
+    let load = advance and in_valid
+    next value := select priority { load => in_value, default => value }
+    next token := select priority { load => in_token, default => token }
+    signal slot_drain: Bit
+    next valid := select priority {
+        flush => 0,
+        advance => in_valid,
+        slot_drain => 0,
+        default => live,
+    }
+
+    if SLOTS > 1 {
+        slot_drain := 0
+        const REST: nat = SLOTS - 1
+        place MulLoDelay<WIDTH, REST>(
+            clk: clk, rst: rst, flush: flush, advance: advance,
+            kill_valid: kill_valid, kill_token: kill_token,
+            in_valid: live, in_value: value, in_token: token,
+            out_valid: out_valid, out_value: out_value, out_token: out_token,
+            drain: drain,
+        )
+    } else {
+        slot_drain := drain
+        out_valid := live
+        out_value := value
+        out_token := token
+    }
+}
