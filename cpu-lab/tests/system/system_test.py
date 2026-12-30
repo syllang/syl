@@ -271,6 +271,8 @@ class Session:
 def run(args, host):
     out = args.out.resolve() / host
     out.mkdir(parents=True)
+    binding = args.bindings / "bindings" / "d.syl"
+    digest = hashlib.sha256(binding.read_bytes()).hexdigest()
     session = Session(args, host, out)
     engine = Engine(args, host, out)
     try:
@@ -285,7 +287,10 @@ def run(args, host):
         engine.close()
     session.finish()
     engine.replay()
+    if hashlib.sha256(binding.read_bytes()).hexdigest() != digest:
+        raise AssertionError("DMA binding changed during simulation or RTL emission")
     report = dict(host=host, cycles=session.cycles, tx=session.serial,
+                  dma_binding_sha256=digest,
                   cpu=engine.cpu.digest, io=engine.board.digest, **session.stats)
     (out / "result.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report), flush=True)

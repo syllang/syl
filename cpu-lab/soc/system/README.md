@@ -17,9 +17,10 @@ python3 -IB cpu-lab/tests/system/replay_test.py /tmp/system-run/v11 --out /tmp/f
 Both build and test accept `--lab PATH` for an installed cpu-lab tree.
 The tree supplies `cores/inorder`, `cores/ooo`, `cores/lsu`, `packages`,
 `extensions`, `interconnect`, `dma` and `soc/system`. Tests also use `events`
-and `tests/oracle`. The default binding root is `manual` inside that tree.
-To substitute another installation, pass `--bindings PATH` with both
-`bindings/v0.syl` and `bindings/p0.syl`. All host declarations are checked
+and `tests/oracle`. The examples above use the development baseline
+`manual`. In a single-route SDK, pass `--lab PROJECT --bindings PATH`
+to the build and system test. PATH must contain the selected installation's
+`bindings/{v0,p0,extra,d}.syl`. All host declarations are checked
 even if only one is selected. `--no-add4` disables both installation points
 and removes ADD4 from the test image. The test exercises the resulting
 configuration. Package installation and extension removal diagnostics are
@@ -56,8 +57,10 @@ Only accesses in the high, ordered address aperture are supported for P.
 This keeps a posted store from competing with a subsequent fetch. P checks
 the address, strobe and data at retirement against the accepted write.
 
-`BoardIo` connects two DMA channels with private descriptors and read
-latency three to master B. See [the transfer contract](../../dma/README.md).
+`BoardIo` instantiates the selected `bindings.d.DmaTop` on master B.
+The board fixes two channels with private descriptors, round-robin
+arbitration and minimum read latency three. Standalone profile defaults
+do not change this contract. See [the transfer contract](../../dma/README.md).
 A response error raises sticky `dma_error` and inhibits new DMA commands.
 Recover with a coordinated reset. The board uses two single-command
 bridges, a shared AXI fabric and one target. Both masters can have accepted
@@ -105,3 +108,20 @@ Replay verifies the saved RTL digests and transcript length. With
 SRAM read handshake. Success requires the first mismatch to be the CPU's
 response data on its exact return edge. A compiler error or a later
 architectural mismatch fails that check.
+
+To check the selected DMA binding independently, rerun the board with the
+captured processor and external pins. Use the same compiler, lab and binding
+root used to produce the system run. For example, from the initialized
+project, with `BINDINGS` pointing to that root, run
+
+```sh
+python3 -IB tests/system/binding_test.py /tmp/system-run/v11 \
+  --lab "$PWD" --bindings "$BINDINGS" --out /tmp/binding-check
+```
+
+The test checks the delivered source digest and the unmodified board trace.
+It then flips one bit at the response connection inside an isolated copy
+of `bindings/d.syl`. The first accepted DMA write must change exactly that
+bit, with the same address, owner and timing. `detected.json` records both
+build digests and the first changed transfer. A disconnected binding, a
+different source or a failure to compile the mutation fails this check.

@@ -1,5 +1,5 @@
 use interconnect.board.BusBoard
-use dma.dma.DmaFabric
+use bindings.d.DmaTop
 
 // Two independent AXI masters. BusBoard's single-entry bridge on each
 // port limits outstanding traffic, never the number of DMA descriptors.
@@ -46,7 +46,8 @@ cell BoardIo<D: Domain>(
     dma_write := write
     dma_data := data
     dma_value := value
-    place DmaFabric<2, true, 3, D>(
+    // Board timing is fixed independently of standalone profile defaults.
+    place DmaTop<2, true, 3, D>(
         clk: clk, rst: rst, start: start and not failed and not fault, channel: channel,
         src: src, dst: dst, words: words, ready: can_start, busy: busy, done: done,
         req_valid: offer, req_ready: allow and not failed, req_id: request, req_addr: addr,
