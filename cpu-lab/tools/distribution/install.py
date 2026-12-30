@@ -15,7 +15,7 @@ CANDIDATES = {"A": "manual", "B": "profiles/b", "C": "profiles/c"}
 SHARED = ("cores", "packages", "dma")
 DEBUG = ("tools/debug", "events")
 VALIDATION = ("tools/matrix", "tests/matrix", "tests/manual", "tests/dma",
-              "tests/oracle", "events")
+              "tests/oracle", "events", "tests/assembly", "tests/native", "tests/cbind")
 PRODUCTS = ("tests/parallax", "tests/riscv", "tests/privileged")
 SYSTEM = ("interconnect", "soc/system", "events", "tests/oracle", "tests/system")
 REQUIRED = ("cores/inorder/v0.syl", "cores/inorder/prefix.syl", "cores/ooo/p0.syl",

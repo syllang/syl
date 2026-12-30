@@ -87,3 +87,10 @@ debugger uses an external generator only when verifying a B profile.
 The installed directories have mode 0555, source files 0444. The owner can
 make their own installation writable for cleanup. Run `verify` before and
 after an experiment, and compare the lock digest with a trusted copy.
+
+Export the nine candidate and host combinations with the matrix's actual
+parameters and hashes using `python3 -IB freeze.py "$SDK"`. Each configuration
+hash binds the candidate, host, explicit overrides, applicable compiler,
+generator if applicable, and a hash of all shared sources and that candidate's
+profile directory. The separate SDK lock covers test drivers, metadata,
+editor tools and documentation. Record seeds with the run reports.
