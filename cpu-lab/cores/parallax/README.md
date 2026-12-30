@@ -133,3 +133,25 @@ both unmodified traces in `upstream`, records the difference in
 control experiment adds only that enable term to each generated decoder,
 recompiles, and requires all compared architectural events to match.
 The control logs and hashes are under `sll_control`. No input is modified.
+
+## Isolating two upstream store failures
+
+Run the following diagnostic separately. It instruments disposable copies
+of the two reference cores, checks each baseline and then changes one
+condition at a time. The locked inputs stay read-only.
+
+```sh
+python3 -IB cpu-lab/tests/parallax/sq_response_test.py --work /tmp/parallax-sq \
+  --limi "$LIMI" --scala "$REGENERATED_SOC"
+```
+
+The eight instructions match the P3s five-iteration clear loop followed by
+repeated stores. Both references lose the write response on the same edge
+that restores the SQ snapshot. The trace shows slot 3, current waitRsp=1,
+response next-state=0, snapshot=1, applying=1. At the next edge the
+unmodified head still waits. Letting the response own waitRsp restores
+progress but exposes a second failure. AGU forwarding to physical register
+zero replaces stored zero with 80000018. A second diagnostic suppresses
+that bypass. Check the baseline, preserve and p0 trace files and hashes
+individually. This exercise only accounts for this reproducer. It establishes
+neither an upstream supervisor fix nor general pipeline equivalence.
