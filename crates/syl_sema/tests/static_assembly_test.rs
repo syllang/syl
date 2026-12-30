@@ -192,3 +192,53 @@ fn cpu_uses_one_record_type_and_heterogeneous_cell_signatures() {
         }
     });
 }
+
+#[test]
+fn dma_uses_checked_placements_and_empty_or_singleton_channels() {
+    use syl_hir::{HirExprNode, HirResolution};
+    let source = r#"
+        struct Channel { index: nat, beats: nat }
+        fn burst(n:nat) -> nat { n * 4 }
+        const RX: Channel = Channel { index: 3, beats: burst(2) }
+        cell Writer(data: in UInt<8>, bus: out UInt<8>) { bus := data }
+        cell Dma(data: in UInt<8>, bus: out UInt<8>) {
+            place Writer(data: data, bus: bus)
+        }
+    "#;
+    checked(source, |tir| {
+        let mut eval = StaticEval::new(tir, Limits::default(), &|| false);
+        let root = id(tir, "Dma");
+        let body = &tir.hir().callables()[&root].callable_item().unwrap().body;
+        let place = body.tail.as_deref().unwrap();
+        let HirExprNode::Place { callee, .. } = &place.node else {
+            panic!()
+        };
+        let HirResolution::Def(def) = tir.hir().expr_resolutions()[&callee.id()] else {
+            panic!()
+        };
+        let writer = eval.declaration(def, callee.span()).unwrap();
+        assert_eq!(writer.def(), id(tir, "Writer"));
+        assert_ne!(writer.definition(), writer.at());
+        let rx = eval.record(id(tir, "RX"), None, place.span()).unwrap();
+        assert_eq!(rx.kind().def(), id(tir, "Channel"));
+        let rows = eval.records(body.span, [(rx, writer)]).unwrap();
+        for (channel, expected) in [(2, 0), (3, 8)] {
+            let selected = eval
+                .filter(&rows, |(ch, _)| {
+                    ch.field_value("index") == Some(&ConstValue::Nat(channel))
+                })
+                .unwrap();
+            let groups = eval.group_by(&selected, |(_, decl)| decl.def()).unwrap();
+            assert_eq!(groups.len(), usize::from(channel == 3));
+            let beats = eval
+                .map(&selected, |(ch, _)| {
+                    let Some(ConstValue::Nat(n)) = ch.field_value("beats") else {
+                        panic!()
+                    };
+                    *n
+                })
+                .unwrap();
+            assert_eq!(eval.fold(&beats, 0, |sum, b| sum + b).unwrap(), expected);
+        }
+    });
+}
