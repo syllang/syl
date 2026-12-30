@@ -1,0 +1,15 @@
+use bindings.p0.p_extension
+use bindings.extra.p_two_read
+use cores.ooo.base.p_base
+use cores.ooo.p.p_legal
+
+// Exhaustively check the candidate's reservation table against the W3
+// admission logic and reject aliases of the new two-read operation.
+cell DecodeCheck(w: in UInt<32>, well_formed: out Bit) {
+    let base = p_base(w)
+    let ext = p_extension(w) != 0
+    let unit = p_two_read(w)
+    let accepted = p_legal(w, 1, 1)
+    well_formed := (accepted eq (base or ext or unit)) and
+        not ((base and (ext or unit)) or (unit and ext))
+}

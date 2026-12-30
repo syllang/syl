@@ -148,6 +148,8 @@ def main():
     for name in ('packages', 'extensions'):
         shutil.copytree(LAB / name, out / name)
     shutil.copytree(a.root / 'bindings', out / 'bindings')
+    if (a.root / 'profiles').is_dir():
+        shutil.copytree(a.root / 'profiles', out / 'profiles')
     (out / 'cores/ooo').mkdir(parents=True)
     shutil.copyfile(LAB / 'cores/ooo/base.syl', out / 'cores/ooo/base.syl')
     shutil.copyfile(LAB / 'cores/ooo/p0.syl', out / 'p0.syl')
