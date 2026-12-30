@@ -100,3 +100,25 @@ gets one result register. This adapter imports just that slot. The
 host keeps its six-stage multiplier, memory, branch and integer paths.
 The assembly test targets the supplied XOR profile. Use a package-specific
 oracle for other operations.
+
+## Using a native C assembly binding
+
+Use the compiler with native assembly support and the task 12 base selector
+and FX package. Point `SYLC` at the compiler's absolute path. As with B, a
+queue-only TOML may be supplied. The installer puts the extra map into
+`bindings/extra.syl`, imports the original `PDecode` assembly for recognition
+and uses `p_execute` for the operation. The registered result takes one
+advancing edge. P2 restricts the slot to words with bit 31 set. Repeat
+`--dependency package/module.syl` for additional modules relative to
+`cpu-lab`. The dependencies and adapter are recorded in `sources.json`.
+
+```sh
+python3 -IB cpu-lab/cores/parallax/install.py --native cpu-lab/profiles/c/bindings/extra.syl --work /tmp/p2-native
+python3 -IB cpu-lab/tests/parallax/install_test.py --native cpu-lab/profiles/c/bindings/extra.syl --work /tmp/p2-native-check
+```
+
+The native sample test also mutates the operation into a conflict with
+ADD4. The installed compiler must reject the overlap. The common
+`tag_test.sv` forces a canceled response while its old ID is still
+physically present in an empty ROB slot. It runs with simulation assertions
+disabled and checks writeback, forwarding and wakeup directly.

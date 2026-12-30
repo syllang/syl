@@ -76,6 +76,7 @@ def exercise(out, opcode, latency, assembled=False):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--work', type=Path, required=True)
+    parser.add_argument('--native', type=Path, help='C sample profiles/c/bindings/extra.syl')
     parser.add_argument('--assembly', type=Path, help='B sample profiles/b/p.profile output')
     args = parser.parse_args()
     root = args.work.resolve()
@@ -86,6 +87,25 @@ def main():
     for latency in [1, 3, 6]:
         profile = text.replace('latency = 3', f'latency = {latency}')
         exercise(build(root, f'latency{latency}', profile), spec['opcode'], latency)
+    # Check the actual write gate with the simulation assertions removed.
+    out = root / 'latency3'
+    with (out / 'tag_build.log').open('w') as log:
+        subprocess.run(['iverilog', '-g2012', '-DSYNTHESIS', '-s', 'tag_test', '-o', 'tag',
+                        'core.sv', HERE / 'tag_test.sv'], cwd=out, stderr=log, check=True)
+    tag_trace = subprocess.check_output(['vvp', 'tag'], cwd=out, text=True)
+    (out / 'tag.log').write_text(tag_trace)
+    check('PASS stale tag' in tag_trace, tag_trace)
+    if args.native:
+        out = root / 'native'
+        subprocess.run([sys.executable, '-IB', INSTALL, '--native', args.native,
+                        '--work', out], check=True)
+        exercise(out, spec['opcode'], 1, assembled=True)
+        conflict = root / 'collision_test.syl'
+        conflict.write_text(args.native.read_text().replace('0xfc020000', '0xfc000000'))
+        clash = subprocess.run([sys.executable, '-IB', INSTALL, '--native', conflict,
+                                '--work', root/'collision'], text=True, capture_output=True)
+        (root / 'conflict.log').write_text(clash.stderr)
+        check(clash.returncode != 0 and 'extra.syl' in clash.stderr, clash.stderr)
     if args.assembly:
         out = root / 'assembled'
         subprocess.run([sys.executable, '-IB', INSTALL, '--assembly', args.assembly,

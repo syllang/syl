@@ -157,3 +157,18 @@ zero replaces stored zero with 80000018. A second diagnostic suppresses
 that bypass. Check the baseline, preserve and p0 trace files and hashes
 individually. This exercise only accounts for this reproducer. It establishes
 neither an upstream supervisor fix nor general pipeline equivalence.
+
+## Optional board timing experiments
+
+`PIPE=0` retains the default issue and memory protocol. `PIPE=1` adds
+the LSU input register. `PIPE=2` also splits the issue decision into
+readiness, selection, operand reads, execution and acceptance. This
+five-cycle schedule holds a selected instruction until acceptance. It
+trades issue bandwidth for shorter combinational paths. Neither option
+changes the external pins. The simulator checks both settings independently
+of board clock closure. Use separate output directories.
+
+```sh
+python3 -IB cpu-lab/tests/parallax/board_test.py --pipe 1 --work /tmp/p2-reg
+python3 -IB cpu-lab/tests/parallax/board_test.py --pipe 2 --work /tmp/p2-deep
+```

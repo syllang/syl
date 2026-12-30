@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -12,8 +13,14 @@ HERE = Path(__file__).resolve().parent
 LAB = HERE.parents[1]
 
 
-def binding(cell, opcode, latency):
-    if cell:
+def binding(cell, opcode, latency, native=False):
+    decoder = ''
+    if native:
+        imports = 'use bindings.extra.PDecode\nuse bindings.extra.p_execute'
+        decoder = 'signal operation: UInt<3>\n    place PDecode(w: decode_word, operation: operation)\n    '
+        match = 'decode_word[31] and (operation eq 6)'
+        compute = 'result := p_execute(issue_word, lhs, rhs)'
+    elif cell:
         imports = f'use extension.operation.{cell}'
         match = f'decode_word[31:15] eq {opcode >> 15}'
         compute = f'place {cell}(lhs: lhs, rhs: rhs, value: result)'
@@ -32,7 +39,7 @@ cell LaProducts(
     lhs: in UInt<32>, rhs: in UInt<32>, req_token: in UInt<32>,
     rsp_valid: out Bit, rsp_token: out UInt<32>, rsp_value: out UInt<32>,
 ) {{
-    extra := {match}
+    {decoder}extra := {match}
     signal mv: Bit
     signal mr: Bit
     signal mt: UInt<32>
@@ -67,13 +74,16 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def install(config, work, assembly=None):
+def install(config, work, assembly=None, native=None, dependencies=()):
     spec = tomllib.loads(config.read_text()) if config else {}
     require(not spec.keys() - {'lq', 'sq', 'operation'}, 'unknown profile field')
     lq, sq = spec.get('lq', 8), spec.get('sq', 8)
     require(type(lq) is int and 1 <= lq <= 32, 'lq expects 1..32')
     require(type(sq) is int and 1 <= sq <= 16, 'sq expects 1..16')
     op = spec.get('operation')
+    require(not (assembly and native), 'choose just one binding')
+    if native:
+        require(op is None, 'both operation and native binding request the same execution slot')
     if assembly:
         require(op is None, 'both operation and assembly request the same execution slot')
         plan = json.loads((assembly / 'plan.json').read_text())
@@ -102,8 +112,16 @@ def install(config, work, assembly=None):
     work.mkdir(parents=True)
     paths = {}
     inputs = ['cores/parallax/' + p.name for p in HERE.glob('*.syl')
-              if (op is None and not assembly) or p.name != 'profile.syl']
+              if (op is None and not assembly and not native) or p.name != 'profile.syl']
     inputs += ['cores/lsu/lsu.syl', 'cores/lsu/queue.syl', 'packages/mul/killable_mul_lo.syl']
+    if native:
+        inputs += ['extensions/fx.syl', 'cores/ooo/base.syl']
+    for name in dependencies:
+        require(re.fullmatch(r'([A-Za-z_]\w*/)+[A-Za-z_]\w*\.syl', name),
+                'dependency expects package/module.syl relative to cpu-lab')
+        require(name not in inputs and not name.startswith(('bindings/', 'extension/', 'cores/parallax/')),
+                f'duplicate dependency {name}')
+        inputs.append(name)
     for name in sorted(inputs):
         dst = work / name
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -125,8 +143,16 @@ def install(config, work, assembly=None):
             paths[name] = str(src)
         (work / 'cores/parallax/profile.syl').write_text(binding(None, None, 1))
         paths['cores/parallax/profile.syl'] = str(assembly / 'plan.json')
+    if native:
+        (work / 'bindings').mkdir()
+        for name, src in [('p0', LAB / 'profiles/c/bindings/p0.syl'), ('extra', native)]:
+            dst = f'bindings/{name}.syl'
+            shutil.copyfile(src, work / dst)
+            paths[dst] = str(src)
+        (work / 'cores/parallax/profile.syl').write_text(binding(None, None, 1, native=True))
+        paths['cores/parallax/profile.syl'] = str(native)
     (work / 'sources.json').write_text(json.dumps(paths, indent=2) + '\n')
-    command = ['sylc', '.', '--top', 'Parallax', '--param', f'LQ={lq}', '--param', f'SQ={sq}',
+    command = [os.environ.get('SYLC', 'sylc'), '.', '--top', 'Parallax', '--param', f'LQ={lq}', '--param', f'SQ={sq}',
                '--source-map', 'source-map.json', '--out', 'core.sv']
     subprocess.run(command, cwd=work, check=True)
 
@@ -135,10 +161,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('config', type=Path, nargs='?')
     parser.add_argument('--assembly', type=Path)
+    parser.add_argument('--native', type=Path)
+    parser.add_argument('--dependency', action='append', default=[])
     parser.add_argument('--work', type=Path, required=True)
     args = parser.parse_args()
     try:
         install(args.config and args.config.resolve(), args.work.resolve(),
-                args.assembly and args.assembly.resolve())
+                args.assembly and args.assembly.resolve(),
+                args.native and args.native.resolve(), args.dependency)
     except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.error(f'{args.config}: {exc}')
