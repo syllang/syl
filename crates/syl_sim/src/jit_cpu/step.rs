@@ -37,6 +37,10 @@ impl Port {
 pub struct JitStepOptions {
     /// Cache the static request cone across feedback. Requires requests and no sparse plan.
     pub reuse: bool,
+    /// Defer dirty non-request partitions until full settle. Requires sparse and requests.
+    pub pending: bool,
+    /// Collect partition activity for the pending schedule.
+    pub count_pending: bool,
     /// Reuse partitions whose inputs have not changed.
     pub sparse: bool,
     /// Restrict change detection to live bits. Requires sparse evaluation.
@@ -68,6 +72,7 @@ pub struct JitStepper {
     initial: Vec<(usize, u64)>,
     plane: Vec<u64>,
     prefix: usize,
+    count_pending: bool,
     status: Status,
     cycle: u64,
     failure: Option<(u64, AssertId)>,
@@ -92,7 +97,7 @@ impl JitStepper {
         Self::with_options(design, Some(outputs), JitStepOptions::default())
     }
 
-    /// Compile with explicit experiments. With sparse evaluation, both settles
+    /// Compile with explicit experiments. With sparse evaluation alone, both settles
     /// use the same incremental schedule and cache. Request read limits still apply.
     pub fn with_options(
         d: &SimDesign,
@@ -103,6 +108,14 @@ impl JitStepper {
             return Err(invalid(
                 "request reuse requires selected outputs and a non-sparse schedule",
             ));
+        }
+        if options.pending && (!options.sparse || requests.is_none_or(|ports| ports.is_empty())) {
+            return Err(invalid(
+                "pending schedule requires sparse and selected request outputs",
+            ));
+        }
+        if options.count_pending && !options.pending {
+            return Err(invalid("pending counters require the pending schedule"));
         }
         if options.bits && !options.sparse {
             return Err(invalid("bit-level activation requires sparse evaluation"));
@@ -176,7 +189,20 @@ impl JitStepper {
                     )
                 })
                 .transpose()?;
-            let (req, full, extra) = if options.sparse {
+            let (req, full, extra) = if options.pending {
+                let (req, full, extra) = sparse::emit_pending(
+                    &mut module,
+                    &mut bytes,
+                    &p,
+                    &outputs,
+                    &request_words,
+                    options,
+                )?;
+                if options.count_pending && extra < 6 {
+                    return Err(invalid("missing partition counters"));
+                }
+                (Some(req), full, extra)
+            } else if options.sparse {
                 let (id, extra) =
                     sparse::emit_sparse(&mut module, &mut bytes, &p, &outputs, options)?;
                 (requests.map(|_| id), id, extra)
@@ -244,6 +270,7 @@ impl JitStepper {
             initial: p.initial,
             plane: vec![0; slots + prefix],
             prefix,
+            count_pending: options.count_pending,
             status: Status::Dirty,
             cycle: 0,
             failure: None,
@@ -277,6 +304,17 @@ impl JitStepper {
     /// Full settles without a pending request do not affect either count.
     pub fn reuse_counts(&self) -> (u64, u64) {
         self.reuse.as_ref().map_or((0, 0), |cache| cache.counts)
+    }
+
+    /// Partition counts in order: total, request, indexed read, request runs,
+    /// full runs, and full runs already evaluated since the last full settle.
+    /// Returns zeros until the first settle or when instrumentation is disabled.
+    pub fn pending_counts(&self) -> [u64; 6] {
+        if self.count_pending {
+            self.plane[self.plane.len() - 6..].try_into().unwrap()
+        } else {
+            [0; 6]
+        }
     }
 
     pub fn backend(&self) -> &'static str {
