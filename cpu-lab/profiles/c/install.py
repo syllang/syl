@@ -30,7 +30,7 @@ def save(path, value):
     path.chmod(0o444)
 
 
-def install(root, lab, profile, override):
+def install(root, lab, profile, override, extra):
     relative, top = PROFILES[profile]
     origins = {}
 
@@ -45,10 +45,18 @@ def install(root, lab, profile, override):
     deps = (["dma/dma.syl"] if profile == "D" else
             ["extensions/fx.syl", "packages/mul/killable_mul_lo.syl"])
     manifest = ['schema_version=1', '[paths]', 'workspace_roots=["src"]', '[dependencies]']
-    for source in deps:
-        package = source.split("/")[0]
-        manifest.append(f'{package}={{path="vendor/{package}", version="1.0.0"}}')
+    for source in extra:
+        parts = source.split("/")
+        if (len(parts) < 2 or not source.endswith(".syl") or
+                not all(part.isidentifier() for part in source[:-4].split("/"))):
+            raise SystemExit(f"expected package/module.syl under --lab, got {source}")
+        if source in deps:
+            raise SystemExit(f"duplicate dependency {source}")
+        deps.append(source)
+    for source in sorted(deps):
         stage(lab / source, Path("vendor") / source)
+    for package in sorted({source.split("/")[0] for source in deps}):
+        manifest.append(f'{package}={{path="vendor/{package}", version="1.0.0"}}')
         pin = root / "vendor" / package / "syl.toml"
         pin.write_text(f'schema_version=1\n[project]\nname="{package}"\nversion="1.0.0"\n')
         pin.chmod(0o444)
@@ -97,7 +105,7 @@ def sources(root):
 def build(args):
     root = args.out.resolve()
     root.mkdir(parents=True)
-    source, top, origins = install(root, args.lab, args.profile, args.binding)
+    source, top, origins = install(root, args.lab, args.profile, args.binding, args.dependency)
     sylc = Path(shutil.which(os.environ.get("SYLC", "sylc")) or "sylc").resolve()
 
     compiler_hash = digest(sylc)
@@ -177,6 +185,8 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--param", action="append", default=[])
     parser.add_argument("--binding", type=Path, help="edited Syl source for this installation")
+    parser.add_argument("--dependency", action="append", default=[], metavar="PACKAGE/MODULE.syl",
+                        help="include an additional Syl source under --lab, repeat for each file")
     parser.add_argument("--verify", type=Path, help="prior assembly.json with sibling syl.lock")
     try:
         build(parser.parse_args())

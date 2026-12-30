@@ -59,6 +59,28 @@ installation. Compiler errors during installation point back to that file
 and to the original dependency sources. The edited directory's old record
 will fail verification. Open the new project to inspect the new instance.
 
+## Additional modules in an installed SDK
+
+After unpacking the SDK, set `sdk` to its absolute installation path. Create
+an editable project with `python3 "$sdk/install.py" init C "$work/app"`.
+From that project, use `SYLC="$sdk/bin/sylc-c"` and
+`SYL_LSP="$sdk/bin/syl_lsp"`. For a new module `extensions/example.syl`,
+import its declaration with e.g. `use extensions.example.logic32` in
+`profiles/c/bindings/v0.syl` and call it on the appropriate lane.
+
+```sh
+cd "$work/app"
+export SYLC="$sdk/bin/sylc-c" SYL_LSP="$sdk/bin/syl_lsp"
+python3 -IB profiles/c/install.py --profile V0 --dependency extensions/example.syl --out "$work/custom"
+python3 -IB profiles/c/install.py --profile V0 --dependency extensions/example.syl \
+  --verify "$work/custom/assembly.json" --out "$work/custom-replay"
+```
+
+Repeat `--dependency` for each additional Syl file, including imports used
+by a new module. The path is relative to the project root selected by
+`--lab`. Only listed files enter the lock. A new first path segment creates
+a new package. Replay checks the same declarations against the saved lock.
+
 ## Reading the record
 
 `assembly.json` contains a distinct `syl.nativeAssembly` schema version,
