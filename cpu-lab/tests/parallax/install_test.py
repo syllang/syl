@@ -80,7 +80,7 @@ def main():
     args = parser.parse_args()
     root = args.work.resolve()
     root.mkdir(parents=True)
-    text = (SAMPLE / 'profile.toml').read_text()
+    text = (SAMPLE / 'profile_test.toml').read_text()
     spec = tomllib.loads(text)['operation']
     shutil.copyfile(SAMPLE / spec['source'], root / spec['source'])
     for latency in [1, 3, 6]:

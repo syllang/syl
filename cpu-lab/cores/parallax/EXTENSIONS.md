@@ -9,7 +9,7 @@ Run from the repository root.
 ## Downstream package
 
 Copy `cpu-lab/tests/parallax/package` to a new directory you own. Edit only
-your package and tests. The supplied `profile.toml` is a complete example.
+your package and tests. The supplied `profile_test.toml` is a complete example.
 
 ```toml
 lq = 4
@@ -46,7 +46,7 @@ Recovery clears outstanding extension stages. A stale token trips the
 host assertion and cannot update the PRF or wake dependent operations.
 
 ```sh
-python3 -IB cpu-lab/cores/parallax/install.py my-package/profile.toml --work /tmp/p2-out
+python3 -IB cpu-lab/cores/parallax/install.py my-package/profile_test.toml --work /tmp/p2-out
 iverilog -g2012 -s core_test -o /tmp/p2-out/sim /tmp/p2-out/core.sv cpu-lab/tests/parallax/core_test.sv
 ```
 
