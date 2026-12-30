@@ -578,6 +578,8 @@ impl HirNamedExpr {
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct HirCallArg {
+    /// One source location per component of a dotted update label.
+    pub label_spans: Vec<Span>,
     pub format: Option<syl_syntax::parser::FormatTemplate<HirExpr>>,
     pub name: Option<String>,
     pub value: HirExpr,
@@ -587,6 +589,7 @@ pub struct HirCallArg {
 impl HirCallArg {
     fn from_syntax_with_context(arg: &CallArg, context: HirBlockContext) -> Self {
         Self {
+            label_spans: arg.label_spans.clone(),
             format: arg.format.as_ref().map(|template| {
                 template.as_ref().map_err(Clone::clone).map(|parts| {
                     parts

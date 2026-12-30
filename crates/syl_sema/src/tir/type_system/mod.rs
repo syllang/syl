@@ -373,6 +373,15 @@ impl TypePhaseChecker {
                     _ => None,
                 })
                 .unwrap_or(TirType::Unknown),
+            HirExprNode::Call { callee, args }
+                if super::BuiltinResolver::new(&self.hir, Some(owner))
+                    .resolve_call_callee(callee)
+                    == Some(super::BuiltinIntrinsic::Update) =>
+            {
+                args.first().map_or(TirType::Unknown, |base| {
+                    self.infer_expr_type(owner, &base.value)
+                })
+            }
             HirExprNode::Call { callee, args } => self.bit_call(owner, callee, args).map_or_else(
                 || self.infer_call_type(owner, callee),
                 |r| r.unwrap_or(TirType::Unknown),

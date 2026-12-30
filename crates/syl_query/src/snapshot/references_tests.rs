@@ -292,3 +292,50 @@ fn placement_completion_binds_positional_arguments_in_source_order() {
         }
     }
 }
+
+#[test]
+fn bundle_update_completion_and_rename_follow_the_base() {
+    use crate::AnalysisQueries;
+    let defs = "bundle Flags { fault: Bit, valid: Bit } bundle Row { flags: Flags, done: Bit } ";
+    for (body, wanted) in [
+        (
+            "map m(row: Row) -> Row = update(row, done: 1, $)",
+            vec!["flags"],
+        ),
+        (
+            "map m(row: Row) -> Row = update(row, flags.$)",
+            vec!["fault", "valid"],
+        ),
+        (
+            "map m(row: Row) -> Row = update(row, flags.valid: 1, flags.$)",
+            vec!["fault"],
+        ),
+    ] {
+        let input = format!("{defs}{body}");
+        let pos = position(&input, "$");
+        let (s, uri) = snapshot(&input.replace('$', ""));
+        let items = s.completions_at(&uri, pos).items;
+        assert_eq!(
+            items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
+            wanted,
+            "{body}"
+        );
+    }
+    let input =
+        format!("{defs}map m(row: Row, fault: Bit) -> Row = update(row, flags . fault: fault)");
+    let (s, uri) = snapshot(&input);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    for (decl, label) in [
+        ("fault: Bit, valid", "fault: fault"),
+        ("flags: Flags", "flags ."),
+    ] {
+        let refs = s.references_at(&uri, position(&input, decl), true);
+        assert_eq!(refs.len(), 2, "{refs:?}");
+        assert_eq!(refs, s.references_at(&uri, position(&input, label), true));
+        let edit = s
+            .rename_at(&uri, position(&input, label), "replacement")
+            .unwrap()
+            .unwrap();
+        assert_eq!(edit.changes.values().map(Vec::len).sum::<usize>(), 2);
+    }
+}

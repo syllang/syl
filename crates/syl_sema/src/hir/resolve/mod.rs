@@ -616,6 +616,7 @@ fn signature_names_leaf(signature: Option<&str>, path: &[String]) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 enum HirBuiltinIntrinsic {
+    Update,
     Clog2,
     Zero,
     Assert,
@@ -647,6 +648,7 @@ impl<'a> BuiltinCallCallee<'a> {
             }
             "z" => Some(HirBuiltinIntrinsic::Zero),
             "zero" => Some(HirBuiltinIntrinsic::Zero),
+            "update" => Some(HirBuiltinIntrinsic::Update),
             "assert" => Some(HirBuiltinIntrinsic::Assert),
             "log" => Some(HirBuiltinIntrinsic::Log),
             "mem_write" | "mem_write_masked" | "mem_read_sync" => Some(HirBuiltinIntrinsic::Memory),

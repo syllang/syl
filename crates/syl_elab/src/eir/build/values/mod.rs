@@ -4,6 +4,7 @@ mod calls;
 mod generic_args;
 mod literals;
 mod projections;
+mod update;
 pub(super) use calls::SymbolicConstValue;
 
 use crate::{

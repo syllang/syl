@@ -45,6 +45,10 @@ pub(super) fn complete(
     }
     let design = hir.design();
     let module = file.module_path();
+    if let Some(items) = super::update::complete((snapshot, hir, tir), module, &tokens, cut, cursor)
+    {
+        return Some(items);
+    }
     if cut > 1 && tokens[cut - 1].kind == K::Dot {
         let base = &tokens[..cut - 1];
         let receiver = receiver(hir, tir, module, base, cursor)?;
@@ -130,7 +134,7 @@ fn placement_arguments(
     at_slot.then_some(args)
 }
 
-fn text(snapshot: &AnalysisSnapshot, span: Span) -> &str {
+pub(super) fn text(snapshot: &AnalysisSnapshot, span: Span) -> &str {
     snapshot
         .source_map()
         .file(span.source)
@@ -138,13 +142,13 @@ fn text(snapshot: &AnalysisSnapshot, span: Span) -> &str {
         .unwrap_or("?")
 }
 
-struct Receiver {
-    id: DefId,
+pub(super) struct Receiver {
+    pub(super) id: DefId,
     view: Option<String>,
     is_type: bool,
 }
 
-fn receiver(
+pub(super) fn receiver(
     hir: &HirAnalysis,
     tir: Option<&TirAnalysis>,
     module: &[String],

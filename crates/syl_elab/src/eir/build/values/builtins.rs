@@ -4,6 +4,7 @@ use syl_hir::DefId;
 #[derive(Clone, Copy)]
 #[non_exhaustive]
 pub(super) enum EirBuiltinIntrinsic {
+    Update,
     HighZ,
     Zero,
 }
@@ -44,6 +45,7 @@ impl<'a> EirBuiltinResolver<'a> {
         match name {
             "z" => Some(EirBuiltinIntrinsic::HighZ),
             "zero" => Some(EirBuiltinIntrinsic::Zero),
+            "update" => Some(EirBuiltinIntrinsic::Update),
             _ => None,
         }
     }
