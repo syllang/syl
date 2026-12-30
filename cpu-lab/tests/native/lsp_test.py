@@ -41,7 +41,7 @@ class Client:
             self.diagnostics.append(msg["params"])
         return msg
 
-    def request(self, method, params):
+    def request(self, method, params, *, error=None):
         for _ in range(50):
             self.serial += 1
             self.send(method, params, self.serial)
@@ -52,6 +52,9 @@ class Client:
             if reply.get("error", {}).get("code") == -32800:
                 time.sleep(0.05)
                 continue
+            if error is not None:
+                assert error in reply.get("error", {}).get("message", ""), reply
+                return None
             assert "result" in reply, reply
             return reply["result"]
         raise TimeoutError(method)
@@ -116,6 +119,8 @@ def test(root):
         items = completion if isinstance(completion, list) else completion["items"]
         assert any(x["label"] == "req_addr" for x in items)
         assert all(x["label"] != "req_ready" for x in items)
+        client.request("textDocument/rename", dict(query, newName="bad_edit"),
+                       error="read-only")
         query["position"] = entry["offer"]["range"]["start"]
         edit = client.request("textDocument/rename", dict(query, newName="copy_engine"))
         assert len(edit["changes"][uri]) == 6, edit

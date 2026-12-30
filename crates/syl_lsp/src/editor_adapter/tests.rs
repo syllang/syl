@@ -98,3 +98,27 @@ fn rename_mapping_groups_edits_and_maps_errors() {
         ErrorCode::RequestCancelled
     );
 }
+
+#[test]
+fn rename_rejects_an_entire_edit_if_a_target_is_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("a.syl");
+    let vendor = dir.path().join("z.syl");
+    std::fs::write(&input, "").unwrap();
+    std::fs::write(&vendor, "").unwrap();
+    let mut permissions = vendor.metadata().unwrap().permissions();
+    let original = permissions.clone();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&vendor, permissions).unwrap();
+    let mut edit = query::WorkspaceEditResult::default();
+    for path in [&input, &vendor] {
+        let uri = lsp::Url::from_file_path(path).unwrap();
+        edit.changes
+            .insert(DocumentUri::new(uri.as_str()), Vec::new());
+    }
+    let error = workspace_edit(edit).unwrap_err();
+    std::fs::set_permissions(&vendor, original).unwrap();
+    assert_eq!(error.code, ErrorCode::InvalidParams);
+    assert!(error.message.contains("read-only"));
+    assert!(error.message.contains("z.syl"));
+}
