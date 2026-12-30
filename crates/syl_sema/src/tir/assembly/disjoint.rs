@@ -29,6 +29,7 @@ fn binary(expr: &HirBodyExpr, operation: BinaryOp) -> Option<(&HirBodyExpr, &Hir
 
 struct Pattern<'a> {
     name: &'a str,
+    def: DefId,
     width: u64,
     mask: u128,
     value: u128,
@@ -99,6 +100,7 @@ fn resolve<'a>(
         }
         out.push(Pattern {
             name,
+            def: target.expect("resolved predicate"),
             width: *width,
             mask: *mask,
             value: *value,
@@ -111,6 +113,7 @@ fn resolve<'a>(
 
 #[derive(Default)]
 struct Group<'a> {
+    domain: Option<DefId>,
     predicates: usize,
     expected: Option<(u32, Span)>,
     patterns: Vec<Pattern<'a>>,
@@ -132,25 +135,23 @@ pub(super) fn check(
         {
             let name = ident(key)?;
             let group = groups.entry(name).or_default();
-            let expected = literal(count)?
-                .checked_add(1)
-                .ok_or_else(|| invalid(count.span, "partition too large"))?;
-            if group.expected.replace((expected, count.span)).is_some() {
+            let expected = literal(count)?;
+            let base = resolve(tir, owner, reserved)?;
+            if group.domain.replace(base[0].def).is_some() || group.expected.is_some() {
                 return Err(invalid(attr.span, format!("duplicate partition {name}")));
             }
             let calls = super::sites::collect(tir, owner, source)?;
-            if calls.len() != expected as usize - 1 {
+            if calls.len() != expected as usize {
                 return Err(invalid(
                     source.span,
                     format!(
-                        "partition {name} expected {} runtime predicates, found {}",
-                        expected - 1,
+                        "partition {name} expected {expected} runtime predicates, found {}",
                         calls.len()
                     ),
                 ));
             }
-            for arg in calls.into_iter().chain([reserved]) {
-                group.predicates += 1;
+            group.patterns.extend(base);
+            for arg in calls {
                 group.patterns.extend(resolve(tir, owner, arg)?);
             }
             continue;
@@ -164,7 +165,8 @@ pub(super) fn check(
         let name = ident(key)?;
         let group = groups.entry(name).or_default();
         if attr.name == "partition" {
-            if group.expected.replace((literal(arg)?, arg.span)).is_some() {
+            if group.domain.is_some() || group.expected.replace((literal(arg)?, arg.span)).is_some()
+            {
                 return Err(invalid(attr.span, format!("duplicate partition {name}")));
             }
         } else {
@@ -173,7 +175,8 @@ pub(super) fn check(
         }
     }
     let mut budget = 1_000_000usize;
-    for (name, mut group) in groups {
+    let mut domains = BTreeMap::new();
+    for (name, group) in groups {
         if let Some((expected, at)) = group.expected
             && group.predicates != expected as usize
         {
@@ -185,16 +188,25 @@ pub(super) fn check(
                 ),
             ));
         }
-        group.patterns.sort_by_key(|p| p.name);
-        for (i, a) in group.patterns.iter().enumerate() {
+        // A common reserved map identifies one word namespace. A predicate
+        // may be used on several inputs, but distinct maps may never overlap.
+        let domain = (group.domain, group.domain.is_none().then_some(name));
+        domains
+            .entry(domain)
+            .or_insert_with(Vec::new)
+            .extend(group.patterns.into_iter().map(|p| (name, p)));
+    }
+    for mut predicates in domains.into_values() {
+        predicates.sort_by_key(|(key, p)| (p.name, *key));
+        for (i, (name, a)) in predicates.iter().enumerate() {
             if cancelled() {
                 return Err(invalid(a.declaration, "assembly cancelled"));
             }
             budget = budget
                 .checked_sub(i)
                 .ok_or_else(|| invalid(a.declaration, "predicate comparison budget exceeded"))?;
-            for b in &group.patterns[..i] {
-                if a.declaration == b.declaration {
+            for (other, b) in &predicates[..i] {
+                if a.declaration == b.declaration || (name != other && a.def == b.def) {
                     continue;
                 }
                 let reason = if a.width != b.width {

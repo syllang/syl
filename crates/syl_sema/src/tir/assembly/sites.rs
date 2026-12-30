@@ -107,7 +107,7 @@ pub(super) fn collect<'a>(
         ));
     };
     let mut calls = Vec::new();
-    let mut tags = BTreeSet::new();
+    let mut tags = std::collections::BTreeMap::new();
     for arm in arms {
         let HirExprNode::Int(tag) = plain(&arm.value).node else {
             return Err(invalid(
@@ -115,8 +115,14 @@ pub(super) fn collect<'a>(
                 "partition selector needs literal tags",
             ));
         };
-        if !tags.insert(tag) {
-            return Err(invalid(arm.value.span, "duplicate selector tag"));
+        if let Some(previous) = tags.insert(tag, arm.value.span) {
+            return Err(CompileError::lowering_with_related(
+                super::TirError::InvalidAssembly {
+                    reason: "duplicate selector tag".into(),
+                },
+                arm.value.span,
+                [(previous, "first selector tag".into())],
+            ));
         }
         if matches!(&arm.pattern.node,HirExprNode::Ident(s) if s=="default") {
             continue;

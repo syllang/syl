@@ -351,3 +351,31 @@ cell Pair<ON:bool=true>(word:in UInt<8>,y:out Bit) {
         assert!(err.to_string().contains(reason), "{err}");
     }
 }
+
+#[test]
+fn shared_partition_namespace_allows_reuse_but_rejects_other_maps() {
+    let src = r#"
+map base(x:UInt<8>)->Bit = (x and 0xf0) eq 0
+map separate(x:UInt<8>)->Bit = (x and 0xf0) eq 0
+map red(x:UInt<8>)->Bit = (x and 0xf0) eq 0x20
+map alias(x:UInt<8>)->Bit = (x and 0xff) eq 0x21
+@assembly
+@partition(a, i, base, 1)
+@partition(b, j, base, 1)
+cell Pair(i:in UInt<8>,j:in UInt<8>,x:out Bit,y:out Bit){
+   x:=red(i)
+   y:=red(j)
+}
+"#;
+    freeze(analyze(src).design(), None).unwrap();
+    let bad = src.replace("red(j)", "alias(j)");
+    for err_src in [
+        bad.clone(),
+        src.replace("@assembly", "@assembly @disjoint(a, alias)"),
+    ] {
+        let err = freeze(analyze(&err_src).design(), None).unwrap_err();
+        assert!(err.to_string().contains("both match 0x21"), "{err}");
+    }
+    let separate = bad.replace("j, base", "j, separate");
+    freeze(analyze(&separate).design(), None).unwrap();
+}
