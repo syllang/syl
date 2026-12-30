@@ -8,7 +8,7 @@
   },
   "sources": {
     "cores/inorder/prefix.syl": "1e3016f1cf1d4e0c2b03373fb132db055bc28b857bd65dd2617673b7a98aa859",
-    "cores/inorder/v0.syl": "95de51857b97acc7c017f8bd1c982d93d129713f4e8cd4c0b6e8aa2ddc5082c3",
+    "cores/inorder/v0.syl": "a78c339396dbb3ebee94d547976afeb27ab833c73036af1d150421d92d6be314",
     "extensions/fx.syl": "6d78e219c7cda7e1b81112233c17670f9955b4034379c0e51af6a38f59dafbd4",
     "packages/mul/killable_mul_lo.syl": "378b532d88714a78782857ccd977b686780e817e47b60866d45817dbef72cc7b"
   }

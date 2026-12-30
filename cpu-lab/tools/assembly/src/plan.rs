@@ -121,6 +121,15 @@ fn collect(i: &Input, host: &Host) -> Result<Map<String, Binding>> {
             bail!("{at}: {} is not an implementation", install.unit)
         };
         let site = &install.slot;
+        if let Some(b) = slots.values().find(|b| b.op == install.op) {
+            ensure!(
+                b.unit.protocol == unit.protocol
+                    && (matches!(unit.protocol, Protocol::Client | Protocol::Map)),
+                "{at}: incompatible duplicate operation {} at {}",
+                install.op,
+                i.at(&b.install)
+            );
+        }
         // Combinational implementations can share one selector because the
         // decode pass proved them disjoint. Stateful protocols own a slot.
         let shared = *host == Host::V0 && unit.protocol == Protocol::Map;

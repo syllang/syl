@@ -1,36 +1,52 @@
-//! P0 has two admission ports but one physical issue port. Its fixed
+//! P0 has two admission ports but one physical issue port. Its generated
 //! decoder supplies operation selectors rather than instruction bits.
 use crate::{emit::Generated, input::Input, plan::Plan};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 pub fn validate(i: &Input, p: &Plan) -> Result<()> {
-    let slots = &p.slots;
-    for (site, value) in [
-        ("pipe", 0x001c0000),
-        ("iter", 0xfc008000),
-        ("cmd0", 0xfc010000),
-        ("cmd1", 0xfc018000),
-        ("early0", 0xfc000000),
-        ("early1", 0xfc000000),
-    ] {
-        if let Some(b) = slots.get(site) {
+    // The host publishes reserved instruction cubes as a Syl map. Accept
+    // only this restricted ABI and fail closed on other guard expressions.
+    let file = "cores/ooo/base.syl";
+    let src = i
+        .sources
+        .get(file)
+        .context("P0 requires cores/ooo/base.syl")?;
+    let mut lines = src
+        .lines()
+        .enumerate()
+        .map(|(line, s)| (line + 1, s.split("//").next().unwrap().trim()))
+        .filter(|(_, s)| !s.is_empty());
+    ensure!(
+        lines
+            .next()
+            .is_some_and(|(_, s)| s == "map p_base(w: UInt<32>) -> Bit ="),
+        "invalid {file} map signature"
+    );
+    let mut cubes = 0;
+    for (row, line) in lines {
+        let (mask, value) = line
+            .strip_suffix(" or")
+            .unwrap_or(line)
+            .strip_prefix("((w and 0x")
+            .and_then(|s| s.strip_suffix(')'))
+            .and_then(|s| s.split_once(") eq 0x"))
+            .with_context(|| format!("{file}:{row}: unsupported reserved decoder expression"))?;
+        let mask = u32::from_str_radix(mask, 16)?;
+        let value = u32::from_str_radix(value, 16)?;
+        for (id, op) in &i.spec.ops {
             ensure!(
-                b.decode.mask == 0xffff8000 && b.decode.value == value,
-                "{}: incompatible P0 decoder for {site} from {}, required by {}",
-                i.at(&b.op),
-                i.at(&b.install),
-                i.at("@host")
+                (op.value ^ value) & op.mask & mask != 0,
+                "{}: overlapping decode {id} with reserved P0 operation at {file}:{row}",
+                i.at(id)
             );
         }
+        cubes += 1;
     }
-    ensure!(
-        slots.contains_key("iter"),
-        "{}: P0 decoder requires freeze endpoint",
-        i.at("@host")
-    );
+    ensure!(cubes > 0, "empty P0 reserved decoder");
+    let slots = &p.slots;
     if let (Some(a), Some(b)) = (slots.get("early0"), slots.get("early1")) {
         ensure!(
-            a.implementation == b.implementation,
+            a.implementation == b.implementation && a.op == b.op,
             "{}: P0 shares a single issue port with {}",
             i.at(&a.install),
             i.at(&b.install)
@@ -40,9 +56,29 @@ pub fn validate(i: &Input, p: &Plan) -> Result<()> {
 }
 
 pub fn emit(g: &mut Generated, p: &Plan) -> String {
+    g.push(
+        "map p_extension(w: UInt<32>) -> UInt<3> = select priority {",
+        &["@host"],
+    );
+    for (site, code) in [
+        ("early0", 1),
+        ("early1", 1),
+        ("iter", 2),
+        ("cmd0", 3),
+        ("cmd1", 4),
+        ("pipe", 5),
+    ] {
+        if site == "early1" && p.slots.contains_key("early0") {
+            continue;
+        }
+        if let Some(b) = p.slots.get(site) {
+            g.bind(b, &format!("    {} => {code},", b.matches("w")));
+        }
+    }
+    g.push("    default => 0,\n}", &["@host"]);
     let ids = [p.services["write"].provider.as_str()];
     g.push(
-        "cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true>(
+        "cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true, ADD0: bool = true, ADD1: bool = true>(
     clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
     flush: in Bit, advance: in Bit,
     valid: in Bit, ready: out Bit, tag: in UInt<32>,
@@ -69,6 +105,9 @@ pub fn emit(g: &mut Generated, p: &Plan) -> String {
         ("cmd1", "cfu1"),
     ] {
         let Some(b) = p.slots.get(site) else {
+            if site == "iter" {
+                continue;
+            }
             let j = site.strip_prefix("cmd").unwrap();
             g.push(
                 &format!("    cmd_valid{j} := 0\n    count{j} := 0"),
@@ -136,6 +175,22 @@ pub fn emit(g: &mut Generated, p: &Plan) -> String {
             format!("{allow} and not live_{k}")
         };
     }
+    g.push("    signal selected: UInt<32>", &ids);
+    if let Some(b) = p.slots.get("early0").or_else(|| p.slots.get("early1")) {
+        g.bind(
+            b,
+            &format!(
+                "    if ADD0 || ADD1 {{
+        selected := select priority {{ add4_en => {}(lhs, rhs), default => alu, }}
+    }} else {{
+        selected := alu
+    }}",
+                b.name()
+            ),
+        );
+    } else {
+        g.push("    selected := alu", &ids);
+    }
     g.push(
         &format!(
             "    let drain = {allow}
@@ -147,14 +202,8 @@ pub fn emit(g: &mut Generated, p: &Plan) -> String {
         ),
         &ids,
     );
-    if let Some(b) = p.slots.get("early0").or_else(|| p.slots.get("early1")) {
-        g.bind(
-            b,
-            &format!("        capture and add4_en => {}(lhs, rhs),", b.name()),
-        );
-    }
     g.push(
-        "        capture => alu,
+        "        capture => selected,
         default => payload,
     }
     result_valid := not flush and (occupied or not drain)",

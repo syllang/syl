@@ -98,7 +98,11 @@ fn run_sylc(out: &Path, args: &[&str], i: &Input, index: &Value) -> Result<()> {
 
 fn generate(i: &Input, out: &Path, mode: &str) -> Result<()> {
     let version = generator();
-    let key = digest(serde_json::to_vec(&(&version, &i.spec))?);
+    let key = digest(serde_json::to_vec(&(
+        &version,
+        &i.spec,
+        i.sources.get("cores/ooo/base.syl"),
+    ))?);
     let old = read_json(&out.join("build.json")).ok();
     if out.exists() && old.is_none() {
         ensure!(
@@ -271,13 +275,15 @@ fn main() -> Result<()> {
         }
         "build" | "verify" | "generate" => {
             if mode != "generate" {
-                ensure!(
-                    read_json(&lockfile)
-                        .with_context(|| format!("run lock on {}", profile.display()))?
-                        == lock(&i),
-                    "changed dependency, check inputs before refreshing {}",
-                    lockfile.display()
-                );
+                let expected = read_json(&lockfile)
+                    .with_context(|| format!("run lock on {}", profile.display()))?;
+                if expected != lock(&i) {
+                    plan::derive(&i)?;
+                    bail!(
+                        "changed dependency, check inputs before refreshing {}",
+                        lockfile.display()
+                    );
+                }
             }
             generate(&i, Path::new(arg(2)?), mode)
         }

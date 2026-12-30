@@ -54,6 +54,26 @@ pub fn rename(i: &Input, profile: &Path, out: &Path, old: &str, new: &str) -> Re
             && !old.ends_with(".syl"),
         "invalid, conflicting or cross-package rename"
     );
+    // The profile is the transaction boundary. Refuse a package edit
+    // which would leave any sibling root with a broken name or lock.
+    if let Some(package) = def.file.strip_suffix(".pkg") {
+        for entry in fs::read_dir(&i.base)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "profile")
+                && path.canonicalize()? != profile.canonicalize()?
+            {
+                let sibling = fs::read_to_string(&path)?;
+                for line in sibling.lines() {
+                    let mut tokens = line.split('#').next().unwrap().split_whitespace();
+                    ensure!(
+                        tokens.next() != Some("use") || tokens.next() != Some(package),
+                        "shared package {package} is also used by {}, rename refused before editing",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
     let lockfile = profile.with_extension("lock");
     ensure!(
         read_json(&lockfile)? == lock(i),
