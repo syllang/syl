@@ -39,7 +39,7 @@ def build(root, name, text, reject=None):
     return out
 
 
-def exercise(out, opcode, latency, assembled=False):
+def exercise(out, opcode, latency, native=False):
     words = PROGRAM.copy()
     for index, rd, lhs in [(2, 3, 1), (3, 4, 3), (7, 7, 1)]:
         words[index] = opcode | 2 << 10 | lhs << 5 | rd
@@ -56,7 +56,7 @@ def exercise(out, opcode, latency, assembled=False):
                for r in rows if r[0] == 'COMMIT']
     expect = [(0, 1, 11, 0), (4, 2, 7, 0)]
     if latency:
-        first, second = (11 ^ 7, (11 ^ 7) ^ 7) if assembled else (3, -5)
+        first, second = (11 ^ 7, (11 ^ 7) ^ 7) if native else (3, -5)
         expect.extend([(8, 3, first, 0), (12, 4, second, 0),
                        (16, 5, second * 7, 0), (20, 6, second * 7 + 11, 0),
                        (24, 1, 0x8000001c, 0), (32, 7, 0x8000001c, 0), (36, 0, 0, 0)])
@@ -77,7 +77,6 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--native', type=Path, help='C sample profiles/c/bindings/extra.syl')
-    parser.add_argument('--assembly', type=Path, help='B sample profiles/b/p.profile output')
     args = parser.parse_args()
     root = args.work.resolve()
     root.mkdir(parents=True)
@@ -99,18 +98,18 @@ def main():
         out = root / 'native'
         subprocess.run([sys.executable, '-IB', INSTALL, '--native', args.native,
                         '--work', out], check=True)
-        exercise(out, spec['opcode'], 1, assembled=True)
+        exercise(out, spec['opcode'], 1, native=True)
         conflict = root / 'collision_test.syl'
         conflict.write_text(args.native.read_text().replace('0xfc020000', '0xfc000000'))
         clash = subprocess.run([sys.executable, '-IB', INSTALL, '--native', conflict,
                                 '--work', root/'collision'], text=True, capture_output=True)
         (root / 'conflict.log').write_text(clash.stderr)
-        check(clash.returncode != 0 and 'extra.syl' in clash.stderr, clash.stderr)
-    if args.assembly:
-        out = root / 'assembled'
-        subprocess.run([sys.executable, '-IB', INSTALL, '--assembly', args.assembly,
-                        '--work', out], check=True)
-        exercise(out, spec['opcode'], 1, assembled=True)
+        check(clash.returncode != 0 and 'extra.syl' in clash.stderr and 'p0.syl' in clash.stderr,
+              clash.stderr)
+        conflict = subprocess.run([sys.executable, '-IB', INSTALL, SAMPLE / 'profile_test.toml',
+                                   '--native', args.native, '--work', root / 'double'],
+                                  text=True, capture_output=True)
+        check(conflict.returncode != 0 and 'same execution slot' in conflict.stderr, conflict.stderr)
     exercise(build(root, 'uninstalled', 'lq=8\nsq=8\n'), spec['opcode'], 0)
     build(root, 'overlap', text.replace('0xfc020000', '0x00100000'), 'conflicts')
     build(root, 'late', text.replace('latency = 3', 'latency = 0'), 'latency expects')

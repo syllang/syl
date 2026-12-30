@@ -79,33 +79,12 @@ opcode conflict, latency range and a missing implementation, run
 python3 -IB cpu-lab/tests/parallax/install_test.py --work /tmp/p2-install-check
 ```
 
-## Using the B assembler
-
-A built `syl-assembly` with host P support can supply the same arithmetic
-slot. Use the assembly profile to declare the operation and choose its
-implementation. See `cpu-lab/profiles/b/README.md` for package syntax.
-A queue-only TOML may accompany `--assembly`. Declaring the operation
-twice is an error.
-
-```sh
-(cd cpu-lab && syl-assembly build profiles/b/p.profile /tmp/p2-binding)
-python3 -IB cpu-lab/cores/parallax/install.py --assembly /tmp/p2-binding --work /tmp/p2-assembled
-python3 -IB cpu-lab/tests/parallax/install_test.py --assembly /tmp/p2-binding --work /tmp/p2-b-check
-```
-
-The adapter reads the P plan's `alu` slot and stages the selected map
-and `bindings/extra.syl`. The generated `p_two_read` and `p_execute`
-supply the only decode and operation definitions. A zero-delay map
-gets one result register. This adapter imports just that slot. The
-host keeps its six-stage multiplier, memory, branch and integer paths.
-The assembly test targets the supplied XOR profile. Use a package-specific
-oracle for other operations.
-
 ## Using a native C assembly binding
 
 Use the compiler with native assembly support and the task 12 base selector
-and FX package. Point `SYLC` at the compiler's absolute path. As with B, a
-queue-only TOML may be supplied. The installer puts the extra map into
+and FX package. Point `SYLC` at the compiler's absolute path. A TOML file may supply
+queue sizes alongside `--native`. Declaring `[operation]` as well would
+request the same slot twice and is rejected. The installer puts the extra map into
 `bindings/extra.syl`, imports the original `PDecode` assembly for recognition
 and uses `p_execute` for the operation. The registered result takes one
 advancing edge. P2 restricts the slot to words with bit 31 set. Repeat

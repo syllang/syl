@@ -20,14 +20,10 @@ def binding(cell, opcode, latency, native=False):
         decoder = 'signal operation: UInt<3>\n    place PDecode(w: decode_word, operation: operation)\n    '
         match = 'decode_word[31] and (operation eq 6)'
         compute = 'result := p_execute(issue_word, lhs, rhs)'
-    elif cell:
+    else:
         imports = f'use extension.operation.{cell}'
         match = f'decode_word[31:15] eq {opcode >> 15}'
         compute = f'place {cell}(lhs: lhs, rhs: rhs, value: result)'
-    else:
-        imports = 'use bindings.extra.p_two_read\nuse bindings.extra.p_execute'
-        match = 'p_two_read(decode_word)'
-        compute = 'result := p_execute(issue_word, lhs, rhs)'
     return f"""use cores.parallax.multiply.LaMul
 use packages.mul.killable_mul_lo.MulLoDelay
 {imports}
@@ -74,28 +70,15 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def install(config, work, assembly=None, native=None, dependencies=()):
+def install(config, work, native=None, dependencies=()):
     spec = tomllib.loads(config.read_text()) if config else {}
     require(not spec.keys() - {'lq', 'sq', 'operation'}, 'unknown profile field')
     lq, sq = spec.get('lq', 8), spec.get('sq', 8)
     require(type(lq) is int and 1 <= lq <= 32, 'lq expects 1..32')
     require(type(sq) is int and 1 <= sq <= 16, 'sq expects 1..16')
     op = spec.get('operation')
-    require(not (assembly and native), 'choose just one binding')
     if native:
         require(op is None, 'both operation and native binding request the same execution slot')
-    if assembly:
-        require(op is None, 'both operation and assembly request the same execution slot')
-        plan = json.loads((assembly / 'plan.json').read_text())
-        require(plan['host'] == 'P', 'assembly requires host P')
-        slot = plan['slots']['alu']
-        decode, unit = slot['decode'], slot['unit']
-        require(decode['mask'] == 0xffff8000 and decode['value'] >= 0x80000000 and
-                decode['operands'] == 2 and decode['effect'] == 'gpr', 'expected custom R type')
-        require(unit['protocol'] == 'Map' and unit['latency'] == 0, 'expected combinational map')
-        require(slot['read'] == [0, 1] and slot['destination'] == 0, 'expected two reads and one write')
-        require(re.fullmatch(r'[a-zA-Z_]\w*(\.[a-zA-Z_]\w*)+', unit['circuit']), 'invalid map name')
-        implementation = '/'.join(unit['circuit'].split('.')[:-1]) + '.syl'
     if op is not None:
         require(isinstance(op, dict) and set(op) == {'opcode', 'latency', 'cell', 'source'},
                 'one operation requires opcode, latency, cell, source')
@@ -112,7 +95,7 @@ def install(config, work, assembly=None, native=None, dependencies=()):
     work.mkdir(parents=True)
     paths = {}
     inputs = ['cores/parallax/' + p.name for p in HERE.glob('*.syl')
-              if (op is None and not assembly and not native) or p.name != 'profile.syl']
+              if (op is None and not native) or p.name != 'profile.syl']
     inputs += ['cores/lsu/lsu.syl', 'cores/lsu/queue.syl', 'packages/mul/killable_mul_lo.syl']
     if native:
         inputs += ['extensions/fx.syl', 'cores/ooo/base.syl']
@@ -133,16 +116,6 @@ def install(config, work, assembly=None, native=None, dependencies=()):
         paths['extension/operation.syl'] = str(source)
         (work / 'cores/parallax/profile.syl').write_text(binding(cell, opcode, latency))
         paths['cores/parallax/profile.syl'] = str(config)
-    if assembly:
-        for name in ['bindings/extra.syl', implementation]:
-            src = assembly / 'src' / name
-            target = work / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            require(not target.exists(), f'{name} shadows host source')
-            shutil.copyfile(src, target)
-            paths[name] = str(src)
-        (work / 'cores/parallax/profile.syl').write_text(binding(None, None, 1))
-        paths['cores/parallax/profile.syl'] = str(assembly / 'plan.json')
     if native:
         (work / 'bindings').mkdir()
         for name, src in [('p0', LAB / 'profiles/c/bindings/p0.syl'), ('extra', native)]:
@@ -160,14 +133,12 @@ def install(config, work, assembly=None, native=None, dependencies=()):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('config', type=Path, nargs='?')
-    parser.add_argument('--assembly', type=Path)
     parser.add_argument('--native', type=Path)
     parser.add_argument('--dependency', action='append', default=[])
     parser.add_argument('--work', type=Path, required=True)
     args = parser.parse_args()
     try:
         install(args.config and args.config.resolve(), args.work.resolve(),
-                args.assembly and args.assembly.resolve(),
                 args.native and args.native.resolve(), args.dependency)
     except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as exc:
-        parser.error(f'{args.config}: {exc}')
+        parser.error(f'{args.config or args.native or args.work}: {exc}')
