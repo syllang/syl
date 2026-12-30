@@ -99,6 +99,10 @@ impl Builder<'_> {
             E::PartSelect { value, base, width } => {
                 let a = self.expr(value, 0)?;
                 let b = self.expr(base, 0)?;
+                #[cfg(feature = "fast-part-select")]
+                if a.width > 64 && *width <= 64 {
+                    return self.part_word(a, b, *width);
+                }
                 let v = if a.width.max(b.width) > 64 {
                     self.wide_shift(B::Shr, a, b)?
                 } else {

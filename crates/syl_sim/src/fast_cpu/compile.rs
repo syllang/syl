@@ -1,5 +1,7 @@
 mod expr;
 mod order;
+#[cfg(feature = "fast-part-select")]
+mod part_select;
 mod product;
 use super::{FastOp as Op, FastProgram, mask};
 use crate::runtime::signed;
