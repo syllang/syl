@@ -88,3 +88,58 @@ cell QueueLsu<LQ: nat = 8, SQ: nat = 8>(
     done_valid := finished
     idle := quiet and empty
 }
+
+bundle IssuedMemory {
+    tag: UInt<32>,
+    addr: UInt<32>,
+    data: UInt<32>,
+    store: Bit,
+    size: UInt<2>,
+    positive: Bit,
+    device: Bit,
+}
+
+// Optional issue register cuts the combinational path from operand selection
+// through address generation to the store probes. ROB grants still apply to
+// the queue, never to the pending instruction in the input stage.
+cell PipedLsu<LQ: nat = 8, SQ: nat = 8>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    flush: in Bit, valid: in Bit, tag: in UInt<32>, addr: in UInt<32>,
+    data: in UInt<32>, store: in Bit, size: in UInt<2>,
+    unsigned_load: in Bit, device: in Bit,
+    head_valid: in Bit, head_tag: in UInt<32>, done_ready: in Bit,
+    cmd_ready: in Bit, rsp_valid: in Bit, rsp_data: in UInt<32>, rsp_err: in Bit,
+    ready: out Bit, done_valid: out Bit, done_tag: out UInt<32>,
+    done_data: out UInt<32>, done_err: out Bit, consumed: out Bit,
+    cmd_valid: out Bit, cmd_write: out Bit, cmd_addr: out UInt<32>,
+    cmd_data: out UInt<32>, cmd_mask: out UInt<4>, rsp_ready: out Bit,
+    drained: out Bit, store_error: out Bit, idle: out Bit,
+) {
+    reg occupied: Bit reset(rst, 0)
+    reg packet: IssuedMemory reset(rst, zero<IssuedMemory>())
+    signal pending: IssuedMemory := IssuedMemory {
+        tag: tag, addr: addr, data: data, store: store,
+        size: size, positive: unsigned_load, device: device,
+    }
+    signal accept: Bit
+    signal quiet: Bit
+    signal enabled: Bit := not rst and not flush
+    signal vacancy: Bit := enabled and (not occupied or accept)
+    signal insert: Bit := valid and vacancy
+    next occupied := insert or (enabled and occupied and not accept)
+    next packet := select priority { insert => pending, default => packet, }
+    ready := vacancy
+    idle := quiet and not occupied
+
+    place QueueLsu<LQ, SQ>(
+        clk: clk, rst: rst, flush: flush, valid: occupied,
+        tag: packet.tag, addr: packet.addr, data: packet.data, store: packet.store,
+        size: packet.size, unsigned_load: packet.positive, device: packet.device,
+        head_valid: head_valid, head_tag: head_tag, done_ready: done_ready,
+        cmd_ready: cmd_ready, rsp_valid: rsp_valid, rsp_data: rsp_data, rsp_err: rsp_err,
+        ready: accept, done_valid: done_valid, done_tag: done_tag, done_data: done_data,
+        done_err: done_err, consumed: consumed, cmd_valid: cmd_valid, cmd_write: cmd_write,
+        cmd_addr: cmd_addr, cmd_data: cmd_data, cmd_mask: cmd_mask, rsp_ready: rsp_ready,
+        drained: drained, store_error: store_error, idle: quiet,
+    )
+}

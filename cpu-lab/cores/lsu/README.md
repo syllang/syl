@@ -78,3 +78,15 @@ prior ROB head grants and progress over 1400 cycles. The host can authorize
 a checked RAM store before the retirement sample. The final program loop
 never terminates, so the test reports outstanding grants at the observation
 boundary. The separate finite tests check complete drain.
+
+For a registered boundary after address generation, use
+`cores.lsu.queue.PipedLsu<LQ,SQ>`. It adds one input slot before the queues.
+A simultaneous release and replacement is allowed. Flush suppresses both
+input acceptance and transfer from that slot. The downstream engine retains
+its existing irrevocable obligations. Use the same port list as QueueLsu.
+This choice changes issue latency and available buffering. Compare the
+configurations separately.
+
+```sh
+python3 -IB cpu-lab/tests/lsu/test_pipe.py --out /tmp/lsu-pipe
+```
