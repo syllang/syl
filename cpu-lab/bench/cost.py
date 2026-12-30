@@ -139,6 +139,20 @@ def evaluate(lab, out, candidate, host, variant, route=False):
     })
 
 
+
+def discard_rebuildable(directory):
+    artifacts = {
+        str(path.relative_to(directory)): digest(path)
+        for path in (
+            directory / "rtl/bench", directory / "xc7/dut.sv",
+            directory / "ecp5/placed.json", directory / "ecp5/synthesis.json",
+            directory / "ecp5/dut.sv",
+        ) if path.is_file()
+    }
+    write_json(directory / "rebuildable_digests.json", artifacts)
+    for relative in artifacts:
+        (directory / relative).unlink()
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lab", required=True, type=Path)
@@ -147,8 +161,12 @@ def main():
     parser.add_argument("--host", required=True, choices=("V0", "P0", "D"))
     parser.add_argument("--profile", required=True, choices=("base", "slow", "sync", "single", "fixed"))
     parser.add_argument("--route", action="store_true")
+    parser.add_argument("--compact", action="store_true")
     args = parser.parse_args()
-    evaluate(args.lab.resolve(), args.output.resolve(), args.candidate, args.host, args.profile, args.route)
+    output = args.output.resolve()
+    evaluate(args.lab.resolve(), output, args.candidate, args.host, args.profile, args.route)
+    if args.compact:
+        discard_rebuildable(output)
 
 
 if __name__ == "__main__":

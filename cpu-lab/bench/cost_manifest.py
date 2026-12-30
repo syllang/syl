@@ -34,7 +34,7 @@ def make(identities, hosts):
                 "outputs": [
                     "trial/design.sv", "trial/metrics.json", "trial/workload.json",
                     "trial/endpoint.json", "trial/xc7/mapped.json", "trial/xc7/tool.json",
-                    "trial/ecp5/report.json", "trial/ecp5/tools.json",
+                    "trial/ecp5/report.json", "trial/ecp5/tools.json", "trial/rebuildable_digests.json",
                 ],
                 "required_metrics": METRICS,
                 "metrics_file": "trial/metrics.json",
@@ -45,7 +45,7 @@ def make(identities, hosts):
                     candidate: {
                         "argv": [
                             "python3", "-B", "bench/cost.py", "--lab", ".", "--output", "trial",
-                            "--candidate", candidate, "--host", host, "--profile", profile, "--route",
+                            "--candidate", candidate, "--host", host, "--profile", profile, "--route", "--compact",
                         ],
                     } for candidate in variants
                 },

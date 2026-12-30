@@ -62,7 +62,7 @@ def check_identity(meta, freeze):
     expected = freeze["platforms"][meta["platform"]]
     return (
         meta["model"] == freeze["model"]
-        and meta["revision"] == expected["revision"]
+        and meta["revision"] == expected.get("task_revisions", {}).get(meta["task"], expected["revision"])
         and meta.get("upstream") == expected["upstream"]
         and meta["question_sha256"] == freeze["questions"][meta["task"]]
         and meta["host"]["tools"] == expected["tools"]
