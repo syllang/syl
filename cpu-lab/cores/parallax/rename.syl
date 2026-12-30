@@ -1,0 +1,75 @@
+// Speculative mappings take precedence until recovery. Initially all
+// architectural registers read p0. Architectural r0 never gets renamed.
+cell LaRename(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>, flush: in Bit,
+    dispatch: in Bit, src_a: in UInt<5>, src_b: in UInt<5>, dest: in UInt<5>,
+    src_p: out UInt<6>, src_q: out UInt<6>, dest_p: out UInt<6>, space: out Bit,
+    commit: in Bit, rd: in UInt<5>, phys: in UInt<6>,
+) {
+    mem rat: [32] UInt<6>
+    mem arat: [32] UInt<6>
+    reg dirty: UInt<32> reset(rst, 0)
+    reg valid: UInt<32> reset(rst, 0)
+    reg owned: UInt<64> reset(rst, 1)
+    reg committed: UInt<64> reset(rst, 1)
+    signal allocate: Bit := dispatch and (dest != 0)
+    signal update: Bit := commit and (rd != 0)
+    signal fresh: UInt<64> := not owned and (owned + 1)
+    signal number: UInt<6>
+    number[0] := (fresh and 0xaaaaaaaaaaaaaaaa) != 0
+    number[1] := (fresh and 0xcccccccccccccccc) != 0
+    number[2] := (fresh and 0xf0f0f0f0f0f0f0f0) != 0
+    number[3] := (fresh and 0xff00ff00ff00ff00) != 0
+    number[4] := (fresh and 0xffff0000ffff0000) != 0
+    number[5] := fresh[63:32] != 0
+    space := fresh != 0
+    src_p := select priority {
+        dirty[src_a] => rat[src_a], valid[src_a] => arat[src_a], default => 0,
+    }
+    src_q := select priority {
+        dirty[src_b] => rat[src_b], valid[src_b] => arat[src_b], default => 0,
+    }
+    dest_p := select priority { dest eq 0 => 0, default => number, }
+    mem_write(rat, clk, allocate, dest, number)
+    mem_write(arat, clk, update, rd, phys)
+    next dirty := select priority {
+        flush => 0, allocate => dirty or (UInt<32>(1) << dest), default => dirty,
+    }
+    next valid := select priority {
+        update => valid or (UInt<32>(1) << rd), default => valid,
+    }
+    signal retired: UInt<64> := select priority {
+        update and valid[rd] => UInt<64>(1) << arat[rd], default => 0,
+    }
+    signal added: UInt<64> := select priority {
+        allocate => fresh, default => 0,
+    }
+    next committed := select priority {
+        update => (committed and not retired) or (UInt<64>(1) << phys),
+        default => committed,
+    }
+    next owned := select priority {
+        flush => committed, default => (owned and not retired) or added,
+    }
+    assert(owned[0] and committed[0], "p0 was freed")
+    assert((committed and not owned) eq 0, "committed physical register became free")
+    assert(not allocate or (number != 0), "physical register exhausted")
+    assert(not update or (owned[phys] and not committed[phys]), "invalid commit mapping")
+}
+
+// Order circular slot masks relative to the ROB head.
+map oldest(mask: UInt<16>, head: UInt<4>) -> UInt<16> =
+    (mask and (UInt<16>(0xffff) << head))
+
+cell LaPick(mask: in UInt<16>, head: in UInt<4>, one: out UInt<16>, slot: out UInt<4>) {
+    signal upper: UInt<16> := oldest(mask, head)
+    signal candidates: UInt<16> := select priority {
+        upper != 0 => upper, default => mask,
+    }
+    signal first: UInt<16> := candidates and (UInt<16>(0) - candidates)
+    one := first
+    slot[0] := (first and 0xaaaa) != 0
+    slot[1] := (first and 0xcccc) != 0
+    slot[2] := (first and 0xf0f0) != 0
+    slot[3] := first[15:8] != 0
+}
