@@ -48,7 +48,9 @@ fn deterministic_batch_flags_and_legacy_output() {
         "batch",
         "--no-gpu-cache",
     ]);
-    assert_eq!(ref_out.replace("cpu-ref", "cpu-simd"), simd);
+    let (summary, reason) = simd.split_once(" reason=").unwrap();
+    assert_eq!(ref_out.trim_end().replace("cpu-ref", "cpu-simd"), summary);
+    assert_eq!(reason.trim_end(), r#""CPU SIMD crossover""#);
     assert!(simd.starts_with("Top backend=cpu-simd batch=16 cycles=7 seed=123 digest="));
     let cold = run(&[
         "--batch",
@@ -230,4 +232,47 @@ fn cuda_probe_arch_and_cache_behavior_through_cli() {
     let disabled = run(&["--no-gpu-cache"], &envs);
     success(&disabled);
     assert_eq!(misses.stdout, disabled.stdout);
+}
+
+#[test]
+fn wide_product_uses_jit_and_unsupported_division_explains_fallback() {
+    let p = TestProject::new();
+    let run = |backend| {
+        p.run(
+            "",
+            &[
+                "sim",
+                "top.syl",
+                "--top",
+                "Top",
+                "--cycles",
+                "1024",
+                "--backend",
+                backend,
+            ],
+        )
+    };
+    let source =
+        |op| format!("cell Top(a:in UInt<128>, b:in UInt<128>)->q:UInt<128>{{q:=a {op} b}}");
+    p.write("top.syl", &source("*"));
+    for backend in ["cpu-jit", "auto"] {
+        let out = run(backend);
+        success(&out);
+        assert!(String::from_utf8_lossy(&out.stdout).contains("backend=cpu-jit"));
+    }
+    p.write("top.syl", &source("/"));
+    let forced = run("cpu-jit");
+    failure(&forced);
+    let detail = "unsupported wide arithmetic operation Div (128 and 128 bits, result 128 bits)";
+    assert!(
+        String::from_utf8_lossy(&forced.stderr).contains(detail),
+        "{forced:?}"
+    );
+    let auto = run("auto");
+    success(&auto);
+    let summary = String::from_utf8_lossy(&auto.stdout);
+    assert!(
+        summary.contains("backend=cpu-ref") && summary.contains(detail),
+        "{summary}"
+    );
 }

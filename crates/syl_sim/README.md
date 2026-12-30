@@ -231,9 +231,12 @@ The fast path runs in two-state mode, initializes storage to zero and projects `
 to zero. It supports a single external clock, synchronous resets, register updates, RAM words
 up to 64 bits, fixed packed slices and clocked assertions. Wider packed buses use multiple
 limbs. Compilation returns an error for unsupported operations such as wide division, dynamic
-packed indexing or external cells. Wide addition, bitwise logic and equality use little-endian
-limbs. On an assertion failure, `tick` returns the tile-local lane and one-based edge before
-committing the sequential updates. Add the tile offset to recover the global trajectory index.
+packed indexing or external cells. Wide addition, multiplication, bitwise logic and
+equality use little-endian limbs. Products retain the low bits at the expression width after
+operand extension. For two zero-extended 64-bit operands, the JIT can compute either half
+of the 128-bit product independently. On an assertion failure, `tick` returns the tile-local
+lane and one-based edge before committing the sequential updates. Add the tile offset to
+recover the global trajectory index.
 
 ## Single trajectories
 
@@ -254,7 +257,9 @@ parent pins, and parent and member storage sample the same old state.
 
 `select_backend` uses the explicit GPU availability and cache-hit observations in
 `BackendRequest`. `select_local_backend` obtains those observations on the host and retains
-the selected program for repeated calls to `LocalBackend::run`. `run_batch` executes an
+the selected program for repeated calls to `LocalBackend::run`. Its `selection.backend` names
+the actual engine. The owned string `selection.reason` explains the routing decision,
+including compilation failures that caused a fallback. Automatic batch routing in `sylc sim` reports both fields. `run_batch` executes an
 explicitly resolved backend. `BatchOptions` defaults to two-state execution. The reference
 backend also accepts four-state execution. Setting `fail_on_x` requires four-state checks on
 sampled assertions and settled outputs. Accelerated backends require two-state mode and

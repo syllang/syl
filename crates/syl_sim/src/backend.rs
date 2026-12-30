@@ -39,7 +39,7 @@ pub enum ResolvedBackend {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BackendSelection {
     pub backend: ResolvedBackend,
-    pub reason: &'static str,
+    pub reason: String,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -153,7 +153,7 @@ pub(crate) enum Program<J> {
 }
 
 impl<J> Program<J> {
-    fn selection(&self, reason: &'static str) -> BackendSelection {
+    fn selection(&self, reason: String) -> BackendSelection {
         let backend = match self {
             Self::Reference => ResolvedBackend::CpuRef,
             Self::Jit(_) => ResolvedBackend::CpuJit,
@@ -208,8 +208,8 @@ pub fn select_local_backend<'d>(
     let (program, reason) = match program {
         Program::Jit(fast) => match crate::JitProgram::compile(d, &fast) {
             Ok(jit) => (Program::Jit(Box::new(jit)), reason),
-            Err(_) if r.choice == SimBackendChoice::Auto => {
-                (Program::Simd(fast), "native JIT unavailable")
+            Err(e) if r.choice == SimBackendChoice::Auto => {
+                (Program::Simd(fast), format!("native JIT unavailable: {e}"))
             }
             Err(e) => return Err(e.to_string()),
         },
@@ -231,9 +231,9 @@ fn select(
     d: &SimDesign,
     r: &BackendRequest,
     gpu: impl FnOnce(&str, bool) -> Result<bool, String>,
-) -> Result<(Program<FastProgram>, &'static str), String> {
+) -> Result<(Program<FastProgram>, String), String> {
     use SimBackendChoice as C;
-    let cpu = |reason| Ok((Program::Reference, reason));
+    let cpu = |reason: &str| Ok((Program::Reference, reason.to_owned()));
     if r.batch == 0 {
         return Err("--batch must be at least 1".into());
     }
@@ -266,7 +266,12 @@ fn select(
             || (r.choice == C::CpuSimd && r.cpu_mode == CpuSimdMode::Auto))
     {
         match crate::FastFamilyProgram::new(d) {
-            Ok(p) => return Ok((Program::Family(Box::new(p)), "intra-trace family SIMD")),
+            Ok(p) => {
+                return Ok((
+                    Program::Family(Box::new(p)),
+                    "intra-trace family SIMD".into(),
+                ));
+            }
             Err(e) if r.cpu_mode == CpuSimdMode::Family => return Err(e.to_string()),
             Err(_) => {}
         }
@@ -280,17 +285,17 @@ fn select(
                 if r.choice == C::CpuJit
                     || (!forced_simd && r.choice == C::Auto && r.batch == 1) =>
             {
-                return Ok((Program::Jit(program), "native single trajectory"));
+                return Ok((Program::Jit(program), "native single trajectory".into()));
             }
             Ok(program) if r.choice == C::CpuSimd || forced_simd => {
-                return Ok((Program::Simd(program), "explicit cpu-simd"));
+                return Ok((Program::Simd(program), "explicit cpu-simd".into()));
             }
             Ok(program) => Some(program),
             Err(e) if r.choice == C::CpuJit => return Err(format!("cpu-jit: {e}")),
             Err(e) if r.choice == C::CpuSimd || forced_simd => {
                 return Err(format!("cpu-simd: {e}"));
             }
-            Err(_) => return cpu("design outside CPU SIMD subset"),
+            Err(e) => return cpu(&format!("design outside accelerated CPU subset: {e}")),
         }
     } else {
         None
@@ -321,16 +326,22 @@ fn select(
             } else {
                 None
             };
-            Ok(reason.map(|reason| (Program::Cuda(p), reason)))
+            Ok(reason.map(|reason| (Program::Cuda(p), reason.to_owned())))
         };
         match candidate() {
             Ok(Some(selection)) => return Ok(selection),
             Err(e) if r.choice == C::GpuCuda => return Err(e),
-            _ => {}
+            Err(e) => {
+                return Ok((
+                    Program::Simd(simd.expect("auto CPU candidate")),
+                    format!("CUDA unavailable: {e}"),
+                ));
+            }
+            Ok(None) => {}
         }
     }
     Ok((
         Program::Simd(simd.expect("auto CPU candidate")),
-        "CPU SIMD crossover",
+        "CPU SIMD crossover".into(),
     ))
 }
