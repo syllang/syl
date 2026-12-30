@@ -1,4 +1,4 @@
-use crate::{Result, device::Access};
+use crate::{Result, device::Access, plan::Plan};
 use std::path::Path;
 use syl_session::{
     AnalysisHost, ProjectConfig,
@@ -67,21 +67,16 @@ ports!(
 );
 
 impl Ports {
-    pub fn compile(&self, design: &SimDesign, phase: &str) -> Result<JitStepper> {
-        Ok(match phase {
-            "full" => JitStepper::new(design)?,
-            "requests" => JitStepper::with_requests(
-                design,
-                &[
-                    self.mem_valid,
-                    self.mem_addr,
-                    self.mem_size,
-                    self.mem_store,
-                    self.mem_wdata,
-                ],
-            )?,
-            _ => return Err(format!("unknown phase {phase}").into()),
-        })
+    pub fn compile(&self, design: &SimDesign, plan: &Plan) -> Result<JitStepper> {
+        let outputs = [
+            self.mem_valid,
+            self.mem_addr,
+            self.mem_size,
+            self.mem_store,
+            self.mem_wdata,
+        ];
+        let requests = (plan.request_plan != "full").then_some(outputs.as_slice());
+        Ok(JitStepper::with_options(design, requests, plan.options)?)
     }
 
     #[inline]

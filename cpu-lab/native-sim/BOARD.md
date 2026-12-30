@@ -17,3 +17,9 @@ Use a dedicated output directory per run. A cycle limit permits a successful pre
 - `SYL_BOARD_DEVICE=byte` uses a byte loop instead of direct little-endian RAM accesses.
 - `SYL_BOARD_RESTART=1` in hot mode runs twice, restoring the initial JIT state and loading a fresh board. It verifies both runs agree and reports the second timing.
 - `SYL_BOARD_PROFILE=1` adds intrusive per-stage clock reads. Response time includes reading the request and driving its reply. Device time includes stability checks and writes. Observation time includes all event checksums. Exclude these runs from speed comparisons.
+
+## Optional JIT passes
+
+Leave `SYL_BOARD_OPT` unset or empty for the unoptimized schedule. Supply a comma-separated subset of `sparse,bits,lazy,dedup,writeback` to select passes. Unknown, repeated or incompatible flags fail. The `bits` pass requires `sparse`. The summary records the list as `opt` and the actual request strategy as `request_plan`. In requests mode the usual strategy is `static`. With `sparse`, the `sparse-shared` strategy shares a single incremental schedule and cache across both settles, without a separate static request slice.
+
+Profiling adds dynamic JIT operation counts in `arithmetic_counts` for multiply, high multiply, divide and remainder, in that order. These count executed FastOps during timed cycles, including both settles and edge work. The final PC sample is excluded. Disabled counters are zero.

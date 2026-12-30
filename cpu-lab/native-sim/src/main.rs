@@ -2,10 +2,12 @@
 mod device;
 mod events;
 mod frontend;
+mod plan;
 
 use device::{BASE, Board};
 use events::{Counts, Events, First};
 use frontend::Ports;
+use plan::Plan;
 use serde::Serialize;
 use serde_json::json;
 use std::{env, fs, ops::Range, path::PathBuf, time::Instant};
@@ -17,6 +19,7 @@ struct Options {
     lab: PathBuf,
     cache: bool,
     phase: String,
+    plan: Plan,
     images: PathBuf,
     out: PathBuf,
     limit: u64,
@@ -59,9 +62,8 @@ impl Options {
                 _ => Err(format!("invalid {key}").into()),
             }
         };
-        if !var("SYL_BOARD_OPT")?.is_empty() {
-            return Err("this build has no SYL_BOARD_OPT options".into());
-        }
+        let profile = flag("SYL_BOARD_PROFILE")?;
+        let plan = Plan::parse(&args[3], &var("SYL_BOARD_OPT")?, profile)?;
         let restart = flag("SYL_BOARD_RESTART")?;
         if restart && args[7] != "hot" {
             return Err("restart requires hot mode".into());
@@ -80,7 +82,8 @@ impl Options {
                 "byte" => true,
                 _ => return Err("invalid SYL_BOARD_DEVICE".into()),
             },
-            profile: flag("SYL_BOARD_PROFILE")?,
+            profile,
+            plan,
             restart,
         })
     }
@@ -103,6 +106,7 @@ struct Run {
     counts: Counts,
     cycles: u64,
     jit_edges: u64,
+    arithmetic_counts: [u64; 4],
     first_ns: u64,
     hot_ns: u64,
     pc: u64,
@@ -246,8 +250,11 @@ fn run<const PROFILE: bool>(
     if cycle != s.cycle() {
         return Err("edge count mismatch".into());
     }
+    // Exclude the post-timing PC sample from dynamic execution counts.
+    let arithmetic_counts = s.arithmetic_counts();
     s.settle();
     Ok(Run {
+        arithmetic_counts,
         counts: events.finish(cycle)?,
         cycles: cycle,
         jit_edges: s.cycle(),
@@ -274,7 +281,7 @@ fn main() -> Result<()> {
     let ports = Ports::bind(&design)?;
     let jit = Instant::now();
     let mut s = ports
-        .compile(&design, &opts.phase)
+        .compile(&design, &opts.plan)
         .map_err(|e| format!("forced cpu-jit (no fallback): {e}"))?;
     let jit_ns = jit.elapsed().as_nanos() as u64;
     let frontend_ns = (jit - start).as_nanos() as u64;
@@ -310,7 +317,8 @@ fn main() -> Result<()> {
         return Err("restart diverged from initial execution".into());
     }
     let mut report = json!({
-        "engine":s.backend(),"fallback":null,"cache":opts.cache,"phase":opts.phase,"opt":[],
+        "engine":s.backend(),"fallback":null,"cache":opts.cache,"phase":opts.phase,"opt":opts.plan.flags,
+        "request_plan":opts.plan.request_plan,
         "code_bytes":s.code_bytes(),"frontend_ns":frontend_ns,"jit_ns":jit_ns,
         "compile_ns":frontend_ns+jit_ns,"mode":opts.mode,"raw_start":opts.raw.start,"raw_end":opts.raw.end,
         "threads":1,"init":"zero","assertions":true,"restart":opts.restart,
