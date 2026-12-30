@@ -260,3 +260,30 @@ cell Top(narrow:in Bit,small:in UInt<8>,backup:in UInt<8>,chosen:in UInt<8>,y:ou
         );
     }
 }
+
+#[test]
+fn policy_types_are_nominal_within_each_service() {
+    let src = r#"
+struct One { capacity: nat, rank: nat }
+struct Two { capacity: nat, rank: nat }
+const primary = One { capacity: 2, rank: 0 }
+const fallback = Two { capacity: 2, rank: 1 }
+@assembly
+@offer(a, first, primary)
+@offer(a, second, fallback)
+@request(a, y)
+cell Top(first:in Bit,second:in Bit,y:out Bit) {}
+"#;
+    let err = freeze(analyze(src).design(), None).unwrap_err();
+    assert!(
+        err.diagnostic()
+            .message
+            .contains("same declared struct type")
+    );
+    assert_eq!(err.diagnostic().related.len(), 1);
+    let other = src.replace("a, second", "b, second");
+    assert_eq!(
+        freeze(analyze(&other).design(), None).unwrap()[0].src,
+        "first"
+    );
+}

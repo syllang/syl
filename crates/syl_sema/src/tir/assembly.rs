@@ -197,6 +197,7 @@ impl TirDesign {
         }
         let units = installations(self, owner, &item.body.stmts, cancelled)?;
         let mut policy_eval = StaticEval::new(self, Limits::default(), cancelled);
+        let mut policy_kinds = BTreeMap::new();
         let mut scope = Scope::default();
         for attr in attrs {
             let args = &attr.args;
@@ -222,16 +223,28 @@ impl TirDesign {
                         ));
                     };
                     let bad = || {
-                        CompileError::lowering_with_related(TirError::InvalidAssembly{
-                        reason:"expected a policy record with positive capacity and unsigned rank".into()
-                    },policy.span,[(item.span,"policy defined here".into())])
+                        CompileError::lowering_with_related(
+                            TirError::InvalidAssembly {
+                                reason: "expected a policy record with positive capacity and unsigned rank".into(),
+                            },
+                            policy.span,
+                            [(item.span, "policy defined here".into())],
+                        )
                     };
-                    let value = policy_eval
-                        .constant(def, &item.value)
-                        .map_err(|e| invalid(e.span(), e.to_string()))?;
-                    let ConstValue::Struct(record) = value else {
-                        return Err(bad());
-                    };
+                    let key = ident(&args[0])?;
+                    let expected = policy_kinds.get(key).copied();
+                    let record = policy_eval
+                        .record(def, expected, policy.span)
+                        .map_err(|e| {
+                            CompileError::lowering_with_related(
+                                TirError::InvalidAssembly {
+                                    reason: e.to_string(),
+                                },
+                                e.span(),
+                                [(item.span, "policy defined here".into())],
+                            )
+                        })?;
+                    policy_kinds.insert(key, record.kind().def());
                     let field = |name: &str| match record.field_value(name) {
                         Some(ConstValue::Nat(n)) => u32::try_from(*n).ok(),
                         _ => None,
