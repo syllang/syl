@@ -81,8 +81,9 @@ def run_core(temp, name, native):
         source = root / host / (name + ".syl")
         source.parent.mkdir(parents=True)
         shutil.copy(temp / host / source.name, source)
-        if isa == "rv32":
-            shutil.copy(temp / host / "prefix.syl", source.parent)
+        # Copy only the import closure. The editor verifies the complete source set.
+        reservation = "prefix.syl" if isa == "rv32" else "base.syl"
+        shutil.copy(temp / host / reservation, source.parent)
         (root / "bindings").mkdir()
         shutil.copy(temp / "profiles/c/bindings" / source.name, root / "bindings")
         signal = owner.split(".")[1] + ".multiply.rsp_value"
