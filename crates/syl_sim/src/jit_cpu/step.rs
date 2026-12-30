@@ -31,6 +31,23 @@ impl Port {
     }
 }
 
+/// Independent compilation experiments. Default settings use the full schedule.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct JitStepOptions {
+    /// Reuse partitions whose inputs have not changed.
+    pub sparse: bool,
+    /// Restrict change detection to live bits. Requires sparse evaluation.
+    pub bits: bool,
+    /// Branch around expensive arithmetic where legal.
+    pub lazy: bool,
+    /// Share identical pure expressions within a phase or partition.
+    pub dedup: bool,
+    /// Avoid redundant stores at the edge.
+    pub writeback: bool,
+    /// Instrument word arithmetic. This affects generated code and timing.
+    pub count_arithmetic: bool,
+}
+
 /// Single-clock, synchronous two-state JIT with persistent state and host-driven ports.
 ///
 /// Construction forces native compilation. Drive inputs, settle, and read outputs as
@@ -46,6 +63,7 @@ pub struct JitStepper {
     clock: Option<usize>,
     initial: Vec<(usize, u64)>,
     plane: Vec<u64>,
+    prefix: usize,
     status: Status,
     cycle: u64,
     failure: Option<(u64, AssertId)>,
@@ -61,16 +79,26 @@ impl Drop for JitStepper {
 impl JitStepper {
     /// Compile full combinational evaluation for every settle.
     pub fn new(design: &SimDesign) -> Result<Self, RuntimeError> {
-        Self::compile(design, None)
+        Self::with_options(design, None, JitStepOptions::default())
     }
 
     /// Also compile a reduced settle for the given request outputs. All other
     /// outputs and edge inputs are computed by the subsequent full settle.
     pub fn with_requests(design: &SimDesign, outputs: &[SignalId]) -> Result<Self, RuntimeError> {
-        Self::compile(design, Some(outputs))
+        Self::with_options(design, Some(outputs), JitStepOptions::default())
     }
 
-    fn compile(d: &SimDesign, requests: Option<&[SignalId]>) -> Result<Self, RuntimeError> {
+    /// Compile with explicit experiments. With sparse evaluation, both settles
+    /// use the same incremental schedule and cache. Request read limits still apply.
+    pub fn with_options(
+        d: &SimDesign,
+        requests: Option<&[SignalId]>,
+        options: JitStepOptions,
+    ) -> Result<Self, RuntimeError> {
+        if options.bits && !options.sparse {
+            return Err(invalid("bit-level activation requires sparse evaluation"));
+        }
+        let prefix = if options.count_arithmetic { 4 } else { 0 };
         let p = FastProgram::new(d)?;
         let mut ports = vec![None; d.signals.len()];
         let mut names = BTreeMap::new();
@@ -126,18 +154,45 @@ impl JitStepper {
         let mut module = native_module(&p)?;
         let mut bytes = 0;
         let mut build = || {
-            let mut settle = |published: &[u64]| {
-                let mut inputs = published.to_vec();
-                let ops = liveness::trace(p.comb.iter(), &mut inputs);
-                emit(&mut module, &mut bytes, &ops, &inputs, published)
+            let (req, full, extra) = if options.sparse {
+                let (id, extra) =
+                    sparse::emit_sparse(&mut module, &mut bytes, &p, &outputs, options)?;
+                (requests.map(|_| id), id, extra)
+            } else {
+                let mut settle = |published: &[u64]| {
+                    let mut inputs = published.to_vec();
+                    let ops = liveness::trace(p.comb.iter(), &mut inputs);
+                    emit(
+                        &mut module,
+                        &mut bytes,
+                        &ops,
+                        &inputs,
+                        published,
+                        options,
+                        false,
+                    )
+                };
+                let req = requests.map(|_| settle(&request_words)).transpose()?;
+                (req, settle(&outputs)?, 0)
             };
-            let req = requests.map(|_| settle(&request_words)).transpose()?;
-            let full = settle(&outputs)?;
-            let edge = emit(&mut module, &mut bytes, &edge_ops, &edge_inputs, &state)?;
+            let slots = p
+                .slots
+                .checked_add(extra)
+                .filter(|&n| n <= i32::MAX as usize / 8)
+                .ok_or_else(|| invalid("phase state exceeds native address displacement"))?;
+            let edge = emit(
+                &mut module,
+                &mut bytes,
+                &edge_ops,
+                &edge_inputs,
+                &state,
+                options,
+                true,
+            )?;
             module.finalize_definitions().map_err(invalid)?;
-            Ok((req, full, edge))
+            Ok((req, full, edge, slots))
         };
-        let (req, full, edge) = match build() {
+        let (req, full, edge, slots) = match build() {
             Ok(ids) => ids,
             Err(e) => {
                 // SAFETY: no entry point has been published.
@@ -159,7 +214,8 @@ impl JitStepper {
             ports,
             clock: p.clock,
             initial: p.initial,
-            plane: vec![0; p.slots],
+            plane: vec![0; slots + prefix],
+            prefix,
             status: Status::Dirty,
             cycle: 0,
             failure: None,
@@ -172,11 +228,17 @@ impl JitStepper {
     pub fn restart(&mut self) {
         self.plane.fill(0);
         for &(slot, value) in &self.initial {
-            self.plane[slot] = value;
+            self.plane[self.prefix + slot] = value;
         }
         self.status = Status::Dirty;
         self.failure = None;
         self.cycle = 0;
+    }
+
+    /// Dynamic counts for multiply, high multiply, divide and remainder.
+    /// All counters start at zero and stay zero when instrumentation is disabled.
+    pub fn arithmetic_counts(&self) -> [u64; 4] {
+        self.plane[..self.prefix].try_into().unwrap_or_default()
     }
 
     pub fn backend(&self) -> &'static str {
@@ -223,7 +285,7 @@ impl JitStepper {
             return Err(invalid("expected a non-clock input"));
         }
         let (slot, mask) = port.word(limb)?;
-        self.plane[slot] = value & mask;
+        self.plane[self.prefix + slot] = value & mask;
         self.status = Status::Dirty;
         Ok(())
     }
@@ -232,7 +294,9 @@ impl JitStepper {
     fn run(&mut self, phase: Phase) -> u64 {
         // SAFETY: native_module checked static offsets, generated RAM accesses
         // guard dynamic indices, and the plane is exclusively owned for the call.
-        unsafe { phase(self.plane.as_mut_ptr()) }
+        // Instrumented code addresses four reserved words immediately before
+        // the base pointer. Both regions are in the same allocation.
+        unsafe { phase(self.plane.as_mut_ptr().add(self.prefix)) }
     }
 
     /// Evaluate the selected request cone, or all outputs with the default plan.
@@ -267,7 +331,7 @@ impl JitStepper {
             return Err(invalid("expected a settled output"));
         }
         let (slot, mask) = port.word(limb)?;
-        Ok(self.plane[slot] & mask)
+        Ok(self.plane[self.prefix + slot] & mask)
     }
 
     /// Apply one rising edge, record assertion failures and return the clock low.
@@ -281,11 +345,11 @@ impl JitStepper {
             .checked_add(1)
             .ok_or_else(|| invalid("cycle overflow"))?;
         if let Some(clk) = self.clock {
-            self.plane[clk] = 1;
+            self.plane[self.prefix + clk] = 1;
         }
         let failed = self.run(self.edge);
         if let Some(clk) = self.clock {
-            self.plane[clk] = 0;
+            self.plane[self.prefix + clk] = 0;
         }
         if failed != u64::MAX && self.failure.is_none() {
             self.failure = Some((cycle, AssertId(failed as usize)));
@@ -306,12 +370,34 @@ impl JitStepper {
     }
 }
 
+pub(super) fn execute(
+    frame: &mut Frame<'_, '_>,
+    ops: &[FastOp],
+    outputs: &[u64],
+    options: JitStepOptions,
+) {
+    let shared;
+    let ops = if options.dedup {
+        shared = layout::dedup(ops, outputs);
+        &shared[..]
+    } else {
+        ops
+    };
+    if options.lazy || options.count_arithmetic {
+        lazy::execute(frame, ops, outputs, options);
+    } else {
+        frame.execute(ops);
+    }
+}
+
 fn emit(
     module: &mut JITModule,
     bytes: &mut usize,
     ops: &[FastOp],
     inputs: &[u64],
     outputs: &[u64],
+    options: JitStepOptions,
+    edge: bool,
 ) -> Result<FuncId, RuntimeError> {
     let mut ctx = module.make_context();
     ctx.func.signature = module.make_signature();
@@ -334,17 +420,26 @@ fn emit(
             values[s] = b.ins().load(I64, MemFlags::trusted(), plane, offset(s));
         }
     }
+    let old = (edge && options.writeback).then(|| values.clone());
     let mut frame = Frame {
         b: &mut b,
         values,
         plane,
         failed,
     };
-    frame.execute(ops);
+    execute(&mut frame, ops, outputs, options);
     let mut stored = vec![false; outputs.len()];
     for slot in ops.iter().filter_map(|op| op.dst()) {
         if outputs[slot] != 0 && !stored[slot] {
-            frame.store(slot, frame.read(slot));
+            if let Some(original) = &old {
+                layout::store(
+                    &mut frame,
+                    slot,
+                    (inputs[slot] != 0).then_some(original[slot]),
+                );
+            } else {
+                frame.store(slot, frame.read(slot));
+            }
             stored[slot] = true;
         }
     }

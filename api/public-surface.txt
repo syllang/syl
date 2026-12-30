@@ -3621,6 +3621,12 @@ syl_sim|field|syl_sim::gpu_cuda::RunnerResult::fail_cycle|Option<u64>
 syl_sim|field|syl_sim::gpu_cuda::RunnerResult::h2d_ms|f64
 syl_sim|field|syl_sim::gpu_cuda::RunnerResult::output|String
 syl_sim|field|syl_sim::gpu_cuda::RunnerResult::peak_vram_mib|usize
+syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::bits|bool
+syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::count_arithmetic|bool
+syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::dedup|bool
+syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::lazy|bool
+syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::sparse|bool
+syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::writeback|bool
 syl_sim|field|syl_sim::runtime::AssertionFailure::assert_id|AssertId
 syl_sim|field|syl_sim::runtime::AssertionFailure::cycle|u64
 syl_sim|field|syl_sim::runtime::AssertionFailure::message|String
@@ -3739,6 +3745,7 @@ syl_sim|method|syl_sim::jit_cpu::JitCpuSimulator::run_trajectory|fn(self: &mut S
 syl_sim|method|syl_sim::jit_cpu::JitProgram::new|fn(design: &SimDesign) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::JitProgram::run_trajectory|fn(self: &Self, seed: u64, lane: usize, cycles: u64) -> SingleTraceResult
 syl_sim|method|syl_sim::jit_cpu::JitProgram::simulator|fn(self: &Self) -> JitCpuSimulator<'_>
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::arithmetic_counts|fn(self: &Self) -> [u64; 4]
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::backend|fn(self: &Self) -> &str
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::code_bytes|fn(self: &Self) -> usize
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::commit|fn(self: &mut Self) -> Result<(), RuntimeError>
@@ -3753,6 +3760,7 @@ syl_sim|method|syl_sim::jit_cpu::step::JitStepper::read|fn(self: &Self, id: Sign
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::restart|fn(self: &mut Self)
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::settle_requests|fn(self: &mut Self)
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::settle|fn(self: &mut Self)
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::with_options|fn(d: &SimDesign, requests: Option<&[SignalId]>, options: JitStepOptions) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::with_requests|fn(design: &SimDesign, outputs: &[SignalId]) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::live::MemoryPaths::new|fn(design: &SimDesign) -> Self
 syl_sim|method|syl_sim::live::MemoryPaths::resolve|fn(self: &Self, path: &str) -> Result<MemId, String>
@@ -3875,6 +3883,7 @@ syl_sim|struct|syl_sim::gpu_cuda::RunnerOptions|public
 syl_sim|struct|syl_sim::gpu_cuda::RunnerResult|public
 syl_sim|struct|syl_sim::jit_cpu::JitCpuSimulator|public
 syl_sim|struct|syl_sim::jit_cpu::JitProgram|public
+syl_sim|struct|syl_sim::jit_cpu::step::JitStepOptions|public
 syl_sim|struct|syl_sim::jit_cpu::step::JitStepper|public
 syl_sim|struct|syl_sim::live::MemoryPaths|public
 syl_sim|struct|syl_sim::live::SignalPaths|public
@@ -3931,6 +3940,8 @@ syl_sim|use|InstanceFamily|named|source=design::InstanceFamily
 syl_sim|use|InstanceId|named|source=design::InstanceId
 syl_sim|use|JitCpuSimulator|named|source=jit_cpu::JitCpuSimulator
 syl_sim|use|JitProgram|named|source=jit_cpu::JitProgram
+syl_sim|use|JitStepOptions|named|source=jit_cpu::JitStepOptions
+syl_sim|use|JitStepOptions|named|source=step::JitStepOptions
 syl_sim|use|JitStepper|named|source=jit_cpu::JitStepper
 syl_sim|use|JitStepper|named|source=step::JitStepper
 syl_sim|use|LocalBackend|named|source=backend::LocalBackend

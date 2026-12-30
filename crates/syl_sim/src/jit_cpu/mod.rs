@@ -1,7 +1,10 @@
 //! Native deterministic trajectory loop. Loop parameters carry register state.
 //! The flat plane holds indexed RAM and the final observable results.
+mod layout;
+mod lazy;
 mod liveness;
 mod lower;
+mod sparse;
 mod step;
 use crate::{
     AssertId, FastProgram, HwResetPolarity, RuntimeError, SimDesign, SingleTraceResult,
@@ -15,7 +18,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Module, default_libcall_names};
 use lower::Frame;
-pub use step::JitStepper;
+pub use step::{JitStepOptions, JitStepper};
 
 type Run = unsafe extern "C" fn(*mut u64, u64, u64);
 fn offset(slot: usize) -> i32 {

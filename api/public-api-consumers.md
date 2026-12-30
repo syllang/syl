@@ -3709,6 +3709,12 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|field|syl_sim::gpu_cuda::RunnerResult::h2d_ms|f64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::gpu_cuda::RunnerResult::output|String` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::gpu_cuda::RunnerResult::peak_vram_mib|usize` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::bits|bool` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
+- `syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::count_arithmetic|bool` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
+- `syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::dedup|bool` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
+- `syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::lazy|bool` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
+- `syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::sparse|bool` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
+- `syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::writeback|bool` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|field|syl_sim::runtime::AssertionFailure::assert_id|AssertId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::AssertionFailure::cycle|u64` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|field|syl_sim::runtime::AssertionFailure::message|String` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3827,6 +3833,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::jit_cpu::JitProgram::new|fn(design: &SimDesign) -> Result<Self, RuntimeError>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::jit_cpu::JitProgram::run_trajectory|fn(self: &Self, seed: u64, lane: usize, cycles: u64) -> SingleTraceResult` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::jit_cpu::JitProgram::simulator|fn(self: &Self) -> JitCpuSimulator<'_>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|method|syl_sim::jit_cpu::step::JitStepper::arithmetic_counts|fn(self: &Self) -> [u64; 4]` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|method|syl_sim::jit_cpu::step::JitStepper::backend|fn(self: &Self) -> &str` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|method|syl_sim::jit_cpu::step::JitStepper::code_bytes|fn(self: &Self) -> usize` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|method|syl_sim::jit_cpu::step::JitStepper::commit|fn(self: &mut Self) -> Result<(), RuntimeError>` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
@@ -3841,6 +3848,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|method|syl_sim::jit_cpu::step::JitStepper::restart|fn(self: &mut Self)` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|method|syl_sim::jit_cpu::step::JitStepper::settle_requests|fn(self: &mut Self)` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|method|syl_sim::jit_cpu::step::JitStepper::settle|fn(self: &mut Self)` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
+- `syl_sim|method|syl_sim::jit_cpu::step::JitStepper::with_options|fn(d: &SimDesign, requests: Option<&[SignalId]>, options: JitStepOptions) -> Result<Self, RuntimeError>` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|method|syl_sim::jit_cpu::step::JitStepper::with_requests|fn(design: &SimDesign, outputs: &[SignalId]) -> Result<Self, RuntimeError>` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|method|syl_sim::live::MemoryPaths::new|fn(design: &SimDesign) -> Self` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|method|syl_sim::live::MemoryPaths::resolve|fn(self: &Self, path: &str) -> Result<MemId, String>` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -3963,6 +3971,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|struct|syl_sim::gpu_cuda::RunnerResult|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::jit_cpu::JitCpuSimulator|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::jit_cpu::JitProgram|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|struct|syl_sim::jit_cpu::step::JitStepOptions|public` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|struct|syl_sim::jit_cpu::step::JitStepper|public` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|struct|syl_sim::live::MemoryPaths|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|struct|syl_sim::live::SignalPaths|public` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
@@ -4019,6 +4028,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sim|use|InstanceId|named|source=design::InstanceId` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|JitCpuSimulator|named|source=jit_cpu::JitCpuSimulator` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
 - `syl_sim|use|JitProgram|named|source=jit_cpu::JitProgram` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
+- `syl_sim|use|JitStepOptions|named|source=jit_cpu::JitStepOptions` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
+- `syl_sim|use|JitStepOptions|named|source=step::JitStepOptions` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|use|JitStepper|named|source=jit_cpu::JitStepper` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|use|JitStepper|named|source=step::JitStepper` - Host-driven simulation uses stable port IDs and explicit settle and commit phases to preserve state across device feedback.
 - `syl_sim|use|LocalBackend|named|source=backend::LocalBackend` - Reference and accelerated simulation engines consume concrete design arenas, source locations, templates and static schedules.
