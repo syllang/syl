@@ -278,7 +278,7 @@ cell Top(first:in Bit,second:in Bit,y:out Bit) {}
     assert!(
         err.diagnostic()
             .message
-            .contains("same declared struct type")
+            .contains("non-generic struct type")
     );
     assert_eq!(err.diagnostic().related.len(), 1);
     let other = src.replace("a, second", "b, second");
