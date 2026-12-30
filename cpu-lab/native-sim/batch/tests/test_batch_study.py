@@ -53,6 +53,7 @@ class BatchStudyTest(unittest.TestCase):
                         for lane in lanes:
                             self.assertEqual(lane["status"], "pass")
                             self.assertIsNone(lane["conformance_first_diff"])
+                            self.assertIsNone(lane["mutation_schedule_first_diff"])
                             edge = expected_edges.get(lane["lane"]) if mutated else None
                             self.assertEqual(lane["expected_mutation_edge"], edge)
                             diff = lane["mutation_first_diff"]
@@ -79,6 +80,9 @@ class BatchStudyTest(unittest.TestCase):
         hot = [row for row in rows if row["kind"] == "throughput"]
         self.assertEqual(len(hot), 24)
         for row in hot:
+            self.assertEqual(row["comparison_scope"], "host_cpu")
+            self.assertEqual(row["stimulus_location"], "precomputed_host_values")
+            self.assertEqual(row["output_observation"], "final_host_words")
             self.assertGreater(row["hot"]["wall_ns"], 0)
             self.assertGreater(row["trajectories_per_second"], 0)
 
@@ -97,6 +101,12 @@ class BatchStudyTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(rows[-1]["status"], "pass")
         self.assert_detail(rows, ["scalar", "cuda"])
+        hot = [row for row in rows if row["kind"] == "throughput"]
+        self.assertEqual(len(hot), 8)
+        for row in hot:
+            self.assertEqual(row["comparison_scope"], "device_cuda")
+            self.assertEqual(row["stimulus_location"], "generated_per_edge_on_device")
+            self.assertEqual(row["output_observation"], "bulk_final_device_digest")
         cache = [row for row in rows if row["kind"] == "cuda_cache"]
         self.assertEqual(len(cache), 8)
         for row in cache:

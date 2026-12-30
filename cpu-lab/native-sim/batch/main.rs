@@ -1,6 +1,9 @@
 //! Independent T11 experiment. See README.md for measurement boundaries.
 mod cpu;
 mod cuda;
+#[cfg(test)]
+#[path = "tests/mutation_test.rs"]
+mod mutation_test;
 
 use std::{
     env, fs,
@@ -212,7 +215,14 @@ fn compare(
         return Err("incompatible trace shape".into());
     }
     let mut first_mutation = vec![None; test.batch];
+    let mut first_schedule_mismatch = vec![None; test.batch];
     let mut first_mismatch = vec![None; test.batch];
+    let mut planned_edges = vec![None; test.batch];
+    if mutated {
+        for probe in probes.iter().filter(|probe| probe.lane < test.batch) {
+            planned_edges[probe.lane] = Some(probe.edge);
+        }
+    }
     for (index, &sample) in test.samples.iter().enumerate() {
         let edge = index / test.batch + 1;
         let lane = index % test.batch;
@@ -225,6 +235,10 @@ fn compare(
         if sample.words != [word, 0] && first_mutation[lane].is_none() {
             first_mutation[lane] = Some(mismatch(edge, lane, [word, 0], sample, ns(test.started)));
         }
+        let planned = [word, u64::from(planned_edges[lane] == Some(edge))];
+        if sample.words[1] != planned[1] && first_schedule_mismatch[lane].is_none() {
+            first_schedule_mismatch[lane] = Some(mismatch(edge, lane, planned, sample, ns(test.started)));
+        }
     }
     let mut rejected = false;
     let mut earliest_edge = None;
@@ -234,7 +248,8 @@ fn compare(
     let mut min_detected = None;
     let mut max_detected = None;
     for (lane, (mutation, conformance)) in first_mutation.iter().zip(&first_mismatch).enumerate() {
-        let expected = mutated.then(|| probes.iter().find(|p| p.lane == lane)).flatten().map(|p| p.edge);
+        let expected = planned_edges[lane];
+        let schedule = &first_schedule_mismatch[lane];
         let edge = mutation.as_ref().and_then(|v| v["edge"].as_u64()).map(|e| e as usize);
         let timing = mutation.as_ref().and_then(|v| v["sample_available_ns"].as_u64());
         if let (Some(edge), Some(timing)) = (edge, timing) {
@@ -247,11 +262,12 @@ fn compare(
             min_detected = Some(min_detected.map_or(timing, |old: u64| old.min(timing)));
             max_detected = Some(max_detected.map_or(timing, |old: u64| old.max(timing)));
         }
-        let ok = conformance.is_none() && edge == expected;
+        let ok = conformance.is_none() && schedule.is_none() && edge == expected;
         rejected |= !ok;
         record(log, &json!({
             "kind": "trace_lane", "engine": engine, "batch": test.batch, "lane": lane,
             "mutated": mutated, "conformance_first_diff": conformance, "mutation_first_diff": mutation,
+            "mutation_schedule_first_diff": schedule,
             "expected_mutation_edge": expected, "status": if ok { "pass" } else { "incorrect" }
         }))?;
     }
@@ -340,6 +356,8 @@ fn run(log: &mut impl Write, out: &Path, mode: &str, cycles: usize, seed: u64, l
                     record(log, &json!({
                         "kind": "throughput", "engine": engine, "batch": batch, "cycles": cycles,
                         "mutated": mutated, "hot_setup_ns": hot_setup_ns, "detail_setup_ns": setup_ns,
+                        "stimulus_location": "precomputed_host_values", "output_observation": "final_host_words",
+                        "comparison_scope": "host_cpu",
                         "hot": hot_metrics, "detail": detail_metrics, "digest": hot.digest(),
                         "trajectories_per_second": batch as f64 * 1e9 / hot_metrics.wall_ns.max(1) as f64,
                         "lane_edges_per_second": (batch * cycles) as f64 * 1e9 / hot_metrics.wall_ns.max(1) as f64
@@ -368,6 +386,8 @@ fn run(log: &mut impl Write, out: &Path, mode: &str, cycles: usize, seed: u64, l
                 record(log, &json!({
                     "kind": "throughput", "engine": "cuda", "batch": batch, "cycles": cycles,
                     "mutated": mutated, "hot": hot, "detail": detail_metrics,
+                    "stimulus_location": "generated_per_edge_on_device", "output_observation": "bulk_final_device_digest",
+                    "comparison_scope": "device_cuda",
                     "trajectories_per_second_wall": batch as f64 * 1e9 / runner_ns.max(1) as f64,
                     "lane_edges_per_second_kernel": (elapsed_ms > 0.0).then(|| (batch * cycles) as f64 * 1e3 / elapsed_ms)
                 }))?;
