@@ -1,0 +1,39 @@
+use extensions.tagged_cfu.TaggedCfu
+
+// Small tags deliberately wrap. Each port grants only its own resident.
+cell TestPair(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    valid0: in Bit, tag0: in UInt<2>, lhs0: in UInt<32>, rhs0: in UInt<32>,
+    kill0: in Bit, grant0: in Bit, grant_tag0: in UInt<2>, local_reset0: in Bit,
+    cmd_ready0: in Bit, respond0: in Bit, out_ready0: in Bit,
+    ready0: out Bit, busy0: out Bit, out_valid0: out Bit, out_tag0: out UInt<2>,
+    result0: out UInt<32>, cmd_valid0: out Bit, cmd_tag0: out UInt<2>,
+    cmd_lhs0: out UInt<32>, cmd_rhs0: out UInt<32>, count0: out UInt<32>,
+    drained0: out Bit, consume0: out Bit,
+    valid1: in Bit, tag1: in UInt<2>, lhs1: in UInt<32>, rhs1: in UInt<32>,
+    kill1: in Bit, grant1: in Bit, grant_tag1: in UInt<2>, local_reset1: in Bit,
+    cmd_ready1: in Bit, respond1: in Bit, out_ready1: in Bit,
+    ready1: out Bit, busy1: out Bit, out_valid1: out Bit, out_tag1: out UInt<2>,
+    result1: out UInt<32>, cmd_valid1: out Bit, cmd_tag1: out UInt<2>,
+    cmd_lhs1: out UInt<32>, cmd_rhs1: out UInt<32>, count1: out UInt<32>,
+    drained1: out Bit, consume1: out Bit,
+) {
+    place TaggedCfu<2>(
+        clk: clk, rst: rst, valid: valid0, tag: tag0, lhs: lhs0, rhs: rhs0,
+        kill: kill0, grant: grant0, grant_tag: grant_tag0, local_reset: local_reset0,
+        cmd_ready: cmd_ready0, respond: respond0, out_ready: out_ready0,
+        ready: ready0, busy: busy0, out_valid: out_valid0, out_tag: out_tag0,
+        result: result0, cmd_valid: cmd_valid0, cmd_tag: cmd_tag0,
+        cmd_lhs: cmd_lhs0, cmd_rhs: cmd_rhs0, count: count0, drained: drained0,
+        consume: consume0,
+    )
+    place TaggedCfu<2>(
+        clk: clk, rst: rst, valid: valid1, tag: tag1, lhs: lhs1, rhs: rhs1,
+        kill: kill1, grant: grant1, grant_tag: grant_tag1, local_reset: local_reset1,
+        cmd_ready: cmd_ready1, respond: respond1, out_ready: out_ready1,
+        ready: ready1, busy: busy1, out_valid: out_valid1, out_tag: out_tag1,
+        result: result1, cmd_valid: cmd_valid1, cmd_tag: cmd_tag1,
+        cmd_lhs: cmd_lhs1, cmd_rhs: cmd_rhs1, count: count1, drained: drained1,
+        consume: consume1,
+    )
+}

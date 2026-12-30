@@ -1,0 +1,39 @@
+use extensions.fx.add4
+use extensions.fx.is_add4
+
+// Decode once per instruction. The two placements can have distinct operands.
+cell Add4Pair<LANE0: bool = true, LANE1: bool = true, REQUIRED: bool = true, XLEN: nat = 32>(
+    insn: in UInt<32>,
+    lhs0: in UInt<32>, rhs0: in UInt<32>,
+    lhs1: in UInt<32>, rhs1: in UInt<32>,
+    match0: out Bit, match1: out Bit, illegal: out Bit,
+    result0: out UInt<32>, result1: out UInt<32>,
+) {
+    if REQUIRED && !LANE0 && !LANE1 {
+        compile_error("ADD4 is required but has no execution lane")
+    }
+    if (LANE0 || LANE1) && XLEN != 32 {
+        compile_error("ADD4 requires XLEN=32")
+    }
+
+    signal decoded: Bit := is_add4(insn)
+    if LANE0 {
+        match0 := decoded
+        result0 := add4(lhs0, rhs0)
+    } else {
+        match0 := 0
+        result0 := 0
+    }
+    if LANE1 {
+        match1 := decoded
+        result1 := add4(lhs1, rhs1)
+    } else {
+        match1 := 0
+        result1 := 0
+    }
+    if LANE0 || LANE1 {
+        illegal := not decoded
+    } else {
+        illegal := 1
+    }
+}
