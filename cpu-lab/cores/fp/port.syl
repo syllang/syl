@@ -1,0 +1,33 @@
+use cores.fp.unit.FpUnit
+
+// Connect the V1 expansion slot to the floating-point state provided
+// by Priv. A load may wait or fault without changing either file.
+cell FpPort<X: nat = 64, D: bool = true>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    expanded: in UInt<32>, src1: in UInt<X>, rdata: in UInt<X>,
+    status: in UInt<X>, frm: in UInt<3>, retire: in Bit,
+    fp_ok: out Bit, fp_write_x: out Bit, fp_store: out UInt<X>, fp_result: out UInt<X>,
+    fp_dirty: out Bit, fp_flags: out UInt<5>,
+) {
+    if D && X != 64 { compile_error("FLD and FSD require a 64-bit data port") }
+    signal legal: Bit
+    signal wf: Bit
+    signal load: Bit
+    signal store: Bit
+    signal data: UInt<64>
+    signal store_data: UInt<64>
+    signal flags: UInt<5>
+    signal enabled: Bit := legal and (status[14:13] != 0)
+    signal commit: Bit := enabled and retire
+    place FpUnit<X, D>(
+        clk: clk, rst: rst, insn: expanded, xdata: src1,
+        load_data: zext<64>(rdata), frm: frm, commit: commit,
+        legal: legal, load: load, store: store, store_data: store_data,
+        write_x: fp_write_x, result: fp_result, flags: flags,
+        write_f: wf, fp_data: data,
+    )
+    fp_ok := enabled
+    fp_store := truncate<X>(store_data)
+    fp_dirty := commit and (wf or (flags != 0))
+    fp_flags := select priority { commit => flags, default => 0, }
+}

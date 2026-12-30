@@ -1,0 +1,41 @@
+use cores.fp.format.FpOperand
+
+cell CompareFp(
+    a: in FpOperand, b: in FpOperand, f3: in UInt<3>, dbl: in Bit,
+    classified: out UInt<64>, injected: out UInt<64>, ordered: out UInt<64>,
+    cmp: out UInt<64>, cmp_nv: out Bit,
+) {
+    classified := select priority {
+        a.snan => 256, a.nan => 512,
+        a.inf and a.neg => 1, a.inf => 128,
+        a.nil and a.neg => 8, a.nil => 16,
+        a.sub and a.neg => 4, a.sub => 32,
+        a.neg => 2, default => 64,
+    }
+    signal injected_neg: Bit := select priority {
+        f3 eq 0 => b.neg, f3 eq 1 => not b.neg, default => a.neg xor b.neg,
+    }
+    signal sign_mask: UInt<64> := select priority {
+        dbl => 0x8000000000000000, default => 0x80000000,
+    }
+    injected := select priority {
+        injected_neg => a.raw or sign_mask, default => a.raw and not sign_mask,
+    }
+    signal unordered: Bit := a.nan or b.nan
+    signal both_zero: Bit := a.nil and b.nil
+    signal same: Bit := (a.raw eq b.raw) or both_zero
+    // Use -0 < +0 for min/max only.
+    signal less: Bit := select priority {
+        a.neg xor b.neg => a.neg, a.neg => a.raw > b.raw, default => a.raw < b.raw,
+    }
+    signal condition: Bit := select priority {
+        f3 eq 0 => less or same, f3 eq 1 => less and not same, default => same,
+    }
+    cmp := select priority { condition and not unordered => 1, default => 0, }
+    cmp_nv := a.snan or b.snan or (unordered and (f3 != 2))
+    ordered := select priority {
+        a.nan and b.nan and dbl => 0x7ff8000000000000,
+        a.nan and b.nan => 0xffffffff7fc00000,
+        a.nan => b.raw, b.nan => a.raw, less xor f3[0] => a.raw, default => b.raw,
+    }
+}

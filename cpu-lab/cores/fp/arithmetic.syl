@@ -1,0 +1,71 @@
+use cores.fp.format.FpOperand
+use cores.fp.format.Normalize
+use cores.fp.magnitude.MultiplyAccumulate
+use cores.fp.magnitude.DivRoot
+use cores.fp.rounding.RoundFp
+
+cell ArithmeticFp(
+    a: in FpOperand, b: in FpOperand, c: in FpOperand,
+    insn: in UInt<32>, xdata: in UInt<64>, rm: in UInt<3>, dbl: in Bit,
+    bits: out UInt<64>, flags: out UInt<5>,
+) {
+    signal f5: UInt<5> := insn[31:27]
+    signal fused: Bit := not insn[4]
+    signal mul: Bit := not fused and (f5 eq 2)
+    signal product: Bit := fused or mul
+    signal divide: Bit := not fused and (f5 eq 3)
+    signal root: Bit := not fused and (f5 eq 11)
+    signal convert: Bit := not fused and (f5 eq 8)
+    signal from_x: Bit := not fused and (f5 eq 26)
+    signal neg_p: Bit := select priority {
+        product => a.neg xor b.neg xor (fused and insn[3]), default => a.neg,
+    }
+    signal neg_c: Bit := select priority {
+        fused => c.neg xor insn[2], default => b.neg xor (f5 eq 1),
+    }
+    signal mac_neg: Bit
+    signal mac_exp: UInt<13>
+    signal mac_mag: UInt<128>
+    place MultiplyAccumulate(a: a, b: b, c: c, product: product, fused: fused,
+        neg_p: neg_p, neg_c: neg_c, down: rm eq 2, neg: mac_neg, exp: mac_exp, mag: mac_mag)
+    signal div_exp: UInt<13>
+    signal div_mag: UInt<128>
+    place DivRoot(a: a, b: b, root: root, exp: div_exp, mag: div_mag)
+
+    signal integer_word: UInt<64> := select priority {
+        insn[21] => xdata, insn[20] => zext<64>(xdata[31:0]), default => sext<64>(xdata[31:0]),
+    }
+    signal xneg: Bit := integer_word[63] and not insn[20]
+    signal xabs: UInt<64> := select priority { xneg => UInt<64>(0) - integer_word, default => integer_word, }
+    signal int_exp: UInt<13>
+    signal int_mag: UInt<128>
+    place Normalize(value: zext<128>(xabs) << 64, bias: UInt<13>(4159), mag: int_mag, exp: int_exp)
+
+    signal unary: Bit := convert or root
+    signal nan: Bit := not from_x and (a.nan or (not unary and b.nan) or (fused and c.nan))
+    signal snan: Bit := not from_x and (a.snan or (not unary and b.snan) or (fused and c.snan))
+    signal bad_product: Bit := product and ((a.inf and b.nil) or (a.nil and b.inf))
+    signal bad_div: Bit := divide and ((a.inf and b.inf) or (a.nil and b.nil))
+    signal bad_root: Bit := root and a.neg and not a.nil
+    signal pinf: Bit := a.inf or (product and b.inf)
+    signal cinf: Bit := select priority { fused => c.inf, default => b.inf, }
+    signal cancel_inf: Bit := not (from_x or unary or divide or mul) and pinf and cinf and (neg_p xor neg_c)
+    // Infinity times zero is invalid even with a quiet NaN addend.
+    signal invalid: Bit := snan or bad_product or (not nan and (bad_div or bad_root or cancel_inf))
+    signal dz: Bit := divide and b.nil and not (a.inf or a.nil or a.nan)
+    signal infinity: Bit := not from_x and (a.inf or (not (unary or divide) and b.inf) or (fused and c.inf))
+    signal neg: Bit := select priority {
+        from_x => xneg, unary => a.neg, divide => a.neg xor b.neg,
+        pinf => neg_p, cinf => neg_c, default => mac_neg,
+    }
+    signal exp: UInt<13> := select priority {
+        from_x => int_exp, convert => a.exp, divide or root => div_exp, default => mac_exp,
+    }
+    signal mag: UInt<128> := select priority {
+        from_x => int_mag, convert => zext<128>(a.mag) << 75,
+        divide and (b.inf or a.nil) => 0, root and a.nil => 0,
+        divide or root => div_mag, default => mac_mag,
+    }
+    place RoundFp(neg: neg, exp: exp, mag: mag, dbl: dbl, rm: rm, nan: nan,
+        invalid: invalid, infinity: infinity, dz: dz, bits: bits, flags: flags)
+}
