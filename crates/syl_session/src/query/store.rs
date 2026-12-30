@@ -269,7 +269,9 @@ impl QueryStore {
             LAST_PUBLICATION.with(|slot| {
                 if let Some(previous) = slot.borrow().upgrade() {
                     let prior = lock(&previous.current);
-                    if current.same_inputs(&prior) {
+                    // A newly loaded host must not adopt incremental memos
+                    // from a peer that has already edited its project.
+                    if current.generation_id == prior.generation_id && current.same_inputs(&prior) {
                         current.peer = Some((Arc::downgrade(&previous), prior.generation_id));
                         return;
                     }

@@ -90,3 +90,16 @@ fn unchanged_hosts_reuse_parsing_and_hardware_after_other_publications() {
     assert!(unchanged.hwir().is_some());
     assert!(second.hwir().is_some());
 }
+
+#[test]
+fn fresh_load_does_not_adopt_memos_from_an_incrementally_edited_host() {
+    let (mut host, initial) = load(BAD, 1);
+    assert!(initial.hwir().is_none());
+    host.update_document(&DocumentUri::new(URI), BASE.into())
+        .unwrap();
+    let edited = host.snapshot().unwrap();
+    let checked = edited.hwir().unwrap();
+    let (_fresh, cold) = load(BASE, 2);
+    assert_eq!(cold.execution_count("workspace_elaboration("), 0);
+    assert!(!std::ptr::eq(checked, cold.hwir().unwrap()));
+}
