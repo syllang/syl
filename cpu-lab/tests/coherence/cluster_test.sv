@@ -3,7 +3,7 @@ module cluster_test;
     bit clk=0,rst=1;
     integer ticks=0;
     always #5 clk = !clk;
-    wire [X-1:0] boot0='h1000,boot1='h1000;
+    wire [X-1:0] boot0='hff8,boot1='hff8;
     localparam FP=`FP;
     localparam DP=(FP==2);
     localparam N=(FP==0 ? 64 : 4);
@@ -31,6 +31,9 @@ module cluster_test;
     // alternating AMOADD.aqrl and retrying LR/SC.aqrl sequences.
     function automatic [31:0] rom(input [X-1:0] a);
         case(a)
+            // Park a faulting hart at 0x200 while waiting for its peer.
+            'hff8: rom='h20000513;
+            'hffc: rom='h30551073;
             // Configure PMP NAPOT for memory, satp root PPN 1 and
             // MPRV with supervisor access. Distinct virtual aliases.
             'h1000: rom=high ? 'hff800093 : 'hfff00513; // li x10,-1
@@ -70,7 +73,7 @@ module cluster_test;
     // Message passing with explicit fences on both harts. Use separate
     // lines to require payload writeback before the flag is published.
     function automatic [31:0] mp(input [X-1:0] a, input bit h);
-        if(a<8 || a>=4096) mp=rom(a);
+        if(a<8 || a>='hff8) mp=rom(a);
         else if(h) case(a)
              8: mp='h0080a503; // lw x10,8(x1)
             12: mp='hfe050ee3; // beq x10,x0,-4
