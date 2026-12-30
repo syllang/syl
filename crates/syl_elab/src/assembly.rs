@@ -24,6 +24,10 @@ pub struct Binding {
     pub dst: String,
     pub offer: Span,
     pub request: Span,
+    pub priority: u32,
+    pub capacity: u32,
+    /// Why other providers lost, in stable policy and name order.
+    pub rejected: Vec<String>,
 }
 
 struct Edge {
@@ -140,14 +144,24 @@ fn allocate<'a>(
         .filter_map(|row| row.offer.map(|(capacity, rank)| (rank, capacity, row)))
         .collect();
     offers.sort_by_key(|(rank, _, row)| (*rank, row.name));
-    let Some(&(rank, capacity, src)) = offers.first() else {
+    let Some(&(fallback_rank, fallback_capacity, fallback)) = offers.first() else {
         return Err(error(
             format!("no provider for {key}"),
             first.at,
             [(root, "assembly scope".into())],
         ));
     };
-    if let Some(&(_, _, other)) = offers.get(1).filter(|(r, _, _)| *r == rank) {
+    // One service has one provider. Filter by capability before comparing
+    // policy ranks. A stable display order is never a selection rule.
+    let mut eligible = offers
+        .iter()
+        .copied()
+        .filter(|(_, capacity, src)| src.ty == first.ty && (*capacity as usize) >= consumers.len());
+    let (rank, capacity, src) =
+        eligible
+            .next()
+            .unwrap_or((fallback_rank, fallback_capacity, fallback));
+    if let Some((_, _, other)) = eligible.next().filter(|(r, _, _)| *r == rank) {
         return Err(error(
             format!("ambiguous providers for {key} at priority {rank}"),
             other.at,
@@ -170,6 +184,28 @@ fn allocate<'a>(
             ],
         ));
     }
+    // Bound total explanation size as well as the input collection.
+    if offers.len().saturating_mul(consumers.len()) > 65_536 {
+        return Err(error(
+            format!("candidate budget exceeded for {key}"),
+            first.at,
+            [(src.at, "provider".into())],
+        ));
+    }
+    let rejected: Vec<_> = offers
+        .iter()
+        .filter(|(_, _, row)| !std::ptr::eq(*row, src))
+        .map(|(r, c, row)| {
+            let reason = if row.ty != first.ty {
+                "type or domain mismatch".to_owned()
+            } else if (*c as usize) < consumers.len() {
+                format!("capacity {c} below {}", consumers.len())
+            } else {
+                format!("priority {r} after {rank}")
+            };
+            format!("{}: {reason}", display(row))
+        })
+        .collect();
     for dst in consumers {
         if dst.ty != src.ty {
             return Err(error(
@@ -199,6 +235,9 @@ fn allocate<'a>(
                 dst: display(dst),
                 offer: src.at,
                 request: dst.at,
+                priority: rank,
+                capacity,
+                rejected: rejected.clone(),
             },
         });
     }

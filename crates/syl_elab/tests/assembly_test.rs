@@ -229,3 +229,34 @@ fn installed_signature_resolves_named_and_positional_actuals() {
         assert!(!err.diagnostic().related.is_empty());
     }
 }
+
+#[test]
+fn static_policy_selects_a_capable_offer_and_explains_alternatives() {
+    let src = r#"
+struct Policy { capacity: nat, rank: nat }
+const pair = Policy { capacity: 1 + 1, rank: 3 }
+@assembly
+@offer(k, narrow, 2, 0)
+@offer(k, small, 1, 2)
+@offer(k, backup, 2, 5)
+@offer(k, chosen, pair)
+@request(k, y)
+@request(k, z)
+cell Top(narrow:in Bit,small:in UInt<8>,backup:in UInt<8>,chosen:in UInt<8>,y:out UInt<8>,z:out UInt<8>) {}
+"#;
+    let tir = analyze(src);
+    let edges = freeze(tir.design(), None).unwrap();
+    assert_eq!(edges.len(), 2);
+    for edge in edges {
+        assert_eq!(edge.src, "chosen");
+        assert_eq!((edge.capacity, edge.priority), (2, 3));
+        assert_eq!(
+            edge.rejected,
+            [
+                "narrow: type or domain mismatch",
+                "small: capacity 1 below 2",
+                "backup: priority 5 after 3"
+            ]
+        );
+    }
+}

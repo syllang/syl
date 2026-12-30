@@ -3,7 +3,11 @@
 use super::{BindingRef, TirDesign, TirType};
 use crate::{
     ActualFormalBinder, CompileError, TirError,
-    ir::const_mir::assembly::{Limits, StaticEval},
+    hir::view::HirDesignViewExt,
+    ir::const_mir::{
+        ConstValue,
+        assembly::{Limits, StaticEval},
+    },
 };
 use std::collections::BTreeMap;
 use syl_hir::{
@@ -192,6 +196,7 @@ impl TirDesign {
             }
         }
         let units = installations(self, owner, &item.body.stmts, cancelled)?;
+        let mut policy_eval = StaticEval::new(self, Limits::default(), cancelled);
         let mut scope = Scope::default();
         for attr in attrs {
             let args = &attr.args;
@@ -204,6 +209,41 @@ impl TirDesign {
                     continue;
                 }
                 ("offer", [_, _]) => Some((1, 0)),
+                ("offer", [_, _, policy]) if matches!(policy.node, HirExprNode::Ident(_)) => {
+                    let name = ident(policy)?;
+                    let Some((def, item)) = self
+                        .hir()
+                        .resolve_def_id(owner, name)
+                        .and_then(|def| self.hir().const_by_def(def).map(|item| (def, item)))
+                    else {
+                        return Err(invalid(
+                            policy.span,
+                            format!("{name} must be a static policy constant"),
+                        ));
+                    };
+                    let bad = || {
+                        CompileError::lowering_with_related(TirError::InvalidAssembly{
+                        reason:"expected a policy record with positive capacity and unsigned rank".into()
+                    },policy.span,[(item.span,"policy defined here".into())])
+                    };
+                    let value = policy_eval
+                        .constant(def, &item.value)
+                        .map_err(|e| invalid(e.span(), e.to_string()))?;
+                    let ConstValue::Struct(record) = value else {
+                        return Err(bad());
+                    };
+                    let field = |name: &str| match record.field_value(name) {
+                        Some(ConstValue::Nat(n)) => u32::try_from(*n).ok(),
+                        _ => None,
+                    };
+                    let (Some(capacity), Some(rank)) = (field("capacity"), field("rank")) else {
+                        return Err(bad());
+                    };
+                    if capacity == 0 || record.fields().len() != 2 {
+                        return Err(bad());
+                    }
+                    Some((capacity, rank))
+                }
                 ("offer", [_, _, capacity, priority]) => {
                     let n = literal(capacity)?;
                     if n == 0 {
