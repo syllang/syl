@@ -19,6 +19,7 @@ impl Plan {
         if !flags.is_empty() {
             for name in flags.split(',') {
                 let flag = match name {
+                    "reuse" => &mut options.reuse,
                     "sparse" => &mut options.sparse,
                     "bits" => &mut options.bits,
                     "lazy" => &mut options.lazy,
@@ -36,8 +37,12 @@ impl Plan {
         if options.bits && !options.sparse {
             return Err("bits requires sparse".into());
         }
+        if options.reuse && (phase != "requests" || options.sparse) {
+            return Err("reuse requires requests without sparse".into());
+        }
         let request_plan = match phase {
             "full" => "full",
+            "requests" if options.reuse => "reuse",
             "requests" if options.sparse => "sparse-shared",
             "requests" => "static",
             _ => return Err(format!("unknown phase {phase}").into()),

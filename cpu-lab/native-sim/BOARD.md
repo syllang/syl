@@ -23,3 +23,5 @@ Use a dedicated output directory per run. A cycle limit permits a successful pre
 Leave `SYL_BOARD_OPT` unset or empty for the unoptimized schedule. Supply a comma-separated subset of `sparse,bits,lazy,dedup,writeback` to select passes. Unknown, repeated or incompatible flags fail. The `bits` pass requires `sparse`. The summary records the list as `opt` and the actual request strategy as `request_plan`. In requests mode the usual strategy is `static`. With `sparse`, the `sparse-shared` strategy shares a single incremental schedule and cache across both settles, without a separate static request slice.
 
 Profiling adds dynamic JIT operation counts in `arithmetic_counts` for multiply, high multiply, divide and remainder, in that order. These count executed FastOps during timed cycles, including both settles and edge work. The final PC sample is excluded. Disabled counters are zero.
+
+The additional `reuse` flag requires requests mode without `sparse`. In this strategy the summary counts successful request cone reuse (`reuse_hits`) and invalidations requiring a full recomputation (`reuse_fallbacks`). Both are measured independently of profiling.
