@@ -61,12 +61,9 @@ def explain(args):
         if args.lsp:
             editor.compare(args, probe["signal"], report)
         link = locate(args, report)
-        binding = None
         package = data["package"]
-        reason = probe.get("reason")
-        if not reason:
-            binding = assembly.native(probe, report)
-            reason = "selected by native offer priority and capacity"
+        binding = assembly.resolve(package, probe, report)
+        reason = probe.get("reason", "selected by native offer priority and capacity")
         key = dict(package=package, declaration=link["implementation"],
                    install=probe["install"], parameters=link["parameters"])
         hits.append(dict(event=event, key=key, binding=binding, reason=reason, **link))

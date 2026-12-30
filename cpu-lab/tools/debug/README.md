@@ -52,6 +52,12 @@ For an explicit connection (manual control A) use a probe file like this one.
 ]}
 ```
 
+An explicit reason is valid only when the immediate parent has no frozen
+services. Native probes use the source namespace as the package name,
+for example `mul@1` for `packages.mul.killable_mul_lo.KillableMulLo`.
+The name is checked against the declaration. Version identity relies on the
+pinned contribution manifest and its trusted dependency inputs.
+
 For a native named placement (production C) omit `reason`. Capture and replay require
 the named instance in the hierarchy and reads its incoming service
 requests and selected offers from the parent. Both variants accept

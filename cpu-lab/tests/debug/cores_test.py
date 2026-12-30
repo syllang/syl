@@ -87,9 +87,14 @@ def run_core(temp, name):
     top = name.upper()
     options = ["--root", root, "--source", source, "--bindings", binding, "--out", out]
     wrong = temp / (name + "-wrong.json")
-    wrong.write_text(json.dumps(dict(package="mul@1", probes=[dict(probe, install="divide")])))
-    cli("capture", "--top", top, "--root", root, "--source", source, "--bindings", wrong,
-        "--out", temp / (name + "-mismatch"), error="wrong native placement")
+    for package, altered, error in (
+        ("mul@1", dict(probe, install="divide"), "wrong native placement"),
+        ("mul@1", dict(probe, install="divide", reason="fixed"), "manual reason"),
+        ("unrelated@1", probe, "wrong native package"),
+    ):
+        wrong.write_text(json.dumps(dict(package=package, probes=[altered])))
+        cli("capture", "--top", top, "--root", root, "--source", source, "--bindings", wrong,
+            "--out", temp / (name + "-" + error), error=error)
     saved = cli("capture", "--top", top, *options)
     sim = Simulation(root, source, out)
     try:

@@ -98,14 +98,13 @@ def capture(args):
             "missing image pin, pass --resource DECLARED=PATH")
     run(args, "emit", "--instance", instance_file, "--out", args.out / "design.sv",
         "--source-map", args.out / "rtl.json")
-    from assembly import native
+    from assembly import resolve
     reports = {}
     for probe in data["probes"]:
         signal = probe["signal"]
         if signal not in reports:
             reports[signal] = inspect(args, signal)
-        if "reason" not in probe:
-            native(probe, reports[signal])
+        resolve(data["package"], probe, reports[signal])
     require(current == config(args), "changed inputs during capture")
     record = inventory(args, current)
     path = args.out / "debug.json"
