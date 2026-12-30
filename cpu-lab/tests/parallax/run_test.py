@@ -212,6 +212,10 @@ def main():
         run(['iverilog', '-g2012', '-s', 'fetch_test', '-o', 'fetch', 'dut.sv',
              HERE / 'fetch_test.sv'], work, 'fetch_build.log')
         run(['vvp', 'fetch'], work, 'fetch_unit.log')
+        run(['iverilog', '-g2012', '-s', 'device_test', '-o', 'device', 'dut.sv',
+             HERE / 'device_test.sv'], work, 'device_build.log')
+        run(['vvp', 'device'], work, 'device_load.log')
+        run(['vvp', 'device', '+store'], work, 'device_store.log')
         if args.limi and (profile == 'rtl' or args.scala):
             soc = args.limi.resolve() / 'soc' if profile == 'rtl' else args.scala.resolve()
             run(['iverilog', '-g2012', '-s', 'decoder_test', '-o', 'decoder', 'dut.sv',

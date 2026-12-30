@@ -94,10 +94,28 @@ write faults must provide a non-posted path.
 Both ports present one aligned word request at a time. Hold ready low
 to stall. A response is accepted from the request handshake edge onward.
 Reset both peers together. `d_mask` selects byte lanes on reads and writes.
-The AGU classifies [0xbfd00000, 0xc0100000) as device space. The external
+The AGU classifies effective byte addresses in [0xbfd00000, 0xc0100000]
+as device space, including both endpoints per the reference
+`AddressGenerationUnit.scala` range predicate. The external
 UART decoder covers only the first 1 KiB. MMIO requires an irrevocable
 ROB head grant, including reads. A wrong-path load to RAM may be sent and
 must be drained. A posted store survives redirects after permission.
+
+The instruction port rejects every 16-byte group overlapping the device
+range, including the partial group at 0xc0100000. It raises fault 4 on
+execution without starting a refill. This conservatively excludes code
+at 0xc0100004 through 0xc010000f as well. The data port still classifies
+individual effective byte addresses before aligning the bus request.
+
+The two tag RAMs synchronously read the next cursor's set when changing
+sets or publishing a line. Publication forwards the written tag over the
+old RAM output until the next read. The four word banks synchronously read
+on a hit. Refills supply the buffer directly. A redirect cancels publication
+even on the last response. The fetch bench checks same-set replacement,
+all four response collisions and the first group outside the device guard.
+The device bench checks effective addresses, grants and bus requests under
+backpressure with wrong-path loads and stores. Its byte source does not model
+board routing or peripheral side effects.
 
 ## Scope and differences
 

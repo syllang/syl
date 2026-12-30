@@ -41,6 +41,10 @@ module fetch_test;
     initial begin
         rst=1; tick(); rst=0;
         fetch(A,0,-1);
+        // Registered RAM returns the pre-write tag. Same-set redirects
+        // must use the published value while that read output is stale.
+        if (dut.bypass0 !== 1 || dut.read0 !== A[31:10]) $fatal(1,"way0 forwarding");
+        fetch(A,1,-1);
         advance=1;
         for (j=0;j<4;j=j+1) begin
             if (!valid || pc !== A+j*4 || insn !== ((A+j*4)^32'hffffaaaa))
@@ -49,6 +53,8 @@ module fetch_test;
         end
         advance=0;
         fetch(B,0,-1);
+        if (dut.bypass1 !== 1 || dut.read1 !== B[31:10]) $fatal(1,"way1 forwarding");
+        fetch(B+4,1,-1);
         fetch(A+12,1,-1);
         fetch(C,0,-1);
         fetch(A,1,-1);
@@ -78,7 +84,33 @@ module fetch_test;
         if (!cache_hit) $fatal(1,"miss after redirect");
         tick();
         if (!valid || fetch_error || pc !== A+24) $fatal(1,"stale refill escaped");
-        $display("PASS fetch groups replacement faults predictor redirect drain");
+        // At each beat, overlap an accepted response with redirect to
+        // a cached line. The canceled address must subsequently miss.
+        for (j=0;j<4;j=j+1) begin
+            redirect_to(A+48+j*16); tick();
+            i_ready=1; i_rsp_valid=1;
+            repeat(j) tick();
+            if (i_addr !== A+48+j*20) $fatal(1,"redirect beat");
+            redirect=1; target=A+24; #1;
+            if (!i_valid || dut.publish || valid) $fatal(1,"canceled publish");
+            tick(); redirect=0; i_ready=0; i_rsp_valid=0; #1;
+            if (cache_hit !== 1 || i_valid || valid) $fatal(1,"redirect target");
+            tick();
+            if (!valid || insn !== ((A+24)^32'hffffaaaa)) $fatal(1,"redirect data");
+            fetch(A+48+j*16,0,-1);
+        end
+        // Overwrite a known tag, then demand the new line without a
+        // different-set read. A stale read would incorrectly hit A.
+        fetch(A+128,0,-1);
+        fetch(B+128,0,-1);
+        fetch(C+128,0,-1);
+        if (dut.raw0 !== A[31:10] || dut.read0 !== C[31:10]) $fatal(1,"old/new tag");
+        fetch(C+128,1,-1);
+        fetch(A+128,0,-1);
+        redirect_to(32'hc010000c); tick();
+        if (i_valid || !valid || !fetch_error) $fatal(1,"partial device overlap");
+        fetch(32'hc0100010,0,-1);
+        $display("PASS synchronous banks, tag forwarding, all refill redirects, device guard");
         $finish;
     end
 endmodule

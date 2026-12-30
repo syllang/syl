@@ -76,22 +76,35 @@ cell LaFetch(
     signal accept: Bit := offer and advance
     next stalled := offer and not advance
     next held := prediction
-    next cursor := select priority {
+    signal next_pc: UInt<32> := select priority {
         redirect => target,
         accept => prediction,
         default => cursor,
     }
+    next cursor := next_pc
     valid := offer
     pc := cursor
     predicted_pc := prediction
     signal slot: UInt<2> := cursor[3:2]
+    reg cached: Bit reset(rst, 0)
+    signal data0: UInt<32>
+    signal data1: UInt<32>
+    signal data2: UInt<32>
+    signal data3: UInt<32>
+    // Reject every fetch group overlapping the inclusive device aperture.
+    signal denied: Bit := (cursor >= 0xbfd00000) and (cursor <= 0xc010000f)
     insn := select priority {
+        denied => 0,
+        cached and (slot eq 0) => data0,
+        cached and (slot eq 1) => data1,
+        cached and (slot eq 2) => data2,
+        cached => data3,
         slot eq 0 => word0,
         slot eq 1 => word1,
         slot eq 2 => word2,
         default => word3,
     }
-    fetch_error := errors[slot]
+    fetch_error := denied or errors[slot]
 
     mem tag0: [64] UInt<22>
     mem tag1: [64] UInt<22>
@@ -105,11 +118,22 @@ cell LaFetch(
     signal idx: UInt<6> := cursor[9:4]
     signal mask: UInt<64> := UInt<64>(1) << idx
     signal tag: UInt<22> := cursor[31:10]
-    signal h0: Bit := live0[idx] and (tag0[idx] eq tag)
-    signal h1: Bit := live1[idx] and (tag1[idx] eq tag)
+    // Read both tags for the next cursor. A refill publishes into the
+    // current set. Keep its new metadata until a different set is read,
+    // including across redirects to a different line in this same set.
+    signal changed: Bit := next_pc[9:4] != idx
+    signal raw0: UInt<22>
+    signal raw1: UInt<22>
+    reg bypass0: Bit reset(rst, 0)
+    reg bypass1: Bit reset(rst, 0)
+    reg published: UInt<22> reset(rst, 0)
+    signal read0: UInt<22> := select priority { bypass0 => published, default => raw0, }
+    signal read1: UInt<22> := select priority { bypass1 => published, default => raw1, }
+    signal h0: Bit := live0[idx] and (read0 eq tag)
+    signal h1: Bit := live1[idx] and (read1 eq tag)
     signal lookup: Bit := not full and not filling and not cancel
     signal hit: Bit := lookup and (h0 or h1)
-    signal miss: Bit := lookup and not (h0 or h1)
+    signal miss: Bit := lookup and not denied and not (h0 or h1)
     cache_hit := hit
     cache_miss := miss
 
@@ -141,7 +165,7 @@ cell LaFetch(
         bad => errors or (UInt<4>(1) << beat),
         default => errors,
     }
-    next full := not cancel and (hit or finish or
+    next full := not cancel and ((lookup and denied) or hit or finish or
         (full and (not advance or (prediction[31:4] eq cursor[31:4]))))
 
     signal publish: Bit := finish and not bad and (errors eq 0)
@@ -163,29 +187,39 @@ cell LaFetch(
         publish and way => live1 or mask,
         default => live1,
     }
+    mem_read_sync(tag0, clk, changed or publish, next_pc[9:4], raw0)
+    mem_read_sync(tag1, clk, changed or publish, next_pc[9:4], raw1)
+    next bypass0 := not changed and select priority {
+        publish => not way, default => bypass0,
+    }
+    next bypass1 := not changed and select priority {
+        publish => way, default => bypass1,
+    }
+    next published := select priority { publish => tag, default => published, }
     mem_write(tag0, clk, publish and not way, idx, tag)
     mem_write(tag1, clk, publish and way, idx, tag)
     mem_write(bank0, clk, publish, row, word0)
     mem_write(bank1, clk, publish, row, word1)
     mem_write(bank2, clk, publish, row, word2)
     mem_write(bank3, clk, publish, row, i_rsp_data)
+    mem_read_sync(bank0, clk, hit, row, data0)
+    next cached := hit or (cached and full and not cancel)
     next word0 := select priority {
-        hit => bank0[row],
         capture and (beat eq 0) => i_rsp_data,
         default => word0,
     }
+    mem_read_sync(bank1, clk, hit, row, data1)
     next word1 := select priority {
-        hit => bank1[row],
         capture and (beat eq 1) => i_rsp_data,
         default => word1,
     }
+    mem_read_sync(bank2, clk, hit, row, data2)
     next word2 := select priority {
-        hit => bank2[row],
         capture and (beat eq 2) => i_rsp_data,
         default => word2,
     }
+    mem_read_sync(bank3, clk, hit, row, data3)
     next word3 := select priority {
-        hit => bank3[row],
         finish => i_rsp_data,
         default => word3,
     }

@@ -135,7 +135,7 @@ cell LaExecute(
         default => pc + 4,
     }
     address := effective
-    device := (effective >= 0xbfd00000) and (effective < 0xc0100000)
+    device := (effective >= 0xbfd00000) and (effective <= 0xc0100000)
     fault := select priority {
         pc[1:0] != 0 => 2,
         not d_legal => 1,
