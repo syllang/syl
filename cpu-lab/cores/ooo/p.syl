@@ -1,0 +1,436 @@
+use bindings.p0.P0Execute
+use bindings.p0.p_extension
+use cores.lsu.lsu.Lsu
+use std.arbiter.first_request
+
+bundle PEntry {
+    token: UInt<32>,
+    pc: UInt<32>,
+    word: UInt<32>,
+    a: UInt<6>,
+    b: UInt<6>,
+    rd: UInt<5>,
+    dest: UInt<6>,
+    prior: UInt<6>,
+}
+
+map p_branch(w: UInt<32>) -> Bit = w[31:27] eq 10
+map p_next(e: PEntry) -> UInt<32> = select priority {
+    p_branch(e.word) => e.pc + ((sext<32>(e.word[9:0]) << 18) or (zext<32>(e.word[25:10]) << 2)),
+    default => e.pc + 4,
+}
+map p_store(w: UInt<32>) -> Bit =
+    (w[31:22] eq 0xa4) or (w[31:22] eq 0xa5) or (w[31:22] eq 0xa6)
+map p_mem(w: UInt<32>) -> Bit =
+    p_store(w) or (w[31:22] eq 0xa0) or (w[31:22] eq 0xa1) or
+    (w[31:22] eq 0xa2) or (w[31:22] eq 0xa8) or (w[31:22] eq 0xa9)
+map p_source(w: UInt<32>) -> UInt<5> = select priority {
+    p_store(w) => w[4:0], default => w[14:10],
+}
+map p_dest(w: UInt<32>) -> UInt<5> = select priority {
+    (w[31:26] eq 20) or p_store(w) => 0,
+    w[31:26] eq 21 => 1,
+    default => w[4:0],
+}
+map p_cfu(w: UInt<32>) -> Bit = (p_extension(w) eq 3) or (p_extension(w) eq 4)
+map p_bit(p: UInt<6>) -> UInt<40> = select priority {
+    p eq 0 => 0, default => UInt<40>(1) << p,
+}
+// Encode the already isolated one-hot grant.
+map p_index(x: UInt<40>) -> UInt<6> =
+    select priority { (x and 0xaaaaaaaaaa) != 0 => UInt<6>(1), default => 0, } or
+    select priority { (x and 0xcccccccccc) != 0 => UInt<6>(2), default => 0, } or
+    select priority { (x and 0xf0f0f0f0f0) != 0 => UInt<6>(4), default => 0, } or
+    select priority { (x and 0x00ff00ff00) != 0 => UInt<6>(8), default => 0, } or
+    select priority { (x and 0x00ffff0000) != 0 => UInt<6>(16), default => 0, } or
+    select priority { (x and 0xff00000000) != 0 => UInt<6>(32), default => 0, }
+
+map p_legal(w: UInt<32>, c0: Bit, c1: Bit) -> Bit =
+    p_mem(w) or p_branch(w) or (w[31:22] eq 10) or ((w and 0xffff8000) eq 0x00100000) or
+    (p_extension(w) eq 5) or (p_extension(w) eq 1) or (p_extension(w) eq 2) or
+    (c0 and (p_extension(w) eq 3)) or (c1 and (p_extension(w) eq 4))
+
+cell P<LATENCY: nat = 3, RF: nat = 0, GEN_BITS: nat = 30, SQ: nat = 2,
+    ADD0: bool = true, ADD1: bool = true,
+    CFU0: bool = true, CFU1: bool = true>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    valid0: in Bit, pc0: in UInt<32>, insn0: in UInt<32>,
+    valid1: in Bit, pc1: in UInt<32>, insn1: in UInt<32>,
+    advance: in Bit, cmd_ready0: in Bit, respond0: in Bit, local_reset0: in Bit,
+    cmd_ready1: in Bit, respond1: in Bit, local_reset1: in Bit,
+    ready0: out Bit, ready1: out Bit, token0: out UInt<32>, token1: out UInt<32>,
+    redirect: out Bit, target: out UInt<32>, issue: out Bit, issue_tag: out UInt<32>,
+    issue_mul: out Bit, wb: out Bit, wb_tag: out UInt<32>, wb_value: out UInt<32>, wake: out Bit,
+    commit0: out Bit, tag0: out UInt<32>, retire_pc0: out UInt<32>, retire_insn0: out UInt<32>,
+    next_pc0: out UInt<32>, rd0: out UInt<5>, data0: out UInt<32>,
+    commit1: out Bit, tag1: out UInt<32>, retire_pc1: out UInt<32>, retire_insn1: out UInt<32>,
+    next_pc1: out UInt<32>, rd1: out UInt<5>, data1: out UInt<32>,
+    cmd_valid0: out Bit, count0: out UInt<32>, cmd_valid1: out Bit, count1: out UInt<32>, empty: out Bit,
+    cmd_ready: in Bit, rsp_valid: in Bit, rsp_data: in UInt<32>, rsp_err: in Bit,
+    cmd_valid: out Bit, cmd_write: out Bit, cmd_addr: out UInt<32>,
+    cmd_data: out UInt<32>, cmd_mask: out UInt<4>, rsp_ready: out Bit,
+    drained: out Bit, store_error: out Bit, consumed: out Bit,
+    trap: out Bit, store0: out Bit, store_addr: out UInt<32>,
+    store_mask: out UInt<4>, store_data: out UInt<32>,
+) {
+    if GEN_BITS < 1 || GEN_BITS > 30 { compile_error("GEN_BITS must be in 1..30") }
+    if RF > 1 { compile_error("P supports combinational or one-cycle PRF reads") }
+    reg rat: [32] UInt<6> reset(rst, zero<[32] UInt<6>>())
+    reg committed: [32] UInt<6> reset(rst, zero<[32] UInt<6>>())
+    reg occupied: UInt<40> reset(rst, 0)
+    reg architectural: UInt<40> reset(rst, 0)
+    reg busy: UInt<40> reset(rst, 0)
+    reg prf: [64] UInt<32> reset(rst, zero<[64] UInt<32>>())
+
+    reg rob: [4] PEntry reset(rst, zero<[4] PEntry>())
+    reg live: [4] Bit reset(rst, zero<[4] Bit>())
+    reg queued: [4] Bit reset(rst, zero<[4] Bit>())
+    reg done: [4] Bit reset(rst, zero<[4] Bit>())
+    reg values: [4] UInt<32> reset(rst, zero<[4] UInt<32>>())
+    reg faults: [4] Bit reset(rst, zero<[4] Bit>())
+    reg addresses: [4] UInt<32> reset(rst, zero<[4] UInt<32>>())
+    reg payloads: [4] UInt<32> reset(rst, zero<[4] UInt<32>>())
+    reg masks: [4] UInt<4> reset(rst, zero<[4] UInt<4>>())
+    reg head: UInt<2> reset(rst, 0)
+    reg serial: UInt<32> reset(rst, 0)
+    reg flush: Bit reset(rst, 0)
+    reg restart: UInt<32> reset(rst, 0)
+    let run = not flush and not rst
+    signal second: UInt<2> := head + 1
+    signal third: UInt<2> := head + 2
+    let older = rob[head]
+    let younger = rob[second]
+    // Stores consume an irrevocable grant only at the head. An alignment
+    // fault never receives one. MMIO stores have already received theirs
+    // when done, whereas RAM stores may consume on this retirement edge.
+    signal ticket: Bit
+    reg granted: Bit reset(rst, 0)
+    signal lsu_idle: Bit
+    let pop0 = run and live[head] and done[head] and
+        (not p_store(older.word) or ticket or granted or faults[head])
+    let exception = pop0 and faults[head]
+    let pop1 = pop0 and not exception and not p_branch(older.word) and live[second]
+        and done[second] and not faults[second] and not p_store(younger.word)
+    next granted := run and not pop0 and (granted or ticket)
+    consumed := ticket
+    trap := exception
+    store0 := pop0 and not exception and p_store(older.word)
+    store_addr := addresses[head]
+    store_mask := masks[head]
+    store_data := payloads[head]
+    let jump0 = pop0 and p_branch(older.word)
+    let jump1 = pop1 and p_branch(younger.word)
+    next flush := exception or jump0 or jump1
+    next restart := select priority { exception => 0, jump0 => p_next(older), default => p_next(younger), }
+    next head := select priority {
+        flush => serial[1:0], pop1 => head + 2, pop0 => second, default => head,
+    }
+    commit0 := pop0
+    tag0 := older.token
+    retire_pc0 := older.pc
+    retire_insn0 := older.word
+    next_pc0 := select priority { exception => 0, default => p_next(older), }
+    rd0 := select priority { exception => 0, default => older.rd, }
+    data0 := values[head]
+    commit1 := pop1
+    tag1 := younger.token
+    retire_pc1 := younger.pc
+    retire_insn1 := younger.word
+    next_pc1 := p_next(younger)
+    rd1 := younger.rd
+    data1 := values[second]
+    redirect := flush
+    target := restart
+    empty := not live[head] and not flush and lsu_idle
+
+    // Rename is atomic. Lane 1 observes both RAW and WAW changes from lane 0.
+    let free = not occupied and UInt<40>(0xfffffffffe)
+    let g0 = first_request<40>(free)
+    signal d0: UInt<5> := p_dest(insn0)
+    signal d1: UInt<5> := p_dest(insn1)
+    signal p0: UInt<6> := select priority { d0 eq 0 => 0, default => p_index(g0), }
+    let g1 = first_request<40>(free and not p_bit(p0))
+    signal p1: UInt<6> := select priority { d1 eq 0 => 0, default => p_index(g1), }
+    let tail = serial[1:0]
+    let tag_mask = UInt<32>(0xffffffff) >> (30 - GEN_BITS)
+    signal following: UInt<32> := (serial + 1) and tag_mask
+    let tail1 = following[1:0]
+    signal enabled0: Bit
+    signal enabled1: Bit
+    // A single surviving ADD4 accepts a head word in either configuration.
+    // If the second port took the head it cannot also accept another ADD4.
+    if ADD0 || ADD1 { enabled0 := 1 } else { enabled0 := p_extension(insn0) != 1 }
+    if ADD1 {
+        if ADD0 { enabled1 := 1 } else {
+            enabled1 := (p_extension(insn1) != 1) or (p_extension(insn0) != 1)
+        }
+    } else { enabled1 := p_extension(insn1) != 1 }
+    signal install0: Bit
+    signal install1: Bit
+    if CFU0 { install0 := 1 } else { install0 := 0 }
+    if CFU1 { install1 := 1 } else { install1 := 0 }
+    let space0 = run and enabled0 and p_legal(insn0, install0, install1) and not live[tail] and ((d0 eq 0) or (g0 != 0))
+    let push0 = space0 and valid0
+    let space1 = push0 and enabled1 and p_legal(insn1, install0, install1) and not live[tail1] and ((d1 eq 0) or (g1 != 0))
+    let push1 = space1 and valid1
+    ready0 := space0
+    ready1 := space1
+    token0 := serial
+    token1 := following
+    next serial := select priority { push1 => (serial + 2) and tag_mask, push0 => following, default => serial, }
+    signal b0: UInt<5> := p_source(insn0)
+    signal b1: UInt<5> := p_source(insn1)
+    signal e0: PEntry := PEntry {
+        token: serial, pc: pc0, word: insn0, rd: d0, dest: p0, prior: rat[d0],
+        a: rat[insn0[9:5]], b: rat[b0],
+    }
+    signal e1: PEntry := PEntry {
+        token: following, pc: pc1, word: insn1, rd: d1, dest: p1,
+        prior: select priority { d0 eq d1 => p0, default => rat[d1], },
+        a: select priority { d0 eq insn1[9:5] => p0, default => rat[insn1[9:5]], },
+        b: select priority { d0 eq b1 => p0, default => rat[b1], },
+    }
+    signal speculative_map: [32] UInt<6>
+    signal retired_map: [32] UInt<6>
+    for i in 0..32 {
+        speculative_map[i] := select priority {
+            flush => committed[i],
+            push1 and (d1 eq i) => p1,
+            push0 and (d0 eq i) => p0,
+            default => rat[i],
+        }
+        retired_map[i] := select priority {
+            pop1 and (younger.rd eq i) => younger.dest,
+            pop0 and not exception and (older.rd eq i) => older.dest,
+            default => committed[i],
+        }
+    }
+    next rat := speculative_map
+    next committed := retired_map
+    signal alloc0: UInt<40> := select priority { push0 => p_bit(p0), default => 0, }
+    signal alloc1: UInt<40> := select priority { push1 => p_bit(p1), default => 0, }
+    signal free0: UInt<40> := select priority { pop0 and not exception => p_bit(older.prior), default => 0, }
+    signal free1: UInt<40> := select priority { pop1 => p_bit(younger.prior), default => 0, }
+    signal own0: UInt<40> := select priority { pop0 and not exception => p_bit(older.dest), default => 0, }
+    signal own1: UInt<40> := select priority { pop1 => p_bit(younger.dest), default => 0, }
+    next architectural := (architectural or own0 or own1) and not (free0 or free1)
+    next occupied := select priority {
+        flush => architectural, default => (occupied and not (free0 or free1)) or alloc0 or alloc1,
+    }
+
+    // Forward only a response whose full generation still owns this slot.
+    signal eu_valid: Bit
+    signal eu_tag: UInt<32>
+    signal eu_result: UInt<32>
+    signal mem_valid: Bit
+    signal mem_tag: UInt<32>
+    signal mem_result: UInt<32>
+    signal mem_err: Bit
+    let result_valid = eu_valid or mem_valid
+    let failed = not eu_valid and mem_valid and mem_err
+    signal result_tag: UInt<32> := select priority { eu_valid => eu_tag, default => mem_tag, }
+    signal result: UInt<32> := select priority { eu_valid => eu_result, default => mem_result, }
+    let slot = result_tag[1:0]
+    let owner = rob[slot]
+    let finish = run and result_valid and live[slot] and (owner.token eq result_tag) and not done[slot]
+    let write = finish and not failed and (owner.dest != 0)
+    signal broadcast: UInt<40> := select priority { write => p_bit(owner.dest), default => 0, }
+    let waiting = busy and not broadcast
+    next busy := select priority { flush => 0, default => waiting or alloc0 or alloc1, }
+    wb := finish
+    wb_tag := result_tag
+    wb_value := result
+    wake := write
+    signal updated: [64] UInt<32>
+    for i in 0..40 {
+        updated[i] := select priority { broadcast[i] => result, default => prf[i], }
+    }
+    for i in 40..64 { updated[i] := 0 }
+    next prf := updated
+
+    // Oldest ready first. The forwarding path is also used by a newly
+    // woken dependent issued in the writeback cycle.
+    // A waiting LSU request may lock the issue port while older MMIO
+    // waits for head. Never let it block an older unissued instruction.
+    signal oldest_waiter: UInt<2> := select priority {
+        queued[head] => head, queued[second] => second,
+        queued[third] => third, default => head + 3,
+    }
+    signal eligible: [4] Bit
+    for i in 0..4 {
+        let row = rob[i]
+        let ready_a = (waiting and p_bit(row.a)) eq 0
+        let ready_b = (waiting and p_bit(row.b)) eq 0
+        let imm = (row.word[31:22] eq 10) or (p_mem(row.word) and not p_store(row.word))
+        let permit = not p_cfu(row.word) or (head eq i)
+        eligible[i] := queued[i] and permit and (not p_mem(row.word) or (oldest_waiter eq i)) and (p_branch(row.word) or (ready_a and (imm or ready_b)))
+    }
+    reg blocked: Bit reset(rst, 0)
+    reg locked: UInt<2> reset(rst, 0)
+    signal pick: UInt<2> := select priority {
+        blocked => locked,
+        eligible[head] => head,
+        eligible[second] => second,
+        eligible[third] => head + 2,
+        default => head + 3,
+    }
+    let selected = rob[pick]
+    let readable = run and eligible[pick]
+    signal ra: UInt<6> := selected.a
+    signal rb: UInt<6> := selected.b
+    signal a: UInt<32> := select priority {
+        write and (owner.dest eq selected.a) => result, default => prf[ra],
+    }
+    signal b: UInt<32> := select priority {
+        write and (owner.dest eq selected.b) => result, default => prf[rb],
+    }
+    signal src: PEntry
+    signal present: Bit
+    signal lhs: UInt<32>
+    signal rhs: UInt<32>
+    signal can_accept: Bit
+    signal dequeue: Bit
+    next blocked := readable and not dequeue
+    next locked := pick
+    if RF == 1 {
+        reg holding: Bit reset(rst, 0)
+        reg saved: PEntry reset(rst, zero<PEntry>())
+        reg value_a: UInt<32> reset(rst, 0)
+        reg value_b: UInt<32> reset(rst, 0)
+        let capture = readable and (not holding or can_accept)
+        next holding := run and (capture or (holding and not can_accept))
+        next saved := select priority { capture => selected, default => saved, }
+        next value_a := select priority { capture => a, default => value_a, }
+        next value_b := select priority { capture => b, default => value_b, }
+        dequeue := capture
+        src := saved
+        present := holding and run
+        lhs := value_a
+        rhs := value_b
+    } else {
+        src := selected
+        present := readable
+        lhs := a
+        rhs := b
+        dequeue := readable and can_accept
+    }
+    signal op: UInt<3> := p_extension(src.word)
+    let multiply = op eq 5
+    signal alu: UInt<32> := select priority {
+        p_branch(src.word) => src.pc + 4,
+        src.word[31:22] eq 10 => lhs + sext<32>(src.word[21:10]),
+        default => lhs + rhs,
+    }
+    let memory = p_mem(src.word)
+    let store = p_store(src.word)
+    signal addr: UInt<32> := lhs + sext<32>(src.word[21:10])
+    signal eu_ready: Bit
+    signal mem_ready: Bit
+    can_accept := select priority { memory => mem_ready, default => eu_ready, }
+    place Lsu<SQ>(
+        clk: clk, rst: rst, flush: flush, valid: present and memory, ready: mem_ready,
+        tag: src.token, addr: addr, data: rhs, store: store,
+        size: src.word[23:22], unsigned_load: src.word[25], device: addr[31],
+        head_valid: run and live[head] and not granted, head_tag: older.token, consumed: ticket,
+        done_ready: not eu_valid, done_valid: mem_valid, done_tag: mem_tag,
+        done_data: mem_result, done_err: mem_err,
+        cmd_ready: cmd_ready, rsp_valid: rsp_valid, rsp_data: rsp_data, rsp_err: rsp_err,
+        cmd_valid: cmd_valid, cmd_write: cmd_write, cmd_addr: cmd_addr, cmd_data: cmd_data,
+        cmd_mask: cmd_mask, rsp_ready: rsp_ready, drained: drained, store_error: store_error,
+        idle: lsu_idle,
+    )
+    // A CFU is issued only at the ROB head. Keep each local reset pending
+    // through command and response backpressure. Once the result is captured,
+    // apply the reset to an empty device before another issue can enter.
+    reg reset0: Bit reset(rst, 0)
+    reg reset1: Bit reset(rst, 0)
+    let active = live[head] and not queued[head] and not done[head]
+    let defer0 = active and (p_extension(older.word) eq 3)
+    let defer1 = active and (p_extension(older.word) eq 4)
+    let request0 = local_reset0 or reset0
+    let request1 = local_reset1 or reset1
+    next reset0 := defer0 and request0
+    next reset1 := defer1 and request1
+    place P0Execute<LATENCY, CFU0, CFU1, ADD0, ADD1>(
+        clk: clk, rst: rst, flush: flush, advance: advance,
+        valid: present and not memory, ready: eu_ready, tag: src.token,
+        lhs: lhs, rhs: rhs, alu: alu, mul: multiply, add4_en: op eq 1,
+        freeze: op eq 2, cfu0: op eq 3, cfu1: op eq 4,
+        cmd_ready0: cmd_ready0, respond0: respond0, local_reset0: request0 and not defer0,
+        cmd_ready1: cmd_ready1, respond1: respond1, local_reset1: request1 and not defer1,
+        cmd_valid0: cmd_valid0, count0: count0, cmd_valid1: cmd_valid1, count1: count1,
+        result_valid: eu_valid, result_tag: eu_tag, result: eu_result,
+    )
+    issue := present and can_accept
+    issue_tag := src.token
+    issue_mul := present and can_accept and multiply
+    // Snapshot the architectural store beat separately from later bus departure.
+    signal strobes: UInt<4> := select priority {
+        src.word[23:22] eq 0 => 1, src.word[23:22] eq 1 => 3, default => 15,
+    }
+    signal narrow: UInt<32> := select priority {
+        src.word[23:22] eq 0 => rhs and 255, src.word[23:22] eq 1 => rhs and 65535,
+        default => rhs,
+    }
+    signal fault_next: [4] Bit
+    signal address_next: [4] UInt<32>
+    signal data_next: [4] UInt<32>
+    signal mask_next: [4] UInt<4>
+    signal rows: [4] PEntry
+    signal valid_rows: [4] Bit
+    signal unissued: [4] Bit
+    signal completed: [4] Bit
+    signal results: [4] UInt<32>
+    for i in 0..4 {
+        let insert0 = push0 and (tail eq i)
+        let insert1 = push1 and (tail1 eq i)
+        let insert = insert0 or insert1
+        let remove = flush or (pop0 and (head eq i)) or (pop1 and (second eq i))
+        let complete = finish and (slot eq i)
+        let save = present and store and mem_ready and (src.token[1:0] eq i)
+        fault_next[i] := (complete and failed) or (faults[i] and not remove)
+        address_next[i] := select priority { save => addr and 0xfffffffc, default => addresses[i], }
+        data_next[i] := select priority {
+            save => narrow << (zext<32>(addr[1:0]) << 3), default => payloads[i],
+        }
+        mask_next[i] := select priority { save => strobes << addr[1:0], default => masks[i], }
+        rows[i] := select priority { insert0 => e0, insert1 => e1, default => rob[i], }
+        valid_rows[i] := insert or (live[i] and not remove)
+        unissued[i] := insert or (queued[i] and not (flush or (dequeue and (pick eq i))))
+        completed[i] := complete or (done[i] and not remove)
+        results[i] := select priority { complete => result, default => values[i], }
+    }
+    next faults := fault_next
+    next addresses := address_next
+    next payloads := data_next
+    next masks := mask_next
+    next rob := rows
+    next live := valid_rows
+    next queued := unissued
+    next done := completed
+    next values := results
+    // Full ownership accounting, including writers hidden by a younger WAW.
+    // A trap retires its token before releasing the speculative allocation
+    // on the next edge, so the equality is checked outside recovery.
+    signal held: [4] UInt<40>
+    for i in 0..4 {
+        held[i] := select priority { live[i] => p_bit(rob[i].dest), default => 0, }
+        assert((architectural and held[i]) eq 0, "speculation aliases committed mapping")
+        assert(not live[i] or (rob[i].token[1:0] eq i), "ROB slot identity")
+        assert(not queued[i] or (live[i] and not done[i]), "orphaned IQ row")
+        for j in 0..4 {
+            if i < j {
+                assert((held[i] and held[j]) eq 0, "two live writers own one register")
+            }
+        }
+    }
+    let all_owned = architectural or held[0] or held[1] or held[2] or held[3]
+    assert(flush or (all_owned eq occupied), "physical register leak")
+    assert(not write or ((broadcast and busy) != 0), "completion without busy owner")
+    assert(not ticket or (live[head] and not granted and not flush), "invalid grant")
+    assert((rat[0] eq 0) and (committed[0] eq 0), "zero mapping changed")
+    assert(not occupied[0] and not busy[0] and (prf[0] eq 0), "p0 must remain zero")
+    assert((occupied and (alloc0 or alloc1)) eq 0, "allocated live register")
+    assert((architectural and not occupied) eq 0, "committed register lost")
+    assert((busy and not occupied) eq 0, "busy register without owner")
+}
