@@ -17,7 +17,13 @@ module test_system;
   wire [4:0] rd;
   wire [31:0] insn;
   wire [63:0] pc, data, reason, badaddr, status, satp, target;
+`ifdef POLICY
+  wire accepted, event_valid, flushed, policy_fault;
+  wire [63:0] event_data;
+  InstalledCore dut (.*);
+`else
   SystemCore dut (.*);
+`endif
   logic [7:0] ram [0:65535];
   integer i, n;
   logic finished = 0;
@@ -37,6 +43,13 @@ module test_system;
           $fatal(1, "unexpected physical address %h", mem_addr);
       end
       #1;
+`ifdef POLICY
+      if (accepted || event_valid || flushed || policy_fault)
+        $display("policy %h %h %h %h %h %h %h", pc, insn, accepted,
+          event_valid, event_valid ? event_data : 0, flushed, policy_fault);
+      if ((accepted && !retire) || ((event_valid || flushed) && !accepted))
+        $fatal(1, "uncommitted policy action");
+`endif
       if (trap && retire) $fatal(1, "trap retired");
       if (retire || trap)
         $display("event %h %h %h %h %h %h %h %h %h %h %h", pc, mode, status, insn,

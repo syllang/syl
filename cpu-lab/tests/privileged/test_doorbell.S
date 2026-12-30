@@ -29,18 +29,36 @@ _start:
     mret
 supervisor:
     sfence.vma
+#ifdef POLICY
+    li s1, 0x6000
+    ld a5, 0(s1)
+    li s1, 0x7000
+    ld a6, 0(s1)
+#endif
     li s1, 0x5000
     ld a0, 0(s1)
     sd zero, 0(s0)
     csrr a1, 0x5c0
     ld a2, 0(s1)
     csrwi 0x5c0, 1
+#ifdef POLICY
+    csrwi 0x5c0, 2
+#endif
     csrr a3, 0x5c0
     ld a4, 0(s1)
     ecall
 handler:
     csrr s2, mcause
     csrr s3, mtval
+#ifdef POLICY
+    li t0, 0x5000
+    beq s3, t0, finish
+    csrr t0, mepc
+    addi t0, t0, 4
+    csrw mepc, t0
+    mret
+finish:
+#endif
     li t0, 0x100000
     li t1, 0x5555
     sw t1, 0(t0)

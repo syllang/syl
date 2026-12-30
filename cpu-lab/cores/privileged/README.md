@@ -96,6 +96,8 @@ device AMOs are outside this wrapper's contract.
 
 ## Optional maintenance extension
 
+For independent downstream code use [the policy installation guide](EXTENSIONS.md).
+
 EXT adds a one-bit machine grant at 0x7C0 and a supervisor command at 0x5C0.
 M may always issue the command. S requires the grant. U cannot issue it.
 A committed write increments a 32-bit ticket modulo 2^32 and schedules a
