@@ -272,9 +272,16 @@ cell P0<LATENCY: nat = 1, RF: nat = 0, ADD0: bool = true, ADD1: bool = true,
     // apply the reset to an empty device before another issue can enter.
     reg reset0: Bit reset(rst, 0)
     reg reset1: Bit reset(rst, 0)
-    let active = live[head] and not queued[head] and not done[head]
-    let defer0 = active and (p_extension(older.word) eq 3)
-    let defer1 = active and (p_extension(older.word) eq 4)
+    // Only the head can dequeue a CFU. It stays at the head through
+    // completion, even when younger results arrive first. For RF=1 the
+    // reservation begins at capture, before the execution handshake.
+    reg defer0: Bit reset(rst, 0)
+    reg defer1: Bit reset(rst, 0)
+    let release_head = flush or (finish and (slot eq head))
+    let reserve0 = dequeue and (p_extension(selected.word) eq 3)
+    let reserve1 = dequeue and (p_extension(selected.word) eq 4)
+    next defer0 := not release_head and (defer0 or reserve0)
+    next defer1 := not release_head and (defer1 or reserve1)
     let request0 = local_reset0 or reset0
     let request1 = local_reset1 or reset1
     next reset0 := defer0 and request0
