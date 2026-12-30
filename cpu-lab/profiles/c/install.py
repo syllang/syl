@@ -79,7 +79,9 @@ def install(root, lab, profile, override, extra):
     if profile in ("V0", "V11"):
         inputs.append("cores/inorder/prefix.syl")
     if profile == "V11":
-        inputs.extend(["cores/inorder/v0.syl", "cores/inorder/hazard.syl"])
+        stage(HERE / "bindings/v11.syl", Path("src/bindings/v11.syl"))
+        inputs.extend(["cores/inorder/v0.syl", "cores/inorder/hazard.syl",
+                       "cores/inorder/reserved.syl"])
     if profile in ("P0", "P"):
         inputs.append("cores/ooo/base.syl")
     if profile in ("V11", "P"):

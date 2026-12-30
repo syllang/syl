@@ -11,14 +11,20 @@ use packages.mul.killable_mul_lo.KillableMulLo
 // Reserve ADDI, ADD and SUB as well as the installed extension predicates.
 map is_mul(w: UInt<32>) -> Bit = (w and 0xfe00707f) eq 0x02000033
 
-// V11 shares the decoder with V0. Reserve its extra instruction space
-// on both lanes, including secondary-only steering. The four load/store
-// masks split by funct3, keeping reserved load widths available.
-map v11_branch(w: UInt<32>) -> Bit = (w and 0x607f) eq 0x63
-map v11_load(w: UInt<32>) -> Bit =
-    ((w and 0x207f) eq 3) or ((w and 0x707f) eq 0x2003)
-map v11_store(w: UInt<32>) -> Bit =
-    ((w and 0x607f) eq 0x23) or ((w and 0x707f) eq 0x2023)
+// Both hosts check these same selectors against their own reserved maps.
+map v_primary(insn0: UInt<32>) -> UInt<3> = select priority {
+    is_add4(insn0) => 1,
+    is_freeze(insn0) => 2,
+    is_cfu(insn0) => 3,
+    is_cfu1(insn0) => 4,
+    is_mul(insn0) => 5,
+    default => 0,
+}
+
+map v_secondary(insn1: UInt<32>) -> UInt<3> = select priority {
+    is_add4(insn1) => 1,
+    default => 0,
+}
 
 // This host admits at most one long operation. The completion bus is
 // therefore exclusive. The two compute lanes have independent ADD4 offers.
@@ -26,11 +32,8 @@ struct OperandPolicy { capacity: nat, rank: nat }
 const shared_pair = OperandPolicy { capacity: 1 + 1, rank: 0 }
 
 @assembly()
-@partition(decode, insn0, simple, 5)
-@partition(secondary, insn1, simple, 1)
-@disjoint(decode, v11_branch)
-@disjoint(decode, v11_load)
-@disjoint(decode, v11_store)
+@partition(decode, v_primary, simple, 5)
+@partition(secondary, v_secondary, simple, 1)
 @offer(operand_a, lhs, shared_pair)
 @request(operand_a, multiply.req_lhs)
 @request(operand_a, divide.lhs)
@@ -63,27 +66,28 @@ cell V0Units<LATENCY: nat, ADD0: bool, ADD1: bool, CFU0: bool, CFU1: bool>(
 ) {
     signal lane_zero: UInt<32>
     signal lane_one: UInt<32>
+    let operation = v_primary(insn0)
     if ADD0 {
-        add0 := is_add4(insn0)
+        add0 := operation eq 1
         lane_zero := add4(lhs, rhs)
     } else {
         add0 := 0
         lane_zero := 0
     }
     if ADD1 {
-        add1 := is_add4(insn1)
+        add1 := v_secondary(insn1) eq 1
         lane_one := add4(lhs1, rhs1)
     } else {
         add1 := 0
         lane_one := 0
     }
 
-    signal m: Bit := is_mul(insn0)
-    signal d: Bit := is_freeze(insn0)
+    signal m: Bit := operation eq 5
+    signal d: Bit := operation eq 2
     signal c0: Bit
     signal c1: Bit
-    if CFU0 { c0 := is_cfu(insn0) } else { c0 := 0 }
-    if CFU1 { c1 := is_cfu1(insn0) } else { c1 := 0 }
+    if CFU0 { c0 := operation eq 3 } else { c0 := 0 }
+    if CFU1 { c1 := operation eq 4 } else { c1 := 0 }
     mul := m
     div := d
     cfu0 := c0
