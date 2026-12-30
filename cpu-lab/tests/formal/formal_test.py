@@ -64,7 +64,7 @@ def prepare(work, src, name, sylc):
 def check(work, harness, flags, mode, depth=0, fail=False):
     engine = 'abc pdr' if mode == 'prove' else 'smtbmc bitwuzla'
     limit = f'depth {depth}' if depth else ''
-    if mode == "cover" and harness == "mul_test.sv":
+    if mode == "cover" and harness in {"mul_test.sv", "pair_test.sv"}:
         flags += " -DLEGAL_HOST"
     (work / f'{mode}.sby').write_text(f"""[options]
 mode {mode}

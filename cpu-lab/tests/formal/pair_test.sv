@@ -73,13 +73,15 @@ module Check(input clk, local_reset, enqueue, store, input [1:0] id, input [3:0]
     // without new requests: squash and serve load, serve store, collect ACK.
     // No constraint on the environment in any other history.
     reg [1:0] service;
+    wire answer_load = !(sent[0] || issued[0]) || reply[0];
+    wire answer_store = !(sent[1] || issued[1]) || reply[1];
     wire quiet = !enqueue && cmd_ready && wb_ready && ack_ready;
     always @(posedge clk) begin
         if (rst) service <= 0;
         else begin
-            service[0] <= quiet && stop && (!load_busy || (rsp_valid && rsp_id == load_id));
+            service[0] <= quiet && stop && answer_load;
             service[1] <= service[0] && quiet &&
-                (!store_busy || (rsp_valid && rsp_id == store_id));
+                answer_store;
             if (service[1] && quiet) begin
                 assert(!load_busy && (!store_busy || ack));
                 assert(!cmd_valid);
@@ -93,25 +95,29 @@ module Check(input clk, local_reset, enqueue, store, input [1:0] id, input [3:0]
     // command, service each ID once, then accept the final result. Inputs are
     // conditional observations, never assumptions hiding other executions.
     reg [3:0] finish;
-    reg full;
+    reg [3:0] both;
     wire run = quiet && !stop;
-    wire load_service = !load_busy ||
-        (rsp_valid && rsp_id == load_id && grant && ticket == load_id);
-    wire store_service = !store_busy ||
-        (rsp_valid && rsp_id == store_id && grant && ticket == store_id);
+    wire load_service = (!waiting[0] || permission[0]) && answer_load;
+    wire store_service = (!waiting[1] || permission[1]) && answer_store;
+`ifdef LEGAL_HOST
+    // No duplicate responses or repeated grants in the coverage corpus.
+    always @(posedge clk) if (!rst) begin
+        assume(!grant || (|permission));
+        assume(!rsp_valid || (|reply));
+    end
+`endif
     always @(posedge clk) begin
         if (rst) begin
             finish <= 0;
-            full <= 0;
+            both <= 0;
         end else begin
             finish[0] <= run;
             finish[1] <= run && finish[0] && load_service;
             finish[2] <= run && finish[1] && store_service;
             finish[3] <= run && finish[2];
             if (finish[3]) assert(!load_busy && !store_busy);
-            if (!run) full <= 0;
-            else if (waiting == 2'b11) full <= 1;
-            cover(full && finish[3] && !load_busy && !store_busy);
+            both <= {both[2:0], waiting == 2'b11};
+            cover(both[3] && finish[3] && !load_busy && !store_busy);
         end
     end
 

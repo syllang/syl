@@ -56,7 +56,7 @@ store response, a flush during a held write, and both recovery paths.
   checks cancellation before permission, irreversible offers, response
   timing, payload, count and reset drain. These are unit results. They do
   not establish ISA retirement or whole-core correctness.
-* Cover uses SMTBMC and Bitwuzla with depth 22. Only multiplier **cover**
+* Cover uses SMTBMC and Bitwuzla with depth 22. Queue cover presents only consumable grants and responses. Multiplier **cover**
   restricts requests to IDs absent from all occupied stages, allowing replay
   with the public host model. Each cover must have a witness. Depth-10 BMC
   must find assertion failures for five source mutations in separate copies.
