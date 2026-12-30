@@ -42,11 +42,12 @@ fn resolve<'a>(
     expr: &'a HirBodyExpr,
 ) -> Result<Vec<Pattern<'a>>, CompileError> {
     let name = ident(expr)?;
-    let Some(map) = tir
-        .hir()
-        .resolve_def_id(owner, name)
-        .and_then(|id| tir.hir().maps().get(&id))
-    else {
+    let target = match tir.hir().expr_resolutions().get(&expr.id) {
+        Some(syl_hir::HirResolution::Def(id)) => Some(*id),
+        Some(_) => None,
+        None => tir.hir().resolve_def_id(owner, name),
+    };
+    let Some(map) = target.and_then(|id| tir.hir().maps().get(&id)) else {
         return Err(invalid(
             expr.span,
             format!("expected a predicate map, got {name}"),
@@ -126,6 +127,34 @@ pub(super) fn check(
         .iter()
         .filter(|a| matches!(a.name.as_str(), "disjoint" | "partition"))
     {
+        if attr.name == "partition"
+            && let [key, source, reserved, count] = attr.args.as_slice()
+        {
+            let name = ident(key)?;
+            let group = groups.entry(name).or_default();
+            let expected = literal(count)?
+                .checked_add(1)
+                .ok_or_else(|| invalid(count.span, "partition too large"))?;
+            if group.expected.replace((expected, count.span)).is_some() {
+                return Err(invalid(attr.span, format!("duplicate partition {name}")));
+            }
+            let calls = super::sites::collect(tir, owner, source)?;
+            if calls.len() != expected as usize - 1 {
+                return Err(invalid(
+                    source.span,
+                    format!(
+                        "partition {name} expected {} runtime predicates, found {}",
+                        expected - 1,
+                        calls.len()
+                    ),
+                ));
+            }
+            for arg in calls.into_iter().chain([reserved]) {
+                group.predicates += 1;
+                group.patterns.extend(resolve(tir, owner, arg)?);
+            }
+            continue;
+        }
         let [key, arg] = attr.args.as_slice() else {
             return Err(invalid(
                 attr.span,

@@ -319,3 +319,35 @@ cell Pair(x:in UInt<8>,y:out Bit) { y:=red(x) or blue(x) }
             .contains("expected 2")
     );
 }
+
+#[test]
+fn partition_uses_actual_runtime_calls_including_conditional_drives() {
+    let source = r#"
+map red(x:UInt<8>) -> Bit = (x and 0xf0) eq 0x20
+map blue(x:UInt<8>) -> Bit = (x and 0xf0) eq 0x10
+map reserved(x:UInt<8>) -> Bit = ((x and 0xf0) eq 0) or ((x and 0xf0) eq 0xf0)
+map route(x:UInt<8>) -> UInt<2> = select priority {
+    red(x) => 1, blue(x) => 2, default => 0,
+}
+@assembly
+@partition(color, word, reserved, 2)
+@partition(actions, route, reserved, 2)
+cell Pair<ON:bool=true>(word:in UInt<8>,y:out Bit) {
+    signal a: Bit := red(word)
+    signal b: Bit
+    if ON { b:=blue(word) } else { b:=0 }
+    y:=a or b
+}
+"#;
+    assert!(freeze(analyze(source).design(), None).unwrap().is_empty());
+    for (old, new, reason) in [
+        ("blue(word)", "red(word)", "overlap"),
+        ("blue(x) =>", "red(x) =>", "overlap"),
+        ("blue(word)", "0", "expected 2 runtime"),
+        ("blue(word)", "not red(word)", "direct predicate"),
+        ("blue(x) => 2", "blue(x) => 1", "duplicate selector tag"),
+    ] {
+        let err = freeze(analyze(&source.replace(old, new)).design(), None).unwrap_err();
+        assert!(err.to_string().contains(reason), "{err}");
+    }
+}

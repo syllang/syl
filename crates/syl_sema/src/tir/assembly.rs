@@ -1,6 +1,7 @@
 //! Type-checked declarations in an explicit cell scope. The allocator in
 //! elaboration only sees resolved local identities and literal policy values.
 mod disjoint;
+mod sites;
 use super::{BindingRef, TirDesign, TirType};
 use crate::{
     ActualFormalBinder, CompileError, TirError,
