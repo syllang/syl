@@ -109,6 +109,15 @@ fn clock_as_comb_data_and_changed_input_sample_the_correct_edge() {
     });
     let p = FastProgram::new(&d).unwrap();
     assert!(p.clock_used_in_comb);
+    let mut step = JitStepper::with_requests(&d, &[y]).unwrap();
+    step.settle_requests();
+    assert_eq!(step.read(y).unwrap(), 0);
+    step.settle();
+    assert_eq!(step.read(reg).unwrap(), 0);
+    step.commit().unwrap();
+    step.settle();
+    assert_eq!(step.read(y).unwrap(), 0);
+    assert_eq!(step.read(reg).unwrap(), 1);
     let jit = JitProgram::new(&d).unwrap();
     let mut sim = FastBatchCpuSimulator::new(&p, 1, 1);
     sim.for_each_tile(1, |_, t| {

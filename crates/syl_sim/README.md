@@ -107,6 +107,30 @@ source condition. Interface ports are split into individual fields. Bundle data 
   writes have unspecified data. These contracts follow the standard pulse, skid buffer,
   arbiter, CDC, RAM and FIFO cells and their C++ reference harnesses.
 
+## Host-driven JIT simulation
+
+Use `JitStepper::new(&design)` for a persistent two-state CPU JIT. Construction returns an
+error for an unsupported design or host. Inputs, registers and RAM start at zero with
+explicit RAM initializers applied. The simulator controls the clock. Resolve physical
+top port names once with `port`, then repeat these steps for a synchronous design.
+
+1. Use `drive` for changing inputs. Inputs retain their last values between calls.
+2. Call `settle_requests` and `read` the request. For a smaller first pass, construct
+   the simulator with `JitStepper::with_requests(&design, &request_ids)` to evaluate
+   only the selected output dependencies here.
+3. Drive the response, call `settle`, then recheck the request and sample the outputs.
+   Settle calls leave registers, RAM and assertion history unchanged. Apply external
+   device effects once per accepted transaction in the host.
+4. Call `commit` once for the rising edge. It updates storage even on assertion failure.
+   Check `failure()` for the earliest failing edge (one-based) and assertion ID.
+   Settle again to observe post-edge outputs.
+
+Use `read_word` and `drive_word` for wider ports, with limb zero holding the low 64 bits.
+Each drive or commit invalidates the previous observation. A reduced request settle
+allows only the selected reads and requires a full settle before commit. Pausing the
+loop preserves state. `restart` restores the initial image and clears the edge count
+and failure history. `code_bytes` reports the total size of generated code buffers.
+
 ## Running the CPU reference model
 
 Create a `Simulator::new(&design)` for four-state execution, drive the top inputs, then call
