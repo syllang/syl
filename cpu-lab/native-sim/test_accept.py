@@ -72,6 +72,7 @@ def v2_events(path, summary, uart):
     """Reconstruct exactly what the independent legacy C++ bench logged."""
     out = hashlib.sha256()
     tx, traps, calls, shutdown = bytearray(), bytearray(), [], []
+    first = [None] * 4
     previous = (-1, 0)
     compare = 2**64 - 1
     for row in records((path / 'events.bin').read_bytes()):
@@ -93,6 +94,8 @@ def v2_events(path, summary, uart):
             text = f'bus store={store} addr={addr:x} bytes={size:x} data={data:x} err={error}'
         elif tag == 2:
             pc, mode, insn, rd, data = args
+            if first[mode] is None:
+                first[mode] = dict(cycle=c, pc=pc, insn=insn)
             text = f'retire mode={mode} pc={pc:x} insn={insn:x} rd={rd:x} data={data:x}'
         else:
             pc, mode, reason, target, badaddr, satp, status = args
@@ -103,6 +106,8 @@ def v2_events(path, summary, uart):
             text = (f'trap async={reason >> 63} cause={reason & 63:x} pc={pc:x} mode={mode:x} '
                     f'target={target:x} badaddr={badaddr:x} satp={satp:x} status={status:x}')
         out.update(f'{c} {text}\n'.encode())
+    if summary['engine'] == 'cpu-jit':
+        require(first == summary['first_retire'], f'{path} first retire mismatch')
     require(tx == uart, f'{path} UART side effects')
     require(shutdown == [(summary['cycles'] - 1, 4, 0x5555)], f'{path} shutdown')
     require(calls == CALLS, f'{path} user ecall PCs')

@@ -32,7 +32,7 @@ def run(command, images, path, limit, mode='detail', window=None, *, audit=False
         argv += list(map(str, window))
     env = dict(os.environ, **(extra_env or {}))
     info = dict(argv=argv, sha256=sha(exe.read_bytes()), env={
-        k: v for k, v in env.items() if k.startswith(('SYL_BOARD_', 'LD_PRELOAD', 'LD_AUDIT'))
+        k: v for k, v in env.items() if k.startswith(('SYL_BOARD_', 'TEST_FAULT'))
     })
     native = len(command) > 1
     if audit:
