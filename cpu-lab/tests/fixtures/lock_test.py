@@ -68,6 +68,7 @@ def s0(root, lock):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limi", type=Path, help="pinned limi checkout or source archive")
+    parser.add_argument("--limi-scala", type=Path, help="regenerated Parallax Scala output")
     parser.add_argument("--vexii", type=Path, help="pinned VexiiRiscv checkout with submodules")
     parser.add_argument("--vexii-out", type=Path, help="generated VexiiRiscv reference outputs")
     parser.add_argument("--s0", type=Path, help="S0 --waves output directory")
@@ -77,6 +78,8 @@ if __name__ == "__main__":
     syl(LAB.parent, locks["syl"])
     if args.limi:
         limi(args.limi, locks["limi"])
+    if args.limi_scala:
+        assets(args.limi_scala, locks["limi"]["p_scala"]["output_assets_sha256"])
     if args.vexii:
         vexii(args.vexii, locks["vexii"])
     if args.vexii_out:
@@ -85,5 +88,5 @@ if __name__ == "__main__":
         s0(args.s0, locks["syl"]["s0"])
     if args.s3:
         assets(args.s3, {f"{name}.bin": digest for name, digest in locks["s3_images_sha256"].items()})
-    checked = [name for name in ("limi", "vexii", "vexii_out", "s0", "s3") if getattr(args, name)]
+    checked = [name for name in ("limi", "limi_scala", "vexii", "vexii_out", "s0", "s3") if getattr(args, name)]
     print("PASS baseline.lock.json (" + ", ".join(["syl", *checked]) + ")")

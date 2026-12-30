@@ -71,8 +71,8 @@
       "clock": "Rising edge, synchronous active-high reset",
       "sbt": "1.10.2",
       "scala": "2.12.18",
-      "dependency": "Upstream build expects ../SpinalHDL source checkout. Reference regeneration trial uses published SpinalHDL 1.12.0.",
-      "generate": "sbt -batch 'runMain parallax.CoreNSCSCCGen'",
+      "dependency": "Upstream build expects ../SpinalHDL source checkout. The reproducible adapted build uses the locked published artifacts.",
+      "generate": "python3 -IB cpu-lab/reference/limi/regenerate.py --limi SOURCE --work NEW --cache JARS",
       "memory": "EnforceSyncRamPhase, dual external SRAM controller paths. Physical same-address collision guarantees still require matched SRAM/IP.",
       "observation": "Compare regenerated 32/16 configuration separately from archived 8/8 cycles.",
       "gaps": [
@@ -80,7 +80,16 @@
         "Vendor IP",
         "LA32R reference VM FFI",
         "Board-level checks"
-      ]
+      ],
+      "spinalhdl": "1.12.0 (1aa7d7b5732f11cca2dd83bacc2a4cb92ca8e5c9), published JARs verified via cpu-lab/reference/limi/jars.lock",
+      "jdk": "17",
+      "upstream_entry": "sbt -batch 'runMain parallax.CoreNSCSCCGen'",
+      "output_assets_sha256": {
+        "soc/CoreNSCSCC.v": "649b62251e9090b2055a6480dffc382433ac0e556c13fee658444c67d612941d",
+        "soc/CoreNSCSCC.v_toplevel_BpuPipelinePlugin_logic_btb.bin": "475a46044c7d44de8d565aff92c1d4d3c5743439910518c27f707ea93cc7f761",
+        "soc/CoreNSCSCC.v_toplevel_BpuPipelinePlugin_logic_pht.bin": "634a51145a3db633a09f956fc21b05af6e85e5b71d08dc31b6b1d131db354b7d",
+        "soc/UartAxiController.v": "b07691966d7d6e78581446082178f472e52c0020e9c8b38c0965caaf9f0a0374"
+      }
     }
   },
   "vexii": {
