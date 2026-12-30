@@ -104,14 +104,18 @@ def main():
     a = p.parse_args()
     a.output.mkdir(parents=True)
     check_images(a.images)
-    subprocess.run(['python3', HERE / 'verify_inputs.py', a.cpu_lab, a.images], check=True)
+    with (a.output / 'inputs.json').open('wb') as log:
+        subprocess.run(['python3', HERE / 'verify_inputs.py', a.cpu_lab, a.images],
+                       check=True, stdout=log)
     for cache, exe in [(True, a.verilator_true), (False, a.verilator_false)]:
         key = str(cache).lower()
         output = a.output / key
         cmds = [[exe], [a.native, a.cpu_lab, key, a.phase]]
         paths = [output / 'verilator', output / 'native']
         for cmd, path in zip(cmds, paths):
-            run(cmd, a.images, path, 150000000, audit=True)
+            result = run(cmd, a.images, path, 150000000, audit=True)
+            if path == paths[1]:
+                require(result['phase'] == a.phase, 'unexpected native execution phase')
         diff = replay(cmds, a.images, paths, output)
         require(not diff, f'{key} first difference {diff}')
         state = check_pair(cache, paths)

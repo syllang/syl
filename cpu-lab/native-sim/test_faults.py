@@ -42,7 +42,7 @@ def fault_build(root):
     return target / 'release/syl-linux-board'
 
 
-def tiny_images(path):
+def tiny_images(path, invalid=False):
     # Uart writes 'A', 'B', 'B', then shutdown. Consecutive same-value stores
     # must survive. The host supplies no CPU responses beyond normal devices.
     path.mkdir()
@@ -52,6 +52,8 @@ def tiny_images(path):
         0x001000b7, 0x00005137, 0x55510113, 0x0020a023,  # sw 0x5555
         0x0000006f,
     ]
+    if invalid:
+        words[2] = 0x00208223  # sb x2,4(x1), unmapped MMIO, never commit
     (path / 'firmware.bin').write_bytes(struct.pack(f'<{len(words)}I', *words))
     for name in ['Image', 'rootfs.cpio', 'board.dtb']:
         (path / name).write_bytes(b'\0')
@@ -131,6 +133,20 @@ def exercise(output, images, commands, name):
     print(name, diff, flush=True)
 
 
+def invalid_store(output, images, commands):
+    paths = [output / 'reference', output / 'candidate']
+    for cmd, path in zip(commands, paths):
+        summary = run(cmd, images, path, 128, window=(0, 128))
+        rows = check_raw(path, summary)
+        error = next(r for r in rows if r[1] == 1 and r[2] == 0x10000004)
+        require(error[3:] == (1, 1, 65, 0, 1), f'invalid write response {error}')
+        trap = next(r for r in rows if r[1] == 3)
+        require(trap[0] >= error[0] and trap[4] == 7 and trap[6] == error[2],
+                f'wrong fault propagation {trap}')
+        require(not summary['writes'] and not (path / 'uart.bin').read_bytes(), 'write committed')
+    compare(paths, True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('cpu_lab', type=Path)
@@ -144,8 +160,10 @@ def main():
     check_images(a.images)
     mutant = fault_build(root)
     tiny = tiny_images(root / 'tiny')
+    invalid = tiny_images(root / 'invalid', invalid=True)
     for key, exe in [('true', a.verilator_true), ('false', a.verilator_false)]:
         cmds = [[exe], [mutant, a.cpu_lab, key, 'requests']]
+        invalid_store(root / f'{key}-invalid', invalid, cmds)
         for name, images in [('read', a.images), ('timer', a.images), ('duplicate', tiny),
                              ('truncate', tiny)]:
             exercise(root / f'{key}-{name}', images, cmds, name)
