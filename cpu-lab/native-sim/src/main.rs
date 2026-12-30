@@ -287,13 +287,22 @@ fn main() -> Result<()> {
     let start = Instant::now();
     let design = frontend::load(&opts.lab, opts.cache)?;
     let ports = Ports::bind(&design)?;
+    let cache = std::env::var_os("SYL_BOARD_AOT_DIR").map(std::path::PathBuf::from);
+    if cache.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
+        return Err("empty SYL_BOARD_AOT_DIR".into());
+    }
+    let engine = if cache.is_some() {
+        "cpu-aot"
+    } else {
+        "cpu-jit"
+    };
     let jit = Instant::now();
     let mut s = ports
-        .compile(&design, &opts.plan)
-        .map_err(|e| format!("forced cpu-jit (no fallback): {e}"))?;
+        .compile(&design, &opts.plan, cache.as_deref())
+        .map_err(|e| format!("forced {engine} (no fallback): {e}"))?;
     let jit_ns = jit.elapsed().as_nanos() as u64;
     let frontend_ns = (jit - start).as_nanos() as u64;
-    if s.backend() != "cpu-jit" {
+    if s.backend() != engine {
         return Err(format!("unexpected engine {}", s.backend()).into());
     }
     let warmup = if opts.restart {
@@ -332,6 +341,11 @@ fn main() -> Result<()> {
         "threads":1,"init":"zero","assertions":true,"restart":opts.restart,
         "warmup_ns":warmup.map_or(0,|w|w.hot_ns),"device":if opts.bytewise {"byte"}else{"direct"}
     });
+    if cache.is_some() {
+        report["aot_ns"] = report["jit_ns"].take();
+        report["jit_ns"] = json!(0);
+        report["aot_edges"] = json!(result.jit_edges);
+    }
     report
         .as_object_mut()
         .unwrap()

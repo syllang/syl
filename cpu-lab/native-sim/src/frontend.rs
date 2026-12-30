@@ -67,7 +67,12 @@ ports!(
 );
 
 impl Ports {
-    pub fn compile(&self, design: &SimDesign, plan: &Plan) -> Result<JitStepper> {
+    pub fn compile(
+        &self,
+        design: &SimDesign,
+        plan: &Plan,
+        cache: Option<&Path>,
+    ) -> Result<JitStepper> {
         let outputs = [
             self.mem_valid,
             self.mem_addr,
@@ -76,6 +81,19 @@ impl Ports {
             self.mem_wdata,
         ];
         let requests = (plan.request_plan != "full").then_some(outputs.as_slice());
+        if let Some(_dir) = cache {
+            #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+            {
+                if !plan.flags.is_empty() || plan.options.count_arithmetic {
+                    return Err("cpu-aot requires empty SYL_BOARD_OPT and no profile".into());
+                }
+                // SAFETY: the user explicitly supplies a trusted local executable
+                // cache, like the build directory containing this binary.
+                return Ok(unsafe { JitStepper::with_aot(design, requests, _dir)? });
+            }
+            #[cfg(not(all(feature = "aot", target_os = "linux", target_pointer_width = "64")))]
+            return Err("cpu-aot requires a 64-bit Linux build with feature aot".into());
+        }
         Ok(JitStepper::with_options(design, requests, plan.options)?)
     }
 

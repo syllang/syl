@@ -27,3 +27,30 @@ Profiling adds dynamic JIT operation counts in `arithmetic_counts` for multiply,
 The additional `reuse` flag requires requests mode without `sparse`. In this strategy the summary counts successful request cone reuse (`reuse_hits`) and invalidations requiring a full recomputation (`reuse_fallbacks`). Both are measured independently of profiling.
 
 The `pending` flag requires requests mode with `sparse`. It selects separate request and full entries with shared partition state. In profiled runs, `pending_counts` contains total groups, request groups, indexed-read groups, request group executions, full group executions and full group executions already evaluated during the preceding request phase. These six fields are zero when profiling is disabled or the pending strategy is inactive.
+
+## Experimental native C phases on 64-bit Linux
+
+Build with `cargo build --release --locked -p syl-linux-board --features aot`.
+An unset `SYL_BOARD_AOT_DIR` retains the JIT. Set it to a local, trusted private
+directory created with `mkdir -m 700` to require `cpu-aot`. Use an empty
+`SYL_BOARD_OPT` and disable profiling. Both full and requests schedules work.
+A missing feature, bad directory, compiler error or invalid artifact fails the run.
+
+The directory contains executable code. Only use a trusted compiler environment,
+parent directories and cache contents. Create a fresh directory after host or
+toolchain changes. The digest detects accidental damage. Each key includes C
+source, GCC version, native target options and flags. The first run compiles
+`model.c` with the command in `build.txt`, subsequent runs verify and load the
+same `model.so`. This requires /usr/bin/gcc and /usr/bin/size. Capture stderr for
+cache hits, paths, flags, object size and hashes. The summary reports .text bytes
+as `code_bytes`, `aot_edges` alongside the existing edge count, `jit_ns=0` and
+`aot_ns` including generation, compilation or cache verification, and loading.
+`compile_ns` includes frontend and AOT work. The existing scored JIT harness
+requires its original engine label. Keep AOT results separate.
+
+To check both hardware cache settings including device feedback, restart,
+cross-process reuse and rejected cache corruption, use a fresh output path.
+
+```sh
+python3 cpu-lab/native-sim/tests/test_aot.py target/release/syl-linux-board "$CPU_LAB" "$IMAGES" out-aot --blocks 16
+```
