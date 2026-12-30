@@ -38,3 +38,18 @@ fn reuse_needs_a_static_requests_phase() {
     assert!(Plan::parse("full", "reuse", false).is_err());
     assert!(Plan::parse("requests", "reuse,sparse", false).is_err());
 }
+
+#[test]
+fn pending_requires_sparse_requests_and_profiles_only_on_demand() {
+    for profile in [false, true] {
+        let plan = Plan::parse("requests", "pending,sparse,bits", profile).unwrap();
+        assert!(plan.options.pending);
+        assert_eq!(plan.options.count_pending, profile);
+        assert_eq!(plan.request_plan, "pending");
+        let shared = Plan::parse("requests", "sparse", profile).unwrap();
+        assert!(!shared.options.count_pending);
+    }
+    assert!(Plan::parse("full", "sparse,pending", false).is_err());
+    assert!(Plan::parse("requests", "pending", false).is_err());
+    assert!(Plan::parse("requests", "pending,sparse,reuse", false).is_err());
+}

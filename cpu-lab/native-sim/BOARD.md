@@ -25,3 +25,5 @@ Leave `SYL_BOARD_OPT` unset or empty for the unoptimized schedule. Supply a comm
 Profiling adds dynamic JIT operation counts in `arithmetic_counts` for multiply, high multiply, divide and remainder, in that order. These count executed FastOps during timed cycles, including both settles and edge work. The final PC sample is excluded. Disabled counters are zero.
 
 The additional `reuse` flag requires requests mode without `sparse`. In this strategy the summary counts successful request cone reuse (`reuse_hits`) and invalidations requiring a full recomputation (`reuse_fallbacks`). Both are measured independently of profiling.
+
+The `pending` flag requires requests mode with `sparse`. It selects separate request and full entries with shared partition state. In profiled runs, `pending_counts` contains total groups, request groups, indexed-read groups, request group executions, full group executions and full group executions already evaluated during the preceding request phase. These six fields are zero when profiling is disabled or the pending strategy is inactive.

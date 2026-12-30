@@ -20,6 +20,7 @@ impl Plan {
             for name in flags.split(',') {
                 let flag = match name {
                     "reuse" => &mut options.reuse,
+                    "pending" => &mut options.pending,
                     "sparse" => &mut options.sparse,
                     "bits" => &mut options.bits,
                     "lazy" => &mut options.lazy,
@@ -40,9 +41,14 @@ impl Plan {
         if options.reuse && (phase != "requests" || options.sparse) {
             return Err("reuse requires requests without sparse".into());
         }
+        if options.pending && (phase != "requests" || !options.sparse) {
+            return Err("pending requires requests with sparse".into());
+        }
+        options.count_pending = profile && options.pending;
         let request_plan = match phase {
             "full" => "full",
             "requests" if options.reuse => "reuse",
+            "requests" if options.pending => "pending",
             "requests" if options.sparse => "sparse-shared",
             "requests" => "static",
             _ => return Err(format!("unknown phase {phase}").into()),

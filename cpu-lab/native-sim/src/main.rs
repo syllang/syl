@@ -107,6 +107,7 @@ struct Run {
     cycles: u64,
     jit_edges: u64,
     arithmetic_counts: [u64; 4],
+    pending_counts: [u64; 6],
     reuse_hits: u64,
     reuse_fallbacks: u64,
     first_ns: u64,
@@ -254,10 +255,12 @@ fn run<const PROFILE: bool>(
     }
     // Exclude the post-timing PC sample from dynamic execution counts.
     let arithmetic_counts = s.arithmetic_counts();
+    let pending_counts = s.pending_counts();
     let (reuse_hits, reuse_fallbacks) = s.reuse_counts();
     s.settle();
     Ok(Run {
         arithmetic_counts,
+        pending_counts,
         reuse_hits,
         reuse_fallbacks,
         counts: events.finish(cycle)?,
