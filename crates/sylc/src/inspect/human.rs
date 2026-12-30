@@ -76,6 +76,17 @@ fn instances(out: &mut String, hierarchy: &[Instance]) -> fmt::Result {
             }
         }
         writeln!(out, "{}", location(&instance.source))?;
+        for edge in &instance.assembly {
+            writeln!(
+                out,
+                "    {}  {}{} -> {}{}",
+                edge.key,
+                edge.src,
+                location(&edge.offer),
+                edge.dst,
+                location(&edge.request)
+            )?;
+        }
     }
     Ok(())
 }

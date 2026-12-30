@@ -57,7 +57,22 @@
           "additionalProperties": {"oneOf": [{"type": "boolean"}, {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}]}
         },
         "source": {"$ref": "#/$defs/source", "description": "Instantiation site, or the definition for the top."},
-        "definition": {"$ref": "#/$defs/source"}
+        "definition": {"$ref": "#/$defs/source"},
+        "assembly": {
+          "description": "Frozen bindings within this specialization, omitted for ordinary instances.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "src", "dst", "offer", "request"],
+            "properties": {
+              "key": {"type": "string"},
+              "src": {"type": "string"},
+              "dst": {"type": "string"},
+              "offer": {"$ref": "#/$defs/source"},
+              "request": {"$ref": "#/$defs/source"}
+            }
+          }
+        }
       }
     },
     "signal": {
