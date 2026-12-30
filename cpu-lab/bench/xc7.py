@@ -21,22 +21,28 @@ PRIMITIVES = {
 }
 
 
-def map_rtl(rtl, top, output, yosys):
+def prepare_flow(top):
     if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_$]*", top):
         raise ValueError(f"invalid Verilog top {top!r}")
+    return (
+        "read_verilog -sv -defer -DSYNTHESIS dut.sv\n"
+        f"hierarchy -check -simcheck -top {top}\n"
+        "proc\nflatten\ntribuf -logic\nopt\n"
+        "select -assert-none t:$dlatch t:$adlatch t:$dlatchsr\ncheck -assert\n"
+    )
+
+
+def map_rtl(rtl, top, output, yosys):
     output.mkdir(parents=True)
     src = output / "dut.sv"
     shutil.copyfile(rtl, src)
     script = output / "map.ys"
     script.write_text(
-        "read_verilog -sv -defer -DSYNTHESIS dut.sv\n"
-        f"hierarchy -check -simcheck -top {top}\n"
-        "proc\nflatten\ntribuf -logic\nopt\n"
-        "select -assert-none t:$dlatch t:$adlatch t:$dlatchsr\ncheck -assert\n"
-        "tee -o logic_path.txt ltp -noff\n"
-        f"synth_xilinx -flatten -family xc7 -top {top}\n"
-        "check -assert\n"
-        "tee -o mapped.json stat -json\n"
+        prepare_flow(top)
+        + "tee -o logic_path.txt ltp -noff\n"
+        + f"synth_xilinx -flatten -family xc7 -top {top}\n"
+        + "check -assert\n"
+        + "tee -o mapped.json stat -json\n"
     )
     tool = Path(shutil.which(yosys) or yosys).resolve(strict=True)
     version = subprocess.run([tool, "-V"], check=True, capture_output=True, text=True).stdout.strip()

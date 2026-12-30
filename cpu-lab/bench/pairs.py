@@ -8,7 +8,7 @@ from pathlib import Path
 from statistics import median
 
 from dx import read_events, validate_trial
-from meter import digest, write_json
+from meter import digest, rank, write_json
 
 
 
@@ -26,6 +26,9 @@ def review_trial(folder, meta, result):
     if not validate_trial(
         events, evidence["implementation.diff"], evidence["final.diff"], result, meta.get("upstream")
     ):
+        return False
+    warm = [row["elapsed_ns"] for row in events if row["kind"] == "feedback" and row["role"] == "warm"]
+    if result.get("warm_feedback_samples") != len(warm) or result.get("warm_feedback_p95_ms") != rank(warm, 95) / 1e6:
         return False
     seen = set()
     for row in events:
@@ -196,16 +199,19 @@ def main():
     platforms = freeze["platforms"]
     selected_references = {references.get(task, args.reference) for task in required_tasks}
     if args.gate == "W4" and (
-        not {"P2", "V1", "V2"} <= required_tasks
+        not {"P2", "V1", "V2", "PRIV"} <= required_tasks
         or args.candidate in {"A", "B", "C"} or platforms[args.candidate]["upstream"]
         or any(name in {"A", "B", "C"} or not platforms[name]["upstream"] for name in selected_references)
         or any(
             platforms[references.get(task, args.reference)].get("family") != family
-            for task, family in (("P2", "limi"), ("V1", "VexiiRiscv"), ("V2", "VexiiRiscv"))
+            for task, family in (("P2", "limi"), ("V1", "VexiiRiscv"), ("V2", "VexiiRiscv"), ("PRIV", "VexiiRiscv"))
         )
     ):
-        parser.error("W4 requires P2, V1 and V2 paired against their frozen upstream profiles")
-    if args.gate == "W2" and {args.candidate, *selected_references} != {"B", "C"}:
+        parser.error("W4 requires P2, V1, V2 and PRIV paired against their frozen upstream profiles")
+    if args.gate == "W2" and (
+        {args.candidate, *selected_references} != {"B", "C"}
+        or any(platforms[name]["upstream"] for name in ("B", "C"))
+    ):
         parser.error("W2 requires paired B and C trial platforms")
     groups = index(args.trials)
     if any(task not in freeze["questions"] for task, _ in groups):

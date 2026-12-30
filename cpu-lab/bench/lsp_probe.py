@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -117,41 +118,79 @@ class Session:
         return elapsed
 
 
-def measure(root, source, spec, session):
+def open_fixture(root, source, base, session):
     session.request("initialize", {
         "rootUri": root.as_uri(),
         "workspaceFolders": [{"uri": root.as_uri(), "name": root.name}],
         "capabilities": {"textDocument": {"publishDiagnostics": {"versionSupport": True}}},
     })
     session.send("initialized", {})
-    base = source.read_text()
     doc = {"uri": source.as_uri(), "version": 1}
     start = session.send(
         "textDocument/didOpen",
         {"textDocument": {**doc, "languageId": "syl", "text": base}},
     )
     session.diagnostic(start, doc, lambda codes: not codes)
+    return doc
 
-    def navigate(label):
+
+def navigate(root, spec, session, doc, label=None):
+    if label is not None:
         session.mark(label, "begin")
-        elapsed, result = session.request(
-            "textDocument/definition", {"textDocument": doc, "position": spec["position"]}
-        )
+    elapsed, result = session.request(
+        "textDocument/definition", {"textDocument": doc, "position": spec["position"]}
+    )
+    if label is not None:
         session.mark(label, "end")
-        expected = spec["definition"]
-        destination = ((root / expected["path"]).resolve()).as_uri()
-        targets = result if isinstance(result, list) else [result] if result else []
-        if not any(
-            location.get("uri", location.get("targetUri")) == destination
-            and location.get("range", location.get("targetSelectionRange"))["start"]["line"]
-            == expected["line"]
-            for location in targets
-        ):
-            raise ValueError(f"definition resolved outside registered location: {targets}")
-        return elapsed
+    expected = spec["definition"]
+    destination = ((root / expected["path"]).resolve()).as_uri()
+    targets = result if isinstance(result, list) else [result] if result else []
+    if not any(
+        location.get("uri", location.get("targetUri")) == destination
+        and location.get("range", location.get("targetSelectionRange"))["start"]["line"]
+        == expected["line"]
+        for location in targets
+    ):
+        raise ValueError(f"definition resolved outside registered location: {targets}")
+    return elapsed
 
-    navigate("warmup")
-    raw = {"navigation": [navigate(f"navigation/{index + 1}") for index in range(21)]}
+
+@contextmanager
+def client(root, executable, log, transcript, args):
+    env = dict(os.environ, SYL_QUERY_TRACE="1" if args.trace_queries else "0")
+    process = Popen([executable, "--stdio"], cwd=root, stdin=PIPE, stdout=PIPE, stderr=log, env=env)
+    try:
+        session = Session(process, transcript, args.timeout, log if args.trace_queries else None)
+        yield session
+        session.request("shutdown", None)
+        session.send("exit", None)
+        process.stdin.close()
+        if process.wait(timeout=10):
+            raise ValueError("language server exited abnormally")
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+def measure(root, source, spec, executable, log, transcript, args):
+    def connect():
+        return client(root, executable, log, transcript, args)
+
+    base = source.read_text()
+    with connect() as session:
+        doc = open_fixture(root, source, base, session)
+        navigate(root, spec, session, doc)
+        raw = {
+            "navigation": [
+                navigate(root, spec, session, doc, f"navigation/{index + 1}")
+                for index in range(21)
+            ]
+        }
     for name, edit in spec.get("edits", {}).items():
         before, after = edit["before"], edit["after"]
         if base.count(before) != 1:
@@ -159,22 +198,19 @@ def measure(root, source, spec, session):
         changed = base.replace(before, after)
         duration = []
         for index in range(21):
-            label = f"{name}/{index + 1}"
-            session.mark(label, "begin")
-            doc["version"] += 1
-            start = session.send(
-                "textDocument/didChange", {"textDocument": doc, "contentChanges": [{"text": changed}]}
-            )
-            duration.append(session.diagnostic(start, doc, lambda codes: edit["code"] in codes))
-            session.mark(label, "end")
-            doc["version"] += 1
-            start = session.send(
-                "textDocument/didChange", {"textDocument": doc, "contentChanges": [{"text": base}]}
-            )
-            session.diagnostic(start, doc, lambda codes: not codes)
+            with connect() as session:
+                doc = open_fixture(root, source, base, session)
+                navigate(root, spec, session, doc)
+                label = f"{name}/{index + 1}"
+                session.mark(label, "begin")
+                doc["version"] += 1
+                start = session.send(
+                    "textDocument/didChange", {"textDocument": doc, "contentChanges": [{"text": changed}]}
+                )
+                duration.append(session.diagnostic(start, doc, lambda codes: edit["code"] in codes))
+                session.mark(label, "end")
         raw[name] = duration
     return raw
-
 
 
 def trace_counts(log):
@@ -227,25 +263,8 @@ def main():
         "traced": args.trace_queries,
     })
     server_log = args.output / "server.log"
-    env = dict(os.environ, SYL_QUERY_TRACE="1" if args.trace_queries else "0")
     with server_log.open("ab", buffering=0) as log, (args.output / "lsp.jsonl").open("w") as transcript:
-        process = Popen([executable, "--stdio"], cwd=root, stdin=PIPE, stdout=PIPE, stderr=log, env=env)
-        try:
-            session = Session(process, transcript, args.timeout, log if args.trace_queries else None)
-            raw = measure(root, source, spec, session)
-            session.request("shutdown", None)
-            session.send("exit", None)
-            process.stdin.close()
-            if process.wait(timeout=10):
-                raise ValueError("language server exited abnormally")
-        finally:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=3)
-                except TimeoutExpired:
-                    process.kill()
-                    process.wait()
+        raw = measure(root, source, spec, executable, log, transcript, args)
     write_json(args.output / "samples_ms.json", raw)
     if args.trace_queries:
         write_json(args.output / "query_counts.json", trace_counts(server_log.read_text()))

@@ -15,6 +15,8 @@ METRICS = [
     "compile_ms", "compile_peak_rss_kib", "synth_ms", "native_cycles_sec", "rtl_cycles_sec_including_build",
     "retired_sec", "event_bytes", "authored_lines", "authored_files", "assembly_commands",
     "lut", "ff", "bram18_equivalents", "dsp", "io_buffers", "total_cells", "rtl_bytes",
+    "ecp5_synth_ms", "route_ms", "ecp5_lut_sites", "ecp5_ff", "ecp5_bram18", "ecp5_dsp_mult",
+    "ecp5_dsp_alu", "worst_slack_ns", "fmax_mhz", "events_sec_at_fmax",
 ]
 HOSTS = {"V0": ("base", "sync"), "P0": ("base", "sync"), "D": ("base", "fixed")}
 
@@ -32,16 +34,18 @@ def make(identities, hosts):
                 "outputs": [
                     "trial/design.sv", "trial/metrics.json", "trial/workload.json",
                     "trial/endpoint.json", "trial/xc7/mapped.json", "trial/xc7/tool.json",
+                    "trial/ecp5/report.json", "trial/ecp5/tools.json",
                 ],
                 "required_metrics": METRICS,
                 "metrics_file": "trial/metrics.json",
                 "reference": "A",
-                "regression_p50_metrics": ["compile_ms", "compile_peak_rss_kib", "synth_ms"],
+                "regression_p50_metrics": ["compile_ms", "synth_ms"],
+                "regression_max_metrics": ["compile_peak_rss_kib"],
                 "variants": {
                     candidate: {
                         "argv": [
                             "python3", "-B", "bench/cost.py", "--lab", ".", "--output", "trial",
-                            "--candidate", candidate, "--host", host, "--profile", profile,
+                            "--candidate", candidate, "--host", host, "--profile", profile, "--route",
                         ],
                     } for candidate in variants
                 },

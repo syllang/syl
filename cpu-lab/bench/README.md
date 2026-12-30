@@ -63,4 +63,8 @@ cp examples/mvp/counter.syl /tmp/syl-lsp-fixture/examples/mvp/
 python3 -B cpu-lab/bench/lsp_probe.py cpu-lab/bench/lsp_baseline.json --root /tmp/syl-lsp-fixture --lsp /path/to/release/syl_lsp --output /tmp/syl-lsp-baseline
 ```
 
-The editor probe warms one navigation, then measures 21 calls. Each of 21 edits per kind checks the expected code on the current document version and waits for a clean diagnostic after restoring the input. LSP transcripts preserve response timestamps, diagnostics and positions. This method does not read unversioned or previous-version notifications as edit feedback.
+The editor probe warms one navigation, then measures 21 calls. Each of 21 edits per kind starts from a fresh warmed server session and checks the expected code on the current document version. LSP transcripts preserve response timestamps, diagnostics and positions. This method does not read unversioned or previous-version notifications as edit feedback.
+
+Use an instrumented opt-in LSP and `--trace-queries` for a separate re-execution batch. The probe marks each request/edit window in the server log and counts query executions. Use the normal release binary and separate output directory for all acceptance timings.
+
+The registered paired COST manifest also routes each checked trial with nextpnr-ecp5. Set `NEXTPNR_ECP5` to the pinned release executable. All hosts use ECP5-85K CABGA756 speed grade 8, one thread, seed 2026 and an identical 25 MHz SDC in out-of-context mode. The report separates synthesis time, route time, routed primitives, worst constrained clock slack and estimated throughput (checked architectural events per simulated cycle times achieved Fmax). DMA counts checked bus requests per cycle. The raw device report preserves routes and timing paths. Out-of-context timing excludes board I/O.

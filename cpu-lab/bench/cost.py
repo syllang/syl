@@ -12,6 +12,7 @@ import sys
 from time import monotonic_ns
 
 from meter import digest, write_json
+from physical import route_rtl
 from xc7 import map_rtl
 
 
@@ -42,7 +43,7 @@ def authored_paths(lab, out, candidate, stem):
     return sorted({profile, *packages})
 
 
-def evaluate(lab, out, candidate, host, variant):
+def evaluate(lab, out, candidate, host, variant, route=False):
     # These adapters are the same independent observations used by the W2 correctness matrix.
     sys.path[:0] = [str(lab / "tools/matrix"), str(lab), str(lab / "tests")]
     from assemble import HOSTS, bindings, prepare, variants
@@ -115,6 +116,13 @@ def evaluate(lab, out, candidate, host, variant):
         "authored_files": len(lines),
         "assembly_commands": len(assembly_commands),
     }
+    if route:
+        transfers = len(observed_metrics["requests"]) if host == "D" else retirements
+        metrics.update(route_rtl(
+            rtl_path, top, out / "ecp5",
+            os.environ.get("YOSYS", "yosys"), os.environ.get("NEXTPNR_ECP5", "nextpnr-ecp5"),
+            transfers / len(actual),
+        ))
     write_json(out / "metrics.json", metrics)
     compiler_path = Path(shutil.which(compiler) or compiler).resolve(strict=True)
     compiler_version = subprocess.run(
@@ -138,8 +146,9 @@ def main():
     parser.add_argument("--candidate", required=True, choices=("A", "B", "C"))
     parser.add_argument("--host", required=True, choices=("V0", "P0", "D"))
     parser.add_argument("--profile", required=True, choices=("base", "slow", "sync", "single", "fixed"))
+    parser.add_argument("--route", action="store_true")
     args = parser.parse_args()
-    evaluate(args.lab.resolve(), args.output.resolve(), args.candidate, args.host, args.profile)
+    evaluate(args.lab.resolve(), args.output.resolve(), args.candidate, args.host, args.profile, args.route)
 
 
 if __name__ == "__main__":

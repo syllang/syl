@@ -105,7 +105,7 @@ def host():
     cpu_info = Path("/proc/cpuinfo").read_text().splitlines()
     tools = {}
     for key, default in (("SYLC", "sylc"), ("SYLC_C", "sylc-c"), ("ASSEMBLY", "syl-assembly"),
-                         ("YOSYS", "yosys"), ("IVERILOG", "iverilog"), ("VVP", "vvp")):
+                         ("YOSYS", "yosys"), ("NEXTPNR_ECP5", "nextpnr-ecp5"), ("IVERILOG", "iverilog"), ("VVP", "vvp")):
         local = shutil.which(os.getenv(key, default))
         if local:
             path = Path(local).resolve()
@@ -122,7 +122,7 @@ def host():
         "environment": {
             name: os.environ.get(name) for name in (
                 "PATH", "LANG", "RUSTUP_TOOLCHAIN", "RAYON_NUM_THREADS",
-                "YOSYS_MAX_THREADS", "CARGO_BUILD_JOBS", "SYLC", "SYLC_C", "ASSEMBLY", "YOSYS",
+                "YOSYS_MAX_THREADS", "CARGO_BUILD_JOBS", "SYLC", "SYLC_C", "ASSEMBLY", "YOSYS", "NEXTPNR_ECP5",
             )
         },
     }
@@ -275,10 +275,14 @@ def run_case(root, output, workload, manifest_variants, resume=False):
                 key: (result[key] / baseline[key] - 1) * 100
                 for key in ("p50_ms", "peak_rss_kib") if baseline[key] > 0
             }
-            for key in workload.get("regression_p50_metrics", []):
-                basis = baseline["metrics"][key]["p50"]
-                if basis > 0:
-                    deltas[key] = (result["metrics"][key]["p50"] / basis - 1) * 100
+            for stat, keys in (
+                ("p50", workload.get("regression_p50_metrics", [])),
+                ("max", workload.get("regression_max_metrics", [])),
+            ):
+                for key in keys:
+                    basis = baseline["metrics"][key][stat]
+                    if basis > 0:
+                        deltas[key] = (result["metrics"][key][stat] / basis - 1) * 100
             if any(delta > 15 for delta in deltas.values()):
                 reruns[name] = deltas
 
