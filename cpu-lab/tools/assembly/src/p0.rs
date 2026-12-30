@@ -1,48 +1,9 @@
 //! P0 has two admission ports but one physical issue port. Its generated
 //! decoder supplies operation selectors rather than instruction bits.
 use crate::{emit::Generated, input::Input, plan::Plan};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 
 pub fn validate(i: &Input, p: &Plan) -> Result<()> {
-    // The host publishes reserved instruction cubes as a Syl map. Accept
-    // only this restricted ABI and fail closed on other guard expressions.
-    let file = "cores/ooo/base.syl";
-    let src = i
-        .sources
-        .get(file)
-        .context("P0 requires cores/ooo/base.syl")?;
-    let mut lines = src
-        .lines()
-        .enumerate()
-        .map(|(line, s)| (line + 1, s.split("//").next().unwrap().trim()))
-        .filter(|(_, s)| !s.is_empty());
-    ensure!(
-        lines
-            .next()
-            .is_some_and(|(_, s)| s == "map p_base(w: UInt<32>) -> Bit ="),
-        "invalid {file} map signature"
-    );
-    let mut cubes = 0;
-    for (row, line) in lines {
-        let (mask, value) = line
-            .strip_suffix(" or")
-            .unwrap_or(line)
-            .strip_prefix("((w and 0x")
-            .and_then(|s| s.strip_suffix(')'))
-            .and_then(|s| s.split_once(") eq 0x"))
-            .with_context(|| format!("{file}:{row}: unsupported reserved decoder expression"))?;
-        let mask = u32::from_str_radix(mask, 16)?;
-        let value = u32::from_str_radix(value, 16)?;
-        for (id, op) in &i.spec.ops {
-            ensure!(
-                (op.value ^ value) & op.mask & mask != 0,
-                "{}: overlapping decode {id} with reserved P0 operation at {file}:{row}",
-                i.at(id)
-            );
-        }
-        cubes += 1;
-    }
-    ensure!(cubes > 0, "empty P0 reserved decoder");
     let slots = &p.slots;
     if let (Some(a), Some(b)) = (slots.get("early0"), slots.get("early1")) {
         ensure!(

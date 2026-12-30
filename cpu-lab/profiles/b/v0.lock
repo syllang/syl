@@ -7,8 +7,8 @@
     "rv.pkg": "3e15a4b583e5ddb451eff4b917a471984c525b8a2114419492d82dd00e9180c6"
   },
   "sources": {
-    "cores/inorder/prefix.syl": "1e3016f1cf1d4e0c2b03373fb132db055bc28b857bd65dd2617673b7a98aa859",
-    "cores/inorder/v0.syl": "a78c339396dbb3ebee94d547976afeb27ab833c73036af1d150421d92d6be314",
+    "cores/inorder/prefix.syl": "ee060eb5b2f6c85c298bf9f24ce5e605fe1bed6143793c0d94ee631801760ce3",
+    "cores/inorder/v0.syl": "fc1e025f8815e2f6869b3d8692de7d639b31fb24a290e4e661f9a1a1bdcf2df0",
     "extensions/fx.syl": "6d78e219c7cda7e1b81112233c17670f9955b4034379c0e51af6a38f59dafbd4",
     "packages/mul/killable_mul_lo.syl": "378b532d88714a78782857ccd977b686780e817e47b60866d45817dbef72cc7b"
   }

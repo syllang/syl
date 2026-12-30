@@ -1,7 +1,7 @@
 //! Resolve installation sites, then endpoint requests, then transport timing.
 //! The backend only receives the resulting immutable plan.
 use crate::input::{Host, Input, Offer, Op, Protocol, Unit};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
 
@@ -31,7 +31,63 @@ pub struct Plan {
     pub slots: Map<String, Binding>,
 }
 
+fn check_reserved(i: &Input, host: &Host) -> Result<()> {
+    // The host publishes reserved instruction cubes as a Syl map. Accept
+    // only this restricted ABI and fail closed on other guard expressions.
+    let (file, signature, prefix, owner) = match host {
+        Host::V0 => (
+            "cores/inorder/prefix.syl",
+            "map simple(i: UInt<32>) -> Bit =",
+            "((i and 0x",
+            "V0 ALU",
+        ),
+        Host::P0 => (
+            "cores/ooo/base.syl",
+            "map p_base(w: UInt<32>) -> Bit =",
+            "((w and 0x",
+            "P0",
+        ),
+        Host::Dma => return Ok(()),
+    };
+    let src = i
+        .sources
+        .get(file)
+        .with_context(|| format!("missing reserved decoder {file}"))?;
+    let mut lines = src
+        .lines()
+        .enumerate()
+        .map(|(index, line)| (index + 1, line.split("//").next().unwrap().trim()))
+        .filter(|(_, line)| !line.is_empty());
+    ensure!(
+        lines.any(|(_, line)| line == signature),
+        "invalid {file} map signature"
+    );
+    let mut cubes = 0;
+    for (row, line) in lines {
+        let (mask, value) = line
+            .strip_suffix(" or")
+            .unwrap_or(line)
+            .strip_prefix(prefix)
+            .and_then(|s| s.strip_suffix(')'))
+            .and_then(|s| s.split_once(") eq 0x"))
+            .with_context(|| format!("{file}:{row}: unsupported reserved decoder expression"))?;
+        let mask = u32::from_str_radix(mask, 16)?;
+        let value = u32::from_str_radix(value, 16)?;
+        for (id, op) in &i.spec.ops {
+            ensure!(
+                (op.value ^ value) & op.mask & mask != 0,
+                "{}: overlapping decode {id} with reserved {owner} operation at {file}:{row}",
+                i.at(id)
+            );
+        }
+        cubes += 1;
+    }
+    ensure!(cubes > 0, "empty {owner} reserved decoder");
+    Ok(())
+}
+
 fn check_declarations(i: &Input, host: &Host) -> Result<()> {
+    check_reserved(i, host)?;
     let s = &i.spec;
     ensure!(
         s.ops.len() <= 512 && s.installs.len() <= 512,
@@ -40,18 +96,6 @@ fn check_declarations(i: &Input, host: &Host) -> Result<()> {
     );
     for (id, op) in &s.ops {
         ensure!(op.value & !op.mask == 0, "{}: bits outside mask", i.at(id));
-        if *host == Host::V0 {
-            // Native ALU is outside the extension decoder. Cover its two
-            // disjoint cubes as well, including SUB via bit 30 don't care.
-            for (mask, value) in [(0x707f, 0x13), (0xbe00707f, 0x33)] {
-                ensure!(
-                    (op.value ^ value) & op.mask & mask != 0,
-                    "{}: overlapping decode with V0 ALU at {}",
-                    i.at(id),
-                    i.at("@host")
-                );
-            }
-        }
         for (other, b) in s.ops.range(..id.clone()) {
             ensure!(
                 (op.value ^ b.value) & op.mask & b.mask != 0,

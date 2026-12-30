@@ -102,6 +102,7 @@ fn generate(i: &Input, out: &Path, mode: &str) -> Result<()> {
         &version,
         &i.spec,
         i.sources.get("cores/ooo/base.syl"),
+        i.sources.get("cores/inorder/prefix.syl"),
     ))?);
     let old = read_json(&out.join("build.json")).ok();
     if out.exists() && old.is_none() {
