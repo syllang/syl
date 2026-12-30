@@ -272,7 +272,9 @@ fn wide_product_uses_jit_and_unsupported_division_explains_fallback() {
     success(&auto);
     let summary = String::from_utf8_lossy(&auto.stdout);
     assert!(
-        summary.contains("backend=cpu-ref") && summary.contains(detail),
+        summary.contains("backend=cpu-ref")
+            && summary.contains("fallback_error=")
+            && summary.contains(detail),
         "{summary}"
     );
 }

@@ -39,7 +39,7 @@ pub enum ResolvedBackend {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BackendSelection {
     pub backend: ResolvedBackend,
-    pub reason: String,
+    pub reason: &'static str,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -153,7 +153,7 @@ pub(crate) enum Program<J> {
 }
 
 impl<J> Program<J> {
-    fn selection(&self, reason: String) -> BackendSelection {
+    fn selection(&self, reason: &'static str) -> BackendSelection {
         let backend = match self {
             Self::Reference => ResolvedBackend::CpuRef,
             Self::Jit(_) => ResolvedBackend::CpuJit,
@@ -166,7 +166,7 @@ impl<J> Program<J> {
 
 /// Route using the availability and cache observations supplied by the caller.
 pub fn select_backend(d: &SimDesign, r: &BackendRequest) -> Result<BackendSelection, String> {
-    let (p, reason) = select(d, r, |_, _| {
+    let (p, reason) = select(d, r, &mut None, |_, _| {
         if r.gpu_available {
             Ok(r.gpu_cache_hit)
         } else {
@@ -180,10 +180,19 @@ pub fn select_backend(d: &SimDesign, r: &BackendRequest) -> Result<BackendSelect
 /// runner. Launch parameters can vary between deterministic runs of this plan.
 pub struct LocalBackend<'d> {
     pub selection: BackendSelection,
+    fallback_error: Option<String>,
     pub(crate) design: &'d SimDesign,
     pub(crate) request: BackendRequest,
     pub(crate) program: Program<Box<crate::JitProgram>>,
     pub(crate) toolchain: Option<Toolchain>,
+}
+
+impl LocalBackend<'_> {
+    /// The accelerator error that caused automatic fallback, if any.
+    /// Threshold-based routing and explicit selections have no fallback error.
+    pub fn fallback_error(&self) -> Option<&str> {
+        self.fallback_error.as_deref()
+    }
 }
 
 /// Route on this host. Reference-only and small CPU workloads skip CUDA probing.
@@ -193,7 +202,8 @@ pub fn select_local_backend<'d>(
     cache: CudaCache<'_>,
 ) -> Result<LocalBackend<'d>, String> {
     let mut toolchain = None;
-    let (program, reason) = select(d, r, |source, requires_device| {
+    let mut fallback_error = None;
+    let (program, reason) = select(d, r, &mut fallback_error, |source, requires_device| {
         if !requires_device && !cache.has_entries() {
             return Ok(false);
         }
@@ -209,7 +219,8 @@ pub fn select_local_backend<'d>(
         Program::Jit(fast) => match crate::JitProgram::compile(d, &fast) {
             Ok(jit) => (Program::Jit(Box::new(jit)), reason),
             Err(e) if r.choice == SimBackendChoice::Auto => {
-                (Program::Simd(fast), format!("native JIT unavailable: {e}"))
+                fallback_error = Some(e.to_string());
+                (Program::Simd(fast), "native JIT unavailable")
             }
             Err(e) => return Err(e.to_string()),
         },
@@ -220,6 +231,7 @@ pub fn select_local_backend<'d>(
     };
     Ok(LocalBackend {
         selection: program.selection(reason),
+        fallback_error,
         design: d,
         request: *r,
         program,
@@ -230,10 +242,11 @@ pub fn select_local_backend<'d>(
 fn select(
     d: &SimDesign,
     r: &BackendRequest,
+    fallback_error: &mut Option<String>,
     gpu: impl FnOnce(&str, bool) -> Result<bool, String>,
-) -> Result<(Program<FastProgram>, String), String> {
+) -> Result<(Program<FastProgram>, &'static str), String> {
     use SimBackendChoice as C;
-    let cpu = |reason: &str| Ok((Program::Reference, reason.to_owned()));
+    let cpu = |reason| Ok((Program::Reference, reason));
     if r.batch == 0 {
         return Err("--batch must be at least 1".into());
     }
@@ -266,12 +279,7 @@ fn select(
             || (r.choice == C::CpuSimd && r.cpu_mode == CpuSimdMode::Auto))
     {
         match crate::FastFamilyProgram::new(d) {
-            Ok(p) => {
-                return Ok((
-                    Program::Family(Box::new(p)),
-                    "intra-trace family SIMD".into(),
-                ));
-            }
+            Ok(p) => return Ok((Program::Family(Box::new(p)), "intra-trace family SIMD")),
             Err(e) if r.cpu_mode == CpuSimdMode::Family => return Err(e.to_string()),
             Err(_) => {}
         }
@@ -285,17 +293,20 @@ fn select(
                 if r.choice == C::CpuJit
                     || (!forced_simd && r.choice == C::Auto && r.batch == 1) =>
             {
-                return Ok((Program::Jit(program), "native single trajectory".into()));
+                return Ok((Program::Jit(program), "native single trajectory"));
             }
             Ok(program) if r.choice == C::CpuSimd || forced_simd => {
-                return Ok((Program::Simd(program), "explicit cpu-simd".into()));
+                return Ok((Program::Simd(program), "explicit cpu-simd"));
             }
             Ok(program) => Some(program),
             Err(e) if r.choice == C::CpuJit => return Err(format!("cpu-jit: {e}")),
             Err(e) if r.choice == C::CpuSimd || forced_simd => {
                 return Err(format!("cpu-simd: {e}"));
             }
-            Err(e) => return cpu(&format!("design outside accelerated CPU subset: {e}")),
+            Err(e) => {
+                *fallback_error = Some(e.to_string());
+                return cpu("design outside CPU SIMD subset");
+            }
         }
     } else {
         None
@@ -326,22 +337,17 @@ fn select(
             } else {
                 None
             };
-            Ok(reason.map(|reason| (Program::Cuda(p), reason.to_owned())))
+            Ok(reason.map(|reason| (Program::Cuda(p), reason)))
         };
         match candidate() {
             Ok(Some(selection)) => return Ok(selection),
             Err(e) if r.choice == C::GpuCuda => return Err(e),
-            Err(e) => {
-                return Ok((
-                    Program::Simd(simd.expect("auto CPU candidate")),
-                    format!("CUDA unavailable: {e}"),
-                ));
-            }
+            Err(e) => *fallback_error = Some(e),
             Ok(None) => {}
         }
     }
     Ok((
         Program::Simd(simd.expect("auto CPU candidate")),
-        "CPU SIMD crossover".into(),
+        "CPU SIMD crossover",
     ))
 }

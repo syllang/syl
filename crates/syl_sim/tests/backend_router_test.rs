@@ -202,3 +202,33 @@ fn incompatible_ir_preserves_reference_fallback_and_explicit_errors() {
         .is_ok()
     );
 }
+
+#[test]
+fn fallback_error_is_local_and_static_routing_reasons_remain_available() {
+    let ir = support::compile(&[(
+        "wide",
+        "cell Wide(a: in UInt<65>, b: in UInt<65>) -> q: UInt<65> { q := a / b }",
+    )]);
+    let design = SimDesign::lower(&ir, "Wide", &Default::default()).unwrap();
+    for cycles in [999, 1000] {
+        let request = BackendRequest {
+            cycles,
+            ..Default::default()
+        };
+        let route = select_backend(&design, &request).unwrap();
+        let reason: &'static str = route.reason;
+        let local = select_local_backend(&design, &request, gpu_cuda::CudaCache::Disabled).unwrap();
+        assert_eq!(local.selection, route);
+        assert_eq!(route.backend, CpuRef);
+        if cycles == 999 {
+            assert_eq!(reason, "short single trajectory");
+            assert_eq!(local.fallback_error(), None);
+        } else {
+            assert_eq!(reason, "design outside CPU SIMD subset");
+            assert_eq!(
+                local.fallback_error(),
+                Some("unsupported wide arithmetic operation Div (65 and 65 bits, result 65 bits)")
+            );
+        }
+    }
+}

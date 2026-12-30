@@ -131,7 +131,11 @@ pub(super) fn run(
         None => "",
     };
     let reason = if choice == SimBackendChoice::Auto {
-        format!(" reason={:?}", plan.selection.reason)
+        let mut detail = format!(" reason={:?}", plan.selection.reason);
+        if let Some(e) = plan.fallback_error() {
+            detail.push_str(&format!(" fallback_error={e:?}"));
+        }
+        detail
     } else {
         String::new()
     };

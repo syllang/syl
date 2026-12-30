@@ -258,8 +258,9 @@ parent pins, and parent and member storage sample the same old state.
 `select_backend` uses the explicit GPU availability and cache-hit observations in
 `BackendRequest`. `select_local_backend` obtains those observations on the host and retains
 the selected program for repeated calls to `LocalBackend::run`. Its `selection.backend` names
-the actual engine. The owned string `selection.reason` explains the routing decision,
-including compilation failures that caused a fallback. Automatic batch routing in `sylc sim` reports both fields. `run_batch` executes an
+the actual engine. The static `selection.reason` explains the routing decision.
+When acceleration fails, `LocalBackend::fallback_error()` gives the underlying error.
+Automatic batch routing in `sylc sim` reports these details. `run_batch` executes an
 explicitly resolved backend. `BatchOptions` defaults to two-state execution. The reference
 backend also accepts four-state execution. Setting `fail_on_x` requires four-state checks on
 sampled assertions and settled outputs. Accelerated backends require two-state mode and

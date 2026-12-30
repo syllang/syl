@@ -3679,6 +3679,7 @@ syl_sim|function|syl_sim::gpu_cuda::kernel::try_generate_cuda|fn(d: &crate::SimD
 syl_sim|function|syl_sim::gpu_cuda::run_cuda|fn(design: &crate::SimDesign, codegen: CodegenOptions, options: RunnerOptions, executable: impl AsRef<std::path::Path>) -> Result<RunnerResult, String>
 syl_sim|function|syl_sim::live::validate_test_design|fn(design: &crate::SimDesign) -> Result<(), String>
 syl_sim|function|syl_sim::vcd::write_source_digest|fn(out: &mut impl Write, version: u32, sha256: &str) -> io::Result<()>
+syl_sim|method|syl_sim::backend::LocalBackend::fallback_error|fn(self: &Self) -> Option<&str>
 syl_sim|method|syl_sim::backend::LocalBackend::run_with_replay|fn(self: &Self, seed: u64, threads: usize, open: impl FnOnce() -> Result<Option<W>, RuntimeError>) -> Result<BatchResult, RuntimeError>
 syl_sim|method|syl_sim::backend::LocalBackend::run|fn(self: &Self, seed: u64, threads: usize) -> Result<BatchResult, RuntimeError>
 syl_sim|method|syl_sim::batch_cpu::BatchCpuSimulator::batch_size|fn(self: &Self) -> usize
