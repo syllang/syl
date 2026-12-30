@@ -13,6 +13,7 @@ from time import monotonic_ns
 
 from meter import digest, write_json
 from physical import route_rtl
+from physical_reuse import reused_measurements
 from xc7 import map_rtl
 
 
@@ -68,7 +69,7 @@ def authored_paths(lab, out, candidate, stem):
     return sorted({profile, *packages})
 
 
-def evaluate(lab, out, candidate, host, variant, route=False):
+def evaluate(lab, out, candidate, host, variant, route=False, reuse_sample=None):
     # These adapters are the same independent observations used by the W2 correctness matrix.
     sys.path[:0] = [str(lab / "tools/matrix"), str(lab), str(lab / "tests")]
     from assemble import HOSTS, bindings, prepare, variants
@@ -118,9 +119,29 @@ def evaluate(lab, out, candidate, host, variant, route=False):
         "observations": comparable_trace(actual),
         "architecture": observed_metrics,
     })
-    t = monotonic_ns()
-    mapped = map_rtl(rtl_path, top, out / "xc7", os.environ.get("YOSYS", "yosys"))
-    synth_ms = (monotonic_ns() - t) / 1e6
+    yosys = os.environ.get("YOSYS", "yosys")
+    nextpnr = os.environ.get("NEXTPNR_ECP5", "nextpnr-ecp5")
+    transfers = len(observed_metrics["requests"]) if host == "D" else retirements
+    events_per_cycle = transfers / len(actual)
+    mapped, evidence = None, None
+    if reuse_sample is not None:
+        mapped, evidence = reused_measurements(reuse_sample, out, top, config, seed, actual, yosys, nextpnr)
+    if mapped is None:
+        t = monotonic_ns()
+        mapped = map_rtl(rtl_path, top, out / "xc7", yosys)
+        mapped["synth_ms"] = (monotonic_ns() - t) / 1e6
+        if route:
+            mapped.update(route_rtl(rtl_path, top, out / "ecp5", yosys, nextpnr, events_per_cycle))
+        if evidence is not None:
+            evidence["current_files"] = {
+                name: digest(out / name) for name in (
+                    "design.sv", "xc7/mapped.json", "xc7/tool.json", "ecp5/report.json", "ecp5/tools.json",
+                )
+            }
+    elif route:
+        mapped["events_sec_at_fmax"] = events_per_cycle * mapped["fmax_mhz"] * 1e6
+    if evidence is not None:
+        write_json(out / "physical-evidence.json", evidence)
     authored = authored_paths(lab, out, candidate, HOSTS[host][2])
     authored_root = out if candidate == "B" else lab
     lines = {str(path.relative_to(authored_root)): len(path.read_text().splitlines()) for path in authored}
@@ -132,7 +153,8 @@ def evaluate(lab, out, candidate, host, variant, route=False):
         **mapped,
         "compile_ms": compile_ms,
         "compile_peak_rss_kib": compile_rss,
-        "synth_ms": synth_ms,
+        "native_ms": native_duration * 1e3,
+        "rtl_sim_ms": rtl_duration * 1e3,
         "native_cycles_sec": len(trace) / native_duration,
         "rtl_cycles_sec_including_build": len(actual) / rtl_duration,
         "retired_sec": retirements / native_duration,
@@ -141,13 +163,6 @@ def evaluate(lab, out, candidate, host, variant, route=False):
         "authored_files": len(lines),
         "assembly_commands": len(assembly_commands),
     }
-    if route:
-        transfers = len(observed_metrics["requests"]) if host == "D" else retirements
-        metrics.update(route_rtl(
-            rtl_path, top, out / "ecp5",
-            os.environ.get("YOSYS", "yosys"), os.environ.get("NEXTPNR_ECP5", "nextpnr-ecp5"),
-            transfers / len(actual),
-        ))
     write_json(out / "metrics.json", metrics)
     compiler_path = Path(shutil.which(compiler) or compiler).resolve(strict=True)
     compiler_version = subprocess.run(
@@ -187,9 +202,15 @@ def main():
     parser.add_argument("--profile", required=True, choices=("base", "slow", "sync", "single", "fixed"))
     parser.add_argument("--route", action="store_true")
     parser.add_argument("--compact", action="store_true")
+    parser.add_argument("--reuse-sample", type=Path)
     args = parser.parse_args()
+    if args.reuse_sample is not None and not args.route:
+        parser.error("--reuse-sample requires the common --route constraints")
     output = args.output.resolve()
-    evaluate(args.lab.resolve(), output, args.candidate, args.host, args.profile, args.route)
+    evaluate(
+        args.lab.resolve(), output, args.candidate, args.host, args.profile,
+        args.route, args.reuse_sample.resolve() if args.reuse_sample else None,
+    )
     if args.compact:
         discard_rebuildable(output)
 

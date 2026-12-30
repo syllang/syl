@@ -160,7 +160,10 @@ def trial(root, folder, workload, variant, inventory):
     folder.mkdir()
     workspace = folder / "inputs"
     materialize(root, workspace, inventory)
-    argv = [value.replace("{inputs}", str(workspace)) for value in variant["argv"]]
+    argv = [
+        value.replace("{inputs}", str(workspace)).replace("{sample}", folder.name)
+        for value in variant["argv"]
+    ]
     env = dict(os.environ, **variant.get("env", {}))
     run_folder = folder / "run"
     try:
@@ -271,10 +274,12 @@ def run_case(root, output, workload, manifest_variants, resume=False):
         for name, result in summary.items():
             if name == reference or result["failed"] or baseline["failed"]:
                 continue
-            deltas = {
-                key: (result[key] / baseline[key] - 1) * 100
-                for key in ("p50_ms", "peak_rss_kib") if baseline[key] > 0
-            }
+            deltas = {}
+            if workload.get("compare_process_totals", True):
+                deltas.update(
+                    (key, (result[key] / baseline[key] - 1) * 100)
+                    for key in ("p50_ms", "peak_rss_kib") if baseline[key] > 0
+                )
             for stat, keys in (
                 ("p50", workload.get("regression_p50_metrics", [])),
                 ("max", workload.get("regression_max_metrics", [])),
@@ -296,6 +301,7 @@ def run_case(root, output, workload, manifest_variants, resume=False):
                 exceeded[name].append(key)
     return {
         "statistics": summary,
+        "compare_process_totals": workload.get("compare_process_totals", True),
         "equal_outputs": comparable,
         "over_budget": exceeded,
         "rerun_required": reruns,

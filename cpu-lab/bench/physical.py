@@ -22,20 +22,29 @@ def invoke(argv, directory, name):
     return duration, {"executable": str(tool), "sha256": digest(tool), "argv": argv}
 
 
+CLOCK_SDC = "create_clock -name clk -period 40 [get_ports clk]\n"
+
+
+def synthesis_script(top):
+    return prepare_flow(top) + f"synth_ecp5 -top {top} -json synthesis.json\ncheck -assert\n"
+
+
+def route_arguments(nextpnr):
+    return [
+        nextpnr, "--85k", "--package", "CABGA756", "--speed", "8", "--out-of-context",
+        "--json", "synthesis.json", "--write", "placed.json", "--report", "report.json",
+        "--sdc", "clock.sdc", "--seed", "2026", "--timing-allow-fail", "--threads", "1",
+    ]
+
+
 def route_rtl(rtl, top, output, yosys, nextpnr, events_per_cycle):
     output.mkdir(parents=True)
     shutil.copyfile(rtl, output / "dut.sv")
-    (output / "map.ys").write_text(
-        prepare_flow(top) + f"synth_ecp5 -top {top} -json synthesis.json\ncheck -assert\n"
-    )
+    (output / "map.ys").write_text(synthesis_script(top))
     sdc = output / "clock.sdc"
-    sdc.write_text("create_clock -name clk -period 40 [get_ports clk]\n")
+    sdc.write_text(CLOCK_SDC)
     synth, synthesizer = invoke([yosys, "-Q", "-s", "map.ys"], output, "map.log")
-    route, router = invoke([
-        nextpnr, "--85k", "--package", "CABGA756", "--speed", "8", "--out-of-context",
-        "--json", "synthesis.json", "--write", "placed.json", "--report", "report.json",
-        "--sdc", sdc.name, "--seed", "2026", "--timing-allow-fail", "--threads", "1",
-    ], output, "route.log")
+    route, router = invoke(route_arguments(nextpnr), output, "route.log")
     stat = json.loads((output / "report.json").read_bytes())
     clock = stat["fmax"]["clk"]
     synchronous = [

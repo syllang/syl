@@ -32,18 +32,22 @@ def prepare_flow(top):
     )
 
 
-def map_rtl(rtl, top, output, yosys):
-    output.mkdir(parents=True)
-    src = output / "dut.sv"
-    shutil.copyfile(rtl, src)
-    script = output / "map.ys"
-    script.write_text(
+def mapping_script(top):
+    return (
         prepare_flow(top)
         + "tee -o logic_path.txt ltp -noff\n"
         + f"synth_xilinx -flatten -family xc7 -top {top}\n"
         + "check -assert\n"
         + "tee -o mapped.json stat -json\n"
     )
+
+
+def map_rtl(rtl, top, output, yosys):
+    output.mkdir(parents=True)
+    src = output / "dut.sv"
+    shutil.copyfile(rtl, src)
+    script = output / "map.ys"
+    script.write_text(mapping_script(top))
     tool = Path(shutil.which(yosys) or yosys).resolve(strict=True)
     version = subprocess.run([tool, "-V"], check=True, capture_output=True, text=True).stdout.strip()
     with (output / "yosys.log").open("w") as stream:

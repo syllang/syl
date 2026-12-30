@@ -70,3 +70,17 @@ Use an instrumented opt-in LSP and `--trace-queries` for a separate re-execution
 The registered paired COST manifest also routes each checked trial with nextpnr-ecp5. Set `NEXTPNR_ECP5` to the pinned release executable. All hosts use ECP5-85K CABGA756 speed grade 8, one thread, seed 2026 and an identical 25 MHz SDC in out-of-context mode. The report separates synthesis time, route time, routed primitives, worst constrained clock slack and estimated throughput (checked architectural events per simulated cycle times achieved Fmax). DMA counts checked bus requests per cycle. The raw device report preserves utilization and critical timing paths. On successful compact trials the tool hashes and drops rebuildable simulator executables, duplicated RTL, and intermediate netlists. Full inputs, constraints, tool logs, verified events and final timing reports are retained. Failed runs retain their intermediates for diagnosis. Out-of-context timing excludes board I/O.
 
 Run `python3 -B cpu-lab/bench/cost_audit.py --result CAPTURE --lab cpu-lab --output NEW_JSON` after data capture to seal the raw pin deltas for every matched sample. It reads the independent matrix auditor from the same frozen source and reports the raw trace digests, each mismatch, and how many fell before reset or under deasserted transfer signals. Unknown or missing controls keep payload differences visible.
+
+## Symmetric compiler retest
+
+Build matching release tools from each original compiler revision with the same reviewed patch series. Keep the hardware source package, assembler, workloads and tools for native and RTL replay pinned. Set SYLC and SYLC_C to the two new release executables and keep the earlier evidence tree immutable.
+
+Use cost_manifest.py with the same candidate revisions and add the following options.
+
+```sh
+--reuse-physical-from FIRST_RESULTS --physical-audit FIRST_RAW_DELTA_REPORT
+```
+
+Every sample recompiles, regenerates when the candidate requires it, runs native simulation, and verifies independent and emitted RTL observations. Sample-specific physical evidence references are accepted only when the RTL bytes, design source hash inventory, actual stimulus bytes, configuration, top, seed, full synth and route scripts, SDC, executable digests and options match an earlier successful sealed trial. The new sample retains the old report digests and identity evidence. Any mismatch triggers fresh mapping and routing under the common constraints, with the reason recorded. Earlier tool durations are never included in the new measurement. Report current per-phase timings and compile RSS. Whole-worker timestamps document execution, but reused and freshly routed workers do not form a comparable timing population.
+
+Run cost_retest_audit.py with --prior FIRST_RESULTS, --current PATCHED_RESULTS and --output NEW_JSON for within-candidate phase comparisons. The audit measures compile/simulation medians and maximum compile RSS across releases, checks defined events, and records which physical evidence was measured or cited. Apply the same 15% serial retest rule to flagged phases.
