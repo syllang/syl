@@ -1,0 +1,357 @@
+//! Host-driven simulation. Generated settle functions never run edge operations.
+use super::*;
+use crate::{HwDirection, SignalId, fast_cpu::kernel::FastOp};
+use cranelift_module::FuncId;
+use std::collections::BTreeMap;
+
+type Phase = unsafe extern "C" fn(*mut u64) -> u64;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Status {
+    Dirty,
+    Requests,
+    Settled,
+}
+
+#[derive(Clone, Copy)]
+struct Port {
+    base: usize,
+    width: u32,
+    direction: HwDirection,
+    request: bool,
+}
+
+impl Port {
+    fn word(self, limb: usize) -> Result<(usize, u64), RuntimeError> {
+        if limb >= self.width.div_ceil(64) as usize {
+            return Err(invalid("port limb out of range"));
+        }
+        let bits = (self.width - limb as u32 * 64).min(64);
+        Ok((self.base + limb, u64::MAX >> (64 - bits)))
+    }
+}
+
+/// Single-clock, synchronous two-state JIT with persistent state and host-driven ports.
+///
+/// Construction forces native compilation. Drive inputs, settle, and read outputs as
+/// often as needed before each commit. The clock is managed by the simulator.
+pub struct JitStepper {
+    module: Option<JITModule>,
+    requests: Option<Phase>,
+    full: Phase,
+    edge: Phase,
+    bytes: usize,
+    names: BTreeMap<String, SignalId>,
+    ports: Vec<Option<Port>>,
+    clock: Option<usize>,
+    initial: Vec<(usize, u64)>,
+    plane: Vec<u64>,
+    status: Status,
+    cycle: u64,
+    failure: Option<(u64, AssertId)>,
+}
+
+impl Drop for JitStepper {
+    fn drop(&mut self) {
+        // SAFETY: no entry point escapes this object.
+        unsafe { self.module.take().unwrap().free_memory() }
+    }
+}
+
+impl JitStepper {
+    /// Compile full combinational evaluation for every settle.
+    pub fn new(design: &SimDesign) -> Result<Self, RuntimeError> {
+        Self::compile(design, None)
+    }
+
+    /// Also compile a reduced settle for the given request outputs. All other
+    /// outputs and edge inputs are computed by the subsequent full settle.
+    pub fn with_requests(design: &SimDesign, outputs: &[SignalId]) -> Result<Self, RuntimeError> {
+        Self::compile(design, Some(outputs))
+    }
+
+    fn compile(d: &SimDesign, requests: Option<&[SignalId]>) -> Result<Self, RuntimeError> {
+        let p = FastProgram::new(d)?;
+        let mut ports = vec![None; d.signals.len()];
+        let mut names = BTreeMap::new();
+        let mut outputs = vec![0; p.slots];
+        let mark = |live: &mut [u64], id: SignalId| {
+            let (base, width) = p.signals[id.0];
+            live[base..base + width.div_ceil(64) as usize].fill(u64::MAX);
+        };
+        for port in d.top_ports() {
+            names.insert(port.name.clone(), port.signal);
+            let (base, width) = p.signals[port.signal.0];
+            ports[port.signal.0] = Some(Port {
+                base,
+                width,
+                direction: port.direction,
+                request: false,
+            });
+            if port.direction == HwDirection::Out {
+                mark(&mut outputs, port.signal);
+            }
+        }
+        let mut request_words = vec![0; p.slots];
+        for &id in requests.unwrap_or_default() {
+            let Some(Some(port)) = ports.get_mut(id.0) else {
+                return Err(invalid("unknown request port"));
+            };
+            if port.direction != HwDirection::Out {
+                return Err(invalid("request must be an output"));
+            }
+            port.request = true;
+            mark(&mut request_words, id);
+        }
+        let mut state = vec![0; p.slots];
+        for reg in &d.regs {
+            mark(&mut state, reg.signal);
+        }
+        for read in d.memories.iter().flat_map(|m| &m.sync_reads) {
+            mark(&mut state, read.target.signal);
+        }
+        // The full settle must publish the edge's live-ins, including internal
+        // wires. If a rising clock changes combinational logic, recompute the
+        // edge cone at clock=1 instead. RAM reads/writes address the plane directly.
+        let mut edge_inputs = state.clone();
+        let edge_ops = if p.clock_used_in_comb {
+            liveness::trace(p.comb.iter().chain(&p.edge), &mut edge_inputs)
+        } else {
+            let ops = liveness::trace(p.edge.iter(), &mut edge_inputs);
+            for (output, &input) in outputs.iter_mut().zip(&edge_inputs) {
+                *output |= input;
+            }
+            ops
+        };
+        let mut module = native_module(&p)?;
+        let mut bytes = 0;
+        let mut build = || {
+            let mut settle = |published: &[u64]| {
+                let mut inputs = published.to_vec();
+                let ops = liveness::trace(p.comb.iter(), &mut inputs);
+                emit(&mut module, &mut bytes, &ops, &inputs, published)
+            };
+            let req = requests.map(|_| settle(&request_words)).transpose()?;
+            let full = settle(&outputs)?;
+            let edge = emit(&mut module, &mut bytes, &edge_ops, &edge_inputs, &state)?;
+            module.finalize_definitions().map_err(invalid)?;
+            Ok((req, full, edge))
+        };
+        let (req, full, edge) = match build() {
+            Ok(ids) => ids,
+            Err(e) => {
+                // SAFETY: no entry point has been published.
+                unsafe { module.free_memory() }
+                return Err(e);
+            }
+        };
+        let phase = |id| {
+            // SAFETY: emit uses the host ABI with one pointer argument and u64 result.
+            unsafe { std::mem::transmute::<*const u8, Phase>(module.get_finalized_function(id)) }
+        };
+        let mut sim = Self {
+            requests: req.map(phase),
+            full: phase(full),
+            edge: phase(edge),
+            module: Some(module),
+            bytes,
+            names,
+            ports,
+            clock: p.clock,
+            initial: p.initial,
+            plane: vec![0; p.slots],
+            status: Status::Dirty,
+            cycle: 0,
+            failure: None,
+        };
+        sim.restart();
+        Ok(sim)
+    }
+
+    /// Restore zero-filled inputs, registers and RAM plus explicit RAM initializers.
+    pub fn restart(&mut self) {
+        self.plane.fill(0);
+        for &(slot, value) in &self.initial {
+            self.plane[slot] = value;
+        }
+        self.status = Status::Dirty;
+        self.failure = None;
+        self.cycle = 0;
+    }
+
+    pub fn backend(&self) -> &'static str {
+        "cpu-jit"
+    }
+
+    /// Sum of emitted machine code buffer sizes, excluding allocator overhead.
+    pub fn code_bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn port(&self, name: &str) -> Result<SignalId, RuntimeError> {
+        self.names
+            .get(name)
+            .copied()
+            .ok_or_else(|| invalid(format!("unknown port {name}")))
+    }
+
+    #[inline]
+    fn lookup(&self, id: SignalId) -> Result<Port, RuntimeError> {
+        self.ports
+            .get(id.0)
+            .copied()
+            .flatten()
+            .ok_or_else(|| invalid("unknown port ID"))
+    }
+
+    /// Drive the least significant word, leaving other words unchanged.
+    #[inline]
+    pub fn drive(&mut self, id: SignalId, value: u64) -> Result<(), RuntimeError> {
+        self.drive_word(id, 0, value)
+    }
+
+    /// Write one little-endian input limb. Unused high bits are masked.
+    #[inline]
+    pub fn drive_word(
+        &mut self,
+        id: SignalId,
+        limb: usize,
+        value: u64,
+    ) -> Result<(), RuntimeError> {
+        let port = self.lookup(id)?;
+        if port.direction != HwDirection::In || self.clock == Some(port.base) {
+            return Err(invalid("expected a non-clock input"));
+        }
+        let (slot, mask) = port.word(limb)?;
+        self.plane[slot] = value & mask;
+        self.status = Status::Dirty;
+        Ok(())
+    }
+
+    #[inline]
+    fn run(&mut self, phase: Phase) -> u64 {
+        // SAFETY: native_module checked static offsets, generated RAM accesses
+        // guard dynamic indices, and the plane is exclusively owned for the call.
+        unsafe { phase(self.plane.as_mut_ptr()) }
+    }
+
+    /// Evaluate the selected request cone, or all outputs with the default plan.
+    pub fn settle_requests(&mut self) {
+        if let Some(phase) = self.requests {
+            self.run(phase);
+            self.status = Status::Requests;
+        } else {
+            self.settle();
+        }
+    }
+
+    /// Evaluate all outputs and prepare for commit at clock low.
+    pub fn settle(&mut self) {
+        self.run(self.full);
+        self.status = Status::Settled;
+    }
+
+    #[inline]
+    pub fn read(&self, id: SignalId) -> Result<u64, RuntimeError> {
+        self.read_word(id, 0)
+    }
+
+    /// Read a settled output limb, least significant word first.
+    #[inline]
+    pub fn read_word(&self, id: SignalId, limb: usize) -> Result<u64, RuntimeError> {
+        let port = self.lookup(id)?;
+        if port.direction != HwDirection::Out
+            || self.status == Status::Dirty
+            || (self.status == Status::Requests && !port.request)
+        {
+            return Err(invalid("expected a settled output"));
+        }
+        let (slot, mask) = port.word(limb)?;
+        Ok(self.plane[slot] & mask)
+    }
+
+    /// Apply one rising edge, record assertion failures and return the clock low.
+    /// A new settle is required before observing the post-edge state.
+    pub fn commit(&mut self) -> Result<(), RuntimeError> {
+        if self.status != Status::Settled {
+            return Err(invalid("commit requires full settle"));
+        }
+        let cycle = self
+            .cycle
+            .checked_add(1)
+            .ok_or_else(|| invalid("cycle overflow"))?;
+        if let Some(clk) = self.clock {
+            self.plane[clk] = 1;
+        }
+        let failed = self.run(self.edge);
+        if let Some(clk) = self.clock {
+            self.plane[clk] = 0;
+        }
+        if failed != u64::MAX && self.failure.is_none() {
+            self.failure = Some((cycle, AssertId(failed as usize)));
+        }
+        self.cycle = cycle;
+        self.status = Status::Dirty;
+        Ok(())
+    }
+
+    /// Number of committed rising edges since construction or restart.
+    pub fn cycle(&self) -> u64 {
+        self.cycle
+    }
+
+    /// First failing edge (one-based) and lowest failing assertion ID on that edge.
+    pub fn failure(&self) -> Option<(u64, AssertId)> {
+        self.failure
+    }
+}
+
+fn emit(
+    module: &mut JITModule,
+    bytes: &mut usize,
+    ops: &[FastOp],
+    inputs: &[u64],
+    outputs: &[u64],
+) -> Result<FuncId, RuntimeError> {
+    let mut ctx = module.make_context();
+    ctx.func.signature = module.make_signature();
+    ctx.func.signature.params.push(AbiParam::new(I64));
+    ctx.func.signature.returns.push(AbiParam::new(I64));
+    let id = module
+        .declare_anonymous_function(&ctx.func.signature)
+        .map_err(invalid)?;
+    let mut context = FunctionBuilderContext::new();
+    let mut b = FunctionBuilder::new(&mut ctx.func, &mut context);
+    let entry = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    let plane = b.block_params(entry)[0];
+    let zero = b.ins().iconst(I64, 0);
+    let failed = b.ins().iconst(I64, -1);
+    let mut values = vec![zero; inputs.len()];
+    for (s, &live) in inputs.iter().enumerate() {
+        if live != 0 {
+            values[s] = b.ins().load(I64, MemFlags::trusted(), plane, offset(s));
+        }
+    }
+    let mut frame = Frame {
+        b: &mut b,
+        values,
+        plane,
+        failed,
+    };
+    frame.execute(ops);
+    let mut stored = vec![false; outputs.len()];
+    for slot in ops.iter().filter_map(|op| op.dst()) {
+        if outputs[slot] != 0 && !stored[slot] {
+            frame.store(slot, frame.read(slot));
+            stored[slot] = true;
+        }
+    }
+    frame.b.ins().return_(&[frame.failed]);
+    b.seal_all_blocks();
+    b.finalize();
+    module.define_function(id, &mut ctx).map_err(invalid)?;
+    *bytes += ctx.compiled_code().unwrap().code_buffer().len();
+    Ok(id)
+}

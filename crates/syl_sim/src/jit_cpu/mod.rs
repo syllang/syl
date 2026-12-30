@@ -2,6 +2,7 @@
 //! The flat plane holds indexed RAM and the final observable results.
 mod liveness;
 mod lower;
+mod step;
 use crate::{
     AssertId, FastProgram, HwResetPolarity, RuntimeError, SimDesign, SingleTraceResult,
     batch_run::Ports,
@@ -14,6 +15,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Module, default_libcall_names};
 use lower::Frame;
+pub use step::JitStepper;
 
 type Run = unsafe extern "C" fn(*mut u64, u64, u64);
 fn offset(slot: usize) -> i32 {
@@ -21,6 +23,38 @@ fn offset(slot: usize) -> i32 {
 }
 fn invalid(e: impl std::fmt::Display) -> RuntimeError {
     RuntimeError::Invalid(format!("cpu-jit: {e}"))
+}
+
+fn native_module(p: &FastProgram) -> Result<JITModule, RuntimeError> {
+    if p.slots > i32::MAX as usize / 8 - 2 {
+        return Err(invalid("state exceeds native address displacement"));
+    }
+    for &op in p.comb.iter().chain(&p.edge) {
+        use crate::fast_cpu::kernel::FastOp::{Gather, Scatter};
+        if op
+            .operands()
+            .into_iter()
+            .flatten()
+            .chain(op.dst())
+            .any(|s| s >= p.slots)
+            || matches!(op, Gather {base,depth,..} | Scatter {base,depth,..}
+                    if base.checked_add(depth).is_none_or(|end| end > p.slots))
+        {
+            return Err(invalid("invalid word-plane address"));
+        }
+    }
+    let mut flags = settings::builder();
+    flags.set("opt_level", "speed").map_err(invalid)?;
+    let isa = cranelift_native::builder()
+        .map_err(invalid)?
+        .finish(settings::Flags::new(flags))
+        .map_err(invalid)?;
+    let module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+    let ptr = module.target_config().pointer_type();
+    if ptr != I64 {
+        return Err(invalid("64-bit host required"));
+    }
+    Ok(module)
 }
 
 /// Native executable for one immutable design. Each invocation starts from the design image.
@@ -51,34 +85,8 @@ impl JitProgram {
         Self::compile(design, &FastProgram::new(design)?)
     }
     pub(crate) fn compile(d: &SimDesign, p: &FastProgram) -> Result<Self, RuntimeError> {
-        if p.slots > i32::MAX as usize / 8 - 2 {
-            return Err(invalid("state exceeds native address displacement"));
-        }
-        for &op in p.comb.iter().chain(&p.edge) {
-            use crate::fast_cpu::kernel::FastOp::{Gather, Scatter};
-            if op
-                .operands()
-                .into_iter()
-                .flatten()
-                .chain(op.dst())
-                .any(|s| s >= p.slots)
-                || matches!(op, Gather {base,depth,..} | Scatter {base,depth,..}
-                    if base.checked_add(depth).is_none_or(|end| end > p.slots))
-            {
-                return Err(invalid("invalid word-plane address"));
-            }
-        }
-        let mut flags = settings::builder();
-        flags.set("opt_level", "speed").map_err(invalid)?;
-        let isa = cranelift_native::builder()
-            .map_err(invalid)?
-            .finish(settings::Flags::new(flags))
-            .map_err(invalid)?;
-        let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+        let mut module = native_module(p)?;
         let ptr = module.target_config().pointer_type();
-        if ptr != I64 {
-            return Err(invalid("64-bit host required"));
-        }
         let mut ctx = module.make_context();
         ctx.func.signature = module.make_signature();
         ctx.func

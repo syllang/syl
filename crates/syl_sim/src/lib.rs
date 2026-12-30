@@ -6,7 +6,7 @@ mod constant;
 mod design;
 mod fast_cpu;
 mod jit_cpu;
-pub use jit_cpu::{JitCpuSimulator, JitProgram};
+pub use jit_cpu::{JitCpuSimulator, JitProgram, JitStepper};
 pub mod gpu_cuda;
 pub mod live;
 mod lower;
