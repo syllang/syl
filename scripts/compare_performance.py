@@ -83,17 +83,23 @@ def export(revision, dest, harness):
     return {"commit": commit, "lock_sha256": sha((dest / "Cargo.lock").read_bytes())}
 
 
-def copy_inputs(source, dest):
+def copy_inputs(source, dest, *, extra=()):
     """Isolate external inputs from each build's embedded standard library."""
     inventory = {}
-    for kind in ("mvp", "std"):
-        folder = source / "examples" / kind
+    roots = [(source / "examples" / kind, Path("examples") / kind) for kind in ("mvp", "std")]
+    for folder, prefix in (*roots, *extra):
+        if prefix.is_absolute() or ".." in prefix.parts:
+            raise ValueError(f"invalid input prefix: {prefix}")
         files = sorted(folder.rglob("*.syl"))
         if not files:
             raise ValueError(f"no Syl inputs in {folder}")
         for path in files:
-            relative = path.relative_to(source)
+            relative = prefix / path.relative_to(folder)
             target = dest / relative
+            if str(relative) in inventory:
+                if sha(path.read_bytes()) != inventory[str(relative)]:
+                    raise ValueError(f"conflicting Syl inputs for {relative}")
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
             inventory[str(relative)] = sha(target.read_bytes())
