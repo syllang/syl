@@ -4,10 +4,7 @@ use super::{BindingRef, TirDesign, TirType};
 use crate::{
     ActualFormalBinder, CompileError, TirError,
     hir::view::HirDesignViewExt,
-    ir::const_mir::{
-        ConstValue,
-        assembly::{Limits, StaticEval},
-    },
+    ir::const_mir::{ConstValue, assembly::StaticEval},
 };
 use std::collections::BTreeMap;
 use syl_hir::{
@@ -75,21 +72,21 @@ struct Installation<'a> {
 fn installations<'a>(
     tir: &'a TirDesign,
     owner: DefId,
-    stmts: &'a [HirStmt],
-    cancelled: &dyn Fn() -> bool,
+    block: &'a syl_hir::HirBlock,
+    eval: &mut StaticEval<'a, '_>,
 ) -> Result<BTreeMap<&'a str, Installation<'a>>, CompileError> {
-    let mut eval = StaticEval::new(tir, Limits::default(), cancelled);
     let mut units = BTreeMap::new();
-    for stmt in stmts {
-        let (unit, expr) = match stmt {
-            HirStmt::Let {
-                name,
-                value: Some(expr),
-                ..
-            } => (Some(name.as_str()), expr),
-            HirStmt::Expr(expr) => (None, expr),
-            _ => continue,
-        };
+    // A trailing standalone placement is the block tail in HIR.
+    let direct = block.stmts.iter().filter_map(|stmt| match stmt {
+        HirStmt::Let {
+            name,
+            value: Some(expr),
+            ..
+        } => Some((Some(name.as_str()), expr)),
+        HirStmt::Expr(expr) => Some((None, expr)),
+        _ => None,
+    });
+    for (unit, expr) in direct.chain(block.tail.as_deref().map(|expr| (None, expr))) {
         let HirExprNode::Place { callee, args, .. } = &expr.node else {
             continue;
         };
@@ -137,14 +134,11 @@ fn installations<'a>(
     Ok(units)
 }
 
-impl TirDesign {
+impl<'tir> StaticEval<'tir, '_> {
     /// No body traversal or endpoint allocation for an ordinary cell.
-    pub fn assembly(
-        &self,
-        owner: DefId,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<Scope<'_>>, CompileError> {
-        let Some(item) = self
+    pub fn assembly(&mut self, owner: DefId) -> Result<Option<Scope<'tir>>, CompileError> {
+        let tir = self.tir;
+        let Some(item) = tir
             .hir()
             .callables()
             .get(&owner)
@@ -195,8 +189,7 @@ impl TirDesign {
                 locals.insert(&name[..], (*id, None, *span));
             }
         }
-        let units = installations(self, owner, &item.body.stmts, cancelled)?;
-        let mut policy_eval = StaticEval::new(self, Limits::default(), cancelled);
+        let units = installations(tir, owner, &item.body, self)?;
         let mut policy_kinds = BTreeMap::new();
         let mut scope = Scope::default();
         for attr in attrs {
@@ -212,10 +205,10 @@ impl TirDesign {
                 ("offer", [_, _]) => Some((1, 0)),
                 ("offer", [_, _, policy]) if matches!(policy.node, HirExprNode::Ident(_)) => {
                     let name = ident(policy)?;
-                    let Some((def, item)) = self
+                    let Some((def, item)) = tir
                         .hir()
                         .resolve_def_id(owner, name)
-                        .and_then(|def| self.hir().const_by_def(def).map(|item| (def, item)))
+                        .and_then(|def| tir.hir().const_by_def(def).map(|item| (def, item)))
                     else {
                         return Err(invalid(
                             policy.span,
@@ -233,17 +226,15 @@ impl TirDesign {
                     };
                     let key = ident(&args[0])?;
                     let expected = policy_kinds.get(key).copied();
-                    let record = policy_eval
-                        .record(def, expected, policy.span)
-                        .map_err(|e| {
-                            CompileError::lowering_with_related(
-                                TirError::InvalidAssembly {
-                                    reason: e.to_string(),
-                                },
-                                e.span(),
-                                [(item.span, "policy defined here".into())],
-                            )
-                        })?;
+                    let record = self.record(def, expected, policy.span).map_err(|e| {
+                        CompileError::lowering_with_related(
+                            TirError::InvalidAssembly {
+                                reason: e.to_string(),
+                            },
+                            e.span(),
+                            [(item.span, "policy defined here".into())],
+                        )
+                    })?;
                     policy_kinds.insert(key, record.kind().def());
                     let field = |name: &str| match record.field_value(name) {
                         Some(ConstValue::Nat(n)) => u32::try_from(*n).ok(),
@@ -348,10 +339,10 @@ impl TirDesign {
                     [(definition, "port declared here".into())],
                 ));
             }
-            let ty = self
+            let ty = tir
                 .binding_types()
                 .get(&BindingRef::Local(local))
-                .and_then(|id| self.type_table().get(*id))
+                .and_then(|id| tir.type_table().get(*id))
                 .filter(|t| !matches!(t, TirType::Unknown | TirType::View { .. }))
                 .ok_or_else(|| invalid(at, format!("expected a typed whole signal for {name}")))?;
             scope.endpoints.push(Endpoint {

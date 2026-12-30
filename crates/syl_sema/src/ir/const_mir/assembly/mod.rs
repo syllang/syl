@@ -76,7 +76,7 @@ impl StaticError {
 /// One session per explicit root. Only the elaborator may create instances.
 #[non_exhaustive]
 pub struct StaticEval<'tir, 'cancel> {
-    tir: &'tir TirDesign,
+    pub(crate) tir: &'tir TirDesign,
     cancelled: &'cancel dyn Fn() -> bool,
     remaining: Limits,
     program: Option<ConstMirProgram>,

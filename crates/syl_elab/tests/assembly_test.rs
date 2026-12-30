@@ -287,3 +287,11 @@ cell Top(first:in Bit,second:in Bit,y:out Bit) {}
         "first"
     );
 }
+
+#[test]
+fn a_trailing_place_still_consumes_an_installation() {
+    let tir = analyze("@assembly cell Unit(x:in Bit) {place Unit(x:x)}");
+    let err = freeze(tir.design(), None).unwrap_err();
+    assert!(err.diagnostic().message.contains("recursive placement"));
+    assert_eq!(err.diagnostic().related.len(), 1);
+}

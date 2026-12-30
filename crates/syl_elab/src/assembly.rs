@@ -263,10 +263,10 @@ fn plan(
         if only.is_some_and(|p| p != path) {
             continue;
         }
-        let Some(scope) = tir.assembly(owner, cancelled)? else {
+        let mut eval = StaticEval::new(tir, Limits::default(), cancelled);
+        let Some(scope) = eval.assembly(owner)? else {
             continue;
         };
-        let mut eval = StaticEval::new(tir, Limits::default(), cancelled);
         let records = eval.records(cell.span, scope.endpoints).map_err(limit)?;
         let groups = eval.group_by(&records, |e| e.key).map_err(limit)?;
         let deps = eval.records(cell.span, scope.dependencies).map_err(limit)?;
