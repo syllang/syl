@@ -62,3 +62,19 @@ wraps the hardware queues. The third shares one grant between two tagged
 counter CFUs and the LSU. All compare every native output against emitted
 RTL at each pre-edge sample. The standalone tests supply the head and
 ordered issue inputs directly. Host retirement needs separate core tests.
+
+With `cores/parallax` and `packages/mul` installed, run the sustained
+retirement regression against both Parallax configurations.
+
+```sh
+python3 -IB cpu-lab/tests/lsu/test_loop.py --out /tmp/lsu-loop
+```
+
+The eight-word program writes zero at successive addresses from
+`0x807f0000`, then loops on the last store. The test varies the initial
+loop count between 4 and 5 and the response delay between 1 and 19 cycles.
+It checks the retiring control flow, target addresses, write data, masks,
+prior ROB head grants and progress over 1400 cycles. The host can authorize
+a checked RAM store before the retirement sample. The final program loop
+never terminates, so the test reports outstanding grants at the observation
+boundary. The separate finite tests check complete drain.
