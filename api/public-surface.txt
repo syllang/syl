@@ -8,11 +8,21 @@ syl_csr|method|syl_csr::RegisterMap::wiring|fn(self: &Self) -> String
 syl_csr|struct|syl_csr::RegisterMap|public
 syl_elab|enum|syl_elab::metadata::model::HardwareCellSummaryBuilderError|public
 syl_elab|enum|syl_elab::metadata::model::HardwareCreateKind|public
+syl_elab|field|syl_elab::assembly::Binding::capacity|u32
+syl_elab|field|syl_elab::assembly::Binding::dst|String
+syl_elab|field|syl_elab::assembly::Binding::key|String
+syl_elab|field|syl_elab::assembly::Binding::offer|syl_span::Span
+syl_elab|field|syl_elab::assembly::Binding::owner|Vec<String>
+syl_elab|field|syl_elab::assembly::Binding::priority|u32
+syl_elab|field|syl_elab::assembly::Binding::rejected|Vec<String>
+syl_elab|field|syl_elab::assembly::Binding::request|syl_span::Span
+syl_elab|field|syl_elab::assembly::Binding::src|String
 syl_elab|field|syl_elab::specialization::path::Generate::iteration|Option<(String, u64)>
 syl_elab|field|syl_elab::specialization::path::Generate::label|String
 syl_elab|field|syl_elab::specialization::path::SourceName::expansions|Vec<String>
 syl_elab|field|syl_elab::specialization::path::SourceName::name|String
 syl_elab|field|syl_elab::specialization::path::SourceName::path|String
+syl_elab|function|syl_elab::assembly::freeze|fn(tir: &syl_sema::tir::TirDesign, canonical_path: Option<&[String]>) -> Result<Vec<Binding>, crate::CompileError>
 syl_elab|function|syl_elab::specialization::bindings|fn(module: &syl_hw::ParametricHwModule, overrides: &Bindings) -> std::result::Result<Bindings, String>
 syl_elab|function|syl_elab::specialization::constant::dimension|fn(source: &str, env: &super::Bindings) -> std::result::Result<u32, String>
 syl_elab|function|syl_elab::specialization::constant::eval|fn(expr: &syl_hw::HwExpr, env: &super::Bindings) -> std::result::Result<u64, String>
@@ -45,6 +55,7 @@ syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::module|fn(self: &S
 syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::origin|fn(self: &Self) -> &HwOrigin
 syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::target_place|fn(self: &Self) -> &HwPlace
 syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::target|fn(self: &Self) -> &str
+syl_elab|method|syl_elab::metadata::model::HardwareMetadata::bindings|fn(self: &Self) -> &[crate::assembly::Binding]
 syl_elab|method|syl_elab::metadata::model::HardwareMetadata::cdc_crossings|fn(self: &Self, canonical_path: &[String]) -> &[SummaryCdcCrossing]
 syl_elab|method|syl_elab::metadata::model::HardwareMetadata::cell_summaries|fn(self: &Self) -> &[HardwareCellSummary]
 syl_elab|method|syl_elab::metadata::model::HardwareMetadata::create_facts|fn(self: &Self) -> &[HardwareCreateFact]
@@ -125,6 +136,7 @@ syl_elab|method|syl_elab::pipeline::output::MapIrStage::resolved_param_count|fn(
 syl_elab|method|syl_elab::pipeline::stage::ElabStage::build_raw_eir|fn(self: &Self, const_mir: &ConstMirStage, map_ir: &MapIrStage) -> Result<EirBuildStage, CompileError>
 syl_elab|method|syl_elab::specialization::path::SourceName::from_binding|fn(parent: &str, generates: &[Generate], binding: &str, origin: &HwOrigin) -> Self
 syl_elab|method|syl_elab::specialization::path::SourceName::from_physical|fn(parent: &str, generates: &[Generate], physical: &str, origin: &HwOrigin) -> Self
+syl_elab|struct|syl_elab::assembly::Binding|public
 syl_elab|struct|syl_elab::metadata::model::HardwareCellSummaryBuilder|public
 syl_elab|struct|syl_elab::metadata::model::HardwareCellSummary|public
 syl_elab|struct|syl_elab::metadata::model::HardwareCreateFact|public
@@ -1527,6 +1539,16 @@ syl_sema|field|syl_sema::contract::SymbolKey::discriminator|u32
 syl_sema|field|syl_sema::contract::SymbolKey::kind|SymbolKind
 syl_sema|field|syl_sema::contract::SymbolKey::module|Vec<String>
 syl_sema|field|syl_sema::contract::SymbolKey::name|String
+syl_sema|field|syl_sema::tir::assembly::Endpoint::at|syl_span::Span
+syl_sema|field|syl_sema::tir::assembly::Endpoint::definition|syl_span::Span
+syl_sema|field|syl_sema::tir::assembly::Endpoint::key|&str
+syl_sema|field|syl_sema::tir::assembly::Endpoint::local|syl_hir::LocalId
+syl_sema|field|syl_sema::tir::assembly::Endpoint::name|&str
+syl_sema|field|syl_sema::tir::assembly::Endpoint::offer|Option<(u32, u32)>
+syl_sema|field|syl_sema::tir::assembly::Endpoint::port|Option<(&str, &str)>
+syl_sema|field|syl_sema::tir::assembly::Endpoint::ty|&super::TirType
+syl_sema|field|syl_sema::tir::assembly::Scope::dependencies|Vec<(&str, &str, syl_span::Span)>
+syl_sema|field|syl_sema::tir::assembly::Scope::endpoints|Vec<Endpoint<'a>>
 syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::enumeration|syl_hir::DefId
 syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::owner|syl_hir::DefId
 syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::recovery|Option<String>
@@ -1569,6 +1591,7 @@ syl_sema|method|syl_sema::diagnostic::error::CompileError::driver_error_with_rel
 syl_sema|method|syl_sema::diagnostic::error::CompileError::driver_error|fn(kind: impl Into<LoweringError>, span: Span) -> Self
 syl_sema|method|syl_sema::diagnostic::error::CompileError::kind|fn(self: &Self) -> &LoweringError
 syl_sema|method|syl_sema::diagnostic::error::CompileError::lowering_at|fn(kind: impl Into<LoweringError>, span: Span) -> Self
+syl_sema|method|syl_sema::diagnostic::error::CompileError::lowering_with_related|fn(kind: impl Into<LoweringError>, span: Span, related: impl IntoIterator<Item = (Span, String)>) -> Self
 syl_sema|method|syl_sema::diagnostic::error::CompileError::to_diagnostic|fn(self: &Self) -> Diagnostic
 syl_sema|method|syl_sema::diagnostic::error::ConstEvalError::code|fn(self: &Self) -> &str
 syl_sema|method|syl_sema::diagnostic::error::DriverError::code|fn(self: &Self) -> &str
@@ -1717,6 +1740,7 @@ syl_sema|method|syl_sema::ir::const_mir::ConstStructValue::kind|fn(self: &Self) 
 syl_sema|method|syl_sema::ir::const_mir::ConstStructValue::new|fn(kind: ConstStructKind, fields: Vec<ConstStructFieldValue>) -> Self
 syl_sema|method|syl_sema::ir::const_mir::assembly::Limits::new|fn(steps: usize, records: usize, instances: usize) -> Self
 syl_sema|method|syl_sema::ir::const_mir::assembly::StaticError::span|fn(self: &Self) -> Span
+syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::assembly|fn(self: &mut Self, owner: DefId) -> Result<Option<Scope<'tir>>, CompileError>
 syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::constant|fn(self: &mut Self, owner: DefId, expr: &HirBodyExpr) -> Result<ConstValue, StaticError>
 syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::declaration|fn(self: &mut Self, def: DefId, at: Span) -> Result<DeclarationRef<'tir>, StaticError>
 syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::filter|fn(self: &mut Self, input: &Records<T>, keep: impl Fn(&T) -> bool) -> Result<Records<T>, StaticError>
@@ -2080,6 +2104,8 @@ syl_sema|struct|syl_sema::summary::opaque::model::SummaryProtocol|public
 syl_sema|struct|syl_sema::summary::opaque::model::SummaryViewField|public
 syl_sema|struct|syl_sema::summary::opaque::model::SummaryView|public
 syl_sema|struct|syl_sema::summary::opaque::table::OpaqueSummaryTable|public
+syl_sema|struct|syl_sema::tir::assembly::Endpoint|public
+syl_sema|struct|syl_sema::tir::assembly::Scope|public
 syl_sema|struct|syl_sema::tir::builtin::BuiltinResolver|public
 syl_sema|struct|syl_sema::tir::checked::fsm::StateMachine|public
 syl_sema|struct|syl_sema::tir::checked::fsm::StateTransition|public
@@ -2478,6 +2504,7 @@ syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmUnreachableState|{ re
 syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmUnsupportedTransition|{ register: String, reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::HardwareStatementInFn|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::ImmutableAssignment|{ name: String }
+syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidAssembly|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidCdcSyncAttribute|{ reason: String }
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidElaborationExpression|unit
 syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidFsm|{ reason: String }
@@ -2821,6 +2848,14 @@ syl_session|field|syl_session::hardware::location::SourceLocation::byte_end|usiz
 syl_session|field|syl_session::hardware::location::SourceLocation::byte_start|usize
 syl_session|field|syl_session::hardware::location::SourceLocation::range|syl_span::SourceRange
 syl_session|field|syl_session::hardware::location::SourceLocation::uri|String
+syl_session|field|syl_session::hardware::model::AssemblyBinding::capacity|u32
+syl_session|field|syl_session::hardware::model::AssemblyBinding::dst|String
+syl_session|field|syl_session::hardware::model::AssemblyBinding::key|String
+syl_session|field|syl_session::hardware::model::AssemblyBinding::offer|Option<super::SourceLocation>
+syl_session|field|syl_session::hardware::model::AssemblyBinding::priority|u32
+syl_session|field|syl_session::hardware::model::AssemblyBinding::rejected|Vec<String>
+syl_session|field|syl_session::hardware::model::AssemblyBinding::request|Option<super::SourceLocation>
+syl_session|field|syl_session::hardware::model::AssemblyBinding::src|String
 syl_session|field|syl_session::hardware::model::BitRange::dynamic|bool
 syl_session|field|syl_session::hardware::model::BitRange::high|u32
 syl_session|field|syl_session::hardware::model::BitRange::low|u32
@@ -2851,6 +2886,7 @@ syl_session|field|syl_session::hardware::model::Inspection::selected|Option<Stri
 syl_session|field|syl_session::hardware::model::Inspection::signals|Vec<Signal>
 syl_session|field|syl_session::hardware::model::Inspection::top|String
 syl_session|field|syl_session::hardware::model::Inspection::truncated|bool
+syl_session|field|syl_session::hardware::model::Instance::assembly|Vec<AssemblyBinding>
 syl_session|field|syl_session::hardware::model::Instance::canonical_path|Option<String>
 syl_session|field|syl_session::hardware::model::Instance::definition|Option<super::SourceLocation>
 syl_session|field|syl_session::hardware::model::Instance::id|String
@@ -3177,6 +3213,7 @@ syl_session|struct|syl_session::hardware::HardwareIndex|public
 syl_session|struct|syl_session::hardware::InspectOptions|public
 syl_session|struct|syl_session::hardware::focus::FocusedInspection|public
 syl_session|struct|syl_session::hardware::location::SourceLocation|public
+syl_session|struct|syl_session::hardware::model::AssemblyBinding|public
 syl_session|struct|syl_session::hardware::model::BitRange|public
 syl_session|struct|syl_session::hardware::model::CombinationalPath|public
 syl_session|struct|syl_session::hardware::model::Crossing|public
@@ -3227,6 +3264,7 @@ syl_session|use|AnalysisFile|named|source=snapshot::AnalysisFile
 syl_session|use|AnalysisHost|named|source=host::AnalysisHost
 syl_session|use|AnalysisSnapshot|named|source=model::AnalysisSnapshot
 syl_session|use|AnalysisSnapshot|named|source=snapshot::AnalysisSnapshot
+syl_session|use|AssemblyBinding|named|source=model::AssemblyBinding
 syl_session|use|Bindings|named|source=syl_elab::specialization::Bindings
 syl_session|use|BitRange|named|source=model::BitRange
 syl_session|use|CancellationToken|named|source=cancel::CancellationToken

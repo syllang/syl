@@ -96,11 +96,21 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_csr|struct|syl_csr::RegisterMap|public` - CLI and hardware build scripts that validate a register map and generate its hardware and software interfaces.
 - `syl_elab|enum|syl_elab::metadata::model::HardwareCellSummaryBuilderError|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|enum|syl_elab::metadata::model::HardwareCreateKind|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|field|syl_elab::assembly::Binding::capacity|u32` - The session reads the typed connections frozen before EIR construction for hardware inspection.
+- `syl_elab|field|syl_elab::assembly::Binding::dst|String` - The session reads the typed connections frozen before EIR construction for hardware inspection.
+- `syl_elab|field|syl_elab::assembly::Binding::key|String` - The session reads the typed connections frozen before EIR construction for hardware inspection.
+- `syl_elab|field|syl_elab::assembly::Binding::offer|syl_span::Span` - The session reads the typed connections frozen before EIR construction for hardware inspection.
+- `syl_elab|field|syl_elab::assembly::Binding::owner|Vec<String>` - The session reads the typed connections frozen before EIR construction for hardware inspection.
+- `syl_elab|field|syl_elab::assembly::Binding::priority|u32` - The session reads the typed connections frozen before EIR construction for hardware inspection.
+- `syl_elab|field|syl_elab::assembly::Binding::rejected|Vec<String>` - The session reads the typed connections frozen before EIR construction for hardware inspection.
+- `syl_elab|field|syl_elab::assembly::Binding::request|syl_span::Span` - The session reads the typed connections frozen before EIR construction for hardware inspection.
+- `syl_elab|field|syl_elab::assembly::Binding::src|String` - The session reads the typed connections frozen before EIR construction for hardware inspection.
 - `syl_elab|field|syl_elab::specialization::path::Generate::iteration|Option<(String, u64)>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|field|syl_elab::specialization::path::Generate::label|String` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|field|syl_elab::specialization::path::SourceName::expansions|Vec<String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|field|syl_elab::specialization::path::SourceName::name|String` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|field|syl_elab::specialization::path::SourceName::path|String` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|function|syl_elab::assembly::freeze|fn(tir: &syl_sema::tir::TirDesign, canonical_path: Option<&[String]>) -> Result<Vec<Binding>, crate::CompileError>` - The session reads the typed connections frozen before EIR construction for hardware inspection.
 - `syl_elab|function|syl_elab::specialization::bindings|fn(module: &syl_hw::ParametricHwModule, overrides: &Bindings) -> std::result::Result<Bindings, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|function|syl_elab::specialization::constant::dimension|fn(source: &str, env: &super::Bindings) -> std::result::Result<u32, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|function|syl_elab::specialization::constant::eval|fn(expr: &syl_hw::HwExpr, env: &super::Bindings) -> std::result::Result<u64, String>` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
@@ -133,6 +143,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::origin|fn(self: &Self) -> &HwOrigin` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::target_place|fn(self: &Self) -> &HwPlace` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::metadata::model::HardwareDriveFact::target|fn(self: &Self) -> &str` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
+- `syl_elab|method|syl_elab::metadata::model::HardwareMetadata::bindings|fn(self: &Self) -> &[crate::assembly::Binding]` - The session reads the typed connections frozen before EIR construction for hardware inspection.
 - `syl_elab|method|syl_elab::metadata::model::HardwareMetadata::cdc_crossings|fn(self: &Self, canonical_path: &[String]) -> &[SummaryCdcCrossing]` - Hardware inspection reports the same canonical crossing contracts used by design checks.
 - `syl_elab|method|syl_elab::metadata::model::HardwareMetadata::cell_summaries|fn(self: &Self) -> &[HardwareCellSummary]` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::metadata::model::HardwareMetadata::create_facts|fn(self: &Self) -> &[HardwareCreateFact]` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
@@ -213,6 +224,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_elab|method|syl_elab::pipeline::stage::ElabStage::build_raw_eir|fn(self: &Self, const_mir: &ConstMirStage, map_ir: &MapIrStage) -> Result<EirBuildStage, CompileError>` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|method|syl_elab::specialization::path::SourceName::from_binding|fn(parent: &str, generates: &[Generate], binding: &str, origin: &HwOrigin) -> Self` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
 - `syl_elab|method|syl_elab::specialization::path::SourceName::from_physical|fn(parent: &str, generates: &[Generate], physical: &str, origin: &HwOrigin) -> Self` - Simulation and inspection share parameter bindings, static dimensions and source-level hierarchy names.
+- `syl_elab|struct|syl_elab::assembly::Binding|public` - The session reads the typed connections frozen before EIR construction for hardware inspection.
 - `syl_elab|struct|syl_elab::metadata::model::HardwareCellSummaryBuilder|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|struct|syl_elab::metadata::model::HardwareCellSummary|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
 - `syl_elab|struct|syl_elab::metadata::model::HardwareCreateFact|public` - Compiler internals and architecture tests that need explicit elaboration stages, hardware metadata, and HWIR lowering evidence.
@@ -1615,6 +1627,16 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|field|syl_sema::contract::SymbolKey::kind|SymbolKind` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|field|syl_sema::contract::SymbolKey::module|Vec<String>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|field|syl_sema::contract::SymbolKey::name|String` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|field|syl_sema::tir::assembly::Endpoint::at|syl_span::Span` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
+- `syl_sema|field|syl_sema::tir::assembly::Endpoint::definition|syl_span::Span` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
+- `syl_sema|field|syl_sema::tir::assembly::Endpoint::key|&str` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
+- `syl_sema|field|syl_sema::tir::assembly::Endpoint::local|syl_hir::LocalId` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
+- `syl_sema|field|syl_sema::tir::assembly::Endpoint::name|&str` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
+- `syl_sema|field|syl_sema::tir::assembly::Endpoint::offer|Option<(u32, u32)>` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
+- `syl_sema|field|syl_sema::tir::assembly::Endpoint::port|Option<(&str, &str)>` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
+- `syl_sema|field|syl_sema::tir::assembly::Endpoint::ty|&super::TirType` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
+- `syl_sema|field|syl_sema::tir::assembly::Scope::dependencies|Vec<(&str, &str, syl_span::Span)>` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
+- `syl_sema|field|syl_sema::tir::assembly::Scope::endpoints|Vec<Endpoint<'a>>` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
 - `syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::enumeration|syl_hir::DefId` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
 - `syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::owner|syl_hir::DefId` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
 - `syl_sema|field|syl_sema::tir::checked::fsm::StateMachine::recovery|Option<String>` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
@@ -1657,6 +1679,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::diagnostic::error::CompileError::driver_error|fn(kind: impl Into<LoweringError>, span: Span) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::diagnostic::error::CompileError::kind|fn(self: &Self) -> &LoweringError` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::diagnostic::error::CompileError::lowering_at|fn(kind: impl Into<LoweringError>, span: Span) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|method|syl_sema::diagnostic::error::CompileError::lowering_with_related|fn(kind: impl Into<LoweringError>, span: Span, related: impl IntoIterator<Item = (Span, String)>) -> Self` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
 - `syl_sema|method|syl_sema::diagnostic::error::CompileError::to_diagnostic|fn(self: &Self) -> Diagnostic` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::diagnostic::error::ConstEvalError::code|fn(self: &Self) -> &str` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::diagnostic::error::DriverError::code|fn(self: &Self) -> &str` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -1805,6 +1828,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::ir::const_mir::ConstStructValue::new|fn(kind: ConstStructKind, fields: Vec<ConstStructFieldValue>) -> Self` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::ir::const_mir::assembly::Limits::new|fn(steps: usize, records: usize, instances: usize) -> Self` - Static elaboration and its integration tests evaluate typed records and declarations under one root budget.
 - `syl_sema|method|syl_sema::ir::const_mir::assembly::StaticError::span|fn(self: &Self) -> Span` - Static elaboration and its integration tests evaluate typed records and declarations under one root budget.
+- `syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::assembly|fn(self: &mut Self, owner: DefId) -> Result<Option<Scope<'tir>>, CompileError>` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
 - `syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::constant|fn(self: &mut Self, owner: DefId, expr: &HirBodyExpr) -> Result<ConstValue, StaticError>` - Static elaboration and its integration tests evaluate typed records and declarations under one root budget.
 - `syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::declaration|fn(self: &mut Self, def: DefId, at: Span) -> Result<DeclarationRef<'tir>, StaticError>` - Static elaboration and its integration tests evaluate typed records and declarations under one root budget.
 - `syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::filter|fn(self: &mut Self, input: &Records<T>, keep: impl Fn(&T) -> bool) -> Result<Records<T>, StaticError>` - Static elaboration and its integration tests evaluate typed records and declarations under one root budget.
@@ -2168,6 +2192,8 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|struct|syl_sema::summary::opaque::model::SummaryViewField|public` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|struct|syl_sema::summary::opaque::model::SummaryView|public` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|struct|syl_sema::summary::opaque::table::OpaqueSummaryTable|public` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|struct|syl_sema::tir::assembly::Endpoint|public` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
+- `syl_sema|struct|syl_sema::tir::assembly::Scope|public` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
 - `syl_sema|struct|syl_sema::tir::builtin::BuiltinResolver|public` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|struct|syl_sema::tir::checked::fsm::StateMachine|public` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
 - `syl_sema|struct|syl_sema::tir::checked::fsm::StateTransition|public` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
@@ -2566,6 +2592,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::FsmUnsupportedTransition|{ register: String, reason: String }` - The semantic checker and diagnostic clients distinguish malformed FSM declarations, illegal or unsupported targets, missing arms, and unreachable states.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::HardwareStatementInFn|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::ImmutableAssignment|{ name: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidAssembly|{ reason: String }` - The elaborator checks endpoint groups, reports related source locations and orders service dependencies.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidCdcSyncAttribute|{ reason: String }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidElaborationExpression|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::diagnostic::error::TirError::InvalidFsm|{ reason: String }` - The semantic checker and diagnostic clients distinguish malformed FSM declarations, illegal or unsupported targets, missing arms, and unreachable states.
@@ -2909,6 +2936,14 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|field|syl_session::hardware::location::SourceLocation::byte_start|usize` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|field|syl_session::hardware::location::SourceLocation::range|syl_span::SourceRange` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|field|syl_session::hardware::location::SourceLocation::uri|String` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|field|syl_session::hardware::model::AssemblyBinding::capacity|u32` - The CLI and language server show the chosen provider, rejected candidates and both source locations.
+- `syl_session|field|syl_session::hardware::model::AssemblyBinding::dst|String` - The CLI and language server show the chosen provider, rejected candidates and both source locations.
+- `syl_session|field|syl_session::hardware::model::AssemblyBinding::key|String` - The CLI and language server show the chosen provider, rejected candidates and both source locations.
+- `syl_session|field|syl_session::hardware::model::AssemblyBinding::offer|Option<super::SourceLocation>` - The CLI and language server show the chosen provider, rejected candidates and both source locations.
+- `syl_session|field|syl_session::hardware::model::AssemblyBinding::priority|u32` - The CLI and language server show the chosen provider, rejected candidates and both source locations.
+- `syl_session|field|syl_session::hardware::model::AssemblyBinding::rejected|Vec<String>` - The CLI and language server show the chosen provider, rejected candidates and both source locations.
+- `syl_session|field|syl_session::hardware::model::AssemblyBinding::request|Option<super::SourceLocation>` - The CLI and language server show the chosen provider, rejected candidates and both source locations.
+- `syl_session|field|syl_session::hardware::model::AssemblyBinding::src|String` - The CLI and language server show the chosen provider, rejected candidates and both source locations.
 - `syl_session|field|syl_session::hardware::model::BitRange::dynamic|bool` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|field|syl_session::hardware::model::BitRange::high|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|field|syl_session::hardware::model::BitRange::low|u32` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
@@ -2939,6 +2974,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|field|syl_session::hardware::model::Inspection::signals|Vec<Signal>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|field|syl_session::hardware::model::Inspection::top|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|field|syl_session::hardware::model::Inspection::truncated|bool` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
+- `syl_session|field|syl_session::hardware::model::Instance::assembly|Vec<AssemblyBinding>` - The CLI and language server show the chosen provider, rejected candidates and both source locations.
 - `syl_session|field|syl_session::hardware::model::Instance::canonical_path|Option<String>` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|field|syl_session::hardware::model::Instance::definition|Option<super::SourceLocation>` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
 - `syl_session|field|syl_session::hardware::model::Instance::id|String` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
@@ -3265,6 +3301,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|struct|syl_session::hardware::InspectOptions|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|struct|syl_session::hardware::focus::FocusedInspection|public` - CLI and LSP clients request one signal with its ancestors, incident crossings and global context totals.
 - `syl_session|struct|syl_session::hardware::location::SourceLocation|public` - CLI inspection, waveform traces and language servers share snapshot-relative byte offsets and UTF-16 source locations.
+- `syl_session|struct|syl_session::hardware::model::AssemblyBinding|public` - The CLI and language server show the chosen provider, rejected candidates and both source locations.
 - `syl_session|struct|syl_session::hardware::model::BitRange|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|struct|syl_session::hardware::model::CombinationalPath|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|struct|syl_session::hardware::model::Crossing|public` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
@@ -3315,6 +3352,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_session|use|AnalysisHost|named|source=host::AnalysisHost` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|AnalysisSnapshot|named|source=model::AnalysisSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
 - `syl_session|use|AnalysisSnapshot|named|source=snapshot::AnalysisSnapshot` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
+- `syl_session|use|AssemblyBinding|named|source=model::AssemblyBinding` - The CLI and language server show the chosen provider, rejected candidates and both source locations.
 - `syl_session|use|Bindings|named|source=syl_elab::specialization::Bindings` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|BitRange|named|source=model::BitRange` - CLI inspection and editor requests consume the same cancellable, source-linked hardware graph and analysis results.
 - `syl_session|use|CancellationToken|named|source=cancel::CancellationToken` - CLI, facade, query, and LSP consumers that need project loading, VFS, package snapshots, and workspace-scoped analysis.
