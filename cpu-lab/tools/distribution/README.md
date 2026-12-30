@@ -29,6 +29,28 @@ reinstall. Follow `profiles/c/README.md` for parameter changes. Use
 oracle remain in the source repository. See the [selection record](../choice/README.md)
 in the repository for historical comparison instructions.
 
+## Direct compiler commands
+
+When using the compiler directly in the editable project, pass **both**
+package roots. The first exposes the linked core and package directories
+along with local extensions. The second supplies the native bindings.
+A binding root alone can leave imports from linked directories unresolved.
+Use the executable under the SDK prefix, since its name is `sylc-c`.
+
+```sh
+cd "$PROJECT"
+"$SDK/bin/sylc-c" check --package-root . --package-root profiles/c \
+    cores/inorder/v0.syl --top V0 --param RF=1
+# System SDK only
+mkdir -p build
+"$SDK/bin/sylc-c" instance --package-root . --package-root profiles/c \
+    cores/inorder/v11.syl --top V11 --out build/v11.json
+```
+
+These commands leave the read-only links intact. For a verified, relocatable
+package use the profile installer above. The direct top `P` is the core,
+while profile P additionally exposes retirement classification on `PInstalled`.
+
 ## Create an archive
 
 From the repository root, with the compiler and language server built from

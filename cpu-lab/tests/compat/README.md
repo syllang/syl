@@ -67,3 +67,15 @@ Supply Python 3.11+, Unicorn 2.1.4, Clang and LLD with RISC-V support,
 Icarus and vvp. It installs the native Parallax operation from an editable
 project, checks its decode conflict and runs the front-end and privilege
 extension tests. The build directory must be separate from package imports.
+
+## Direct imports from an initialized project
+
+Run the following from a checkout against an unchanged SDK and a newly
+initialized project. Omit `--system` for the smaller host set. The test
+uses the linked directories in place and checks the instance inputs
+against the SDK lock.
+
+```sh
+python3 -IB "$SDK/install.py" init C "$PROJECT"
+python3 -IB cpu-lab/tests/compat/direct_test.py "$SDK" "$PROJECT" "$FRESH_OUTPUT" --system
+```
