@@ -55,3 +55,23 @@ zero reads in this stronger SC profile. Load buffering forbids two reads
 of one. Two LR/SC increments starting from the same reservation contents
 cannot both succeed. These checks sample concrete executions and do not
 prove all RVWMO outcomes or unbounded liveness.
+
+## V1 cluster
+
+Run `bash cpu-lab/tests/coherence/cluster_test.sh` with Icarus Verilog.
+This requires the V1, Prefix, fx, MMU and interconnect sources in cpu-lab.
+Each V1 is single-issue RV32IA or RV64IA, with an independent immutable
+instruction ROM port. Data accesses pass through a per-hart MMU using
+fixed effective privilege and satp inputs. The MMU's private D cache is
+bypassed. Both translated data and physical page walks use the shared
+MSI hierarchy. Isolate the static address space until reset. This profile
+has no CSR or PMP enforcement, interrupts or trap handlers.
+
+The program alternates AMOADD and a retrying LR/SC increment on a shared
+counter initially equal to -128. The checker verifies 256 distinct
+tickets, word sign extension, preserved adjacent bytes, SC retry and
+progress of each hart. Both harts then force a dirty eviction. Sv32 and
+Sv39 page walks, a read-only AMO trap, RV32 illegal AMO.D and RV64
+doubleword operation are exercised through each of the three real
+BusClient adapters. The buses carry regular line fills and writebacks.
+The shared hierarchy owns atomicity.

@@ -1,0 +1,122 @@
+use cores.riscv.v1.V1
+use cores.mmu.mmu.Mmu
+use cores.coherence.pair.CoherentPair
+
+// Instruction ports read immutable local ROM. The data address space is
+// fixed until reset. Keep the MMU's private cache bypassed: all data,
+// including physical page-table reads, must pass through the MSI pair.
+cell CoherentHart<X: nat = 64>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>, boot: in UInt<X>,
+    satp: in UInt<64>, priv: in UInt<2>,
+    iv: out Bit, ia: out UInt<X>, ir: in Bit, idata: in UInt<32>,
+    retire: out Bit, pc: out UInt<X>, insn: out UInt<32>, rd: out UInt<5>, data: out UInt<X>,
+    exception: out Bit, cause: out UInt<6>,
+    v: out Bit, addr: out UInt<64>, wr: out Bit, size: out UInt<2>, payload: out UInt<64>,
+    atomic: out Bit, amo: out UInt<5>, ready: in Bit, result: in UInt<64>, fault: in Bit
+) {
+    signal dv: Bit
+    signal da: UInt<X>
+    signal dw: Bit
+    signal ds: UInt<2>
+    signal wd: UInt<X>
+    signal dr: Bit
+    signal read_data: UInt<64>
+    signal dfault: Bit
+    signal dpage: Bit
+    signal atom: Bit
+    signal walk: Bit
+    signal rv32: Bit
+    if X == 32 { rv32 := 1 } else { rv32 := 0 }
+
+    place V1<X, false, false, true, true, false, false, true, false, false>(
+        clk: clk, rst: rst, boot: boot,
+        iv: iv, ia: ia, ir: ir, idata: idata, ifault: 0,
+        dv: dv, da: da, dw: dw, ds: ds, wd: wd, dr: dr, rdata: truncate<X>(read_data), dfault: dfault,
+        retire: retire, pc: pc, insn: insn, rd: rd, data: data,
+        retire1: _, pc1: _, insn1: _, rd1: _, data1: _,
+        exception: exception, cause: cause, tval: _,
+        sys: _, src1: _, src2: _, sys_ok: 0, sys_data: 0,
+        redirect: 0, target: 0, invalidate: 0,
+        prediction: _, miss: _, hit: _, boundary: _,
+        datomic: atom, damo: amo, ipage: 0, dpage: dpage, fence_i: _,
+        expanded: _, fp_ok: 0, fp_store: 0, fp_write_x: 0, fp_result: 0,
+    )
+    signal op: UInt<3> := select priority { dw => 2, default => 1, }
+    place Mmu(
+        clk: clk, rst: rst, valid: dv, op: op, va: zext<64>(da), size: ds, wdata: zext<64>(wd),
+        rv32: rv32, satp: satp, priv: priv, mxr: 0, sum: 0,
+        ready: dr, rdata: read_data, page_fault: dpage, access_fault: dfault,
+        check_pa: _, check_size: _, ptw: walk, deny: 0, uncached: 1,
+        mem_valid: v, mem_store: wr, mem_addr: addr, mem_size: size, mem_wdata: payload,
+        mem_ready: ready, mem_rdata: result, mem_error: fault, mem_retry: 0,
+        tlb_hit: _, cache_hit: _, writeback: _,
+    )
+    atomic := atom and not walk
+}
+
+cell CoherentCluster<X: nat = 64>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    boot0: in UInt<X>, satp0: in UInt<64>, priv0: in UInt<2>,
+    iv0: out Bit, ia0: out UInt<X>, ir0: in Bit, idata0: in UInt<32>,
+    retire0: out Bit, pc0: out UInt<X>, insn0: out UInt<32>, rd0: out UInt<5>, data0: out UInt<X>,
+    exception0: out Bit, cause0: out UInt<6>,
+    boot1: in UInt<X>, satp1: in UInt<64>, priv1: in UInt<2>,
+    iv1: out Bit, ia1: out UInt<X>, ir1: in Bit, idata1: in UInt<32>,
+    retire1: out Bit, pc1: out UInt<X>, insn1: out UInt<32>, rd1: out UInt<5>, data1: out UInt<X>,
+    exception1: out Bit, cause1: out UInt<6>,
+    cmd_valid: out Bit, cmd_ready: in Bit, cmd_id: out UInt<8>, cmd_addr: out UInt<64>,
+    cmd_write: out Bit, cmd_data: out UInt<64>, cmd_mask: out UInt<8>,
+    rsp_valid: in Bit, rsp_ready: out Bit, rsp_id: in UInt<8>, rsp_data: in UInt<64>, rsp_err: in Bit,
+    invalidated: out Bit, lost: out Bit, writeback: out Bit, contention: out Bit
+) {
+    if X != 32 && X != 64 { compile_error("coherent cluster requires RV32 or RV64") }
+    signal v0: Bit
+    signal addr0: UInt<64>
+    signal wr0: Bit
+    signal size0: UInt<2>
+    signal payload0: UInt<64>
+    signal atomic0: Bit
+    signal amo0: UInt<5>
+    signal ready0: Bit
+    signal result0: UInt<64>
+    signal fault0: Bit
+    place CoherentHart<X>(
+        clk: clk, rst: rst, boot: boot0, satp: satp0, priv: priv0,
+        iv: iv0, ia: ia0, ir: ir0, idata: idata0,
+        retire: retire0, pc: pc0, insn: insn0, rd: rd0, data: data0,
+        exception: exception0, cause: cause0,
+        v: v0, addr: addr0, wr: wr0, size: size0, payload: payload0,
+        atomic: atomic0, amo: amo0, ready: ready0, result: result0, fault: fault0,
+    )
+    signal v1: Bit
+    signal addr1: UInt<64>
+    signal wr1: Bit
+    signal size1: UInt<2>
+    signal payload1: UInt<64>
+    signal atomic1: Bit
+    signal amo1: UInt<5>
+    signal ready1: Bit
+    signal result1: UInt<64>
+    signal fault1: Bit
+    place CoherentHart<X>(
+        clk: clk, rst: rst, boot: boot1, satp: satp1, priv: priv1,
+        iv: iv1, ia: ia1, ir: ir1, idata: idata1,
+        retire: retire1, pc: pc1, insn: insn1, rd: rd1, data: data1,
+        exception: exception1, cause: cause1,
+        v: v1, addr: addr1, wr: wr1, size: size1, payload: payload1,
+        atomic: atomic1, amo: amo1, ready: ready1, result: result1, fault: fault1,
+    )
+    place CoherentPair(
+        clk: clk, rst: rst,
+        v0: v0, addr0: addr0, wr0: wr0, size0: size0, data0: payload0,
+        atomic0: atomic0, amo0: amo0, flush0: 0, clear0: 0,
+        ready0: ready0, out0: result0, fault0: fault0,
+        v1: v1, addr1: addr1, wr1: wr1, size1: size1, data1: payload1,
+        atomic1: atomic1, amo1: amo1, flush1: 0, clear1: 0,
+        ready1: ready1, out1: result1, fault1: fault1,
+        cmd_valid: cmd_valid, cmd_ready: cmd_ready, cmd_id: cmd_id, cmd_addr: cmd_addr,
+        cmd_write: cmd_write, cmd_data: cmd_data, cmd_mask: cmd_mask,
+        rsp_valid: rsp_valid, rsp_ready: rsp_ready, rsp_id: rsp_id, rsp_data: rsp_data, rsp_err: rsp_err,
+        invalidated: invalidated, lost: lost, writeback: writeback, contention: contention,
+    )
+}
