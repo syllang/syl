@@ -1,0 +1,70 @@
+use packages.protocol.ports.EffectPort
+
+// One speculative read and one irrevocable write share a command and a
+// response bus. Distinct completion paths feed a register file and a store
+// acknowledgement sink. IDs stay reserved until even a killed read drains.
+cell EffectPair<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, local_reset: in Bit,
+    enqueue: in Bit, store: in Bit, id: in UInt<2>, data: in UInt<4>,
+    grant: in Bit, ticket: in UInt<2>, flush: in Bit,
+    cmd_ready: in Bit, rsp_valid: in Bit, rsp_id: in UInt<2>, rsp_data: in UInt<4>,
+    wb_ready: in Bit, ack_ready: in Bit,
+    ready: out Bit, cmd_valid: out Bit, write: out Bit, cmd_id: out UInt<2>,
+    cmd_data: out UInt<4>, rsp_ready: out Bit,
+    load_busy: out Bit, store_busy: out Bit, load_id: out UInt<2>, store_id: out UInt<2>,
+    load_grant: out Bit, store_grant: out Bit, drained: out Bit,
+    wb: out Bit, value: out UInt<4>, ack: out Bit,
+) {
+    reg locked: Bit reset(rst, 0)
+    signal l_busy: Bit
+    signal s_busy: Bit
+    signal l_id: UInt<2>
+    signal s_id: UInt<2>
+    signal l_ready: Bit
+    signal s_ready: Bit
+    signal l_cmd: Bit
+    signal s_cmd: Bit
+    signal l_payload: UInt<4>
+    signal s_payload: UInt<4>
+    signal l_listen: Bit
+    signal s_listen: Bit
+    signal s_drain: Bit
+    signal l_committed: Bit
+    signal s_committed: Bit
+    signal ignored: UInt<4>
+
+    let free_id = not ((l_busy and (l_id eq id)) or (s_busy and (s_id eq id)))
+    let allow = free_id and not flush
+    let permit = grant and not locked
+    place EffectPort<UInt<2>, UInt<4>, UInt<4>, D, true>(
+        clk: clk, rst: rst, local_reset: local_reset,
+        req_valid: enqueue and allow and not store, req_token: id, req_data: data,
+        grant_valid: permit, grant_token: ticket, cancel: flush,
+        cmd_ready: cmd_ready, rsp_valid: rsp_valid, rsp_token: rsp_id, rsp_data: rsp_data,
+        done_ready: wb_ready, req_ready: l_ready, busy: l_busy, token: l_id,
+        consume: load_grant, cmd_valid: l_cmd, cmd_data: l_payload,
+        rsp_ready: l_listen, done_valid: wb, done_data: value,
+        drained: drained, committed: l_committed,
+    )
+    place EffectPort<UInt<2>, UInt<4>, UInt<4>, D, false>(
+        clk: clk, rst: rst, local_reset: local_reset,
+        req_valid: enqueue and allow and store, req_token: id, req_data: data,
+        grant_valid: permit, grant_token: ticket, cancel: flush,
+        cmd_ready: cmd_ready, rsp_valid: rsp_valid, rsp_token: rsp_id, rsp_data: rsp_data,
+        done_ready: ack_ready, req_ready: s_ready, busy: s_busy, token: s_id,
+        consume: store_grant, cmd_valid: s_cmd, cmd_data: s_payload,
+        rsp_ready: s_listen, done_valid: ack, done_data: ignored,
+        drained: s_drain, committed: s_committed,
+    )
+    next locked := (l_cmd or s_cmd) and not cmd_ready
+    ready := allow and ((l_ready and not store) or (s_ready and store))
+    cmd_valid := l_cmd or s_cmd
+    write := s_cmd
+    cmd_id := select priority { s_cmd => s_id, default => l_id, }
+    cmd_data := select priority { s_cmd => s_payload, default => l_payload, }
+    rsp_ready := l_listen or s_listen
+    load_busy := l_busy
+    store_busy := s_busy
+    load_id := l_id
+    store_id := s_id
+}
