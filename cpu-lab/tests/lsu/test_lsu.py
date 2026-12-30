@@ -1,8 +1,12 @@
 """Independent little-endian byte memory and pre-edge protocol checks."""
 import argparse
+from pathlib import Path
+import sys
 from collections import Counter
 from dataclasses import dataclass
 import random
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_sim import Simulation
 
 RAM = 0x80000000

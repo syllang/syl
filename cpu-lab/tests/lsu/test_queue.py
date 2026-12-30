@@ -1,6 +1,9 @@
 """Exercise both Parallax queue depths with real pressure, wrap and cancellation."""
-from pathlib import Path
 import argparse
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_lsu import Checks, Op, RAM, UART
 from test_sim import Simulation
 from collections import Counter

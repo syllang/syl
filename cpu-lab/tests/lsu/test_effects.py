@@ -1,5 +1,9 @@
 """Two independently resettable stateful units and LSU under one ROB head."""
 import argparse
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_sim import Simulation
 from test_lsu import RAM, UART
 
