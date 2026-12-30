@@ -16,12 +16,27 @@ RX = 0x95
 
 
 def program(host, add4):
-    if host == "p0":
+    if host in ("p0", "p"):
         words = [0x02800c01, 0x02801002, 0x001c0823, 0x00100464]
         if add4:
             words.append(0xfc000865)
         # B +8 must skip a visible write, then consume the previous result.
-        return words + [0x50000800, 0x02800404, 0x00100486], 1
+        words += [0x50000800, 0x02800404, 0x00100486]
+        if host == "p":
+            def imm(op, value, base, reg):
+                return op << 22 | (value & 4095) << 10 | base << 5 | reg
+
+            def mul(rd, a, b):
+                return 0x001c0000 | b << 10 | a << 5 | rd
+
+            words += [
+                imm(10, 1024, 0, 6), mul(7, 6, 6),
+                imm(10, -2048, 0, 8), mul(9, 7, 8),
+                imm(0xa6, 256, 9, 4), imm(0xa4, 257, 9, 1),
+                imm(0xa2, 256, 9, 10),
+                imm(10, -1027, 0, 11), mul(12, 7, 11), imm(0xa4, 0, 12, 10),
+            ]
+        return words, 1
     words = [0x00300093, 0x00400113, 0x022081b3, 0x00118233]
     if add4:
         words.append(0x0021828b)
@@ -90,9 +105,10 @@ class Session:
                                     seed=args.seed, model="SystemHost+BoardIo",
                                     config=dict(add4=not args.no_add4), tool="sylc")
         initial = bytes_of(self.memory | {UART: RX})
-        machine = Machine("la32r" if host == "p0" else "rv32", words, pc=BOOT,
+        machine = Machine("la32r" if host in ("p0", "p") else "rv32", words, pc=BOOT,
                           memory=initial, fx=not args.no_add4)
         reference = list(frames(machine, len(words) - skipped))
+        self.fetches = deque(row["arch"][0]["pc"] for row in reference)
         events.write(out / "reference.jsonl", self.header | dict(model="Q"), reference)
         self.expected = self.memory.copy()
         self.expected_tx = []
@@ -103,7 +119,7 @@ class Session:
                     self.expected_tx.append(value & 255)
                 else:
                     self.expected[dst + i*4] = value
-        if host == "v11":
+        if host in ("p", "v11"):
             addr = BOOT + 0x100
             self.expected[addr] = sum(machine.memory[addr+i] << (8*i) for i in range(4))
             self.expected_tx.append(machine.memory[UART])
@@ -145,7 +161,10 @@ class Session:
                 if self.store:
                     raise AssertionError("two stores before retirement")
                 self.store = store_record(x, self.stats["retired"])
-            self.stats["fetch"] += x["fetch"]
+            if x["fetch"]:
+                if write or not self.fetches or self.fetches.popleft() != addr:
+                    raise AssertionError(f"cycle {t}: wrong fetch address {addr:#x}")
+                self.stats["fetch"] += 1
         self.stats["overlap"] += len(self.pending) == 2
         if x["dma_rsp"]:
             self.dma.response(t, x["dma_return"], x["dma_value"])
@@ -159,6 +178,8 @@ class Session:
             if post["done"] & (1 << i):
                 self.dma.done(t, i)
 
+        if x["ram_valid"] + x["tx_valid"] + x["rx_ready"] > 1:
+            raise AssertionError(f"cycle {t}: concurrent effects from one target")
         offer = None
         if x["ram_valid"]:
             addr = physical(x)
@@ -231,7 +252,7 @@ class Session:
     def finish(self):
         self.bus.finish()
         self.dma.finish()
-        if self.store or self.pending or self.hold or not self.rx:
+        if self.store or self.pending or self.hold or self.fetches or not self.rx:
             raise AssertionError("unmatched work or UART input")
         for key in ["ram_wait", "uart_wait", "overlap"]:
             if not self.stats[key]:

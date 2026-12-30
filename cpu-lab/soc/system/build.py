@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 SYSTEM = Path(__file__).resolve().parent
-KINDS = ("v0", "p0", "v11")
+KINDS = ("v0", "p0", "v11", "p")
 
 
 def sources(lab, bindings, host, add4):

@@ -1,0 +1,107 @@
+# Shared memory system
+
+Build from the repository root with an installed Syl compiler. Python 3.10+
+handles the build and checks using the standard library. The test driver also
+uses Icarus Verilog and vvp. Set `SYLC` to override the compiler. Use fresh
+output directories.
+
+```sh
+python3 -IB cpu-lab/soc/system/build.py --host v11 --out /tmp/system-build
+(cd /tmp/system-build && iverilog -g2012 -s System -o system -f filelist.f)
+python3 -IB cpu-lab/tests/system/system_test.py --out /tmp/system-run
+python3 -IB cpu-lab/tests/system/system_test.py --host p --seed 17 --no-add4 --out /tmp/system-alt
+python3 -IB cpu-lab/tests/system/replay_test.py /tmp/system-run/v11 --out /tmp/play
+python3 -IB cpu-lab/tests/system/replay_test.py /tmp/system-run/v11 --out /tmp/flip --inject
+```
+
+Both build and test accept `--lab PATH` for an installed cpu-lab tree.
+The tree supplies `cores/inorder`, `cores/ooo`, `cores/lsu`, `packages`,
+`extensions`, `interconnect`, `dma` and `soc/system`. Tests also use `events`
+and `tests/oracle`. The default binding root is `manual` inside that tree.
+To substitute another installation, pass `--bindings PATH` with both
+`bindings/v0.syl` and `bindings/p0.syl`. All host declarations are checked
+even if only one is selected. `--no-add4` disables both installation points
+and removes ADD4 from the test image. The test exercises the resulting
+configuration. Package installation and extension removal diagnostics are
+separate checks.
+
+## Hardware boundary
+
+The top `System` in `system.sv` consists entirely of wires between two
+Syl tops. Plain `Clock` in the cores and `Clock<D>` on the board have
+distinct Syl types. They share one physical rising edge and one synchronous
+active-high reset. The build emits both sets of modules with their source
+maps. Duplicate filenames from the shared standard library must have
+identical contents. `filelist.f` orders the modules. `rtl.json` binds the
+bundle to their SHA-256 digests.
+
+| Host | KIND | Instruction stream | Data path |
+|---|---:|---|---|
+| v0 | 0 | RV32 arithmetic, multiplier and ADD4 | Instruction reads only |
+| p0 | 1 | LA32R arithmetic, multiplier, ADD4 and branch | Instruction reads only |
+| v11 | 2 | RV32 with conditional branch | Tagged LSU requests |
+| p | 3 | LA32R with branch | Ordered LSU requests, checked against architectural stores |
+
+`SystemHost` fetches one aligned instruction at a time through port A,
+ID 255. A fetched word stays valid until the core accepts it. The adapter
+waits for retirement before fetching the reported next PC. It starts after
+reset using `boot_pc` and raises `halted` on retirement reaching `stop_pc`
+(exclusive). Keep both inputs stable. A fetch failure or trap raises
+`fault`. This setup measures functional system behavior with serialized
+dispatch. Use the core suites for dual issue, speculative work and throughput.
+
+Port A is reserved for data accesses during execution. The V11 ID comes
+from its memory port. P uses ID 254 and a single outstanding request.
+Only accesses in the high, ordered address aperture are supported for P.
+This keeps a posted store from competing with a subsequent fetch. P checks
+the address, strobe and data at retirement against the accepted write.
+
+`BoardIo` connects two DMA channels with private descriptors and read
+latency three to master B. See [the transfer contract](../../dma/README.md).
+A response error raises sticky `dma_error` and inhibits new DMA commands.
+Recover with a coordinated reset. The board uses two single-command
+bridges, a shared AXI fabric and one target. Both masters can have accepted
+operations at once. AXI ID extension and arbitration are internal. The
+exposed command and response pins are observations of the processor bus.
+
+* Two 4 MiB SRAM banks begin at `0x80000000` and `0x80400000`.
+  A transfer occurs on `ram_valid && ram_ready`. The bank selects the base.
+  Add `4 * ram_word` to obtain the byte address. Supply read data or error
+  on the transfer edge. Writes use the four byte enables in `ram_mask`.
+* UART data at `0xbfd00000` uses independent transmit and receive handshakes.
+  Status at offset four exposes transmit readiness and receive validity.
+  SRAM arrays and UART peers are external. The tests supply their pin-level
+  behavior and consume each UART byte exactly once.
+
+## Evidence
+
+The native driver first settles the board's registered CPU response and
+address. It forwards every wire, including the candidate ID while invalid,
+then settles the processor and board again. It checks the registered boundary
+for combinational dependencies before applying the same edge to both
+processes. The Icarus run drives the wired top using only external inputs.
+It compares pre-edge controls and valid payloads and post-edge completion,
+halt and error state. X/Z in a checked value fails.
+
+Each host directory records the image, seed, source digests, two source
+maps, external vectors, raw pin samples, VCD, physical transaction history,
+final memory and UART output. The Q reference runs a fixed-length program
+independently. All fetch addresses, retirement effects and next PCs are
+checked. Bus monitors check request IDs, memory responses and drain.
+The DMA oracle validates each accepted descriptor and every beat.
+The device model applies physical writes to memory only on handshake.
+The final memory comparison includes guards and both banks. The serial
+test waits three cycles per offered byte before accepting it.
+
+The ordered device path can send an authorized write before its instruction
+retires. `actual.jsonl` records that edge as a debug transaction and the
+logical store in the retirement event. The separate `transactions.json`
+records acceptance, physical effect and response cycles. The tests match
+these explicitly. They do not treat these writes as post-retirement store
+queue departures.
+
+Replay verifies the saved RTL digests and transcript length. With
+`--inject` it flips a single bit of the first instruction at the actual
+SRAM read handshake. Success requires the first mismatch to be the CPU's
+response data on its exact return edge. A compiler error or a later
+architectural mismatch fails that check.

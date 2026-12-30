@@ -1,6 +1,7 @@
 use cores.inorder.v0.V0
 use cores.inorder.v11.V11
 use cores.ooo.p0.P0
+use cores.ooo.p.P
 
 // Narrow, blocking instruction adapter. One accepted instruction at a
 // time, with the next address taken exclusively from the retirement port.
@@ -15,7 +16,7 @@ cell SystemHost<KIND: nat = 0, ADD4: bool = true>(
     token: out UInt<32>, pc: out UInt<32>, insn: out UInt<32>, next_pc: out UInt<32>,
     rd: out UInt<5>, result: out UInt<32>,
 ) {
-    if KIND > 2 { compile_error("SystemHost KIND must be 0 (V0), 1 (P0), or 2 (V11)") }
+    if KIND > 3 { compile_error("SystemHost KIND must be 0 (V0), 1 (P0), 2 (V11), or 3 (P)") }
     reg initialized: Bit reset(rst, 0)
     reg stopped: Bit reset(rst, 0)
     reg failed: Bit reset(rst, 0)
@@ -70,7 +71,7 @@ cell SystemHost<KIND: nat = 0, ADD4: bool = true>(
     cmd_mask := select priority { running => mask, default => 15, }
     rsp_ready := (waiting or (running and listen)) and not rst
 
-    if KIND != 2 {
+    if KIND < 2 {
         request := 0
         write := 0
         addr := 0
@@ -97,15 +98,58 @@ cell SystemHost<KIND: nat = 0, ADD4: bool = true>(
             exception := 0
         }
     } else {
-        place V11<3, 0, true, true, ADD4, ADD4, true, true, false, false>(
-            clk: clk, rst: rst, v0: valid, pc0: address, insn0: word, take0: accepted,
-            v1: low, pc1: 0, insn1: 0, freeze: low, flush: low, wb_ready: high,
-            cmd_ready0: high, respond0: high, local_reset0: low, cmd_ready1: high, respond1: high, local_reset1: low,
-            retire: complete, pc: here, insn: insn, rd: rd, data: result, trap: exception, token: token,
-            next_pc: after, cmd_valid: request, cmd_ready: cmd_ready and running, cmd_id: identity,
-            cmd_write: write, cmd_data: payload, cmd_mask: mask, cmd_addr: addr,
-            rsp_valid: running and rsp_valid, rsp_ready: listen, rsp_data: rsp_data,
-            rsp_id: rsp_id, rsp_err: rsp_err,
-        )
+        if KIND == 2 {
+            place V11<3, 0, true, true, ADD4, ADD4, true, true, false, false>(
+                clk: clk, rst: rst, v0: valid, pc0: address, insn0: word, take0: accepted,
+                v1: low, pc1: 0, insn1: 0, freeze: low, flush: low, wb_ready: high,
+                cmd_ready0: high, respond0: high, local_reset0: low, cmd_ready1: high, respond1: high, local_reset1: low,
+                retire: complete, pc: here, insn: insn, rd: rd, data: result, trap: exception, token: token,
+                next_pc: after, cmd_valid: request, cmd_ready: cmd_ready and running, cmd_id: identity,
+                cmd_write: write, cmd_data: payload, cmd_mask: mask, cmd_addr: addr,
+                rsp_valid: running and rsp_valid, rsp_ready: listen, rsp_data: rsp_data,
+                rsp_id: rsp_id, rsp_err: rsp_err,
+            )
+        } else {
+            // One memory operation on the P bridge. The entire device
+            // aperture is in the upper half, so the ordered LSU path
+            // waits for an acknowledgement before retirement.
+            signal store_fault: Bit
+            signal committed: Bit
+            signal store_addr: UInt<32>
+            signal store_data: UInt<32>
+            signal store_mask: UInt<4>
+            identity := 254
+            place P<3, 0, 30, 2, ADD4, ADD4, true, true>(
+                clk: clk, rst: rst, valid0: valid, pc0: address, insn0: word, ready0: accepted,
+                valid1: low, pc1: 0, insn1: 0, advance: high,
+                cmd_ready0: high, respond0: high, local_reset0: low,
+                cmd_ready1: high, respond1: high, local_reset1: low,
+                commit0: complete, tag0: token, retire_pc0: here, retire_insn0: insn,
+                next_pc0: after, rd0: rd, data0: result, trap: exception,
+                cmd_valid: request, cmd_ready: cmd_ready and running, cmd_addr: addr,
+                cmd_data: payload, cmd_mask: mask, cmd_write: write,
+                rsp_ready: listen, rsp_valid: running and rsp_valid, rsp_data: rsp_data,
+                rsp_err: rsp_err or (rsp_id != 254), store_error: store_fault,
+                store0: committed, store_addr: store_addr, store_data: store_data, store_mask: store_mask,
+            )
+            // The ordered port must have exactly one matching physical
+            // offer for every committed architectural store.
+            reg sent: Bit reset(rst, 0)
+            reg saved_addr: UInt<32> reset(rst, 0)
+            reg saved_data: UInt<32> reset(rst, 0)
+            reg saved_mask: UInt<4> reset(rst, 0)
+            let send = running and request and write and cmd_ready
+            next sent := send or (sent and not complete)
+            next saved_addr := select priority { send => addr, default => saved_addr, }
+            next saved_data := select priority { send => payload, default => saved_data, }
+            next saved_mask := select priority { send => mask, default => saved_mask, }
+            assert(not (send and sent), "duplicate store before retirement")
+            assert(not (complete and not exception) or (committed eq sent),
+                "store missing at retirement or at memory")
+            assert(not committed or ((store_addr eq saved_addr) and (store_mask eq saved_mask)
+                and (store_data eq saved_data)), "architectural and physical store differ")
+            assert(not store_fault, "unexpected posted write failure")
+            assert(not committed or store_addr[31], "P system supports only ordered stores")
+        }
     }
 }
