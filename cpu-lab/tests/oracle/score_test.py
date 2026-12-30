@@ -295,6 +295,8 @@ class Cfu:
         consume = handshake(out_valid, out_ready)
         for bit in (drained, permit, respond, kill, local_reset, rst):
             uint(bit, 1)
+        available = self.resident is None and not (rst or kill or local_reset)
+        require(ready == available, "cfu-admission", cycle)
         if rst:
             require(not accept and not cmd_valid and not out_valid, "reset-transfer", cycle)
             self._clear()

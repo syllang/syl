@@ -177,14 +177,18 @@ class Contracts(unittest.TestCase):
         for unit in (a, b):
             unit.sample(**dict(idle, valid=1, ready=1, tag=1, lhs=9, rhs=3))
         cmd = dict(idle, cmd_valid=1, cmd_lhs=9, cmd_rhs=3, cmd_tag=1, permit=1)
+        self.reject("cfu-admission", a.sample,
+                    **dict(cmd, valid=1, ready=1, tag=2, lhs=5, rhs=6, cmd_ready=1,
+                           respond=1, out_valid=1, out_tag=1, result=13))
         a.sample(**cmd)
         b.sample(**dict(cmd, cmd_ready=1, respond=1, out_valid=1, out_tag=1, result=13))
         a.sample(**dict(cmd, cmd_ready=1, kill=1))
         a.sample(**dict(idle, count=1, local_reset=1))
         a.sample(**dict(idle, count=1, drained=1, respond=1))
-        a.sample(**idle)
-        b.sample(**dict(idle, count=1))
-        self.reject("count", b.sample, **idle)
+        self.reject("cfu-admission", a.sample, **idle)
+        a.sample(**dict(idle, ready=1))
+        b.sample(**dict(idle, ready=1, count=1))
+        self.reject("count", b.sample, **dict(idle, ready=1))
         a.finish()
         b.finish()
 
