@@ -74,3 +74,42 @@ passes, and 4,096 direct installation references per assembly root.
 The product of candidate and request counts for one service is also
 limited to 65,536 to bound explanation size. Ordinary nested Syl
 generators remain subject to the normal elaboration rules.
+
+## Checking masked predicates against their consumers
+
+`@partition(group, input, reserved, n)` reads the actual unary predicate
+calls driving signals and outputs in this cell. The input must flow
+directly into those calls. A nested expression or an additional use that
+the checker cannot account for is an error. Both branches of a static
+conditional count, even if one installation is disabled. The declared
+number `n` counts predicate sites before specialization.
+
+Alternatively `@partition(group, selector, reserved, n)` reads the guards
+of a single-input selector map. Each non-default guard must call a unary
+predicate on the map parameter. The results must be distinct integer
+literals. A predicate compares a fixed-width unsigned input against a
+masked value, for example `(w and 0xf0) eq 0x10`. An `or` of these comparisons
+is also accepted. Word widths range from 1 to 128 bits.
+
+The reserved predicate is a normal map. Two groups within a root using
+the same reserved map share a namespace. Different inputs may reuse the
+same predicate declaration. Distinct predicates in that namespace must
+be disjoint, even across inputs with different masks. The diagnostic
+includes a matching word and the two definition and call locations.
+A separate reserved map creates an independent namespace. For an extra
+predicate outside the selector, `@disjoint(group, predicate)` adds that
+map to the group. For explicit groups with no selector,
+`@partition(group, n)` checks the number of `@disjoint` declarations.
+
+This checks the predicates and tag uniqueness. The protocol between
+a tag value and the operation the host performs still needs an execution
+test. Swapping two valid tags preserves uniqueness. Independent roots do
+not share a namespace, and explicit additional predicates must be declared
+on the root that needs the check. There is a budget of one million pair
+comparisons per root.
+
+With all host packages present, run the installed-project regressions
+from the repository root using `python3 -IB cpu-lab/tests/cbind/partition_test.py`.
+These include an imported definition change, a duplicate call on a
+different output, overlapping patterns across lanes, invalid selector
+tags, and positive controls for genuine sharing and disjoint patterns.
