@@ -3,7 +3,10 @@
 mod source;
 
 use serde_json::json;
-use std::sync::{Barrier, atomic::{AtomicU64, Ordering}};
+use std::sync::{
+    Barrier,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Instant;
 use std::{env, fs, thread};
 use syl_sim::{JitStepper, SimDesign};
@@ -36,7 +39,9 @@ fn main() {
     };
     if args[1] == "emit" {
         let ir = load(&args[2]);
-        let rtl = syl_emit::SystemVerilogBackend::new().emit(ir.hwir().unwrap()).unwrap();
+        let rtl = syl_emit::SystemVerilogBackend::new()
+            .emit(ir.hwir().unwrap())
+            .unwrap();
         fs::write(&args[3], rtl).unwrap();
         return;
     }
@@ -76,7 +81,8 @@ fn main() {
             sim.drive(word, cycle as u64).unwrap();
             if let Some(port) = rx {
                 let prev = &links[(id + n - 1) % n];
-                sim.drive(port, prev.0[cycle & 1].load(Ordering::Acquire)).unwrap();
+                sim.drive(port, prev.0[cycle & 1].load(Ordering::Acquire))
+                    .unwrap();
             }
             sim.settle();
             let mut tx = 0;
@@ -92,7 +98,8 @@ fn main() {
             if n > 1 {
                 // Each link carries the post-edge register for the NEXT cycle.
                 // The other slot stays immutable until all readers reach the gate.
-                links[id].0[(cycle + 1) & 1].store(if cycle < 4 { 0 } else { tx }, Ordering::Release);
+                links[id].0[(cycle + 1) & 1]
+                    .store(if cycle < 4 { 0 } else { tx }, Ordering::Release);
                 let arrival = profile.then(Instant::now);
                 gate.wait();
                 if let Some(a) = arrival {
@@ -104,8 +111,13 @@ fn main() {
         assert_eq!(sim.cycle(), cycles as u64);
         assert!(sim.failure().is_none());
         Worker {
-            start, end, stamps, detail: raw, digest,
-            code: sim.code_bytes(), comb: design.comb.len(),
+            start,
+            end,
+            stamps,
+            detail: raw,
+            digest,
+            code: sim.code_bytes(),
+            comb: design.comb.len(),
         }
     };
     // The caller owns partition 0. No extra coordinator thread in the hot loop.
@@ -126,8 +138,16 @@ fn main() {
         let mut barrier = 0;
         let mut samples = Vec::new();
         for (k, &(arrive, leave)) in w.stamps.iter().enumerate() {
-            samples.extend_from_slice(&u64::try_from((arrive - begin).as_nanos()).unwrap().to_le_bytes());
-            samples.extend_from_slice(&u64::try_from((leave - begin).as_nanos()).unwrap().to_le_bytes());
+            samples.extend_from_slice(
+                &u64::try_from((arrive - begin).as_nanos())
+                    .unwrap()
+                    .to_le_bytes(),
+            );
+            samples.extend_from_slice(
+                &u64::try_from((leave - begin).as_nanos())
+                    .unwrap()
+                    .to_le_bytes(),
+            );
             let last = workers.iter().map(|v| v.stamps[k].0).max().unwrap();
             idle += (last - arrive).as_nanos();
             barrier += (leave - last).as_nanos();
@@ -142,9 +162,12 @@ fn main() {
             "barrier_calls": if n > 1 {cycles} else {0},
         }));
     }
-    println!("{}", json!({
-        "backend": "cpu-jit", "threads": n, "cycles": cycles, "workers": stats,
-        "digest": workers.iter().fold(0u64, |v, w| v.wrapping_add(w.digest)),
-        "hot_ns": (end - begin).as_nanos(), "setup_ns": (begin - cold).as_nanos(),
-    }));
+    println!(
+        "{}",
+        json!({
+            "backend": "cpu-jit", "threads": n, "cycles": cycles, "workers": stats,
+            "digest": workers.iter().fold(0u64, |v, w| v.wrapping_add(w.digest)),
+            "hot_ns": (end - begin).as_nanos(), "setup_ns": (begin - cold).as_nanos(),
+        })
+    );
 }

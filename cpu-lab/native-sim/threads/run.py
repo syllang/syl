@@ -40,14 +40,18 @@ def main():
     parser.add_argument("--depth", type=int, required=True)
     parser.add_argument("--cycles", type=int, required=True)
     parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--pilot-target", type=Path,
+                        help="reuse a private Cargo target for a functional pilot only")
     a = parser.parse_args()
+    if a.pilot_target and (not a.pilot or not a.pilot_target.is_dir()):
+        parser.error("--pilot-target requires --pilot and an existing private target")
     ids = list(map(int, a.cpus.split(",")))
     topology = core_ids(ids)
     if sys.byteorder != "little" or a.depth < 1 or a.tiles < 8 or a.cycles < a.tiles + 5:
         parser.error("need little endian, positive depth, >=8 tiles and one full ring after reset")
     out = a.output.resolve()
     out.mkdir()
-    target = out / "target"
+    target = a.pilot_target.resolve() if a.pilot_target else out / "target"
     jit = target / "release/examples/t10_threads"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_INCREMENTAL="0")
 
@@ -65,7 +69,8 @@ def main():
         return log
 
     meta = dict(platform=platform.platform(), cpus=ids, siblings=topology,
-                cycles=a.cycles, tiles=a.tiles, depth=a.depth, pilot=a.pilot)
+                cycles=a.cycles, tiles=a.tiles, depth=a.depth, pilot=a.pilot,
+                cargo_target=str(target), rustflags=env.get("RUSTFLAGS"))
     for key, cmd in [("sha", ["git", "rev-parse", "HEAD"]),
                      ("status", ["git", "status", "--porcelain"]),
                      ("rust", ["rustc", "-Vv"]), ("verilator", ["verilator", "--version"]),
@@ -116,6 +121,7 @@ def main():
                     engine, n, a.cycles) or row["hot_ns"] <= 0 or (
                     mode != "detail" and row["digest"] != digest):
                 raise ValueError(f"invalid sample {log}")
+            row.update(mode=mode, sample_id=log.stem, observed_words=a.tiles * a.cycles)
             return row
 
         engines = ["verilator", "cpu-jit"]

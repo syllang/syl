@@ -14,7 +14,7 @@ python3 "$T/run.py" "$RUN/ring-pilot" --cpus "$CPUS" --tiles 11 --depth 7 --cycl
 python3 "$T/run.py" "$RUN/ring" --cpus "$CPUS" --tiles "$M" --depth "$D" --cycles "$K"
 ```
 
-不设 T10_CPUS 时只测分区与错误定位。小规模集成测试在临时目录用 11 个节点验证非均匀切分、首末拍、跨环反馈及 Python 独立整数模型。另跑 pilot 留档。运行器每次重新构建隔离目标，按 1/2/4/8 顺序串行执行。每项先核对 detail 全量序列，再独立做 JIT profile 和双方 warmup。pilot 在此结束。正式模式另跑新进程 AB/BA 七对，经 measure_stats.paired 判定是否增至十三对。仅取每对热区间的 Verilator/JIT 比。无自动配置选优。
+默认只测分区与错误定位。设置 T10_EXAMPLE 为已锁定构建的 release 示例绝对路径时，额外运行 1/2/4/8 分区的逐拍整数参考和坏字节定位，可用 taskset 绑定单核做功能回归。T10_CPUS 单独启用八核测试。小规模集成测试在临时目录用 11 个节点验证非均匀切分、首末拍、跨环反馈及 Python 独立整数模型。另跑 pilot 留档。运行器默认每次重新构建隔离目标，功能 pilot 可显式传入 --pilot-target 指向独占的同版本预热 Cargo 目标目录，仍执行 locked offline release 构建。运行器按 1/2/4/8 顺序串行执行。每项先核对 detail 全量序列，再独立做 JIT profile 和双方 warmup。pilot 在此结束。正式模式另跑新进程 AB/BA 七对，经 measure_stats.paired 判定是否增至十三对。仅取每对热区间的 Verilator/JIT 比。无自动配置选优。
 
 ## 可切边界
 
@@ -24,6 +24,6 @@ Verilator 使用未切分的同源 Syl，JIT 每线程拥有一份持久分区�
 
 ## 证据与限制
 
-- meta.json、commands.jsonl 和独立日志记录 SHA、CPU 集合、工具、编译命令、状态及墙钟。taskset 约束进程和子线程共用同一组核，允许组内迁移。Verilator 要求模型、上下文和进程任务数均为 N，保存非致命警告并标记 UNOPTTHREADS。调度警告、有效并行度、负载、温度、频率、RSS、编译选项仍须结合 S0 外层记录人工复核。
+- meta.json、commands.jsonl 和独立日志记录 SHA、CPU 集合、工具、编译命令、状态及墙钟。taskset 约束进程和子线程共用同一组核，允许组内迁移。Verilator 要求模型、上下文和进程任务数均为 N，保存非致命警告并标记 UNOPTTHREADS。线程数 N 不能证明存在 N 份有效工作。调度警告、有效并行度、负载、温度、频率、RSS、编译选项仍须结合 S0 外层记录人工复核。
 - 每档目录内的 rtl.bin 与 partI.bin 为逐拍、按节点升序、小端 u64。所有输出对 1/rtl.bin 逐字节比较，报零基拍号、节点与双方字节。用 commands.jsonl 对应 detail 的 cwd 和 argv 在新目录重放。每样本用相同的时空加权和作轻校验。计时覆盖从第 0 拍驱动到末次提交，JIT 取最早开始至最晚退出，不计编译、启动栅栏和线程回收。
 - report.json 保留散列、规模、样本和分析。profile.workers 逐线程汇总。barrierI.bin 为每拍两个小端 u64，分别为进入与返回相对热起点的 ns，单线程空文件。每拍末到达减本线程到达计 idle_ns，返回减末到达计 release_ns，两者之和计 barrier_call_ns。这是墙钟分解，含抢占、计时与唤醒，不能视作纯同步指令开销。只对 JIT 插桩。无 Verilator 内部等待归因。profile 与 detail 均不参与速度统计。

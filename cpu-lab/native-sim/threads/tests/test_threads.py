@@ -59,6 +59,35 @@ class Threads(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     compare(ref, [left, right], 2, 3)
 
+    @unittest.skipUnless(os.environ.get("T10_EXAMPLE"), "requires locked release example")
+    def test_partition_details(self):
+        tool = Path(os.environ["T10_EXAMPLE"]).resolve(strict=True)
+        with tempfile.TemporaryDirectory(dir=os.environ.get("T10_TMP")) as d:
+            out = Path(d)
+            ref = out / "reference.bin"
+            ref.write_bytes(expected(11, 7, 31))
+            for n in (1, 2, 4, 8):
+                work = out / str(n)
+                work.mkdir()
+                sources = []
+                for i, span in enumerate(spans(11, n)):
+                    path = work / f"part{i}.syl"
+                    path.write_text(source(11, 7, span))
+                    sources.append(path)
+                result = subprocess.check_output([tool, "detail", "31", "11", *sources],
+                                                 cwd=work, timeout=30)
+                workers = json.loads(result)["workers"]
+                self.assertEqual([w["commits"] for w in workers], [31] * n)
+                parts = [work / f"part{i}.bin" for i in range(n)]
+                compare(ref, parts, 31, 11)
+                # Change the first tile in the final partition after reset.
+                width = len(spans(11, n)[-1])
+                data = bytearray(parts[-1].read_bytes())
+                data[5 * width * 8] ^= 1
+                parts[-1].write_bytes(data)
+                with self.assertRaisesRegex(ValueError, f"cycle 5 tile {11-width} "):
+                    compare(ref, parts, 31, 11)
+
     @unittest.skipUnless(os.environ.get("T10_CPUS"), "requires allocated cores")
     def test_real_ring(self):
         with tempfile.TemporaryDirectory(dir=os.environ["T10_TMP"]) as d:
