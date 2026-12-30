@@ -1,4 +1,5 @@
 use bindings.p0.P0Execute
+use bindings.p0.p_extension
 use std.arbiter.first_request
 
 bundle PEntry {
@@ -22,8 +23,7 @@ map p_dest(w: UInt<32>) -> UInt<5> = select priority {
     w[31:26] eq 21 => 1,
     default => w[4:0],
 }
-map p_custom(w: UInt<32>) -> UInt<32> = w and 0xffff8000
-map p_cfu(w: UInt<32>) -> Bit = (w and 0xffff0000) eq 0xfc010000
+map p_cfu(w: UInt<32>) -> Bit = (p_extension(w) eq 3) or (p_extension(w) eq 4)
 map p_bit(p: UInt<6>) -> UInt<40> = select priority {
     p eq 0 => 0, default => UInt<40>(1) << p,
 }
@@ -37,10 +37,9 @@ map p_index(x: UInt<40>) -> UInt<6> =
     select priority { (x and 0xff00000000) != 0 => UInt<6>(32), default => 0, }
 
 map p_legal(w: UInt<32>, c0: Bit, c1: Bit) -> Bit =
-    p_branch(w) or (w[31:22] eq 10) or (p_custom(w) eq 0x00100000) or
-    (p_custom(w) eq 0x001c0000) or (p_custom(w) eq 0xfc000000) or
-    (p_custom(w) eq 0xfc008000) or (c0 and (p_custom(w) eq 0xfc010000)) or
-    (c1 and (p_custom(w) eq 0xfc018000))
+    p_branch(w) or (w[31:22] eq 10) or ((w and 0xffff8000) eq 0x00100000) or
+    (p_extension(w) eq 5) or (p_extension(w) eq 1) or (p_extension(w) eq 2) or
+    (c0 and (p_extension(w) eq 3)) or (c1 and (p_extension(w) eq 4))
 
 cell P0<LATENCY: nat = 1, RF: nat = 0, ADD0: bool = true, ADD1: bool = true,
     CFU0: bool = true, CFU1: bool = true>(
@@ -120,8 +119,14 @@ cell P0<LATENCY: nat = 1, RF: nat = 0, ADD0: bool = true, ADD1: bool = true,
     let tail1 = following[1:0]
     signal enabled0: Bit
     signal enabled1: Bit
-    if ADD0 { enabled0 := 1 } else { enabled0 := p_custom(insn0) != 0xfc000000 }
-    if ADD1 { enabled1 := 1 } else { enabled1 := p_custom(insn1) != 0xfc000000 }
+    // A single surviving ADD4 accepts a head word in either configuration.
+    // If the second port took the head it cannot also accept another ADD4.
+    if ADD0 || ADD1 { enabled0 := 1 } else { enabled0 := p_extension(insn0) != 1 }
+    if ADD1 {
+        if ADD0 { enabled1 := 1 } else {
+            enabled1 := (p_extension(insn1) != 1) or (p_extension(insn0) != 1)
+        }
+    } else { enabled1 := p_extension(insn1) != 1 }
     signal install0: Bit
     signal install1: Bit
     if CFU0 { install0 := 1 } else { install0 := 0 }
@@ -255,20 +260,32 @@ cell P0<LATENCY: nat = 1, RF: nat = 0, ADD0: bool = true, ADD1: bool = true,
         rhs := b
         dequeue := readable and can_accept
     }
-    let op = p_custom(src.word)
-    let multiply = op eq 0x001c0000
+    signal op: UInt<3> := p_extension(src.word)
+    let multiply = op eq 5
     signal alu: UInt<32> := select priority {
         p_branch(src.word) => src.pc + 4,
         src.word[31:22] eq 10 => lhs + sext<32>(src.word[21:10]),
         default => lhs + rhs,
     }
-    place P0Execute<LATENCY, CFU0, CFU1>(
+    // A CFU is issued only at the ROB head. Keep each local reset pending
+    // through command and response backpressure. Once the result is captured,
+    // apply the reset to an empty device before another issue can enter.
+    reg reset0: Bit reset(rst, 0)
+    reg reset1: Bit reset(rst, 0)
+    let active = live[head] and not queued[head] and not done[head]
+    let defer0 = active and (p_extension(older.word) eq 3)
+    let defer1 = active and (p_extension(older.word) eq 4)
+    let request0 = local_reset0 or reset0
+    let request1 = local_reset1 or reset1
+    next reset0 := defer0 and request0
+    next reset1 := defer1 and request1
+    place P0Execute<LATENCY, CFU0, CFU1, ADD0, ADD1>(
         clk: clk, rst: rst, flush: flush, advance: advance,
         valid: present, ready: can_accept, tag: src.token,
-        lhs: lhs, rhs: rhs, alu: alu, mul: multiply, add4_en: op eq 0xfc000000,
-        freeze: op eq 0xfc008000, cfu0: op eq 0xfc010000, cfu1: op eq 0xfc018000,
-        cmd_ready0: cmd_ready0, respond0: respond0, local_reset0: local_reset0,
-        cmd_ready1: cmd_ready1, respond1: respond1, local_reset1: local_reset1,
+        lhs: lhs, rhs: rhs, alu: alu, mul: multiply, add4_en: op eq 1,
+        freeze: op eq 2, cfu0: op eq 3, cfu1: op eq 4,
+        cmd_ready0: cmd_ready0, respond0: respond0, local_reset0: request0 and not defer0,
+        cmd_ready1: cmd_ready1, respond1: respond1, local_reset1: request1 and not defer1,
         cmd_valid0: cmd_valid0, count0: count0, cmd_valid1: cmd_valid1, count1: count1,
         result_valid: result_valid, result_tag: result_tag, result: result,
     )
