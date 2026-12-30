@@ -454,3 +454,44 @@ cell T<W: nat>(v: in Entry<W, Flags>) -> result: Entry<W, Flags> {
         );
     }
 }
+
+#[test]
+fn assembly_port_and_bundle_update_with_the_same_name_have_separate_edits() {
+    use crate::AnalysisQueries;
+    let child = r#"
+        bundle Row { done: Bit }
+        cell Complete(data: in Row, done: out Row) {
+            done := update(data, done: 1)
+        }
+    "#;
+    let root = r#"
+        use child.Row
+        use child.Complete
+        @assembly()
+        @offer(done, unit.done)
+        @request(done, result)
+        cell Top(data: in Row, result: out Row) {
+            signal updated: Row
+            let unit = place Complete(data: data, done: updated)
+        }
+    "#;
+    let (s, uris) = workspace(&[("child", child), ("root", root)]);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    let arg = position(child, "done: 1");
+    let port = position(root, "done)");
+    let field = s.definition_at(&uris[0], arg).unwrap();
+    let output = s.definition_at(&uris[1], port).unwrap();
+    assert_eq!(field.range.start, position(child, "done: Bit"));
+    assert_eq!(output.range.start, position(child, "done: out"));
+    let field_edit = s.rename_at(&uris[0], arg, "flag").unwrap().unwrap();
+    assert_eq!(field_edit.changes.len(), 1);
+    assert_eq!(field_edit.changes[&uris[0]].len(), 2);
+    let port_edit = s.rename_at(&uris[1], port, "payload").unwrap().unwrap();
+    assert_eq!(port_edit.changes[&uris[0]].len(), 2);
+    let mut positions = port_edit.changes[&uris[1]]
+        .iter()
+        .map(|e| e.range.start)
+        .collect::<Vec<_>>();
+    positions.sort_by_key(|p| (p.line, p.character));
+    assert_eq!(positions, [port, position(root, "done: updated")]);
+}
