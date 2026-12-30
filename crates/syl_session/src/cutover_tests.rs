@@ -10,6 +10,7 @@ mod dependency_tests;
 mod elab_tests;
 mod owner_tests;
 mod perf_tests;
+mod product_tests;
 mod publication_tests;
 
 use std::fs;
