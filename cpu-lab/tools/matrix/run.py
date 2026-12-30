@@ -80,6 +80,8 @@ def main():
     parser.add_argument('--mutate', action='store_true')
     parser.add_argument('--permutations', type=int, default=0)
     opts = parser.parse_args()
+    if opts.seed < 0 or opts.permutations < 0:
+        parser.error("seed and permutation count must be nonnegative")
     lab, root = opts.lab.resolve(), opts.out.resolve()
     sys.path[:0] = [str(lab), str(lab/'tests')]
     root.mkdir(parents=True)

@@ -79,7 +79,8 @@ def prepare(lab, out, candidate, host, config, perm=None):
             compiler = os.getenv('SYLC_C', compiler)
             if random:
                 shuffle(root / 'bindings' / name, random,
-                        lambda line: line.startswith(('@offer(', '@request(', '@depends(')))
+                        lambda line: line.startswith(('@offer(', '@request(', '@depends(',
+                                                     '@partition(', '@disjoint(')))
         for part in (['dma'] if host == 'D' else
                      ['cores/inorder' if host == 'V0' else 'cores/ooo', 'packages/mul', 'extensions']):
             shutil.copytree(lab / part, root / part,
@@ -132,7 +133,8 @@ def bindings(out, candidate, compiler, args):
                 for side in ('offer', 'request'):
                     loc = edge[side]
                     check(loc['byte_end'] > loc['byte_start'] and loc['uri'], 'missing-origin', edge)
-                result.append((item['id'], edge['key'], edge['src'], edge['dst']))
+                result.append((item['id'], edge['key'], edge['src'], edge['dst'],
+                               edge['priority'], edge['capacity'], edge['rejected']))
         check(result, 'empty-native-bindings')
         plan = sorted(result)
     save(out/'normalized.json', plan)

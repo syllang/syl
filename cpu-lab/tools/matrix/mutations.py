@@ -19,6 +19,7 @@ def duplicate_driver(out, host):
     dest = out / 'faults/duplicate-driver'
     source = dest / Path(args[2]).relative_to(root)
     shutil.copytree(root, dest, copy_function=shutil.copyfile)
+    dest.chmod(0o755)
     text = source.read_text()
     key = {'V0': 'take0', 'P0': 'ready0', 'D': 'ready'}[host]
     # Inject in the selected cell body even when helpers follow it.
