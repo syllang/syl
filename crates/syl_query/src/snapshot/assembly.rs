@@ -5,14 +5,28 @@ use super::{
     references::{Site, Target},
 };
 use crate::{CompletionItem, CompletionItemKind};
-use syl_hir::{DefId, HirCallable, HirDesign, HirExprNode, HirLocal, HirPortDirection, HirStmt};
-use syl_sema::{HirAnalysis, HirFactId, SemanticResolution};
+use syl_hir::{
+    DefId, HirCallable, HirDefKind, HirDesign, HirExprNode, HirLocal, HirPortDirection, HirStmt,
+};
+use syl_sema::{ActualFormalBinder, HirAnalysis, HirFactId, SemanticResolution};
 use syl_session::AnalysisSnapshot;
 use syl_span::Span;
 
 struct Segment<'a> {
     span: Span,
-    choices: Vec<&'a HirLocal>,
+    choices: Vec<(Target, &'a str)>,
+}
+
+impl<'a> Segment<'a> {
+    fn locals(span: Span, locals: Vec<&'a HirLocal>) -> Self {
+        Self {
+            span,
+            choices: locals
+                .into_iter()
+                .map(|l| (Target::Local(l.id), l.name.as_str()))
+                .collect(),
+        }
+    }
 }
 
 fn ports(
@@ -44,6 +58,23 @@ fn segments<'a>(
                 "request" => HirPortDirection::Out,
                 _ => continue,
             };
+            if attr.name == "offer"
+                && let Some(policy) = attr.args.get(2)
+                && matches!(policy.node, HirExprNode::Ident(_))
+                && cursor.is_none_or(|pos| ident_span::contains(policy.span, pos))
+            {
+                let choices = design
+                    .visible_def_ids(owner)
+                    .into_iter()
+                    .filter_map(|id| design.def(id))
+                    .filter(|d| matches!(d.kind, HirDefKind::Const))
+                    .map(|d| (Target::Def(d.id), d.name.as_str()))
+                    .collect();
+                out.push(Segment {
+                    span: policy.span,
+                    choices,
+                });
+            }
             let Some(arg) = attr.args.get(1) else {
                 continue;
             };
@@ -69,7 +100,9 @@ fn segments<'a>(
                             continue;
                         };
                         let mut callee = callee.as_ref();
-                        if let HirExprNode::GenericApp { callee: inner, .. } = &callee.node {
+                        while let HirExprNode::GenericApp { callee: inner, .. }
+                        | HirExprNode::Group(inner) = &callee.node
+                        {
                             callee = inner
                         }
                         let Some(SemanticResolution::Def(id)) =
@@ -86,10 +119,7 @@ fn segments<'a>(
                 }
             }
             if let HirExprNode::Field { base, field } = &arg.node {
-                out.push(Segment {
-                    span: base.span,
-                    choices,
-                });
+                out.push(Segment::locals(base.span, choices));
                 let HirExprNode::Ident(instance) = &base.node else {
                     continue;
                 };
@@ -107,15 +137,16 @@ fn segments<'a>(
                 } else {
                     HirPortDirection::In
                 };
+                let mut binder = ActualFormalBinder::new(design.callables()[&id].params());
+                for actual in args {
+                    let _ = binder.resolve(instance, actual.name.as_deref(), actual.value.span);
+                }
                 let choices = ports(design, id, opposite)
-                    .filter(|l| args.iter().any(|a| a.name.as_deref() == Some(&l.name)))
+                    .filter(|l| binder.is_used(&l.name))
                     .collect();
-                out.push(Segment { span, choices });
+                out.push(Segment::locals(span, choices));
             } else {
-                out.push(Segment {
-                    span: arg.span,
-                    choices,
-                });
+                out.push(Segment::locals(arg.span, choices));
             }
         }
     }
@@ -129,10 +160,10 @@ fn resolve(snapshot: &AnalysisSnapshot, segment: Segment<'_>) -> Option<Site> {
         .file(span.source)?
         .text()
         .get(span.start..span.end)?;
-    let mut matches = choices.into_iter().filter(|l| l.name == name);
-    let local = matches.next()?;
+    let mut matches = choices.into_iter().filter(|(_, label)| *label == name);
+    let (target, _) = matches.next()?;
     matches.next().is_none().then_some(Site {
-        target: Target::Local(local.id),
+        target,
         span,
         declaration: false,
     })
@@ -162,10 +193,13 @@ pub(super) fn definition(
     cursor: Span,
 ) -> Option<Span> {
     let site = resolve(snapshot, segment_at(snapshot, hir, cursor)?)?;
-    let Target::Local(id) = site.target else {
-        return None;
-    };
-    ident_span::local_name_span(snapshot.source_map(), hir.design().local(id)?)
+    match site.target {
+        Target::Local(id) => {
+            ident_span::local_name_span(snapshot.source_map(), hir.design().local(id)?)
+        }
+        Target::Def(id) => ident_span::def_name_span(snapshot.source_map(), hir.design().def(id)?),
+        _ => None,
+    }
 }
 
 pub(super) fn complete(
@@ -178,10 +212,17 @@ pub(super) fn complete(
         segment
             .choices
             .into_iter()
-            .map(|local| CompletionItem {
-                label: local.name.clone(),
+            .map(|(target, label)| CompletionItem {
+                label: label.to_owned(),
                 kind: CompletionItemKind::Field,
-                detail: Some("assembly endpoint".to_owned()),
+                detail: Some(
+                    if matches!(target, Target::Def(_)) {
+                        "assembly policy"
+                    } else {
+                        "assembly endpoint"
+                    }
+                    .to_owned(),
+                ),
                 insert_text: None,
             })
             .collect(),

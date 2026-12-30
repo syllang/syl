@@ -372,6 +372,30 @@ fn assembly_endpoints_on_generic_placements_edit_port_and_call() {
 }
 
 #[test]
+fn assembly_endpoints_follow_positional_arguments_and_named_policies() {
+    use crate::AnalysisQueries;
+    let text = "struct Policy { capacity: nat, rank: nat }
+const shared = Policy { capacity: 1, rank: 0 }
+cell Pass(x: in Bit, y: out Bit) { y := x }
+@assembly()
+@offer(k, stage.y, shared)
+@request(k, result)
+cell Top(a: in Bit, result: out Bit) {
+    signal b: Bit
+    let stage = place Pass(a,b)
+}";
+    let (s, uri) = snapshot(text);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    for (needle, decl, count) in [("y, shared", "y: out", 3), ("shared)", "shared =", 2)] {
+        let p = position(text, needle);
+        let def = s.definition_at(&uri, p).unwrap();
+        assert_eq!(def.range.start, position(text, decl));
+        let edits = s.rename_at(&uri, p, "fresh").unwrap().unwrap();
+        assert_eq!(edits.changes[&uri].len(), count);
+    }
+}
+
+#[test]
 fn update_labels_instantiate_generic_fields_in_maps_and_cells() {
     use crate::AnalysisQueries;
     let source = "bundle Flags { ready: Bit, fault: Bit }
