@@ -39,8 +39,9 @@ def oracle(folder, meta):
     for gap, tag, value in records:
         cycle += gap
         step = machine.step()
+        expected_tag = order % 8 if meta["profile"] == "ooo-wrap" else order
         if (step["kind"] != "retire" or step["next_pc"] != 4*(order+1)
-                or order != tag or (step["gpr"] and value != step["gpr"][1])):
+                or expected_tag != tag or (step["gpr"] and value != step["gpr"][1])):
             raise ValueError(dict(cycle=cycle, order=order, tag=tag, value=value, step=step))
         order += 1
     if order != meta["requested"]:
@@ -48,7 +49,8 @@ def oracle(folder, meta):
     return dict(retired=order, last_cycle=cycle)
 
 
-def drives(folder, ooo, v11):
+def drives(folder, top):
+    ooo = top in ("P0", "P")
     image = (folder / "image.bin").read_bytes()
     n = len(image)//4
     pos = 0
@@ -56,9 +58,11 @@ def drives(folder, ooo, v11):
         d = dict(rst=int(cycle == 0), local_reset0=0, local_reset1=0)
         if ooo:
             d["advance"] = int(not (flags & 1))
+            if top == "P":
+                d.update(cmd_ready=1, rsp_valid=0, rsp_data=0, rsp_err=0)
         else:
             d.update(freeze=flags & 1, flush=0, wb_ready=int(not (flags & 2)))
-            if v11:
+            if top == "V11":
                 d.update(cmd_ready=1, rsp_valid=0, rsp_data=0, rsp_err=0, rsp_id=0)
         for lane in range(2):
             pc = 4*(pos+lane)
@@ -78,8 +82,7 @@ def native_replay(folder, sylc):
     config = json.loads((root / "configuration.json").read_text())
     ooo = meta["profile"].startswith("ooo")
     src = root / "src"
-    v11 = config["top"] == "V11"
-    host = "ooo/p0.syl" if ooo else "inorder/" + config["top"].lower() + ".syl"
+    host = ("ooo/" if ooo else "inorder/") + config["top"].lower() + ".syl"
     cmd = [sylc, "sim", "--package-root", src, src / "cores" / host,
            "--top", config["top"], "--interactive"]
     for p in config["params"]:
@@ -96,7 +99,7 @@ def native_replay(folder, sylc):
         inputs = [p["name"] for p in hello["ports"] if p["direction"] == "in" and not p["clock"]]
         outputs = [p["name"] for p in hello["ports"] if p["direction"] == "out"]
         try:
-            for cycle, drive in enumerate(drives(folder, ooo, v11)):
+            for cycle, drive in enumerate(drives(folder, config["top"])):
                 if cycle < start:
                     rpc(child, op="step", drive=drive, clocks=["clk"])
                     continue

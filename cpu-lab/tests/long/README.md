@@ -33,6 +33,8 @@ versions are an error. `--lab` locates the common CPU lab tree.
 | v11-dual | V11, late ALU | synchronous | 3 | up to two |
 | ooo | P0 | combinational | 3 | up to two |
 | ooo-sync | P0 | synchronous | 3 | up to two |
+| ooo-p | P, GEN_BITS=30 | synchronous | 3 | up to two |
+| ooo-wrap | P, GEN_BITS=1 | combinational | 3 | up to two |
 
 ## Checks and evidence
 
@@ -58,7 +60,8 @@ versions are an error. `--lab` locates the common CPU lab tree.
   V11 uses the actual next-PC pin, requires zero reservations at drain
   and rejects unexpected memory commands or redirects. Its memory bus
   is ready with no responses because this workload has no loads or stores.
-  Both CFU counts must agree at drain. P0 must report empty. The driver
+  P also rejects memory traffic and traps in this arithmetic workload.
+  Both CFU counts must agree at drain. P0 and P must report empty. The driver
   watches for extra retirements for 64 quiet cycles after the last record.
   The first and inter-retirement watchdogs allow 512 empty cycles. The first
   long tape also passes through the independent Python Machine. Repetitions
@@ -97,13 +100,16 @@ PC zero. `inputs.bin` has one byte per cycle starting at synchronous reset.
 Bits 0 through 5 block advance, V0 writeback, command 0, response 0, command
 1 and response 1 respectively. Bits 6 and 7 encode the number of accepted
 words, used to reconstruct the next cycle's cursor. `retire.bin` contains
-little-endian records of cycle delta (16 bits), dynamic token (32 bits)
+little-endian records of cycle delta (16 bits), hardware tag (32 bits)
 and data (32 bits) in observed order. Delta zero between retirements means
 two commits in one cycle. PC, word and destination are verified online and
-derivable from the image on success. The tapes are private files of this
+derivable from the image on success. The short-generation P profile
+checks the raw tag modulo eight at dispatch and retirement. The external
+trace maps each live tag to its unique acceptance ordinal, preventing
+confusion between successive generations of the same slot. The tapes are private files of this
 harness. The interactive protocol is unchanged.
 
-This suite measures straight-line arithmetic on the V0, V11 and P0 interfaces.
+This suite measures straight-line arithmetic on the V0, V11, P0 and P interfaces.
 Branch recovery, memory, privilege, Linux, board operation and different
 production interfaces need their own tests. A short four-state comparison
 does not establish absence of unknowns on every long-run cycle.

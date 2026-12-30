@@ -50,7 +50,11 @@ struct Scoreboard {
     void accept(Word tag) {
         check("input-valid", 1, sent < image.size(), tag);
         if (!ok) return;
+#ifdef SHORT_TAG
+        check("dispatch-token", sent % 8, tag, tag);
+#else
         check("dispatch-token", sent, tag, tag);
+#endif
         tags.push_back(tag);
         ++sent;
     }
@@ -154,6 +158,10 @@ int main(int argc, char **argv) {
         d.valid0 = v0;
         d.valid1 = v1;
         d.advance = !(flags & 1);
+#ifdef P_HOST
+        d.cmd_ready = 1;
+        d.rsp_valid = d.rsp_err = d.rsp_data = 0;
+#endif
 #else
         d.v0 = v0;
         d.v1 = v1;
@@ -173,6 +181,10 @@ int main(int argc, char **argv) {
 #ifdef OOO
             bool a = d.ready0 && v0, b = d.ready1 && v1;
             s.check("redirect", 0, d.redirect);
+#ifdef P_HOST
+            s.check("trap", 0, d.trap, d.tag0);
+            s.check("unexpected-memory", 0, d.cmd_valid || d.store0 || d.consumed, d.tag0);
+#endif
             s.check("dispatch-prefix", 0, b && !a);
             s.check("commit-prefix", 0, d.commit1 && !d.commit0);
             if (d.commit0)

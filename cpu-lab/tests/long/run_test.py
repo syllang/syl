@@ -26,6 +26,8 @@ PROFILES = {
     "ooo": ("P0", "ooo", ["RF=0", "LATENCY=3"]),
     "v11-single": ("V11", "inorder", ["RF=0", "DUAL=false", "LATENCY=1"]),
     "v11-dual": ("V11", "inorder", ["RF=1", "DUAL=true", "LATE=true", "LATENCY=3"]),
+    "ooo-p": ("P", "ooo", ["RF=1", "GEN_BITS=30", "LATENCY=3"]),
+    "ooo-wrap": ("P", "ooo", ["RF=0", "GEN_BITS=1", "LATENCY=3"]),
     "ooo-sync": ("P0", "ooo", ["RF=1", "LATENCY=3"]),
 }
 
@@ -89,6 +91,10 @@ def build(args, profile, root):
         run([args.sylc, "build", *options, "--out-dir", rtl, "--source-map", root / "map.json"], root)
         ports = make_adapter(cmd, top, root)
         flags = "-I" + str(root) + (" -DOOO" if profile.startswith("ooo") else "")
+        if top == "P":
+            flags += " -DP_HOST"
+            if profile == "ooo-wrap":
+                flags += " -DSHORT_TAG"
         if top == "V11":
             flags += " -DV11_HOST"
         run(["verilator", "--cc", "--exe", "--build", "-j", "2", "--trace", "--assert",

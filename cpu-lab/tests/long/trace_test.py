@@ -15,7 +15,8 @@ def load_rows(folder, ooo):
     inputs = [p["name"] for p in hello["ports"] if p["direction"] == "in" and not p["clock"]]
     outputs = [p["name"] for p in hello["ports"] if p["direction"] == "out"]
     lines = (folder / "ports.txt").read_text().splitlines()
-    order = 0
+    order = accepted = 0
+    live = {}
     for cycle, (pre, post) in enumerate(zip(lines[::2], lines[1::2], strict=True)):
         sample = dict(zip(inputs+outputs, map(int, pre.split()), strict=True))
         state = dict(zip(outputs, map(int, post.split()), strict=True))
@@ -27,9 +28,13 @@ def load_rows(folder, ooo):
                             else sample[f"take{n}"])
                 if transfer:
                     tag = sample[f"token{n}" if ooo else f"tag{n}"]
-                    debug.append(events.debug(n, f"h0-{tag}", "accept"))
+                    if tag in live:
+                        raise ValueError(f"duplicate live token {tag}")
+                    live[tag] = f"h0-{accepted}"
+                    accepted += 1
+                    debug.append(events.debug(n, live[tag], "accept"))
             if ooo and sample["issue"]:
-                debug.append(events.debug(0, f"h0-{sample['issue_tag']}", "execute"))
+                debug.append(events.debug(0, live[sample["issue_tag"]], "execute"))
             for n in range(2 if ooo else 1):
                 if not sample[f"commit{n}" if ooo else "retire"]:
                     continue
@@ -39,8 +44,9 @@ def load_rows(folder, ooo):
                 next_pc = sample[f"next_pc{n}"] if ooo else sample.get("next_pc", pc + 4)
                 rd = sample[f"rd{n}" if ooo else "rd"]
                 data = sample[f"data{n}" if ooo else "data"]
-                debug.append(events.debug(n, f"h0-{tag}", "commit"))
-                arch.append(events.commit(0, order, f"h0-{tag}", pc, insn, next_pc,
+                token = live.pop(tag)
+                debug.append(events.debug(n, token, "commit"))
+                arch.append(events.commit(0, order, token, pc, insn, next_pc,
                                           gpr=[rd, data] if rd else None))
                 order += 1
         yield events.frame(cycle, inputs=drive, state=state, debug=debug, arch=arch)
