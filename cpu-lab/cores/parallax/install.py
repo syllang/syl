@@ -11,6 +11,13 @@ import tomllib
 
 HERE = Path(__file__).resolve().parent
 LAB = HERE.parents[1]
+# SDK init links <project>/cores to the immutable installation. Keep that
+# invocation path for downstream modules only. A standalone alias for the
+# script has no project layout, so retain the installed root in that case.
+invoked = Path(__file__).absolute().parent
+PROJECT = (invoked.parents[1].resolve()
+           if invoked.parts[-2:] == ('cores', 'parallax') and invoked.resolve() == HERE
+           else LAB)
 
 
 def binding(cell, opcode, latency, native=False):
@@ -99,17 +106,23 @@ def install(config, work, native=None, dependencies=()):
     inputs += ['cores/lsu/lsu.syl', 'cores/lsu/queue.syl', 'packages/mul/killable_mul_lo.syl']
     if native:
         inputs += ['extensions/fx.syl', 'cores/ooo/base.syl']
+    modules = {}
     for name in dependencies:
         require(re.fullmatch(r'([A-Za-z_]\w*/)+[A-Za-z_]\w*\.syl', name),
                 'dependency expects package/module.syl relative to cpu-lab')
         require(name not in inputs and not name.startswith(('bindings/', 'extension/', 'cores/parallax/')),
                 f'duplicate dependency {name}')
+        src = (PROJECT / name).resolve()
+        require(src.is_relative_to(PROJECT) or src.is_relative_to(LAB),
+                f'dependency outside project or installed cpu-lab: {name}')
+        modules[name] = src
         inputs.append(name)
     for name in sorted(inputs):
         dst = work / name
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(LAB / name, dst)
-        paths[name] = str(LAB / name)
+        src = modules.get(name, LAB / name)
+        shutil.copyfile(src, dst)
+        paths[name] = str(src)
     if op is not None:
         (work / 'extension').mkdir()
         shutil.copyfile(source, work / 'extension/operation.syl')

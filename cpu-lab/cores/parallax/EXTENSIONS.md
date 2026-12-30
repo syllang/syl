@@ -96,6 +96,21 @@ python3 -IB cpu-lab/cores/parallax/install.py --native cpu-lab/profiles/c/bindin
 python3 -IB cpu-lab/tests/parallax/install_test.py --native cpu-lab/profiles/c/bindings/extra.syl --work /tmp/p2-native-check
 ```
 
+After SDK `init C`, invoke the installer through the project's linked
+`cores` directory. Pass each extra module relative to that project root.
+For example, if the binding imports a map from `extensions/logic.syl`, use
+
+```sh
+python3 -IB "$PROJECT/cores/parallax/install.py" \
+  --native "$PROJECT/profiles/c/bindings/extra.syl" \
+  --dependency extensions/logic.syl --work /tmp/p2-split
+```
+
+The current directory does not select the project. Calling the installed
+script directly selects the installed `cpu-lab` root. Explicit dependencies
+must resolve inside the project or installed tree. The core, base selector,
+`bindings/p0.syl` and `extensions/fx.syl` still come from the installation.
+
 The native sample test also mutates the operation into a conflict with
 ADD4. The installed compiler must reject the overlap. The common
 `tag_test.sv` forces a canceled response while its old ID is still
