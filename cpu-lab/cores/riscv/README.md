@@ -150,13 +150,21 @@ to the default predictor, cache and pairing policy.
 ## Installing a two-source integer operation
 
 An optional third binding, `extension.syl`, replaces
-`cores/riscv/bindings/extension.syl`. The public adapter is
+`cores/riscv/bindings/extension.syl`. This example implements custom-1
+XOR on lane 1 only, matching the installation example below.
 
 ```syl
 cell Extension<X: nat, ENABLE: bool, LANE: nat>(
     ins: in UInt<32>, a: in UInt<X>, b: in UInt<X>,
     legal: out Bit, value: out UInt<X>,
-)
+) {
+    if LANE == 1 {
+        legal := (ins and 0xfe00707f) eq 0x2b
+    } else {
+        legal := 0
+    }
+    value := a xor b
+}
 ```
 
 Each lane has one combinational instance. Decode legal from ins and
