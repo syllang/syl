@@ -97,3 +97,93 @@ cell Top(clk:in Clock,x:in UInt<257>,idx:in UInt<129>,
         }
     }
 }
+
+#[test]
+fn resized_logical_shift_matches_simulator_and_keeps_adjacent_bits() {
+    use syl_sim::{Simulator, Value};
+    let ir = fixture::compile(&[(
+        "parts",
+        r#"
+cell Top(clk:in Clock,x:in UInt<193>,idx:in UInt<129>,
+         one:out UInt<64>, packed:out UInt<64>, widened:out UInt<64>,
+         compound:out UInt<47>, plain:out UInt<65>) {
+    one := truncate<64>(x >> idx)
+    packed[63:59] := x[4:0]
+    packed[58:4] := truncate<55>(x[179:19] >> idx)
+    packed[3:0] := x[9:6]
+    widened := zext<64>(truncate<7>(x >> idx))
+    compound := truncate<47>((x xor (x >> 3)) >> idx)
+    plain := truncate<65>(x >> idx)
+}"#,
+    )]);
+    let d = SimDesign::lower(&ir, "Top", &Default::default()).unwrap();
+    let mut baseline = Simulator::new(&d);
+    let mut steps = vec![JitStepper::new(&d).unwrap()];
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        // SAFETY: private test-owned directory with trusted local compiler.
+        steps.push(unsafe { JitStepper::with_aot(&d, None, dir.path()) }.unwrap());
+    }
+    let x = [0x9fb7_e13c_5a22_61afu64, 0x7231_570d_4ab8_cdef, u64::MAX, 1];
+    let packed = |words: &[u64]| {
+        Value::concat(
+            &words
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, &n)| Value::from_u64(if i + 1 == words.len() { 1 } else { 64 }, n))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap()
+    };
+    baseline.drive_named("x", packed(&x)).unwrap();
+    for base in [
+        0,
+        1,
+        3,
+        60,
+        63,
+        64,
+        65,
+        127,
+        128,
+        159,
+        160,
+        161,
+        190,
+        192,
+        193,
+        194,
+        u64::MAX,
+    ] {
+        for idx in [[base, 0, 0], [base, 1, 0], [base, 0, 1]] {
+            baseline.drive_named("idx", packed(&idx)).unwrap();
+            baseline.eval_comb().unwrap();
+            for step in &mut steps {
+                for (name, words) in [("x", x.as_slice()), ("idx", idx.as_slice())] {
+                    for (i, &n) in words.iter().enumerate() {
+                        step.drive_word(step.port(name).unwrap(), i, n).unwrap();
+                    }
+                }
+                step.settle();
+                for name in ["one", "packed", "widened", "compound", "plain"] {
+                    let value = baseline.read_named(name).unwrap();
+                    let signal = step.port(name).unwrap();
+                    for (i, word) in value.to_binary().as_bytes().rchunks(64).enumerate() {
+                        let expected =
+                            u64::from_str_radix(std::str::from_utf8(word).unwrap(), 2).unwrap();
+                        assert_eq!(
+                            step.read_word(signal, i).unwrap(),
+                            expected,
+                            "{} {idx:?} {name} limb {i}",
+                            step.backend()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

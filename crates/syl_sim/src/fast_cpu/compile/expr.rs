@@ -85,6 +85,26 @@ impl Builder<'_> {
     pub(super) fn expr_typed(&mut self, e: &E, context: u32, signed_context: bool) -> Result<View> {
         match e {
             E::Resize { width, expr } => {
+                // The explicit resize discards every bit above the low word.
+                // Mirror unsigned Shr operand context exactly: the left
+                // operand has its natural width, the distance is self-sized.
+                #[cfg(feature = "fast-truncated-shr")]
+                if *width <= 64
+                    && let E::Binary {
+                        op: B::Shr,
+                        left,
+                        right,
+                    } = expr.as_ref()
+                    && !signed(left)
+                    && self.width(left)? > 64
+                {
+                    let bits = self.width(left)?;
+                    let value = self.expr_typed(left, bits, false)?;
+                    let amount = self.expr(right, 0)?;
+                    let value = self.resize(value, bits, false)?;
+                    let part = self.part_word(value, amount, *width)?;
+                    return self.resize(part, context.max(*width), false);
+                }
                 let v = self.expr(expr, *width)?;
                 let v = self.resize(v, *width, signed(expr))?;
                 self.resize(v, context.max(*width), signed_context && signed(expr))

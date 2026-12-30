@@ -183,11 +183,12 @@ fn load(dir: &Path, source: &str) -> Result<(Library, usize), RuntimeError> {
     }
     let library = Library(handle);
     eprintln!(
-        "cpu-aot cache_hit={hit} path={path:?} sha256={digest} object_bytes={} text_bytes={bytes} edgecut={} zero={} part_select={} command={CC} {}",
+        "cpu-aot cache_hit={hit} path={path:?} sha256={digest} object_bytes={} text_bytes={bytes} edgecut={} zero={} part_select={} truncated_shr={} command={CC} {}",
         object.len(),
         cfg!(feature = "jit-edgecut"),
         cfg!(feature = "jit-const-zero"),
         cfg!(feature = "fast-part-select"),
+        cfg!(feature = "fast-truncated-shr"),
         FLAGS.join(" ")
     );
     Ok((library, bytes))
