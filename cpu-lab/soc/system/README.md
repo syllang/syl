@@ -20,7 +20,7 @@ The tree supplies `cores/inorder`, `cores/ooo`, `cores/lsu`, `packages`,
 and `tests/oracle`. The examples above use the development baseline
 `manual`. In a single-route SDK, pass `--lab PROJECT --bindings PATH`
 to the build and system test. PATH must contain the selected installation's
-`bindings/{v0,p0,extra,d}.syl`. All host declarations are checked
+`bindings/{v0,v11,p0,extra,d}.syl`. All host declarations are checked
 even if only one is selected. `--no-add4` disables both installation points
 and removes ADD4 from the test image. The test exercises the resulting
 configuration. Package installation and extension removal diagnostics are
@@ -125,3 +125,30 @@ of `bindings/d.syl`. The first accepted DMA write must change exactly that
 bit, with the same address, owner and timing. `detected.json` records both
 build digests and the first changed transfer. A disconnected binding, a
 different source or a failure to compile the mutation fails this check.
+
+## Two memory environments
+
+Use the installed C profile by default, or pass the binding path explicitly.
+Repeat for `--host v11`. A saved run needs only Python, iverilog and vvp.
+
+```sh
+python3 -IB cpu-lab/tests/system/memory_test.py --host p --out /tmp/mem-p
+python3 -IB cpu-lab/tests/system/memory_test.py --replay /tmp/mem-p/local --out /tmp/mem-local
+python3 -IB cpu-lab/tests/system/memory_test.py --replay /tmp/mem-p/sram --out /tmp/mem-sram
+python3 -IB cpu-lab/tests/system/memory_test.py --replay /tmp/mem-p/sram --out /tmp/mem-bad --inject
+```
+
+The generated system runs against a synchronous 8 MiB array and then two
+asynchronous 4 MiB chips. The latter have separate enables, byte strobes
+and a shared data bus. Both are simulation models with deterministic wait
+states. They drive actual RTL read data and acceptance. Physical timing
+and board constraints are outside this test. Each directory captures the
+initial images, HDL, pin history and transactions. Replay verifies the
+capture digests and checks the resulting memory, including untouched guard
+words. Injection reverses write lanes and must fail at the first load
+from 0x80000000.
+
+Both hosts exercise byte and halfword writes, a skipped RX read, blocked
+RX and TX, status and invalid writes while DMA spans the bank boundary.
+The system error bit combines decode and slave errors. Dedicated bus
+tests check the distinction.

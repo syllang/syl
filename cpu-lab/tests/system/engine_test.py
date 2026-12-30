@@ -143,19 +143,35 @@ def physical(row):
     return 0x80000000 + (row["ram_bank"] << 22) + (row["ram_word"] << 2)
 
 
-def replay(out, inputs, outputs, rows):
+def replay(out, inputs, outputs, rows, *, memory=None):
     width = sum(inputs.values())
     with (out / "vectors.txt").open("w") as vectors:
         for pins, _, _ in rows:
             print("".join(format(pins[k], f"0{w}b") for k, w in inputs.items()), file=vectors)
     ports = [f"reg [{w-1}:0] {k};" for k, w in inputs.items()]
     ports += [f"wire [{w-1}:0] {k};" for k, w in outputs.items()]
-    lhs = ", ".join(inputs)
+    peer = checks = finish = ""
+    if memory:
+        # The trace is an oracle only. The actual response comes from RAM.
+        rename = {"ram_ready": "expected_ready", "ram_rdata": "expected_data"}
+        ports = [f"reg [{w-1}:0] {rename.get(k, k)};" for k, w in inputs.items()] + [
+            f"wire [{w-1}:0] {k};" for k, w in outputs.items()]
+        ports.extend(["wire ram_ready;", "wire [31:0] ram_rdata;"])
+        peer = f"{memory} ram(.*);"
+        checks = """
+        if (!rst && ram_ready !== expected_ready) $fatal(1, "wrong RAM wait");
+        if (ram_valid && ram_ready && !ram_write && !ram_err && ram_rdata !== expected_data)
+            $fatal(1, "wrong RAM data at %h:%h", ram_bank, ram_word);"""
+        finish = '`include "check_memory.svh"'
+        lhs = ", ".join(rename.get(k, k) for k in inputs)
+    else:
+        lhs = ", ".join(inputs)
     rhs = ", ".join(outputs)
     (out / "system_test.sv").write_text(f"""module test;
 reg clk = 0;
 {chr(10).join(ports)}
 System system_dut(.*);
+{peer}
 integer fd;
 reg [{width-1}:0] row;
 initial begin
@@ -165,17 +181,19 @@ initial begin
     while ($fscanf(fd, "%b", row) == 1) begin
         {{{lhs}}} = row;
         #5 $display("sample %b", {{{rhs}}});
+        {checks}
         clk = 1;
         #5 $display("sample %b", {{{rhs}}});
         clk = 0;
     end
+    {finish}
     $finish;
 end
 endmodule
 """)
     with (out / "compile.log").open("w") as log:
         subprocess.run(["iverilog", "-g2012", "-s", "test", "-o", "sim", "-f",
-                        "filelist.f", "system_test.sv"],
+                        "filelist.f", "system_test.sv", *(["memory_test.sv"] if memory else [])],
                        cwd=out, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=90)
     text = subprocess.check_output(["vvp", "sim"], cwd=out, text=True, timeout=120)
     (out / "rtl.log").write_text(text)
