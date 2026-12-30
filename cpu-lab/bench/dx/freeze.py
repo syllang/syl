@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
@@ -13,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 from meter import digest, host
+from guard import identity, contract
 from upstream import LIMI, VEXII, sources
 
 TASKS = ("P2", "V1", "V2", "PRIV")
@@ -69,14 +69,14 @@ def freeze(args):
     machine = host()
     tools = machine["tools"]
     require({"SYLC", "IVERILOG", "VVP"} <= tools.keys(), "missing tools")
-    extra = {}
-    for tool in ("java", "clang", "ld.lld", "python3", "git"):
-        path = Path(shutil.which(tool)).resolve()
-        extra[tool] = dict(path=str(path), sha256=digest(path))
+    extra = identity(machine)
+    contract(args.contract, TASKS, args.private)
     platforms = {}
     private = args.private.resolve()
     for name, project, lock in (("Syl", *args.syl), ("limi", *args.limi), ("VexiiRiscv", *args.vexii)):
         require(not private.is_relative_to(project.resolve()), "private material in author tree")
+        for hidden in (args.contract, args.output):
+            require(not hidden.resolve().is_relative_to(project.resolve()), "analyst input in author tree")
         platforms[name] = platform(project, name, tools, lock)
     schedule = []
     for i, task in enumerate(TASKS):
@@ -97,11 +97,16 @@ def freeze(args):
     require(oracle.is_file() and oracle.stat().st_size, "missing private black-box oracle")
     evidence = {
         "machine": {k: machine[k] for k in ("platform", "cpu", "affinity", "python", "environment")},
-        "oracle_sha256": digest(oracle),
+        "oracle_lab": str(HERE.parents[1]),
+        "oracle_helpers": {name: digest(HERE.parents[1] / name) for name in (
+            "tests/dx/test_pairs.py", "tests/dx/test_vexii.sv", "tests/reference_p/run_test.py",
+            "tests/reference_p/core_test.sv", "reference/limi/regenerate.py", "reference/limi/mult_gen_0.sv")},
+        "upstream_locks": {"limi": str(args.limi[1].resolve()), "VexiiRiscv": str(args.vexii[1].resolve())},
+        "oracle_sha256": digest(oracle), "contract_sha256": digest(args.contract),
         "registration_sha256": REGISTERED, "model": args.model, "analyst": args.analyst,
         "schedule": schedule, "platforms": platforms, "tools_extra": extra,
         "private_sha256": tree_digest(private), **hashes,
-        "protocol": {p.name: digest(p) for p in (HERE / "upstream.py", HERE / "freeze.py", HERE / "audit.py",
+        "protocol": {p.name: digest(p) for p in (HERE / "upstream.py", HERE / "freeze.py", HERE / "audit.py", HERE / "guard.py",
                       HERE.parent / "dx.py", HERE.parent / "pairs.py", HERE.parent / "meter.py")},
         "calibration_sha256": digest(args.calibration),
         "frozen_utc": datetime.now(timezone.utc).isoformat(),
@@ -128,6 +133,6 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, required=True)
     for name in ("syl", "limi", "vexii"):
         parser.add_argument("--" + name, type=Path, nargs=2, metavar=("CLEAN_TREE", "LOCK"), required=True)
-    for name in ("private", "output", "calibration"):
+    for name in ("private", "contract", "output", "calibration"):
         parser.add_argument("--" + name, type=Path, required=True)
     freeze(parser.parse_args())

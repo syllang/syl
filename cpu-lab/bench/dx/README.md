@@ -71,6 +71,11 @@ Omit --sdk only for engineering smoke tests. Those records cannot be frozen.
 
 ## Preparing the trial
 
+Follow the [coordinator runbook](HANDOFF.md) before any reveal. Freeze
+the paired semantic rejection contract outside the sealed question tree.
+The examples below use its absolute path in CONTRACT and the independently
+recorded freeze digest in SEALED_SHA256.
+
 The analyst keeps the prompts, injected changes, oracle, command logs,
 calibration and original editable source snapshots outside all author roots.
 Freeze the production decision, commits, installed documentation and launch
@@ -92,7 +97,7 @@ again before each trial. No private material belongs in a public SDK.
 ```bash
 python3 -IB "$u/freeze.py" --authors "$FIRST" "$SECOND" --model "$MODEL" --analyst "$ANALYST" \
     --syl "$PROJECT" "$SDK/lock.json" --limi "$d/limi/src" "$d/limi/lock.json" \
-    --vexii "$d/vexii/src" "$d/vexii/lock.json" --private "$BUNDLE" \
+    --vexii "$d/vexii/src" "$d/vexii/lock.json" --private "$BUNDLE" --contract "$CONTRACT" \
     --calibration "$d/calibration/calibration.json" --output "$d/freeze.json"
 ```
 
@@ -117,7 +122,8 @@ result. This metric covers repeat test feedback. Record full rebuilds in the
 implementation and repair phases. Do not discard failed samples.
 
 ```bash
-python3 -IB "$u/audit.py" --freeze "$d/freeze.json" --out "$d/report" "$TRIALS"/*
+python3 -IB "$u/audit.py" --freeze "$d/freeze.json" --out "$d/report" --private "$BUNDLE" \
+    --contract "$CONTRACT" --sha256 "$SEALED_SHA256" "$TRIALS"/*
 ```
 
 Keep pairs.json restricted because it references author edits. summary.json

@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from freeze import TASKS, REGISTERED, require
 from meter import digest
+from guard import verify_seal, check_trial
 
 
 def roster(freeze):
@@ -33,13 +34,15 @@ def roster(freeze):
     return expected
 
 
-def audit(config, trials, out):
+def audit(config, trials, out, private, contract, sha):
+    require(digest(config) == sha, "wrong published freeze digest")
     locked = json.loads(config.read_bytes())
     require(locked["registration_sha256"] == REGISTERED == digest(HERE.parent / "registration.md"),
             "registration mismatch")
     for name, sha in locked["protocol"].items():
         path = HERE / name if (HERE / name).is_file() else HERE.parent / name
         require(digest(path) == sha, f"protocol drift: {name}")
+    contracts = verify_seal(locked, private, contract)
     expected = roster(locked)
     out.mkdir(parents=True)
     pairs = out / "pairs.json"
@@ -49,7 +52,12 @@ def audit(config, trials, out):
     for task in TASKS:
         command.extend(["--require-task", task])
     code = subprocess.run([*command, *trials]).returncode
-    require(code in (0, 1) and pairs.is_file(), "pairing failed")
+    if code not in (0, 1) or not pairs.is_file():
+        (out / "summary.json").write_text(json.dumps({
+            "measurement_complete": False, "freeze_sha256": sha,
+            "problems": ["pairing failed or incomplete trial metadata"], "exit_code": code,
+        }) + "\n")
+        return False
     grouped = json.loads(pairs.read_bytes())
     problems = []
     roots = set()
@@ -74,7 +82,17 @@ def audit(config, trials, out):
         faults = [e for e in feedback if e["role"] == "fault"]
         if len(faults) != 1 or faults[0]["ok"] or faults[0].get("diff_sha256") == result["evidence"].get("implementation.diff"):
             problems.append(f"missing unique failed changed fault {key}")
+        try:
+            check_trial(folder, meta, result, events, locked, sha, private, contracts)
+        except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+            # Do not publish private error text, source lines or paths.
+            problems.append(f"operator evidence incomplete or inconsistent {key}")
+            with (out / "restricted-review.log").open("a") as log:
+                print(key, repr(exc), file=log)
         reduced.append({
+            "observer": {name: digest(folder / name)
+                         for name in ("preflight.json", "review.json", "observation.log")
+                         if (folder / name).is_file()},
             "key": key, "order": meta["sequence"], "revision": meta["revision"],
             "status": result["status"], "evidence": result["evidence"],
             "result_sha256": digest(folder / "result.json"),
@@ -102,6 +120,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--freeze", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--private", type=Path, required=True)
+    parser.add_argument("--contract", type=Path, required=True)
+    parser.add_argument("--sha256", required=True)
     parser.add_argument("trials", type=Path, nargs="+")
     args = parser.parse_args()
-    raise SystemExit(0 if audit(args.freeze, args.trials, args.out) else 1)
+    raise SystemExit(0 if audit(args.freeze, args.trials, args.out, args.private, args.contract, args.sha256) else 1)
