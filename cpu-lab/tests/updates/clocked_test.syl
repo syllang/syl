@@ -1,0 +1,19 @@
+use packages.updates.indexed.IndexedUpdate
+
+// The only clocked object owns the complete next value.
+cell ClockedUpdateTest(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    en0: in Bit, addr0: in UInt<2>, data0: in UInt<2>, mask0: in UInt<2>,
+    en1: in Bit, addr1: in UInt<2>, data1: in UInt<2>, mask1: in UInt<2>,
+    rows: out [3] UInt<2>, conflict: out Bit, oob0: out Bit, oob1: out Bit,
+) {
+    reg state: [3] UInt<2> reset(rst, zero<[3] UInt<2>>())
+    signal updated: [3] UInt<2>
+    place IndexedUpdate<3, 2, 2, 2>(
+        old_rows: state, en0: en0, addr0: addr0, data0: data0, mask0: mask0,
+        en1: en1, addr1: addr1, data1: data1, mask1: mask1,
+        new_rows: updated, conflict: conflict, oob0: oob0, oob1: oob1,
+    )
+    next state := updated
+    rows := state
+}
