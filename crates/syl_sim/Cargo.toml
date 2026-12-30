@@ -10,6 +10,9 @@ repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 
+[features]
+aot = []
+
 [dependencies]
 cranelift-codegen = "0.121.2"
 cranelift-frontend = "0.121.2"

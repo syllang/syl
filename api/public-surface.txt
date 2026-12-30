@@ -3842,6 +3842,7 @@ syl_sim|method|syl_sim::jit_cpu::step::JitStepper::restart|fn(self: &mut Self)
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::reuse_counts|fn(self: &Self) -> (u64, u64)
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::settle_requests|fn(self: &mut Self)
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::settle|fn(self: &mut Self)
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::with_aot|fn(d: &SimDesign, requests: Option<&[SignalId]>, cache: &Path) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::with_options|fn(d: &SimDesign, requests: Option<&[SignalId]>, options: JitStepOptions) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::with_requests|fn(design: &SimDesign, outputs: &[SignalId]) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::live::MemoryPaths::new|fn(design: &SimDesign) -> Self

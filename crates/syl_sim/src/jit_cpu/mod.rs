@@ -28,7 +28,7 @@ fn invalid(e: impl std::fmt::Display) -> RuntimeError {
     RuntimeError::Invalid(format!("cpu-jit: {e}"))
 }
 
-fn native_module(p: &FastProgram) -> Result<JITModule, RuntimeError> {
+fn validate_plane(p: &FastProgram) -> Result<(), RuntimeError> {
     if p.slots > i32::MAX as usize / 8 - 2 {
         return Err(invalid("state exceeds native address displacement"));
     }
@@ -46,6 +46,11 @@ fn native_module(p: &FastProgram) -> Result<JITModule, RuntimeError> {
             return Err(invalid("invalid word-plane address"));
         }
     }
+    Ok(())
+}
+
+fn native_module(p: &FastProgram) -> Result<JITModule, RuntimeError> {
+    validate_plane(p)?;
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(invalid)?;
     let isa = cranelift_native::builder()

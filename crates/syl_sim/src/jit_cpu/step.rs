@@ -1,9 +1,11 @@
 //! Host-driven simulation. Generated settle functions never run edge operations.
+#[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+mod aot;
 mod reuse;
 use super::*;
 use crate::{HwDirection, SignalId, fast_cpu::kernel::FastOp};
 use cranelift_module::FuncId;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 type Phase = unsafe extern "C" fn(*mut u64) -> u64;
 
@@ -60,6 +62,8 @@ pub struct JitStepOptions {
 /// Construction forces native compilation. Drive inputs, settle, and read outputs as
 /// often as needed before each commit. The clock is managed by the simulator.
 pub struct JitStepper {
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    library: Option<aot::Library>,
     module: Option<JITModule>,
     requests: Option<Phase>,
     reuse: Option<reuse::Cache>,
@@ -81,7 +85,9 @@ pub struct JitStepper {
 impl Drop for JitStepper {
     fn drop(&mut self) {
         // SAFETY: no entry point escapes this object.
-        unsafe { self.module.take().unwrap().free_memory() }
+        if let Some(module) = self.module.take() {
+            unsafe { module.free_memory() }
+        }
     }
 }
 
@@ -103,6 +109,30 @@ impl JitStepper {
         d: &SimDesign,
         requests: Option<&[SignalId]>,
         options: JitStepOptions,
+    ) -> Result<Self, RuntimeError> {
+        Self::build(d, requests, options, None)
+    }
+
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    /// Linux-only experiment. Compile and cache a host-native word program.
+    ///
+    /// # Safety
+    /// The cache directory, its ancestors and contents must remain trusted.
+    /// The host compiler, toolchain environment and generated shared libraries
+    /// execute with the caller's privileges.
+    pub unsafe fn with_aot(
+        d: &SimDesign,
+        requests: Option<&[SignalId]>,
+        cache: &Path,
+    ) -> Result<Self, RuntimeError> {
+        Self::build(d, requests, JitStepOptions::default(), Some(cache))
+    }
+
+    fn build(
+        d: &SimDesign,
+        requests: Option<&[SignalId]>,
+        options: JitStepOptions,
+        _cache: Option<&Path>,
     ) -> Result<Self, RuntimeError> {
         if options.reuse && (requests.is_none_or(|ports| ports.is_empty()) || options.sparse) {
             return Err(invalid(
@@ -173,6 +203,40 @@ impl JitStepper {
             }
             ops
         };
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        if let Some(cache) = _cache {
+            validate_plane(&p)?;
+            let program = aot::compile(
+                cache,
+                &p,
+                requests.map(|_| request_words.as_slice()),
+                &outputs,
+                &edge_ops,
+                &edge_inputs,
+                &state,
+            )?;
+            let mut sim = Self {
+                library: Some(program.library),
+                module: None,
+                requests: program.requests,
+                full: program.full,
+                edge: program.edge,
+                bytes: program.bytes,
+                reuse: None,
+                names,
+                ports,
+                clock: p.clock,
+                initial: p.initial,
+                plane: vec![0; p.slots],
+                prefix: 0,
+                count_pending: false,
+                status: Status::Dirty,
+                cycle: 0,
+                failure: None,
+            };
+            sim.restart();
+            return Ok(sim);
+        }
         let mut module = native_module(&p)?;
         let mut bytes = 0;
         let mut build = || {
@@ -262,6 +326,8 @@ impl JitStepper {
             }),
             full: phase(full),
             edge: phase(edge),
+            #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+            library: None,
             module: Some(module),
             bytes,
             names,
@@ -318,10 +384,14 @@ impl JitStepper {
     }
 
     pub fn backend(&self) -> &'static str {
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        if self.library.is_some() {
+            return "cpu-aot";
+        }
         "cpu-jit"
     }
 
-    /// Sum of emitted machine code buffer sizes, excluding allocator overhead.
+    /// Sum of JIT machine code sizes or the shared object's .text size for AOT.
     pub fn code_bytes(&self) -> usize {
         self.bytes
     }
@@ -376,7 +446,7 @@ impl JitStepper {
 
     #[inline]
     fn run(&mut self, phase: Phase) -> u64 {
-        // SAFETY: native_module checked static offsets, generated RAM accesses
+        // SAFETY: validate_plane checked static offsets, generated RAM accesses
         // guard dynamic indices, and the plane is exclusively owned for the call.
         // Instrumented code addresses four reserved words immediately before
         // the base pointer. Both regions are in the same allocation.
