@@ -13,8 +13,10 @@ import events
 from oracle import Dma, Machine, Violation, frames
 
 PROFILES = {
-    "V0": [dict(LATENCY=1), dict(LATENCY=3), dict(LATENCY=3, RF=1, ADD1=False)],
-    "P0": [dict(LATENCY=1), dict(LATENCY=3), dict(LATENCY=3, RF=1, ADD1=False)],
+    "V0": [dict(LATENCY=1), dict(LATENCY=3), dict(LATENCY=3, RF=1, ADD1=False),
+           dict(LATENCY=3, ADD0=False, ADD1=True)],
+    "P0": [dict(LATENCY=1), dict(LATENCY=3), dict(LATENCY=3, RF=1, ADD1=False),
+           dict(LATENCY=3, ADD0=False, ADD1=True)],
     "DmaTop": [dict(N=2, RR=True, L=1), dict(N=3, RR=False, L=3)],
 }
 

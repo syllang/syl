@@ -1,5 +1,36 @@
 # A · Hand-wired execution and DMA
 
+## Installed SDK
+
+Use a new directory for the project. Replace the SDK path below with
+the installation prefix. The immutable host directories remain linked to
+the installed SDK. Edit `manual/bindings` and `extensions` in the project.
+
+```sh
+sdk=/absolute/path/to/sdk
+work=$(mktemp -d)/project
+python3 "$sdk/install.py" init A "$work"
+cd "$work"
+export SYLC="$sdk/bin/sylc"
+"$SYLC" check --package-root manual --package-root . cores/inorder/v0.syl --top V0 --param LATENCY=3
+"$SYLC" check --package-root manual --package-root . cores/ooo/p0.syl --top P0 --param LATENCY=3
+"$SYLC" check --package-root manual --package-root . manual/bindings/d.syl --top DmaTop --param N=3
+"$SYLC" emit --package-root manual --package-root . cores/ooo/p0.syl --top P0 \
+    --param ADD0=false --param ADD1=true --source-map p0.json --out p0.sv
+```
+
+The first root provides `bindings.v0` and `bindings.p0`. The second
+provides the dependencies. Change the RV32 match in `manual/bindings/v0.syl`
+or the matching map in `extensions/fx.syl`. For LA32R use
+`manual/bindings/p0.syl`'s `p_extension` map. It returns 0 for no
+match, then 1 through 5 for ADD4, division, CFU0, CFU1 and MUL.W.
+Keep patterns disjoint from the base ISA and from one another.
+Removing ADD0 and keeping ADD1 routes a lone head ADD4 to the second
+installation. Disabling both removes the packed arithmetic.
+For DMA adjust N, RR and L at `DmaTop`.
+
+## Repository tests
+
 The public entry points are ordinary Syl cells. Run the following from the
 repository root with Python 3.10+, Icarus Verilog (`iverilog`, `vvp`) and a
 built `sylc`. Use a fresh output directory. The closed-loop suite uses the
@@ -52,6 +83,7 @@ done
   [KillableMulLo](../packages/mul/killable_mul_lo.syl). The host passes the
   parameter unchanged. Profiles 0 and 1 change only latency from 1 to 3.
   Profile 2 also selects a synchronous read and removes ADD1.
+  Profile 3 removes ADD0 while keeping ADD1 with combinational reads.
 * Each CPU separately wires [FreezeDiv and two CountCfu instances](../extensions/fx.syl).
   CFU permission depends on the host issuing only at the retirement head.
   The two counters have separate command, response and local reset pins.

@@ -3,9 +3,20 @@ use extensions.fx.FreezeDiv
 use extensions.fx.CountCfu
 use extensions.fx.add4
 
+// LA32R experimental op classes, independent of operand and destination bits.
+map p_extension(w: UInt<32>) -> UInt<3> = select priority {
+    (w and 0xffff8000) eq 0xfc000000 => 1,
+    (w and 0xffff8000) eq 0xfc008000 => 2,
+    (w and 0xffff8000) eq 0xfc010000 => 3,
+    (w and 0xffff8000) eq 0xfc018000 => 4,
+    (w and 0xffff8000) eq 0x001c0000 => 5,
+    default => 0,
+}
+
 // The host owns allocation and permits only one issue per cycle. Independent
 // response slots may become ready together and share a single result bus.
-cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true>(
+cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true,
+    ADD0: bool = true, ADD1: bool = true>(
     clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
     flush: in Bit, advance: in Bit,
     valid: in Bit, ready: out Bit, tag: in UInt<32>,
@@ -89,7 +100,12 @@ cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true>(
     let take_alu = take1 and not valid1
     let space = not pending or take_alu
     let enqueue = run and valid and space and not (mul or freeze or cfu0 or cfu1)
-    let simple = select priority { add4_en => add4(lhs, rhs), default => alu, }
+    signal simple: UInt<32>
+    if ADD0 || ADD1 {
+        simple := select priority { add4_en => add4(lhs, rhs), default => alu, }
+    } else {
+        simple := alu
+    }
     next pending := enqueue or (run and pending and not take_alu)
     next identity := select priority { enqueue => tag, default => identity, }
     next value := select priority { enqueue => simple, default => value, }
