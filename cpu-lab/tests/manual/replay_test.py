@@ -34,10 +34,11 @@ def stage(folder, top, params, fault=None):
     name = f"bindings/{binding}.syl"
     shutil.copyfile(LAB / "manual" / name, root / name)
     if fault:
-        old, new = fault
-        code = (root / name).read_text()
+        old, new, *override = fault
+        target = root / (override[0] if override else name)
+        code = target.read_text()
         assert code.count(old) == 1
-        (root / name).write_text(code.replace(old, new))
+        target.write_text(code.replace(old, new))
     args = ["--package-root", "src", f"src/{source}", "--top", top]
     for key, value in params.items():
         args.extend(["--param", f"{key}={str(value).lower()}"])
@@ -48,7 +49,10 @@ def stage(folder, top, params, fault=None):
     for module in (top, *modules):
         assert any(s["kind"] == "module" and s["source"]["end_byte"] > s["source"]["start_byte"]
                    for s in symbols[module]), f"missing module location for {module}"
-    for path in (root / name, root / source):
+    mapped = [root / name, root / source]
+    if top != "DmaTop":
+        mapped += [root / "packages/mul/killable_mul_lo.syl", root / "extensions/fx.syl"]
+    for path in mapped:
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         assert any(s["sha256"] == digest and s["uri"] == path.as_uri() for s in index["sources"])
     return args

@@ -90,3 +90,7 @@ P0 exposes next PC directly.
   destinations by four must fail the address check. Fault cases retain
   the mutated source, stimulus and `fault.json`. Only normal cases write
   the two waveforms.
+* The two timing faults change only the internal pipeline in a private
+  multiplier copy. Both hosts still request latency three. A two-stage
+  implementation must fail at issue + 2, and a four-stage implementation
+  at issue + 3, before the delayed result can arrive.

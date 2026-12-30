@@ -209,6 +209,30 @@ def fault_test(folder, top, params):
     print(top, "detected", report["code"], flush=True)
 
 
+def timing_fault(folder, top, delta):
+    # Keep the declared latency at three. Change only the actual depth
+    # inside a private copy of the shared multiplier.
+    fault = ("place MulLoDelay<WIDTH, LATENCY>", f"place MulLoDelay<WIDTH, {3 + delta}>",
+             "packages/mul/killable_mul_lo.syl")
+    params = dict(LATENCY=3)
+    cmd = stage(folder, top, params, fault=fault)
+    with Native(folder, top, cmd) as sim:
+        try:
+            cpu(sim, params)
+        except AssertionError as exc:
+            cycle, code, token = exc.args[0]
+            issue_pin = "mul_issue" if top == "V0" else "issue_mul"
+            issue, = [i for i, edge in enumerate(sim.steps[::2])
+                      if edge["expect"].get(issue_pin) == "1"]
+            assert cycle == issue + (2 if delta < 0 else 3), (issue, cycle)
+            assert code == ("early result" if delta < 0 else "missing result")
+            report = dict(code=code, cycle=cycle, issue=issue, token=token, delta=delta)
+        else:
+            raise AssertionError(f"missed {top} timing fault {delta}")
+    (folder / "fault.json").write_text(json.dumps(report, indent=2))
+    print(top, "detected", report, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
@@ -231,6 +255,9 @@ def main():
             print(summary, flush=True)
         if args.faults:
             fault_test(args.out.resolve() / f"{top}-fault", top, configs[0])
+            if top != "DmaTop":
+                timing_fault(args.out.resolve() / f"{top}-early", top, -1)
+                timing_fault(args.out.resolve() / f"{top}-late", top, 1)
 
 
 if __name__ == "__main__":
