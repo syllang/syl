@@ -16,14 +16,16 @@ cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true>(
     cmd_valid0: out Bit, count0: out UInt<32>, cmd_valid1: out Bit, count1: out UInt<32>,
     result_valid: out Bit, result_tag: out UInt<32>, result: out UInt<32>,
 ) {
+    signal high: Bit := 1
+    signal low: Bit := 0
     signal m_ready: Bit
     signal m_valid: Bit
     signal m_tag: UInt<32>
     signal m_data: UInt<32>
     place KillableMulLo<32, LATENCY>(
         clk: clk, rst: rst, req_valid: valid and mul, req_token: tag,
-        req_lhs: lhs, req_rhs: rhs, kill_valid: 0, kill_token: 0,
-        stall: 0, flush: flush, rsp_ready: 1, req_ready: m_ready,
+        req_lhs: lhs, req_rhs: rhs, kill_valid: low, kill_token: 0,
+        stall: low, flush: flush, rsp_ready: high, req_ready: m_ready,
         rsp_valid: m_valid, rsp_token: m_tag, rsp_value: m_data,
     )
 
@@ -45,7 +47,7 @@ cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true>(
     if CFU0 {
         place CountCfu<32>(
             clk: clk, rst: rst, valid: valid and cfu0, tag: tag,
-            lhs: lhs, rhs: rhs, kill: flush, permit: 1, local_reset: local_reset0,
+            lhs: lhs, rhs: rhs, kill: flush, permit: high, local_reset: local_reset0,
             cmd_ready: cmd_ready0, respond: respond0, out_ready: take0,
             cmd_valid: cmd_valid0, count: count0, ready: can0,
             out_valid: valid0, out_tag: tag0, result: data0,
@@ -66,7 +68,7 @@ cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true>(
     if CFU1 {
         place CountCfu<32>(
             clk: clk, rst: rst, valid: valid and cfu1, tag: tag,
-            lhs: lhs, rhs: rhs, kill: flush, permit: 1, local_reset: local_reset1,
+            lhs: lhs, rhs: rhs, kill: flush, permit: high, local_reset: local_reset1,
             cmd_ready: cmd_ready1, respond: respond1, out_ready: take1,
             cmd_valid: cmd_valid1, count: count1, ready: can1,
             out_valid: valid1, out_tag: tag1, result: data1,

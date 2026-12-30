@@ -38,6 +38,8 @@ cell V0Units<LATENCY: nat, ADD0: bool, ADD1: bool, CFU0: bool, CFU1: bool>(
     let quotient = is_freeze(insn0)
     mul := product
     div := quotient
+    signal high: Bit := 1
+    signal low: Bit := 0
     signal m_req_ready: Bit
     signal m_valid: Bit
     signal m_token: UInt<32>
@@ -45,8 +47,8 @@ cell V0Units<LATENCY: nat, ADD0: bool, ADD1: bool, CFU0: bool, CFU1: bool>(
     place KillableMulLo<32, LATENCY>(
         req_ready: m_req_ready, rsp_valid: m_valid, rsp_token: m_token, rsp_value: m_value,
         clk: clk, rst: rst, req_valid: start and product, req_token: tag,
-        req_lhs: lhs, req_rhs: rhs, kill_valid: 0, kill_token: 0,
-        stall: freeze, flush: flush, rsp_ready: 1,
+        req_lhs: lhs, req_rhs: rhs, kill_valid: low, kill_token: 0,
+        stall: freeze, flush: flush, rsp_ready: high,
     )
     signal d_ready: Bit
     signal d_valid: Bit
@@ -55,7 +57,7 @@ cell V0Units<LATENCY: nat, ADD0: bool, ADD1: bool, CFU0: bool, CFU1: bool>(
     place FreezeDiv<32>(
         ready: d_ready, out_valid: d_valid, out_tag: d_tag, result: d_result,
         clk: clk, rst: rst, valid: start and quotient, tag: tag,
-        lhs: lhs, rhs: rhs, advance: not freeze, kill: flush, out_ready: 1,
+        lhs: lhs, rhs: rhs, advance: not freeze, kill: flush, out_ready: high,
     )
 
     signal left: Bit
@@ -72,8 +74,8 @@ cell V0Units<LATENCY: nat, ADD0: bool, ADD1: bool, CFU0: bool, CFU1: bool>(
         left := is_cfu(insn0)
         place CountCfu<32>(
             clk: clk, rst: rst, valid: start and left, tag: tag,
-            lhs: lhs, rhs: rhs, kill: flush, permit: 1, local_reset: local_reset0,
-            cmd_ready: cmd_ready0, respond: respond0, out_ready: 1,
+            lhs: lhs, rhs: rhs, kill: flush, permit: high, local_reset: local_reset0,
+            cmd_ready: cmd_ready0, respond: respond0, out_ready: high,
             cmd_valid: cmd_valid0, count: count0, ready: can0,
             out_valid: valid0, out_tag: tag0, result: data0,
         )
@@ -90,8 +92,8 @@ cell V0Units<LATENCY: nat, ADD0: bool, ADD1: bool, CFU0: bool, CFU1: bool>(
         right := (insn0 and 0xfe00707f) eq 0x0200200b
         place CountCfu<32>(
             clk: clk, rst: rst, valid: start and right, tag: tag,
-            lhs: lhs, rhs: rhs, kill: flush, permit: 1, local_reset: local_reset1,
-            cmd_ready: cmd_ready1, respond: respond1, out_ready: 1,
+            lhs: lhs, rhs: rhs, kill: flush, permit: high, local_reset: local_reset1,
+            cmd_ready: cmd_ready1, respond: respond1, out_ready: high,
             cmd_valid: cmd_valid1, count: count1, ready: can1,
             out_valid: valid1, out_tag: tag1, result: data1,
         )
