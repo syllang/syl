@@ -127,7 +127,11 @@ impl SylDatabase {
                     }
                 })))
             }
-            #[cfg(not(test))]
+            #[cfg(all(not(test), feature = "perf-trace"))]
+            {
+                traced_storage()
+            }
+            #[cfg(all(not(test), not(feature = "perf-trace")))]
             {
                 salsa::Storage::new(None)
             }
@@ -148,6 +152,29 @@ impl SylDatabase {
             .filter(|line| line.contains(needle))
             .count()
     }
+}
+
+/// Opt-in process-wide timestamps let a probe compare generations of the
+/// database. Keep the callback out of normal builds and timing samples.
+#[cfg(all(not(test), feature = "perf-trace"))]
+fn traced_storage() -> salsa::Storage<SylDatabase> {
+    use std::{sync::OnceLock, time::Instant};
+    static START: OnceLock<Instant> = OnceLock::new();
+
+    if std::env::var("SYL_QUERY_TRACE").as_deref() != Ok("1") {
+        return salsa::Storage::new(None);
+    }
+    let start = START.get_or_init(Instant::now);
+    salsa::Storage::new(Some(Box::new(move |event| {
+        if let salsa::EventKind::WillExecute { database_key } = event.kind {
+            let row = serde_json::json!({
+                "event": "will_execute",
+                "elapsed_ns": start.elapsed().as_nanos(),
+                "query": format!("{database_key:?}"),
+            });
+            eprintln!("SYL_QUERY_TRACE {row}");
+        }
+    })))
 }
 
 impl fmt::Debug for SylDatabase {
