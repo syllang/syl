@@ -99,3 +99,46 @@ async fn focused_cursor_requests_observe_utf16_overlays_and_explicit_choices() {
     .await;
     assert_eq!(miss["result"]["kind"], "noSignal");
 }
+
+#[tokio::test]
+async fn saved_instance_pins_effective_width_and_unsaved_sources() {
+    use syl_session::instance::{Instance, InstanceMode, parse_parameters};
+
+    let text = "cell Top<W: nat = 4>(d: in UInt<W>) -> q: UInt<W> { q := d }";
+    let mut client = open(text).await;
+    let snapshot = client.host.lock().await.snapshot().unwrap();
+    let saved = Instance::resolve(
+        &snapshot,
+        None,
+        "Top",
+        &parse_parameters(&["W=7".into()]).unwrap(),
+        InstanceMode::Concrete,
+    )
+    .unwrap();
+    let mut args = json!({"instance":saved,"signal":"q","focus":true});
+    let response = inspect(&mut client, 2, args.clone()).await;
+    let report = &response["result"]["inspection"];
+    assert_eq!(report["signals"][0]["width"], 7, "{response}");
+
+    let mut conflict = args.clone();
+    conflict["top"] = json!("Top");
+    let reply = inspect(&mut client, 3, conflict).await;
+    assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    let mut malformed = args.clone();
+    malformed["instance"]["debug"] = json!("extension");
+    let reply = inspect(&mut client, 4, malformed).await;
+    assert_eq!(reply["error"]["code"], -32602, "{reply}");
+
+    client
+        .send(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":URI,"version":2},
+                "contentChanges":[{"text":format!("{text}\n// moved")}]
+            }}),
+        )
+        .await;
+    client.settle().await;
+    args["textDocument"] = json!({"uri":URI,"version":2});
+    let stale = inspect(&mut client, 5, args).await;
+    assert_eq!(stale["error"]["code"], -32801, "{stale}");
+}

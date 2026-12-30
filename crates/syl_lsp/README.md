@@ -113,3 +113,14 @@ Editor handlers release the host lock after taking a snapshot and execute querie
 on the blocking pool. A newer request in the same capability cancels its predecessor;
 dropping a request also cancels its query token. Cancelled results are not returned
 as successful responses. Signature help triggers on `(`, `,`, and `:`.
+
+### Saved hardware instances
+
+When `experimental.sylInspectInstance.version` is 1, pass a concrete
+[instance v1](../../api/instance-v1.schema.json) object as `instance` in
+`syl/inspect`. Omit `top` and `parameters`. Signal, position and focus options
+remain available. The standalone source set in the editor must match the
+saved design, including unsaved changes. A mismatch returns `-32801`.
+Rebuild the instance before retrying. This mode accepts standalone designs
+without memory images. Verify projects with manifests, locked dependencies
+or resources through `sylc inspect --instance` in the trusted project.
