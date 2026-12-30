@@ -4,6 +4,7 @@ from pathlib import Path
 
 from test_pair import pair_test
 from test_clients import client_test, config_test
+from test_target import target_test, board_test
 
 
 def main():
@@ -16,6 +17,8 @@ def main():
         pair_test(args.out, width, bits, args.seed + int(width == 64))
         for top in ("BusClient", "WishboneClient", "TileLinkClient"):
             client_test(args.out, top, width)
+    target_test(args.out)
+    board_test(args.out)
     config_test()
 
 

@@ -11,7 +11,7 @@ SYLC = os.getenv("SYLC", "sylc")
 class Sim:
     def __init__(self, directory, top, source, **params):
         self.top = top
-        self.path = directory / (top + "-" + "-".join(map(str, params.values())))
+        self.path = directory / ("-".join([top, *map(str, params.values())]))
         self.path.mkdir(parents=True, exist_ok=True)
         self.args = ["--package-root", str(ROOT), "--top", top, str(ROOT / source)]
         for key, value in params.items():
