@@ -401,19 +401,26 @@ fn assembly_endpoints_follow_imported_predicate_references() {
     let op = "map active(w: UInt<32>) -> Bit = (w and 0x7f) eq 0x0b";
     let top = "use op.active
 @assembly()
-@disjoint(active, active)
+@partition(active, word, active, 1)
 @offer(k, valid)
 @request(k, matched)
-cell Top(word: in UInt<32>, matched: out Bit) { signal valid: Bit := active(word) }";
+cell Top(word: in UInt<32>, matched: out Bit) { signal valid: Bit := custom(word) }
+map custom(w: UInt<32>) -> Bit = (w and 0x7f) eq 0x2b";
     let (s, uris) = workspace(&[("op", op), ("top", top)]);
-    let p = position(top, "active)");
+    let p = position(top, "active, 1");
     let def = s.definition_at(&uris[1], p).unwrap();
     assert_eq!(def.uri, uris[0]);
     assert_eq!(def.range.start, position(op, "active("));
     let edits = s.rename_at(&uris[1], p, "renamed").unwrap().unwrap();
     assert_eq!(edits.changes[&uris[0]].len(), 1);
-    assert_eq!(edits.changes[&uris[1]].len(), 3);
+    assert_eq!(edits.changes[&uris[1]].len(), 2);
     assert_eq!(edits.changes[&uris[1]][1].range.start, p);
+    let port = position(top, "word, active");
+    assert_eq!(
+        s.definition_at(&uris[1], port).unwrap().range.start,
+        position(top, "word: in")
+    );
+    assert_eq!(s.references_at(&uris[1], port, true).len(), 3);
 }
 
 #[test]

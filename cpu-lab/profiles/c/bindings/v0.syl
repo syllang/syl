@@ -17,13 +17,8 @@ struct OperandPolicy { capacity: nat, rank: nat }
 const shared_pair = OperandPolicy { capacity: 1 + 1, rank: 0 }
 
 @assembly()
-@partition(decode, 6)
-@disjoint(decode, simple)
-@disjoint(decode, is_mul)
-@disjoint(decode, is_add4)
-@disjoint(decode, is_freeze)
-@disjoint(decode, is_cfu)
-@disjoint(decode, is_cfu1)
+@partition(decode, insn0, simple, 5)
+@partition(secondary, insn1, simple, 1)
 @offer(operand_a, lhs, shared_pair)
 @request(operand_a, multiply.req_lhs)
 @request(operand_a, divide.lhs)

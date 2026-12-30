@@ -55,6 +55,29 @@ fn segments<'a>(
         for attr in &cell.attrs {
             // These declaration references live outside the cell's body.
             // The resource key itself is never a reference to a local.
+            if attr.name == "partition" && attr.args.len() == 4 {
+                for index in [1, 2] {
+                    let span = attr.args[index].span;
+                    if cursor.is_some_and(|pos| !ident_span::contains(span, pos)) {
+                        continue;
+                    }
+                    let mut choices = design
+                        .visible_def_ids(owner)
+                        .into_iter()
+                        .filter_map(|id| design.def(id))
+                        .filter(|d| matches!(d.kind, HirDefKind::Map))
+                        .map(|d| (Target::Def(d.id), d.name.as_str()))
+                        .collect::<Vec<_>>();
+                    if index == 1 {
+                        choices.extend(
+                            ports(design, owner, HirPortDirection::In)
+                                .map(|p| (Target::Local(p.id), p.name.as_str())),
+                        );
+                    }
+                    out.push(Segment { span, choices });
+                }
+                continue;
+            }
             let declaration = match attr.name.as_str() {
                 "offer" => attr.args.get(2).map(|arg| (arg, HirDefKind::Const)),
                 "disjoint" => attr.args.get(1).map(|arg| (arg, HirDefKind::Map)),
