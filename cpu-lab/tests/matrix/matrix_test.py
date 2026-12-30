@@ -3,6 +3,7 @@
 
 import argparse
 import json
+from itertools import zip_longest
 from pathlib import Path
 import sys
 import tempfile
@@ -113,9 +114,30 @@ def paired(base, changed):
                           'isolation', run, phase, key, row['cycle'])
 
 
+def differences(first, other):
+    # Cross-candidate pin equality is diagnostic. Each run has already passed
+    # the independent oracle. Inactive payloads can legally differ.
+    for i, (left, right) in enumerate(zip_longest(first, other)):
+        if left is None or right is None:
+            yield dict(cycle=i, phase='tail', left=left, right=right)
+            continue
+        for phase in ('drive', 'pre', 'post'):
+            for key in sorted(left[phase].keys() | right[phase].keys()):
+                a, b = left[phase].get(key), right[phase].get(key)
+                if a != b:
+                    gate = {'mul_tag': 'mul_done', 'req_id': 'req_valid',
+                            'req_data': 'req_valid', 'req_addr': 'req_valid',
+                            'req_write': 'req_valid'}.get(key)
+                    inactive = (gate is not None and left[phase].get(gate) == 0
+                                and right[phase].get(gate) == 0)
+                    yield dict(cycle=i, phase=phase, signal=key, left=a, right=b,
+                               inactive=inactive, before_reset=i == 0 and phase == 'pre')
+
+
 def audit(opts):
     sys.path[:0] = [str(opts.lab), str(opts.lab/'tests')]
-    index, images = {}, {}
+    index, images, first_runs = {}, {}, {}
+    comparisons = {}
     for candidate in opts.candidate or 'ABC':
         for host in opts.host or HOSTS:
             key = f'{candidate}-{host}'
@@ -143,6 +165,12 @@ def audit(opts):
                         orders.add(declaration)
                 if variant in ('single', 'fixed') and candidate != 'A':
                     paired(base, out)
+                if variant in variants(host):
+                    samples = rows(out/'rtl/sv.jsonl')
+                    previous, trace = first_runs.setdefault((host, variant), (candidate, samples))
+                    if previous != candidate and opts.deltas:
+                        details = list(differences(trace, samples))
+                        comparisons[f'{previous}-{candidate}-{host}-{variant}'] = details
                 if variant in ('base', 'slow'):
                     count += mutations(out, host, config, opts.seed)
                 if host != 'D':
@@ -151,6 +179,9 @@ def audit(opts):
                 records[variant] = dict(trace=fingerprint, endpoint=digest((out/'endpoint.json').read_bytes()))
             index[key] = dict(runs=records, mutations=count, permutations=max(0, len(orders)-1))
             print(key, len(cases), 'runs', count, 'faults', flush=True)
+    if opts.deltas:
+        with opts.deltas.open('x') as stream:
+            print(json.dumps(comparisons, sort_keys=True, indent=2), file=stream)
     if opts.index:
         with opts.index.open('x') as stream:
             print(json.dumps(index, sort_keys=True, indent=2), file=stream)
@@ -165,4 +196,5 @@ if __name__ == '__main__':
     parser.add_argument('--permutations', type=int, default=20)
     parser.add_argument('--seed', type=int, default=20261230)
     parser.add_argument('--index', type=Path)
+    parser.add_argument('--deltas', type=Path)
     audit(parser.parse_args())

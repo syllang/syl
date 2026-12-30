@@ -88,3 +88,34 @@ specified failure kind and first site. The audit independently recomputes
 the architectural and bus checks, verifies every replayable fault and checks
 driver diagnostics. It can run offline without a compiler. Hidden evaluation,
 synthesis, tooling installation and product-level tests are separate gates.
+
+Pass `--deltas build/differences.json` to the audit for cross-candidate pin
+differences, including invalid payloads. Two implementations can expose
+different values on `mul_tag` while `mul_done` is low.
+
+## Circuit-level negative controls
+
+Run these after the matrix. They require Icarus and the saved run directories.
+
+```sh
+python3 -IB cpu-lab/tests/matrix/rtl_mutation_test.py build/matrix --out build/rtl-faults
+```
+
+Every host first recompiles the unmodified control and checks it against
+the original samples. A fresh copy of the generated RTL is built for each
+fault. All inputs are replayed from the original testbench. The checks
+consume both new edge samples directly from Icarus.
+
+* Cut or add a physical slot in the multiplier pipeline while advertising
+  three cycles to the host. Require the independent pending-token check
+  to catch the early completion or the absent completion on its due edge.
+* Drive the multiplication issue indication to X, suppress a real commit,
+  and remove one P0 wake in the host's output logic. Check the unknown
+  control and wake at the affected edge, and the first unmatched retirement
+  through the independent ISA stream.
+* Insert registers at the DMA boundary to replay an accepted write while
+  its ID is still outstanding. Separately drive request valid to X.
+
+The result directory keeps modified Verilog, compiler and simulator
+commands, sampled outputs, verdicts and event failure prefixes. There are
+four V0, five P0 and two DMA faults per candidate.
