@@ -2,21 +2,51 @@
 use super::{
     ident_span,
     member_completion::{receiver, text},
-    members::{member, typed_receiver},
+    members::member,
     references::{Site, add},
     signature_help::{active_call, generic_arguments_end, resolve_callee},
 };
 use crate::{CompletionItem, CompletionItemKind};
 use syl_hir::{DefId, HirDesign};
-use syl_sema::{HirAnalysis, HirFactId, TirAnalysis};
+use syl_sema::{HirAnalysis, HirFactId, TirAnalysis, tir::TirType};
 use syl_session::AnalysisSnapshot;
 use syl_span::Span;
 use syl_syntax::token::{Token, TokenKind as K};
 
-fn child(design: &HirDesign, owner: DefId, name: &str) -> Option<DefId> {
-    let bundle = design.bundles().get(&owner)?;
-    let decl = bundle.fields.iter().find(|f| f.name == name)?;
-    design.type_def_for_mir_type(owner, &decl.ty)
+// Keep the fully instantiated receiver across each dot. Map only the
+// resulting owner into the index's HIR arena for member lookup.
+#[derive(Clone)]
+struct Projection<'a> {
+    owner: DefId,
+    typed: Option<(&'a TirAnalysis, TirType)>,
+}
+
+impl<'a> Projection<'a> {
+    fn typed(design: &HirDesign, tir: &'a TirAnalysis, ty: TirType) -> Option<Self> {
+        let def = tir.design().hir().def(ty.definition()?)?;
+        let owner = *design.canonical_def_names().get(&def.canonical_path)?;
+        Some(Self {
+            owner,
+            typed: Some((tir, ty)),
+        })
+    }
+
+    fn base(design: &HirDesign, tir: &'a TirAnalysis, tokens: &[Token]) -> Option<Self> {
+        let span = tokens.first()?.span.join(tokens.last()?.span);
+        let expr = tir.design().hir().exprs().iter().find(|e| e.span == span)?;
+        let ty = tir.facts().types().ty(HirFactId::Expr(expr.id))?;
+        Self::typed(design, tir, ty.clone())
+    }
+
+    fn child(&self, design: &HirDesign, name: &str) -> Option<Self> {
+        if let Some((tir, ty)) = &self.typed {
+            return Self::typed(design, tir, tir.design().project_field(ty, name)?);
+        }
+        let bundle = design.bundles().get(&self.owner)?;
+        let decl = bundle.fields.iter().find(|f| f.name == name)?;
+        let owner = design.type_def_for_mir_type(self.owner, &decl.ty)?;
+        Some(Self { owner, typed: None })
+    }
 }
 
 // Top-level argument boundaries, including the slot currently being edited.
@@ -77,10 +107,16 @@ pub(super) fn complete(
     let slot = rest.iter().find(|r| r.start <= cut && cut <= r.end)?;
     let prefix = path(&tokens[slot.start..cut])?;
     let design = hir.design();
-    let mut id = receiver(hir, tir, module, &tokens[..base.end], cursor)?.id;
+    let mut projection = tir
+        .and_then(|tir| Projection::base(design, tir, &tokens[base.clone()]))
+        .or_else(|| {
+            let owner = receiver(hir, tir, module, &tokens[..base.end], cursor)?.id;
+            Some(Projection { owner, typed: None })
+        })?;
     for field in &prefix {
-        id = child(design, id, field)?;
+        projection = projection.child(design, field)?;
     }
+    let id = projection.owner;
     let mut used = Vec::new();
     for arg in rest.iter().filter(|r| *r != slot) {
         let arg = &tokens[arg.clone()];
@@ -148,20 +184,7 @@ pub(super) fn collect(
     let Some((base, rest)) = ranges.split_first() else {
         return;
     };
-    if base.is_empty() {
-        return;
-    }
-    let base = tokens[base.start].span.join(tokens[base.end - 1].span);
-    let Some(expr) = tir
-        .design()
-        .hir()
-        .exprs()
-        .iter()
-        .find(|expr| expr.span == base)
-    else {
-        return;
-    };
-    let Some(root) = typed_receiver(design, tir, HirFactId::Expr(expr.id)) else {
+    let Some(root) = Projection::base(design, tir, &tokens[base.clone()]) else {
         return;
     };
     for arg in rest {
@@ -172,16 +195,16 @@ pub(super) fn collect(
         let Some(fields) = path(&arg[..colon]) else {
             continue;
         };
-        let mut owner = root;
+        let mut projection = root.clone();
         for (field, token) in fields.into_iter().zip(arg.iter().step_by(2)) {
-            let Some(target) = member(design, owner, field, false) else {
+            let Some(target) = member(design, projection.owner, field, false) else {
                 break;
             };
             add(sites, target, Some(token.span), false);
-            let Some(inner) = child(design, owner, field) else {
+            let Some(inner) = projection.child(design, field) else {
                 break;
             };
-            owner = inner;
+            projection = inner;
         }
     }
 }

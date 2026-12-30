@@ -64,6 +64,12 @@ pub(crate) struct RemappedTirTables {
 }
 
 impl TirDesign {
+    /// Project a field with the receiver's actual generic arguments. Both
+    /// the input and returned type belong to this design's HIR arena.
+    pub fn project_field(&self, receiver: &TirType, field: &str) -> Option<TirType> {
+        super::TypePhaseChecker::new(self.hir.clone()).field_type_for(receiver, field)
+    }
+
     pub(crate) fn constant_nat(
         &self,
         owner: syl_hir::DefId,

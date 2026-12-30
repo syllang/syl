@@ -339,3 +339,35 @@ fn bundle_update_completion_and_rename_follow_the_base() {
         assert_eq!(edit.changes.values().map(Vec::len).sum::<usize>(), 2);
     }
 }
+
+#[test]
+fn update_labels_instantiate_generic_fields_in_maps_and_cells() {
+    use crate::AnalysisQueries;
+    let source = "bundle Flags { ready: Bit, fault: Bit }
+bundle Entry<W: nat, X> { tag: UInt<W>, flags: X }
+map changed<W: nat>(v: Entry<W, Flags>) -> Entry<W, Flags> =
+    update(v, flags.ready: v.flags.fault, flags.fault: v.flags.ready)
+cell T<W: nat>(v: in Entry<W, Flags>) -> result: Entry<W, Flags> {
+    result := update(changed<W>(v), flags.ready: 1, flags.fault: 0)
+}";
+    let (s, uri) = snapshot(source);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    let declaration = position(source, "ready: Bit");
+    let refs = s.references_at(&uri, declaration, true);
+    assert_eq!(refs.len(), 4, "{refs:?}");
+    for marker in ["ready: v.flags", "ready: 1"] {
+        let label = position(source, marker);
+        assert_eq!(
+            s.definition_at(&uri, label).unwrap().range.start,
+            declaration
+        );
+        assert_eq!(s.references_at(&uri, label, true), refs);
+        let rename = s.rename_at(&uri, label, "accepted").unwrap().unwrap();
+        assert_eq!(rename.changes.values().map(Vec::len).sum::<usize>(), 4);
+        let items = s.completions_at(&uri, label).items;
+        assert_eq!(
+            items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
+            ["ready"]
+        );
+    }
+}
