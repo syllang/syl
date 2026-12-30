@@ -47,12 +47,24 @@ _start:
     sraiw a2, t1, 7
     addiw a3, t1, 8
 #endif
-    beq a0, a1, 3f
-    blt a0, a1, 3f
-    bge a0, a1, 3f
-3:  bltu a1, a0, 4f
-    bgeu a1, a0, 4f
-4:  fence rw, rw
+    # Exercise both outcomes of every conditional branch. A taken
+    # branch must also prevent the wrong-path store from reaching RAM.
+    li t0, -1
+    li t1, 1
+    .macro outcomes op, lhs, rhs, other
+      \op \lhs, \rhs, 11f
+      sw zero, 0(sp)
+11:   \op \lhs, \other, 12f
+      addi t2, t2, 1
+12:
+    .endm
+    outcomes beq,  t0, t0, t1
+    outcomes bne,  t0, t1, t0
+    outcomes blt,  t0, t1, t0
+    outcomes bge,  t0, t0, t1
+    outcomes bltu, t1, t0, t1
+    outcomes bgeu, t1, t1, t0
+    fence rw, rw
     fence.i
     .option pop
 #ifdef ENABLE_C

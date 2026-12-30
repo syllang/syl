@@ -154,7 +154,7 @@ def simulate(folder, image, fault=0, turn=0, log="rtl.txt", fast=False):
     raise RuntimeError(proc.stdout[-800:])
 
 
-def check(folder, config, seed):
+def check(folder, config, seed, architecture_only=False):
     folder.mkdir(exist_ok=True)
     image = assemble(folder, config["X"], config["M"], config["C"], config["ADD4"], seed)
     expected = reference(image, config["X"])
@@ -164,6 +164,8 @@ def check(folder, config, seed):
     for idx, (a, b) in enumerate(zip_longest(expected, actual)):
         if a != b:
             raise AssertionError(f"{folder}, event {idx} expected {a}, observed {b}")
+    if architecture_only:
+        return dict(config=config, events=len(actual), **stats)
     assert stats["stalls"] and stats["misses"]
     assert bool(stats["hits"]) == config["CACHE"]
     assert bool(stats["predictions"]) == config["PREDICT"]
@@ -174,7 +176,7 @@ def check(folder, config, seed):
     return dict(config=config, events=len(actual), **stats)
 
 
-def main(out, seed, full):
+def main(out, seed, full, architecture_only):
     out.mkdir(exist_ok=True, parents=True)
     runs = []
     for x in [32, 64]:
@@ -183,7 +185,7 @@ def main(out, seed, full):
             (True, False, True, False, True), (False, True, False, True, True)]
         for fields in points:
             config = params(x, *fields, add4=fields[1])
-            stats = check(out/f"case{len(runs)}", config, seed)
+            stats = check(out/f"case{len(runs)}", config, seed, architecture_only)
             runs.append(stats)
             print(stats, flush=True)
     (out/"results.json").write_text(json.dumps(dict(seed=seed, runs=runs), indent=2)+"\n")
@@ -194,6 +196,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path)
     parser.add_argument("--seed", type=int, default=20261230)
     parser.add_argument("--full", action="store_true")
+    parser.add_argument("--architecture-only", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        main((args.out or Path(tmp)).resolve(), args.seed, args.full)
+        main((args.out or Path(tmp)).resolve(), args.seed, args.full, args.architecture_only)

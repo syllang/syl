@@ -99,3 +99,48 @@ For an exhaustive decoder check, run
 halfwords into emitted RTL, then compares original and expanded disassembly.
 LLVM's distinct spelling of hints and aliases is normalized. This check
 includes F/D encodings at expansion time, before extension availability checks.
+
+## Installing external fetch bindings
+
+Provide `predictor.syl`, `source.syl`, or both in your own directory.
+The installer copies the host and selected bindings into a new package
+root. Omitted roles use the defaults in `cores/riscv/bindings`. No core
+source is edited. Each replacement must implement the cell signature
+shown in the corresponding default file and be self-contained.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/custom"
+cp cpu-lab/tests/riscv/bindings/test_predictor.syl "$work/custom/predictor.syl"
+cp cpu-lab/tests/riscv/bindings/test_source.syl "$work/custom/source.syl"
+python3 -B cpu-lab/cores/riscv/install.py --bindings "$work/custom" --out "$work/pkg"
+sylc emit --package-root "$work/pkg" "$work/pkg/cores/riscv/v1.syl" \
+  --top V1 --param X=64 --out "$work/custom.sv"
+LAB="$work/pkg" SYLC=sylc python3 -B cpu-lab/tests/riscv/test_v1.py --architecture-only
+SYLC=sylc python3 -B cpu-lab/tests/riscv/test_install.py
+```
+
+`Predictor<X,PREDICT>` looks up p before the advance edge. Produce
+predict and destination using state, p and sequential only. With
+PREDICT=false, deassert predict. Train on advance and control using
+taken and resolved, with invalidate clearing history. The host counts
+every advance with predict as a prediction, and every difference between
+the chosen address and resolved as a miss. It gates the early lookup by
+the actual aligned address, so an alias cannot inject a wrong-path word.
+
+`InstructionSource<X,CACHE>` is the replaceable word provider. Return
+found/data for lookup and neighbor_ok/neighbor for following, both aligned
+byte addresses. Use the current state and these addresses only. A missing
+neighbor is legal. An accepted, nonfaulting external reply drives fill
+with word for lookup. Update state at the rising edge, prioritizing
+invalidation over fill. Both valid outputs must be low with CACHE=false.
+The host owns external bus handshakes, faults, redirects and split-word
+assembly. Do not depend combinationally on fill, word or invalidate when
+determining availability, as those inputs can depend on the bus request.
+
+The installation test checks both widths with the default pair, a global
+last-target predictor, a one-word source, and both replacements together.
+It verifies unchanged host bytes, the full architectural differential, and
+changed prediction and external fetch counts. The architecture-only option
+retains ISA, trap and bus assertions while omitting expectations specific
+to the default predictor, cache and pairing policy.
