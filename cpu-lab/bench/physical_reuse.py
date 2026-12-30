@@ -96,8 +96,57 @@ def reused_measurements(sample, current, top, config, seed, rows, yosys, nextpnr
         metrics = {name: previous[name] for name in RESOURCE_METRICS}
         return metrics, {
             "mode": "cited", "previous_trial": str(sample), "previous_inputs_sha256": inventory,
+            "previous_flow_sources_sha256": prior_flow_sources(sample),
             "rtl_sha256": rtl_sha, "sources": previous_sources, "top": top, "seed": seed,
             "drive_sha256": hashlib.sha256(drive).hexdigest(), **identity,
         }
     except (OSError, ValueError, KeyError, TypeError) as error:
         return None, {"mode": "measured", "previous_trial": str(sample), "reason": str(error)}
+
+
+def check_reference(root, report_path, case_names, manifest_sha, report_sha):
+    """Verify that the archived raw audit covers the exact sealed prior trials."""
+    manifest_path = root / "manifest.json"
+    require(digest(manifest_path) == manifest_sha and digest(report_path) == report_sha,
+            "previous manifest or raw audit hash changed")
+    manifest = read_json(manifest_path)
+    report = read_json(report_path)
+    require(report["complete"] and set(manifest["workloads"]) == set(case_names),
+            "previous measurement or raw audit is incomplete")
+    pairs = report["paired_samples"]
+    expected = set()
+    for case in case_names:
+        definition = manifest["workloads"][case]
+        require(definition.get("count", 7) == 7 and set(definition["variants"]) == {"A", "B", "C"},
+                "previous workload is not the registered seven-by-three matrix")
+        for index in range(1, 8):
+            records = {
+                name: read_json(root / case / f"{index:03d}-{name}" / "trial.json")
+                for name in ("A", "B", "C")
+            }
+            require(all(record["ok"] for record in records.values()), "previous trial failed")
+            for candidate in ("B", "C"):
+                row = f"{case}/{index:03d}-A-{candidate}"
+                expected.add(row)
+                traces = pairs.get(row, {})
+                require(set(traces) == {"native.jsonl", "rtl/sv.jsonl"},
+                        "previous raw audit omits a paired trace")
+                for relative, trace in traces.items():
+                    required = {
+                        name: records[name]["outputs"]["trial/" + relative]
+                        for name in ("A", candidate)
+                    }
+                    require(trace.get("defined") == 0 and trace.get("sha256") == required,
+                            "previous raw audit trace failed or is bound to other trials")
+    require(set(pairs) == expected, "previous raw audit contains unexpected pairs")
+    return manifest
+
+
+def prior_flow_sources(sample):
+    """Bind flow byte evidence back to the benchmark scripts inside the locked trial."""
+    inventory = read_json(sample.parent / "inputs.json")
+    hashes = {name: digest(sample / "inputs" / name)
+              for name in ("bench/cost.py", "bench/xc7.py", "bench/physical.py")}
+    require(all(inventory.get(name) == value for name, value in hashes.items()),
+            "previous flow source differs from its frozen input inventory")
+    return hashes

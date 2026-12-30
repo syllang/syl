@@ -20,6 +20,14 @@ class PhysicalReuseTest(unittest.TestCase):
             prior = sample / "inputs/trial"
             current = root / "current"
             current.mkdir()
+            previous_scripts = sample / "inputs/bench"
+            previous_scripts.mkdir(parents=True)
+            files = {}
+            for name in ("cost.py", "xc7.py", "physical.py"):
+                source = previous_scripts / name
+                source.write_text("fixed earlier source")
+                files["bench/" + name] = digest(source)
+            write_json(root / "inputs.json", files)
             for folder in ("rtl", "xc7", "ecp5"):
                 (prior / folder).mkdir(parents=True)
             tool = Path(sys.executable).resolve()

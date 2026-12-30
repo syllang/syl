@@ -2,11 +2,10 @@
 """Create the registered serial seven-trial A/B/C comparison manifest."""
 
 import argparse
-import json
 from pathlib import Path
 
 from meter import write_json
-from physical_reuse import RESOURCE_METRICS
+from physical_reuse import RESOURCE_METRICS, check_reference
 
 
 INPUTS = [
@@ -66,7 +65,7 @@ def make(identities, hosts, reuse_from=None):
             workload["outputs"] = [
                 "trial/design.sv", "trial/metrics.json", "trial/workload.json",
                 "trial/native.jsonl", "trial/rtl/sv.jsonl", "trial/endpoint.json",
-                "trial/physical-evidence.json", "trial/rebuildable_digests.json",
+                "trial/physical-evidence.json", "trial/rebuildable_digests.json", "trial/rtl/report.json",
             ]
             for variant in workload["variants"].values():
                 variant["argv"].extend(["--reuse-sample", str(reuse_from / case / "{sample}")])
@@ -81,6 +80,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--reuse-physical-from", type=Path)
     parser.add_argument("--physical-audit", type=Path)
+    parser.add_argument("--previous-manifest-sha256")
+    parser.add_argument("--physical-audit-sha256")
     args = parser.parse_args()
     identities = {name: getattr(args, "revision_" + name.lower()) for name in "ABC"}
     if any(len(value) != 40 or not all(c in "0123456789abcdef" for c in value) for value in identities.values()):
@@ -88,19 +89,24 @@ def main():
     if args.output.exists():
         parser.error("manifest already exists")
     prior = args.reuse_physical_from
+    lock_values = (args.physical_audit, args.previous_manifest_sha256, args.physical_audit_sha256)
+    cases = [f"{host}-{profile}" for host, profiles in HOSTS.items() for profile in profiles]
+    if prior is not None and not all(lock_values):
+        parser.error("provide the raw audit and both previous-source hashes for physical evidence reuse")
+    if prior is None and any(lock_values):
+        parser.error("previous physical evidence options require --reuse-physical-from")
+    manifest = make(identities, args.host or HOSTS, prior.resolve() if prior is not None else None)
     if prior is not None:
-        if args.physical_audit is None:
-            parser.error("provide the successful raw audit for --reuse-physical-from")
-        report = json.loads(args.physical_audit.read_bytes())
-        prior_manifest = json.loads((prior / "manifest.json").read_bytes())
-        if not report.get("complete") or prior_manifest.get("variants") != {
-            name: {"revision": value} for name, value in identities.items()
-        }:
-            parser.error("previous matrix audit or source revisions do not match")
-        prior = prior.resolve()
-    elif args.physical_audit is not None:
-        parser.error("--physical-audit requires --reuse-physical-from")
-    write_json(args.output, make(identities, args.host or HOSTS, prior))
+        audit_path = args.physical_audit.resolve()
+        locked = check_reference(prior.resolve(), audit_path, cases,
+                                 args.previous_manifest_sha256, args.physical_audit_sha256)
+        if locked["variants"] != manifest["variants"]:
+            parser.error("previous source revisions do not match")
+        manifest["physical_reference"] = {
+            "root": str(prior.resolve()), "manifest_sha256": args.previous_manifest_sha256,
+            "audit": str(audit_path), "audit_sha256": args.physical_audit_sha256,
+        }
+    write_json(args.output, manifest)
 
 
 if __name__ == "__main__":
