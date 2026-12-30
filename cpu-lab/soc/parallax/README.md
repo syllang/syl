@@ -146,3 +146,27 @@ byte count in each entry's upper 24 bits. Compare the response with
 expected.hex, preserving any extra bytes. Record actual memory readback
 separately. Board identification, programming and capture are outside
 these scripts.
+
+## Optional upstream experiment
+
+The direct traces above include unretired AGU outputs surviving a flush,
+a full queue with an invalid head and a store response coincident with the
+application of a flush snapshot. To test the hypotheses in isolation, use
+fresh output directories and the same pinned inputs.
+
+```sh
+probe=cpu-lab/tests/psoc/diagnostic_test.py
+python3 -IB "$probe" --limi "$LIMI" --out out/probe8
+python3 -IB "$probe" --limi "$LIMI" --scala-soc "$SCALA_SOC" --out out/probe32
+```
+
+The experiment checks the number of edit sites and writes only to the
+fresh directory. It uses the original board and UART with the selected
+CoreNSCSCC source, an accelerated UART divisor of 256 and four changes
+to the core copy. The modified build carries response state through
+flush, suppresses register-zero bypass, flushes the full AGU FIFO on the
+delayed flush edge and updates the wrap bit on transition to empty.
+Use `--omit response`, `--omit zero`, `--omit fifo` or `--omit empty`
+to exclude one change. See manifest.json for the source and experiment
+digests. These runs test hypotheses about a particular program and
+are excluded from the upstream baseline and performance comparisons.
