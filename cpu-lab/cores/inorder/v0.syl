@@ -1,0 +1,269 @@
+use cores.inorder.prefix.Prefix
+use bindings.v0.V0Units
+
+bundle Slot {
+    pc: UInt<32>, insn: UInt<32>, tag: UInt<32>, rd: UInt<5>,
+    value: UInt<32>, complete: Bit, trap: Bit,
+    mul: Bit, cfu0: Bit, cfu1: Bit,
+}
+
+bundle Operand {
+    value: UInt<32>, blocked: Bit, hit: Bit,
+}
+
+// Replicated 4R1W. A synchronous read samples the pre-write word. Save
+// the *same edge's* write separately to resolve read-old collisions.
+cell ReadOperand<RF: nat, BYPASS: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    src: in UInt<5>, write: in Bit, dest: in UInt<5>, data: in UInt<32>,
+    va: in Bit, a: in Slot, vb: in Bit, b: in Slot,
+) -> result: Operand {
+    mem words: [32] UInt<32>
+    reg written: UInt<32> reset(rst, 0)
+    mem_write(words, clk, write, dest, data)
+    next written := select priority {
+        write => written or (UInt<32>(1) << dest),
+        default => written,
+    }
+    signal rf_value: UInt<32>
+    signal collision: Bit
+    if RF == 1 {
+        signal old: UInt<32>
+        mem_read_sync(words, clk, 1, src, old)
+        reg wr: Bit reset(rst, 0)
+        reg address: UInt<5> reset(rst, 0)
+        reg value: UInt<32> reset(rst, 0)
+        next wr := write
+        next address := dest
+        next value := data
+        collision := wr and (src eq address)
+        rf_value := select priority {
+            collision => value,
+            written[src] => old,
+            default => 0,
+        }
+    } else {
+        collision := 0
+        rf_value := select priority { written[src] => words[src], default => 0, }
+    }
+    // Resolve age before readiness. A ready A cannot bypass a matching B.
+    let hit_b = vb and (src != 0) and (src eq b.rd)
+    let hit_a = va and (src != 0) and (src eq a.rd)
+    let match_any = hit_b or hit_a
+    signal available: Bit
+    if BYPASS {
+        available := select priority { hit_b => b.complete, default => a.complete, }
+    } else {
+        available := 0
+    }
+    signal picked: UInt<32> := select priority {
+        hit_b => b.value,
+        hit_a => a.value,
+        default => rf_value,
+    }
+    result := Operand {
+        value: picked, blocked: match_any and not available, hit: match_any or collision,
+    }
+}
+
+map immediate(i: UInt<32>) -> Bit = (i and 0x707f) eq 0x13
+map simple(i: UInt<32>) -> Bit = immediate(i) or ((i and 0xbe00707f) eq 0x33)
+map src_b(i: UInt<32>) -> UInt<5> =
+    select priority { immediate(i) => 0, default => i[24:20], }
+map alu(i: UInt<32>, x: UInt<32>, y: UInt<32>) -> UInt<32> =
+    select priority {
+        immediate(i) => x + sext<32>(i[31:20]),
+        i[30] => x - y,
+        default => x + y,
+    }
+
+// A completion may be consumed immediately or held across arbitrary WB
+// contention. Each result slot owns a reservation until retirement/kill.
+map update_slot(s: Slot, arrived: Bit, value: UInt<32>, abort: Bit) -> Slot =
+    Slot {
+        pc: s.pc, insn: s.insn, tag: s.tag, rd: s.rd,
+        value: select priority { arrived => value, default => s.value, },
+        complete: s.complete or arrived or abort, trap: s.trap or abort,
+        mul: s.mul, cfu0: s.cfu0, cfu1: s.cfu1,
+    }
+
+cell V0<LATENCY: nat = 1, RF: nat = 0, DUAL: bool = true, BYPASS: bool = true, ADD0: bool = true, ADD1: bool = true, CFU0: bool = true, CFU1: bool = true>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    v0: in Bit, pc0: in UInt<32>, insn0: in UInt<32>, take0: out Bit,
+    v1: in Bit, pc1: in UInt<32>, insn1: in UInt<32>, take1: out Bit,
+    freeze: in Bit, flush: in Bit, wb_ready: in Bit,
+    cmd_ready0: in Bit, respond0: in Bit, local_reset0: in Bit,
+    cmd_ready1: in Bit, respond1: in Bit, local_reset1: in Bit,
+    cmd_valid0: out Bit, count0: out UInt<32>, cmd_valid1: out Bit, count1: out UInt<32>,
+    retire: out Bit, pc: out UInt<32>, insn: out UInt<32>, rd: out UInt<5>, data: out UInt<32>, trap: out Bit, token: out UInt<32>,
+    issue0: out Bit, issue1: out Bit, tag0: out UInt<32>, tag1: out UInt<32>,
+    mul_issue: out Bit, mul_done: out Bit, mul_tag: out UInt<32>,
+    raw: out Bit, waw: out Bit, conflict: out Bit, bypassed: out Bit,
+) {
+    if RF > 1 { compile_error("V0: RF must be 0 (combinational) or 1 (read-old)") }
+    reg seqno: UInt<32> reset(rst, 0)
+    reg a: Slot reset(rst, zero<Slot>())
+    reg b: Slot reset(rst, zero<Slot>())
+    reg va: Bit reset(rst, 0)
+    reg vb: Bit reset(rst, 0)
+    reg promised: Bit reset(rst, 0)
+    signal start: Bit
+    signal ready: Bit
+    signal done: Bit
+    signal done_tag: UInt<32>
+    signal value: UInt<32>
+    signal mul: Bit
+    signal div: Bit
+    signal cfu0: Bit
+    signal cfu1: Bit
+    signal add0: Bit
+    signal add1: Bit
+    signal sum0: UInt<32>
+    signal sum1: UInt<32>
+    signal offer0: Bit
+    signal offer1: Bit
+    let reset_active = not (rst eq zero<Reset<Sync, ActiveHigh>>())
+    let run = not reset_active and not freeze and not flush
+    let drop_head = flush and not promised
+    let abort = not a.complete and ((a.cfu0 and local_reset0) or (a.cfu1 and local_reset1))
+    let hit_a = done and (done_tag eq a.tag) and va and not a.complete
+    let hit_b = done and (done_tag eq b.tag) and vb and not b.complete
+    let first = update_slot(a, hit_a, value, abort)
+    let second = update_slot(b, hit_b, value, 0)
+    mul_done := (hit_a and a.mul) or (hit_b and b.mul)
+    mul_tag := done_tag
+    let pop = va and first.complete and wb_ready and run
+    let fault = va and first.trap
+    let write = pop and not fault and (a.rd != 0)
+    retire := pop
+    rd := select priority { fault => 0, default => a.rd, }
+    data := first.value
+    pc := a.pc
+    insn := a.insn
+    token := a.tag
+    trap := pop and fault
+    conflict := va and vb and first.complete and second.complete
+    cmd_valid0 := offer0
+    cmd_valid1 := offer1
+    next promised := not pop and va and (promised or (a.cfu0 and offer0) or (a.cfu1 and offer1))
+
+    let rs0 = insn0[19:15]
+    let rt0 = src_b(insn0)
+    let rs1 = insn1[19:15]
+    let rt1 = src_b(insn1)
+    let rd0 = insn0[11:7]
+    let rd1 = insn1[11:7]
+    let x = place ReadOperand<RF, BYPASS>(
+        clk: clk, rst: rst, src: rs0, write: write, dest: a.rd, data: first.value,
+        va: va, a: first, vb: vb, b: second,
+    )
+    let y = place ReadOperand<RF, BYPASS>(
+        clk: clk, rst: rst, src: rt0, write: write, dest: a.rd, data: first.value,
+        va: va, a: first, vb: vb, b: second,
+    )
+    let z = place ReadOperand<RF, BYPASS>(
+        clk: clk, rst: rst, src: rs1, write: write, dest: a.rd, data: first.value,
+        va: va, a: first, vb: vb, b: second,
+    )
+    let w = place ReadOperand<RF, BYPASS>(
+        clk: clk, rst: rst, src: rt1, write: write, dest: a.rd, data: first.value,
+        va: va, a: first, vb: vb, b: second,
+    )
+
+    // With only the secondary ADD4 installation, steer a head custom
+    // instruction there. Never grant that physical unit twice.
+    signal steer: Bit
+    if !ADD0 && ADD1 && DUAL {
+        steer := (insn0[6:0] eq 0x0b) and (insn0[14:12] eq 0)
+    } else {
+        steer := 0
+    }
+    place V0Units<LATENCY, ADD0, ADD1, CFU0, CFU1>(
+        clk: clk, rst: rst, insn0: insn0,
+        insn1: select priority { steer => insn0, default => insn1, },
+        lhs: x.value, rhs: y.value,
+        lhs1: select priority { steer => x.value, default => z.value, },
+        rhs1: select priority { steer => y.value, default => w.value, },
+        tag: seqno, start: start, freeze: freeze, flush: drop_head,
+        add0: add0, add1: add1, sum0: sum0, sum1: sum1,
+        mul: mul, div: div, cfu0: cfu0, cfu1: cfu1,
+        ready: ready, done: done, done_tag: done_tag, value: value,
+        cmd_ready0: cmd_ready0, cmd_ready1: cmd_ready1, respond0: respond0,
+        respond1: respond1, local_reset0: local_reset0, local_reset1: local_reset1,
+        cmd_valid0: offer0, cmd_valid1: offer1, count0: count0, count1: count1,
+    )
+
+    signal read0: Bit
+    signal read1: Bit
+    if RF == 1 {
+        reg prev0: UInt<32> reset(rst, 0)
+        reg prev1: UInt<32> reset(rst, 0)
+        reg sampled: Bit reset(rst, 0)
+        next sampled := not flush
+        next prev0 := insn0
+        next prev1 := insn1
+        read0 := sampled and (prev0 eq insn0)
+        read1 := sampled and (prev1 eq insn1)
+    } else {
+        read0 := 1
+        read1 := 1
+    }
+    let cfu = cfu0 or cfu1
+    let delayed = mul or div or cfu
+    let illegal = not (simple(insn0) or add0 or (steer and add1) or delayed)
+    let waiting0 = x.blocked or y.blocked
+    let waiting1 = z.blocked or w.blocked
+    let free_head = not va or (pop and not vb)
+    let room = not vb or pop
+    let outstanding = (va and not first.complete) or (vb and not second.complete)
+    let safe = not (fault or (vb and b.trap)) and (not delayed or free_head or not (a.cfu0 or a.cfu1)) and (not cfu or free_head)
+    let candidate = run and room and safe and v0 and read0 and not waiting0
+    start := candidate and delayed and not outstanding
+    signal grant: Bit
+    signal pair: Bit
+    signal pair_dep: Bit
+    place Prefix<DUAL>(
+        valid0: candidate, ready0: not delayed or (ready and not outstanding),
+        rd0: rd0, valid1: v1, rd1: rd1, rs1: rs1, rs2: rt1,
+        ready1: free_head and read1 and (simple(insn1) or add1) and not waiting1,
+        stop: steer or illegal, grant0: grant, grant1: pair, raw: pair_dep, waw: waw,
+    )
+    take0 := grant
+    take1 := pair
+    issue0 := grant
+    issue1 := pair
+    mul_issue := grant and mul
+    tag0 := seqno
+    tag1 := seqno + 1
+    raw := (v0 and waiting0) or (grant and v1 and (waiting1 or pair_dep))
+    bypassed := (grant and (x.hit or y.hit)) or (pair and (z.hit or w.hit))
+
+    signal req0: Slot := Slot {
+        pc: pc0, insn: insn0, tag: seqno, rd: rd0, complete: not delayed,
+        trap: illegal, mul: mul, cfu0: cfu0, cfu1: cfu1,
+        value: select priority {
+            add0 => sum0, steer => sum1, default => alu(insn0, x.value, y.value),
+        },
+    }
+    signal req1: Slot := Slot {
+        pc: pc1, insn: insn1, tag: seqno + 1, rd: rd1, complete: 1,
+        trap: 0, mul: 0, cfu0: 0, cfu1: 0,
+        value: select priority { add1 => sum1, default => alu(insn1, z.value, w.value), },
+    }
+    next seqno := select priority { pair => seqno + 2, grant => seqno + 1, default => seqno, }
+    next va := not drop_head and not (pop and fault) and (grant or vb or (va and not pop))
+    next vb := not flush and not fault and (pair or (grant and not free_head) or (vb and not pop))
+    next a := select priority {
+        pop and vb => second,
+        grant and free_head => req0,
+        default => first,
+    }
+    next b := select priority {
+        pair => req1,
+        grant and not free_head => req0,
+        default => second,
+    }
+    assert(not vb or va, "non-contiguous reservations")
+    assert(not done or hit_a or hit_b, "completion has no live reservation")
+    assert(not (va and vb) or (a.tag != b.tag), "token reused")
+}
