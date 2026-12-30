@@ -1,0 +1,4 @@
+package dma 1
+source dma/dma.syl
+op dma.COPY 0 0 0 memory
+unit dma.client client dma.dma.DmaFabric 0 wait

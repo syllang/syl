@@ -1,0 +1,3 @@
+package mul 1
+source packages/mul/killable_mul_lo.syl
+unit mul.pipe pipe packages.mul.killable_mul_lo.KillableMulLo 1 wait

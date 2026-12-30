@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "generator": "0.1.0",
+  "packages": {
+    "dma.pkg": "12d17e2d3a8ab1459df74970485d591bf1a3bdd83466a122d2a54a7aca3ce014"
+  },
+  "sources": {
+    "dma/dma.syl": "7cb7ff8772386349d59a3aba8706b0fc1197417003c72a337dc87c8966b9cc12"
+  }
+}

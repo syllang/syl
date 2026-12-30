@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "generator": "0.1.0",
+  "packages": {
+    "fx.pkg": "7df461db59a5227ba4829e87de9c48743f3e1519b5d3fad25c3977081ecea277",
+    "la.pkg": "9f490cefd3d8baaef6c9001d49708ccf86a44424e338e105f7305abf65ccdece",
+    "mul.pkg": "a8a2c4caba580c1c441e1b7e0cbd132f33987362c7bc4b01f858beec03f6bb91"
+  },
+  "sources": {
+    "cores/ooo/p0.syl": "8254d3bc85a57bff66c85bcef0ec8104cd2795471db2d10e2ed980552f308bd4",
+    "extensions/fx.syl": "6d78e219c7cda7e1b81112233c17670f9955b4034379c0e51af6a38f59dafbd4",
+    "packages/mul/killable_mul_lo.syl": "378b532d88714a78782857ccd977b686780e817e47b60866d45817dbef72cc7b"
+  }
+}

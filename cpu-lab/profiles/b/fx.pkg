@@ -1,0 +1,5 @@
+package fx 1
+source extensions/fx.syl
+unit fx.add4 map extensions.fx.add4 0 wait
+unit fx.div freeze extensions.fx.FreezeDiv 0 wait
+unit fx.counter commit extensions.fx.CountCfu 0 wait

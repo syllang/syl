@@ -1,0 +1,7 @@
+package la 1
+source cores/ooo/p0.syl
+op la.ADD4 ffff8000 fc000000 2 gpr
+op la.DIV ffff8000 fc008000 2 gpr
+op la.CFU0 ffff8000 fc010000 2 command
+op la.CFU1 ffff8000 fc018000 2 command
+op la.MUL ffff8000 001c0000 2 gpr
