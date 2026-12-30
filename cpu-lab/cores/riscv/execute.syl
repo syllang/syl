@@ -1,9 +1,11 @@
-use extensions.fx.add4
-use extensions.fx.is_add4
+use cores.riscv.bindings.extension.Extension
+
+map custom_space(ins: UInt<32>) -> Bit =
+    (ins[6:0] eq 0x0b) or (ins[6:0] eq 0x2b) or (ins[6:0] eq 0x5b) or (ins[6:0] eq 0x7b)
 
 // The narrow lane only implements this class of single-cycle operations.
 // Shift legality and operand width differ for OP-IMM, OP-IMM-32 and OP-32.
-cell Integer<X: nat = 64, ADD4: bool = false>(
+cell Integer<X: nat = 64, ADD4: bool = false, LANE: nat = 0>(
     ins: in UInt<32>, p: in UInt<X>, a: in UInt<X>, b: in UInt<X>,
     valid: out Bit, y: out UInt<X>, ra: out UInt<5>, rb: out UInt<5>,
 ) {
@@ -24,8 +26,10 @@ cell Integer<X: nat = 64, ADD4: bool = false>(
     signal shift_ok: Bit := (full or not seven[0]) and
         ((seven[6:1] eq 0) or (right and (seven[6:1] eq 16)))
     signal reg_ok: Bit := (seven eq 0) or ((seven eq 32) and (right or (f eq 0)))
-    signal custom: Bit
-    if ADD4 { custom := is_add4(ins) } else { custom := 0 }
+    signal claimed: Bit
+    signal custom_value: UInt<X>
+    place Extension<X,ADD4,LANE>(ins: ins, a: a, b: b, legal: claimed, value: custom_value)
+    signal custom: Bit := claimed and custom_space(ins)
     valid := lui or auipc or custom or (okay and ((imm and (not shift or shift_ok)) or
         (register and reg_ok)))
     ra := select priority { lui or auipc => 0, default => ins[19:15], }
@@ -51,7 +55,7 @@ cell Integer<X: nat = 64, ADD4: bool = false>(
     }
     y := select priority {
         lui => u, auipc => p + u,
-        custom => zext<X>(add4(a[31:0], b[31:0])),
+        custom => custom_value,
         word => sext<X>(lo[31:0]), default => lo,
     }
 }

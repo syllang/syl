@@ -102,7 +102,7 @@ includes F/D encodings at expansion time, before extension availability checks.
 
 ## Installing external fetch bindings
 
-Provide `predictor.syl`, `source.syl`, or both in your own directory.
+Provide `predictor.syl`, `source.syl`, `extension.syl`, or a combination in your own directory.
 The installer copies the host and selected bindings into a new package
 root. Omitted roles use the defaults in `cores/riscv/bindings`. No core
 source is edited. Each replacement must implement the cell signature
@@ -144,3 +144,46 @@ It verifies unchanged host bytes, the full architectural differential, and
 changed prediction and external fetch counts. The architecture-only option
 retains ISA, trap and bus assertions while omitting expectations specific
 to the default predictor, cache and pairing policy.
+
+## Installing a two-source integer operation
+
+An optional third binding, `extension.syl`, replaces
+`cores/riscv/bindings/extension.syl`. The public adapter is
+
+```syl
+cell Extension<X: nat, ENABLE: bool, LANE: nat>(
+    ins: in UInt<32>, a: in UInt<X>, b: in UInt<X>,
+    legal: out Bit, value: out UInt<X>,
+)
+```
+
+Each lane has one combinational instance. Decode legal from ins and
+compile-time parameters alone. The host supplies integer rs1/rs2 and
+reserves rd on a successful decode. Side effects, state and delayed
+responses are outside this adapter. ENABLE receives V1.ADD4 and gates
+the default ADD4 implementation. LANE is zero for the first lane and
+one for the second. Custom-0 (0x0b) is reserved for shared extensions.
+Choose custom-1 (0x2b), custom-2 (0x5b) or custom-3 (0x7b) and match
+the entire operation encoding. The host ignores claims outside custom
+opcode space. A replacement owns the whole custom integer slot, so
+preserve the default decode in it when ADD4 is also required.
+
+With DUAL=true, a head operation supported only on lane 1 consumes
+that lane alone, and an independent younger operation supported there
+can pair with lane 0. With DUAL=false, unsupported lane 0 operations
+trap. The same reservation, age and RAW/WAW rules apply to built-in
+and external integer operations.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/custom"
+cp cpu-lab/tests/riscv/bindings/test_extension.syl "$work/custom/extension.syl"
+python3 -B cpu-lab/cores/riscv/install.py --bindings "$work/custom" --out "$work/pkg"
+sylc emit --package-root "$work/pkg" "$work/pkg/cores/riscv/v1.syl" \
+  --top V1 --param X=64 --param DUAL=true --out "$work/custom.sv"
+SYLC=sylc python3 -B cpu-lab/tests/riscv/test_extension.py
+```
+
+The test installs a custom XOR on each lane separately, compares the
+retirement stream against a program using standard XOR, observes the
+pair PCs, and verifies that removing the binding restores illegal traps.

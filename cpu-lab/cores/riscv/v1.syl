@@ -1,6 +1,7 @@
 use cores.riscv.fetch.Fetch
 use cores.riscv.compressed.Expand
 use cores.riscv.execute.Integer
+use cores.riscv.execute.custom_space
 use cores.riscv.execute.MultiplyDivide
 use cores.riscv.execute.Registers
 use cores.inorder.prefix.Prefix
@@ -114,8 +115,25 @@ cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT
     signal rb: UInt<5>
     signal rc: UInt<5>
     signal re: UInt<5>
-    place Integer<X,ADD4>(ins: i, p: p, a: a, b: b, valid: simple, y: alu, ra: ra, rb: rb)
-    place Integer<X,ADD4>(ins: j, p: fall, a: c, b: e, valid: simple1, y: second_y, ra: rc, rb: re)
+    // The oldest instruction has priority. A lane-1-only extension can
+    // still execute at the head, consuming lane 1 and prohibiting pairing.
+    signal native0: Bit
+    signal first_y: UInt<X>
+    signal first_a: UInt<5>
+    signal first_b: UInt<5>
+    place Integer<X,ADD4,0>(ins: i, p: p, a: a, b: b,
+        valid: native0, y: first_y, ra: first_a, rb: first_b)
+    signal route: Bit
+    if DUAL { route := custom_space(i) and not native0 } else { route := 0 }
+    signal lane_ins: UInt<32> := select priority { route => i, default => j, }
+    signal lane_a: UInt<X> := select priority { route => a, default => c, }
+    signal lane_b: UInt<X> := select priority { route => b, default => e, }
+    place Integer<X,ADD4,1>(ins: lane_ins, p: fall, a: lane_a, b: lane_b,
+        valid: simple1, y: second_y, ra: rc, rb: re)
+    simple := native0 or (route and simple1)
+    alu := select priority { route => second_y, default => first_y, }
+    ra := select priority { route => i[19:15], default => first_a, }
+    rb := select priority { route => i[24:20], default => first_b, }
     signal md: Bit
     signal md_y: UInt<X>
     if M {
@@ -226,7 +244,7 @@ cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT
     place Prefix<DUAL>(
         valid0: active, ready0: not trap and (not memory or dr), rd0: rd0,
         valid1: pair, ready1: simple1 and available1, rd1: j[11:7], rs1: rc, rs2: re,
-        stop: not simple, grant0: commit, grant1: commit1, raw: raw_dep, waw: waw_dep,
+        stop: not simple or route, grant0: commit, grant1: commit1, raw: raw_dep, waw: waw_dep,
     )
     dest := select priority { commit => rd0, default => 0, }
     other := select priority { commit1 => j[11:7], default => 0, }

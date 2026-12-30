@@ -18,10 +18,10 @@ def install(lab, bindings, out):
     if not bindings.is_dir():
         raise ValueError(f"missing bindings directory {bindings}")
     files = {path: lab/path for path in SOURCES}
-    choices = {"predictor.syl", "source.syl"}
+    choices = {"predictor.syl", "source.syl", "extension.syl"}
     selected = {p.name for p in bindings.glob("*.syl")}
     if not selected or selected-choices:
-        raise ValueError(f"expected predictor.syl and/or source.syl, got {sorted(selected)}")
+        raise ValueError(f"expected predictor.syl, source.syl or extension.syl, got {sorted(selected)}")
     for name in sorted(choices):
         dest = CORE/"bindings"/name
         files[dest] = bindings/name if name in selected else lab/dest

@@ -91,6 +91,7 @@ module test_device;
       if(retire) trace(pc,insn,rd,data);
       if(retire1) begin
         if(!retire) $fatal(1,"bad prefix");
+        $display("P %h %h",pc,pc1);
         trace(pc1,insn1,rd1,data1);
         pairs=pairs+1;
       end
