@@ -33,6 +33,7 @@ def make(identities, hosts):
                 "equal_outputs": ["trial/comparison.json"],
                 "outputs": [
                     "trial/design.sv", "trial/metrics.json", "trial/workload.json",
+                    "trial/native.jsonl", "trial/rtl/sv.jsonl",
                     "trial/endpoint.json", "trial/xc7/mapped.json", "trial/xc7/tool.json",
                     "trial/ecp5/report.json", "trial/ecp5/tools.json", "trial/rebuildable_digests.json",
                 ],
