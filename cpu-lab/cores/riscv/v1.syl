@@ -46,15 +46,36 @@ cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT
     reg pending: Bit reset(rst, 0)
     reg pending_cause: UInt<6> reset(rst, 0)
     reg pending_tval: UInt<X> reset(rst, 0)
-    active := running and available and not pending
-    boundary := idle and empty
+    signal commit: Bit
+    signal pause: Bit
+    if QUEUE {
+        // If a retirement overlaps the normal fetch boundary, offer a
+        // fresh interrupt point once drained, before any ordered effect.
+        // Bound a continuous stream of overlapping independent multiplies
+        // by forcing the queue to drain after 15 groups without a boundary.
+        reg missed: Bit reset(rst, 0)
+        reg groups: UInt<4> reset(rst, 0)
+        let late = missed and running and empty
+        let safe = (idle and empty) or late
+        boundary := safe
+        pause := late or (groups eq 15)
+        next missed := select priority {
+            redirect or safe => 0, idle => 1, default => missed,
+        }
+        next groups := select priority {
+            redirect or safe => 0, commit => groups + 1, default => groups,
+        }
+    } else {
+        boundary := idle
+        pause := 0
+    }
+    active := running and available and not (pending or pause)
     signal half: Bit
     signal pair: Bit
     signal fault: Bit
     signal page: Bit
     signal badpc: Bit
     signal fault_va: UInt<X>
-    signal commit: Bit
     signal commit1: Bit
     signal sequential: UInt<X>
     signal resolved: UInt<X>

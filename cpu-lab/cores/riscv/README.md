@@ -85,3 +85,17 @@ and compares enabled and disabled bypass timing. Native simulation separately
 uses Syl's four-state interactive engine on a short cross-word program.
 The externally connected privilege and Linux profiles use the direct
 path. Their results do not cover the ordered queue.
+
+An interrupt boundary has no simultaneous bus transfer, SYSTEM action,
+retirement or exception. A retiring older instruction can overlap the fetch
+of a younger one. If this masks the normal interrupt point, the scheduler
+offers another one after the last result drains and before any subsequent
+ordered effect. At most 15 uninterrupted issue groups are permitted before
+forcing such a drain. Interrupts cannot split a pair already admitted.
+
+For an exhaustive decoder check, run
+`SYLC=sylc python3 -B cpu-lab/tests/riscv/test_compressed.py` with LLVM 22.1.8
+(`llvm-mc`). For each width, it feeds all 49,152 low-two-bit non-11
+halfwords into emitted RTL, then compares original and expanded disassembly.
+LLVM's distinct spelling of hints and aliases is normalized. This check
+includes F/D encodings at expansion time, before extension availability checks.

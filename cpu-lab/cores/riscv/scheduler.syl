@@ -31,11 +31,13 @@ cell LongProduct<X: nat, LATENCY: nat>(
     signal go: Bit
     signal complete: Bit
     signal id: UInt<32>
+    signal high_bit: Bit := 1
+    signal low_bit: Bit := 0
     place KillableMulLo<32,LATENCY>(
         clk: clk, rst: rst, req_valid: start, req_ready: go,
         req_lhs: a[31:0], req_rhs: b[31:0], req_token: tag,
-        rsp_valid: complete, rsp_ready: 1, rsp_value: lo, rsp_token: id,
-        kill_valid: 0, kill_token: 0, stall: 0, flush: 0,
+        rsp_valid: complete, rsp_ready: high_bit, rsp_value: lo, rsp_token: id,
+        kill_valid: low_bit, kill_token: 0, stall: low_bit, flush: low_bit,
     )
     signal hi: UInt<32>
     if X == 64 {

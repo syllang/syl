@@ -23,6 +23,12 @@ def directed(folder, config):
     assert got[8][-1][10] == 1600
     if not config["DUAL"]:
         assert stats["pairs"] == 0
+    # The previous ALU can retire while fetch is entering its interrupt
+    # boundary. If so, offer another boundary before executing the store.
+    image = bytes.fromhex("8540")+words(0x2023, 0x200113, 0x100073)
+    skipped, _ = simulate(folder, image, turn=2, fast=True, log="interrupt.txt")
+    assert [v[0] for v in skipped] == ["R", "R", "T"], skipped
+    assert [v[1]-0x80000000 for v in skipped] == [0, 6, 10], skipped
     return stats
 
 

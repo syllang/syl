@@ -64,6 +64,8 @@ module test_device;
       end
       #2;
       if (invalidate && hit) $fatal(1,"stale hit during invalidation");
+      if (boundary && (iv || dv || retire || retire1 || exception || dut.sys))
+        $fatal(1,"interrupt boundary overlaps an effect");
       if (iwait && !(iv && ia==saved_ia)) $fatal(1,"changed stalled fetch");
       if (dwait && !(dv && da==saved_da && wd==saved_wd && {dw,ds}==saved_mode))
         $fatal(1,"changed stalled memory request");
