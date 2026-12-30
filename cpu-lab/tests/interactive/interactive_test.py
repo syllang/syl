@@ -88,7 +88,7 @@ class TrialTests(unittest.TestCase):
             case = interactive.case_for(folder, "V11")
             files = {
                 case["target"]: "    place V11Units<LATENCY>(x)\n",
-                "bindings/v11.syl": "cell V11Units<LATENCY: nat>(x) {\n    place V0Units<LATENCY>(x)\n}",
+                "bindings/v11.syl": "// comment\n@assembly()\n@offer(x, y)\ncell V11Units<LATENCY: nat>(x) {\n    place V0Units<LATENCY>(x)\n}",
                 "bindings/v0.syl": "cell V0Units<LATENCY: nat>(x) {}",
             }
             for name, source in files.items():
@@ -96,8 +96,39 @@ class TrialTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(source)
             spec = interactive.stage_navigation(case, files, folder / "closure")
-            self.assertEqual(spec["definition"], {"path": "bindings/v11.syl", "line": 0})
+            self.assertEqual(spec["definition"], {"path": "bindings/v11.syl", "line": 1})
             self.assertEqual(spec["position"], {"line": 0, "character": 11})
+
+            closure = folder / "closure"
+            target = closure / "bindings/v11.syl"
+            doc = {"version": 1, "uri": (closure / case["target"]).as_uri()}
+            opened = {**doc, "text": files[case["target"]]}
+            diagnostics = {**doc, "diagnostics": []}
+            request = {"textDocument": doc, "position": spec["position"]}
+            start = {"line": 1, "character": 0}
+            end = {"line": 3, "character": 24}
+            answer = {"uri": target.as_uri(), "range": {"start": start, "end": end}}
+            events = [
+                {"direction": "client", "message": {"method": "textDocument/didOpen",
+                                                     "params": {"textDocument": opened}}},
+                {"direction": "server", "message": {"method": "textDocument/publishDiagnostics",
+                                                     "params": diagnostics}},
+                {"direction": "client", "message": {"id": 2, "method": "textDocument/definition",
+                                                     "params": request}},
+                {"direction": "server", "message": {"id": 2, "result": answer}},
+            ]
+            interactive.validate_navigation(closure, spec, events, 1)
+            for obj, key, bad in [(start, "line", 3), (end, "line", 2), (answer, "uri", doc["uri"]),
+                                  (doc, "version", 0), (diagnostics, "version", 0), (opened, "version", 0),
+                                  (events[-1]["message"], "id", 1)]:
+                original = obj[key]
+                obj[key] = bad
+                with self.assertRaises(ValueError):
+                    interactive.validate_navigation(closure, spec, events, 1)
+                obj[key] = original
+            target.write_text(files["bindings/v11.syl"].replace("V11Units", "WrongCell"))
+            with self.assertRaisesRegex(ValueError, "declaration"):
+                interactive.validate_navigation(closure, spec, events, 1)
 
     def test_feedback_requires_an_unambiguous_location(self):
         source = "out_tag: out UInt<T>, result: out UInt<32>,\nreg quotient: Bit\nresult := quotient"

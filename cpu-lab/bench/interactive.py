@@ -85,12 +85,66 @@ def stage_navigation(case, paths, out):
     lines = (out / target).read_text().splitlines()
     declarations = (out / declaration).read_text().splitlines()
     line, = [i for i, row in enumerate(lines) if f"place {symbol}<" in row]
-    dest, = [i for i, row in enumerate(declarations) if f"cell {symbol}<" in row]
+    cell, = [i for i, row in enumerate(declarations) if row.startswith(f"cell {symbol}<")]
+    # Native assembly annotations belong to the cell signature. Accept only
+    # consecutive complete annotation lines directly attached to that cell.
+    dest = cell
+    while dest and re.fullmatch(r"@[a-zA-Z_]\w*\(.*\)", declarations[dest - 1]):
+        dest -= 1
     column = len(lines[line].split(symbol)[0].encode("utf-16-le")) // 2
     return {
         "source": target, "position": {"line": line, "character": column + 1},
         "definition": {"path": declaration, "line": dest},
+        "binding": {"cell_line": cell, "symbol": symbol},
     }
+
+
+def validate_navigation(root, spec, events, expected):
+    """Check the warmup and recorded replies against the immutable version-one source."""
+    source = (root / spec["source"]).resolve()
+    target = (root / spec["definition"]["path"]).resolve()
+    binding = spec["binding"]
+    line = binding["cell_line"]
+    symbol = binding["symbol"]
+    if not target.read_text().splitlines()[line].startswith(f"cell {symbol}<"):
+        raise ValueError("wrong binding declaration")
+    doc = {"uri": source.as_uri(), "version": 1}
+    pending = set()
+    opened = ready = False
+    replies = 0
+    for event in events:
+        message = event["message"]
+        method = message.get("method")
+        params = message.get("params", {})
+        if event["direction"] == "client":
+            if method == "textDocument/didOpen":
+                item = params["textDocument"]
+                if opened or item["text"] != source.read_text() or any(item[k] != v for k, v in doc.items()):
+                    raise ValueError("unexpected navigation source version")
+                opened = True
+            elif method == "textDocument/didChange":
+                raise ValueError("navigation source changed")
+            elif method == "textDocument/definition":
+                if not ready or params != {"textDocument": doc, "position": spec["position"]}:
+                    raise ValueError("wrong navigation request or stale version")
+                pending.add(message["id"])
+        elif method == "textDocument/publishDiagnostics" and params.get("uri") == doc["uri"]:
+            if not opened or params.get("version") != 1 or params["diagnostics"]:
+                raise ValueError("invalid navigation diagnostics or stale version")
+            ready = True
+        elif method is None and message.get("id") in pending:
+            pending.remove(message["id"])
+            result = message["result"]
+            location, = result if isinstance(result, list) else [result]
+            span = location.get("range", location.get("targetRange"))
+            end = span["end"]
+            if (location.get("uri", location.get("targetUri")) != target.as_uri()
+                    or span["start"] != {"line": spec["definition"]["line"], "character": 0}
+                    or (end["line"], end["character"]) < (line, len("cell " + symbol))):
+                raise ValueError("definition does not cover the requested binding")
+            replies += 1
+    if pending or replies != expected:
+        raise ValueError("missing navigation replies")
 
 
 def check_rtl(folder, top, selected):
@@ -164,6 +218,8 @@ def run(args, case, destination, env):
                 row = meter.measure(list(map(str, argv)), root, folder / "run", args.timeout, local_env)
                 if name == "navigation" and row.get("returncode") in (0, 1):
                     # lsp_probe exits 1 on a budget miss. Preserve its latency samples.
+                    events = (folder / "lsp/lsp.jsonl").read_text().splitlines()
+                    validate_navigation(folder / "src", spec, map(json.loads, events), expected + 1)
                     raw = json.loads((folder / "lsp/samples_ms.json").read_bytes())
                     record = {"samples_ns": [round(x * 1e6) for x in raw["navigation"]]}
                     row["ok"] = row["returncode"] == 0 or perf.rank(record["samples_ns"], 95) > 100_000_000
