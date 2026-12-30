@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl test session recording v1",
+  "description": "One record in the UTF-8 JSON Lines file shared by the language clients. Resolve references from the two adjacent simulation schemas. A reader must also check record order, the exchange count, terminal state, line endings and end of file.",
+  "oneOf": [
+    {"$ref": "#/$defs/header"},
+    {"$ref": "#/$defs/exchange"},
+    {"$ref": "#/$defs/footer"}
+  ],
+  "$defs": {
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "schema_version", "ready"],
+      "properties": {
+        "kind": {"const": "syltest.session"},
+        "schema_version": {"const": 1},
+        "ready": {"$ref": "sim-interactive-response-v1.schema.json#/$defs/ready"}
+      }
+    },
+    "exchange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request", "reply"],
+      "properties": {
+        "request": {"type": "object"},
+        "reply": {"type": "object"}
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "request": {"$ref": "sim-interactive-request-v1.schema.json#/$defs/step"},
+            "reply": {
+              "oneOf": [
+                {"$ref": "sim-interactive-response-v1.schema.json#/$defs/sample"},
+                {
+                  "$ref": "sim-interactive-response-v1.schema.json#/$defs/failure",
+                  "properties": {"terminal": {"const": true}}
+                }
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "request": {"$ref": "sim-interactive-request-v1.schema.json#/$defs/peek"},
+            "reply": {"$ref": "sim-interactive-response-v1.schema.json#/$defs/sample"}
+          }
+        },
+        {
+          "properties": {
+            "request": {"$ref": "sim-interactive-request-v1.schema.json#/$defs/memory"},
+            "reply": {"$ref": "sim-interactive-response-v1.schema.json#/$defs/memory"}
+          }
+        },
+        {
+          "properties": {
+            "request": {"$ref": "sim-interactive-request-v1.schema.json#/$defs/describe"},
+            "reply": {"$ref": "sim-interactive-response-v1.schema.json#/$defs/description"}
+          }
+        },
+        {
+          "properties": {
+            "request": {"$ref": "sim-interactive-request-v1.schema.json#/$defs/signals"},
+            "reply": {
+              "$ref": "sim-interactive-response-v1.schema.json#/$defs/description",
+              "required": ["next_offset"]
+            }
+          }
+        }
+      ]
+    },
+    "footer": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Write only after the final response, stdout EOF without trailing bytes and the expected process exit. A terminal error requires exit 1. Close or clean input EOF requires exit 0.",
+      "required": ["end"],
+      "properties": {"end": {"type": "integer", "minimum": 0}}
+    }
+  }
+}

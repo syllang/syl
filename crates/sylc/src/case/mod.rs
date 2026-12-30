@@ -149,11 +149,26 @@ impl Failure {
 // A bare memory declaration need not pin an image in the project. Hash the
 // four-state words actually loaded, never reopen a filename from the case.
 fn memory_digest(design: &SimDesign, captured_top: &str) -> String {
+    // Version 1 case files cover external images only. Inline initializers
+    // are already part of the captured source.
+    hash_memory_contents(design, captured_top, |m| m.init_file.is_some())
+}
+
+// --mem-init can overlay even a bare or inline-initialized declaration.
+// Use the same encoding as case replay, after all overlays have been applied.
+pub(crate) fn live_memory_digest(design: &SimDesign) -> String {
+    hash_memory_contents(design, &design.instances[0].source.path, |m| {
+        m.init_file.is_some() || !m.initial.is_empty()
+    })
+}
+
+fn hash_memory_contents(
+    design: &SimDesign,
+    captured_top: &str,
+    include: impl Fn(&syl_sim::SimMem) -> bool,
+) -> String {
     let mut hash = Sha256::new();
-    for memory in &design.memories {
-        if memory.init_file.is_none() {
-            continue;
-        }
+    for memory in design.memories.iter().filter(|m| include(m)) {
         // A standalone move can change the canonical module prefix. Keep
         // the recorded spelling, including for memories in child cells.
         let path = &memory.source.path;

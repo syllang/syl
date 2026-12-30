@@ -76,7 +76,14 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
         ["fix"] => json!({"requires": {"--verify": "--plan", "--plan": "--verify"}}),
         ["import-sv"] => json!({"requires": {"--domain": "--clock", "--reset": "--clock"}}),
         ["synth"] => json!({"requires": {"--place-route": "--board"}}),
-        ["cover"] => json!({"required_one_of": ["--goal", "--cover-stream"]}),
+        ["test"] => json!({"requires": {"--instance": "--plan"}}),
+        ["cover"] => json!({
+            "required_any": ["--goal", "--cover-stream", "--properties"],
+            "exactly_one_goal": {
+                "options": ["--goal", "--cover-stream"],
+                "file_arg": "--properties", "property_kind": "cover",
+            },
+        }),
         ["trace"] => json!({"requires_any": {
             "FILE_OR_DIR": ["--top", "--instance", "--case"], "--manifest": ["--top", "--instance", "--case"],
             "--no-std": ["--top", "--instance", "--case"], "--std-root": ["--top", "--instance", "--case"],
@@ -91,6 +98,7 @@ pub(super) fn describe(path: &[&str], command: &Command, info: &mut Value) {
         ["sim"] => json!({
             "requires_any": {"--model-timeout-ms": ["--extern-model", "--reference-model"]},
             "conflicts": [
+                [["--interactive"], ["--machine"]],
                 [["--gpu-cache-dir"], ["--no-gpu-cache"]],
                 [["--stimulus", "--vcd", "--extern-model", "--reference-model"],
                  ["--replay-vcd", "--seed", "--batch", "--threads", "--cpu-mode",

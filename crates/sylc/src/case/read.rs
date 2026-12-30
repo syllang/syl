@@ -94,6 +94,27 @@ impl TestCase {
         Ok(case)
     }
 
+    // The failure uses the plan's native root. A copied observation may
+    // instead name the saved top, even when the declaration is in a child.
+    fn declares_observation(&self, plan: &TestPlan, signal: &str) -> bool {
+        let Some(relative) = signal
+            .strip_prefix(&self.top)
+            .and_then(|s| s.strip_prefix('.'))
+        else {
+            return false;
+        };
+        plan.top() == self.top
+            && !relative.is_empty()
+            && plan.observations().values().any(|path| {
+                path == signal
+                    || path == relative
+                    || path
+                        .strip_prefix(self.instance.top())
+                        .and_then(|s| s.strip_prefix('.'))
+                        == Some(relative)
+            })
+    }
+
     fn validate(&self) -> Result<()> {
         let digest =
             |s: &str| s.len() == 64 && s.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'));
@@ -127,6 +148,8 @@ impl TestCase {
                     && matches!(
                         f.code.as_str(),
                         "E_TEST_TIMEOUT"
+                            | "E_TEST_EXPECT"
+                            | "E_TEST_MONITOR"
                             | "E_TEST_SCOREBOARD"
                             | "E_TEST_EMPTY"
                             | "E_TEST_COVERAGE"
@@ -138,7 +161,20 @@ impl TestCase {
                 if sha256(plan.as_bytes()) != self.plan_sha256 {
                     return Err(invalid("plan checksum mismatch"));
                 }
-                TestPlan::parse(plan.as_bytes()).map_err(invalid)?;
+                let plan = TestPlan::parse(plan.as_bytes()).map_err(invalid)?;
+                if matches!(f.code.as_str(), "E_TEST_EXPECT" | "E_TEST_MONITOR") {
+                    // Only a declared observation can make a direct mismatch
+                    // unavailable to a port-only player.
+                    let signal = f.path.as_deref().ok_or_else(invalid_verdict)?;
+                    if !self.declares_observation(&plan, signal)
+                        || f.location.is_none()
+                        || f.expected.is_none()
+                        || f.observed.is_none()
+                        || !(f.phase == "post" || (f.code == "E_TEST_MONITOR" && f.phase == "pre"))
+                    {
+                        return Err(invalid_verdict());
+                    }
+                }
                 Ok(())
             }
             (kind, Some(f), Some(_), None) if f.path.is_some() && f.location.is_some() => {

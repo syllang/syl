@@ -20,6 +20,13 @@
 //! iteration checks `expect` on completion. At most a million ticks can be
 //! scheduled, counting the entire timeout for every iteration.
 //!
+//! Declare read-only aliases with `"observe":{"first":"buffered.head"}`.
+//! Use `@first` in expectations, wait conditions, guards and scoreboards.
+//! A path must identify an exact signal in this specialization. An alias
+//! never grants write access or changes the direction of a top port.
+//! All run methods check aliases. Use [`TestBench::run_observed`] to retain
+//! their four-state values at completion or the first failure.
+//!
 //! Monitors, ordered scoreboards and coverage bins with a `clock` sample
 //! before that clock's rising edge. Without a clock they sample settled
 //! outputs after every tick. Use a `when` map for an exact conjunction, e.g.
@@ -111,6 +118,11 @@ impl TestPlan {
         &self.0.params
     }
 
+    /// Alias declarations as written, before resolving concrete paths.
+    pub fn observations(&self) -> &BTreeMap<String, String> {
+        &self.0.observe
+    }
+
     /// Specialize exactly one matching module. A short name is only valid
     /// when it identifies a unique module in the project.
     pub fn design(&self, hw: &syl_hw::ParametricHwDesign) -> Result<SimDesign, SimError> {
@@ -141,6 +153,7 @@ pub struct TestBench<'d> {
     clocks: Vec<compile::Clock<'d>>,
     resets: Vec<compile::Reset<'d>>,
     steps: Vec<compile::Step<'d>>,
+    observations: BTreeMap<String, compile::ReadSignal<'d>>,
     observers: Vec<compile::Observer<'d>>,
     capture_cost: u64,
 }
@@ -239,6 +252,19 @@ pub struct ScoreboardReport {
     pub matched: usize,
 }
 
+/// Most recent state at the end of the run or at its first failure.
+/// The zero-based tick and phase refer to the original test run.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Observation {
+    pub path: String,
+    pub width: u32,
+    pub value: String,
+    pub tick: u64,
+    /// Number of committed rising groups. A failed edge is not counted.
+    pub cycle: u64,
+    pub phase: &'static str,
+}
+
 /// A bin with zero required hits is informational.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct CoverageReport {
@@ -286,4 +312,15 @@ pub struct TestReport {
     pub replay: Option<ReplayReport>,
     #[serde(skip)]
     pub stimulus: Vec<StimulusStep>,
+}
+
+/// The ordinary test report and one snapshot per requested alias.
+/// JSON keeps the fields of [`TestReport`] at the top level and omits
+/// `observations` when the plan declares no aliases.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ObservedReport {
+    #[serde(flatten)]
+    pub report: TestReport,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub observations: BTreeMap<String, Observation>,
 }

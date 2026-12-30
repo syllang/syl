@@ -1,6 +1,9 @@
 //! Select reports as an external consumer would, then verify actual documents.
 use super::*;
 
+#[path = "verification_capabilities_test.rs"]
+mod verification;
+
 const JSON: &str = "--diagnostics-format=json";
 const TOP: &str = "cell Top(clk: in Clock, d: in Bit, y: out Bit) { y := d assert(d) }\n";
 

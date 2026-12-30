@@ -1,6 +1,8 @@
 mod observe;
+mod read;
 mod reset;
 pub(super) use observe::{Action, Observer};
+pub(super) use read::ReadSignal;
 
 use super::{MAX_TICKS, PlanError, TestBench, schema};
 use crate::{DomainId, HwDirection, HwResetPolarity, SignalId, SimDesign, Value, runtime};
@@ -43,6 +45,12 @@ pub(super) struct Reset<'d> {
 
 #[derive(Debug)]
 pub(super) struct Binding<'d> {
+    pub signal: ReadSignal<'d>,
+    pub value: Value,
+}
+
+#[derive(Debug)]
+pub(super) struct Drive<'d> {
     pub port: Port<'d>,
     pub value: Value,
 }
@@ -68,7 +76,7 @@ pub(super) enum Completion<'d> {
 
 #[derive(Debug)]
 pub(super) struct Step<'d> {
-    pub drive: Vec<Binding<'d>>,
+    pub drive: Vec<Drive<'d>>,
     pub random: Vec<Random<'d>>,
     pub expect: Vec<Binding<'d>>,
     pub repeat: u64,
@@ -99,6 +107,7 @@ impl Budget {
 }
 
 struct Binder<'d> {
+    observations: BTreeMap<String, ReadSignal<'d>>,
     ports: BTreeMap<&'d str, Port<'d>>,
     clocks: Vec<Clock<'d>>,
     resets: Vec<Reset<'d>>,
@@ -106,34 +115,7 @@ struct Binder<'d> {
 }
 
 pub(super) fn validate_design(design: &SimDesign) -> Result<()> {
-    if design.instances.is_empty() {
-        return Err(PlanError::new("top", "missing simulation top"));
-    }
-    if let Some(external) = design.externs.first() {
-        let path = &design.instances[external.instance.0].source.path;
-        return Err(PlanError::new(
-            "top",
-            format!("unregistered extern cell {path}"),
-        ));
-    }
-    let slots = design
-        .memories
-        .iter()
-        .map(|m| u64::from(m.depth) * u64::from(m.width.div_ceil(64).max(2)))
-        .chain(
-            design
-                .signals
-                .iter()
-                .map(|s| u64::from(s.width.div_ceil(64).max(2))),
-        )
-        .fold(0u64, u64::saturating_add);
-    if slots > 8 * 1024 * 1024 {
-        return Err(PlanError::new(
-            "top",
-            "design exceeds test simulator storage budget",
-        ));
-    }
-    Ok(())
+    crate::live::validate_test_design(design).map_err(|message| PlanError::new("top", message))
 }
 
 pub(super) fn bind<'d>(doc: &schema::Document, design: &'d SimDesign) -> Result<TestBench<'d>> {
@@ -173,12 +155,14 @@ pub(super) fn bind<'d>(doc: &schema::Document, design: &'d SimDesign) -> Result<
         })
         .collect();
     let mut binder = Binder {
+        observations: BTreeMap::new(),
         ports,
         clocks: Vec::new(),
         resets: Vec::new(),
         budget: Budget::default(),
     };
     binder.schedule(doc, design, &sources)?;
+    binder.bind_observations(doc, design)?;
     let mut steps = Vec::new();
     for (i, step) in doc.steps.iter().enumerate() {
         steps.push(binder.step(&format!("steps[{i}]"), step)?);
@@ -209,6 +193,7 @@ pub(super) fn bind<'d>(doc: &schema::Document, design: &'d SimDesign) -> Result<
         clocks: binder.clocks,
         resets: binder.resets,
         steps,
+        observations: binder.observations,
         observers,
         capture_cost: binder.budget.capture,
     })
@@ -216,6 +201,12 @@ pub(super) fn bind<'d>(doc: &schema::Document, design: &'d SimDesign) -> Result<
 
 impl<'d> Binder<'d> {
     fn port(&self, path: &str, name: &str) -> Result<Port<'d>> {
+        if name.starts_with('@') {
+            return Err(PlanError::new(
+                path,
+                format!("observation {name:?} is read-only, expected a top port"),
+            ));
+        }
         self.ports
             .get(name)
             .copied()
@@ -328,8 +319,7 @@ impl<'d> Binder<'d> {
         Ok(port)
     }
 
-    fn literal(&mut self, path: &str, port: Port<'d>, literal: &schema::Literal) -> Result<Value> {
-        let width = port.width;
+    fn literal(&mut self, path: &str, width: u32, literal: &schema::Literal) -> Result<Value> {
         self.budget.bits += u64::from(width);
         if width > 1024 * 1024 || self.budget.bits > 128 * 1024 * 1024 {
             return Err(PlanError::new(path, "plan exceeds value storage budget"));
@@ -377,13 +367,13 @@ impl<'d> Binder<'d> {
             .iter()
             .map(|(name, literal)| {
                 let path = format!("{path}.{name}");
-                let port = self.port(&path, name)?;
-                if outputs_only && port.direction == HwDirection::In {
+                let signal = self.read(&path, name)?;
+                if outputs_only && signal.is_input() {
                     return Err(PlanError::new(path, "expected a DUT output or inout"));
                 }
                 Ok(Binding {
-                    port,
-                    value: self.literal(&path, port, literal)?,
+                    signal,
+                    value: self.literal(&path, signal.width, literal)?,
                 })
             })
             .collect()
@@ -472,9 +462,9 @@ impl<'d> Binder<'d> {
         for (name, literal) in &step.drive {
             let path = format!("{path}.drive.{name}");
             let port = self.input(&path, name)?;
-            drive.push(Binding {
+            drive.push(Drive {
                 port,
-                value: self.literal(&path, port, literal)?,
+                value: self.literal(&path, port.width, literal)?,
             });
             self.budget.capture += step.repeat * port.capture_cost();
         }
@@ -509,12 +499,12 @@ impl<'d> Binder<'d> {
                 Completion::Handshake { valid, ready, .. } => {
                     128 + valid.capture_cost().max(ready.capture_cost())
                 }
-                Completion::Until(checks) => checks.iter().map(|c| c.port.capture_cost()).sum(),
+                Completion::Until(checks) => checks.iter().map(|c| c.signal.capture_cost()).sum(),
             };
         let conditions = match &completion {
             Completion::Until(bindings) => bindings
                 .iter()
-                .map(|b| b.port.width.div_ceil(64) as usize)
+                .map(|b| b.signal.width.div_ceil(64) as usize)
                 .sum(),
             _ => 1,
         };
@@ -532,8 +522,9 @@ impl<'d> Binder<'d> {
             step.repeat,
             drive
                 .iter()
-                .chain(&expect)
-                .map(|b| b.port.width.div_ceil(64) as usize)
+                .map(|d| d.port.width)
+                .chain(expect.iter().map(|b| b.signal.width))
+                .map(|width| width.div_ceil(64) as usize)
                 .sum(),
         )?;
         self.budget.capture += ticks
@@ -546,7 +537,7 @@ impl<'d> Binder<'d> {
         self.budget.capture += step.repeat
             * expect
                 .iter()
-                .map(|check| check.port.capture_cost())
+                .map(|check| check.signal.capture_cost())
                 .sum::<u64>();
         Ok(Step {
             drive,

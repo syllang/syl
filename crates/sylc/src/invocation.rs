@@ -159,20 +159,22 @@ impl SylcApp {
                 _ => return Err("--resource requires a selected instance or a command that consumes memory images".into()),
             }
         }
-        if self.common.instance.is_some()
-            && !matches!(
-                mode,
+        if self.common.instance.is_some() {
+            match &mode {
+                RunMode::Test(options) if options.bench.plan.is_none() => {
+                    return Err("test --instance requires --plan".into());
+                }
                 RunMode::Check(_)
-                    | RunMode::Emit(_)
-                    | RunMode::Build(_)
-                    | RunMode::Synth(_)
-                    | RunMode::Inspect(_)
-                    | RunMode::Sim(_)
-                    | RunMode::Formal(_)
-                    | RunMode::Trace(_)
-            )
-        {
-            return Err("--instance is not supported by this command".into());
+                | RunMode::Emit(_)
+                | RunMode::Build(_)
+                | RunMode::Synth(_)
+                | RunMode::Inspect(_)
+                | RunMode::Sim(_)
+                | RunMode::Formal(_)
+                | RunMode::Test(_)
+                | RunMode::Trace(_) => {}
+                _ => return Err("--instance is not supported by this command".into()),
+            }
         }
         Ok(CliInvocation {
             common: self.common,

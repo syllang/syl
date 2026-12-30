@@ -1,4 +1,4 @@
-use super::{Binder, Binding, HwDirection, MAX_TICKS, PlanError, Port, Result, schema};
+use super::{Binder, Binding, MAX_TICKS, PlanError, ReadSignal, Result, schema};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug)]
@@ -13,7 +13,7 @@ pub(in crate::bench) struct Observer<'d> {
 pub(in crate::bench) enum Action<'d> {
     Monitor(Vec<Binding<'d>>),
     Scoreboard {
-        port: Port<'d>,
+        signal: ReadSignal<'d>,
         expected: Vec<Binding<'d>>,
     },
     Coverage {
@@ -25,11 +25,7 @@ impl Observer<'_> {
     pub(in crate::bench) fn checks_dut(&self) -> bool {
         match self.action {
             Action::Coverage { min_hits } => {
-                min_hits > 0
-                    && self
-                        .when
-                        .iter()
-                        .any(|b| b.port.direction != HwDirection::In)
+                min_hits > 0 && self.when.iter().any(|b| !b.signal.is_input())
             }
             _ => true,
         }
@@ -68,8 +64,8 @@ impl<'d> Binder<'d> {
         }
         for (name, scoreboard) in &doc.scoreboards {
             let path = format!("scoreboards.{name}");
-            let port = self.port(&path, &scoreboard.port)?;
-            if port.direction == HwDirection::In {
+            let signal = self.read(&path, &scoreboard.port)?;
+            if signal.is_input() {
                 return Err(PlanError::new(path, "expected a DUT output or inout"));
             }
             if !(1..=65_536).contains(&scoreboard.expected.len()) {
@@ -80,15 +76,16 @@ impl<'d> Binder<'d> {
                 .iter()
                 .enumerate()
                 .map(|(i, literal)| {
-                    let value = self.literal(&format!("{path}.expected[{i}]"), port, literal)?;
-                    Ok(Binding { port, value })
+                    let value =
+                        self.literal(&format!("{path}.expected[{i}]"), signal.width, literal)?;
+                    Ok(Binding { signal, value })
                 })
                 .collect::<Result<_>>()?;
             observers.push(self.observer(
                 name,
                 scoreboard.clock.as_deref(),
                 &scoreboard.when,
-                Action::Scoreboard { port, expected },
+                Action::Scoreboard { signal, expected },
             )?);
         }
         for (name, bin) in &doc.coverage {
@@ -133,7 +130,7 @@ impl<'d> Binder<'d> {
         });
         let guard_cost: usize = when
             .iter()
-            .map(|b| b.port.width.div_ceil(64) as usize)
+            .map(|b| b.signal.width.div_ceil(64) as usize)
             .sum();
         self.budget.charge(path, ticks, 1)?;
         self.budget.charge(path, samples, guard_cost)?;
@@ -149,18 +146,19 @@ impl<'d> Binder<'d> {
             count,
             checks
                 .iter()
-                .map(|b| b.port.width.div_ceil(64) as usize)
+                .map(|b| b.signal.width.div_ceil(64) as usize)
                 .sum(),
         )?;
         // Checking a pre-edge sample in the portable format may require
         // inserting a separate settle step immediately before the pulse.
-        let guards: u64 = when
+        let exported: u64 = when
             .iter()
-            .filter(|b| b.port.direction != HwDirection::In)
-            .map(|b| b.port.capture_cost())
+            .chain(checks)
+            .map(|b| b.signal.capture_cost())
             .sum();
-        self.budget.capture +=
-            count * (128 + guards + checks.iter().map(|b| b.port.capture_cost()).sum::<u64>());
+        if exported != 0 {
+            self.budget.capture += count * (128 + exported);
+        }
         Ok(Observer {
             name: name.into(),
             clock,

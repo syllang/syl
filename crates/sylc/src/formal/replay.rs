@@ -7,6 +7,7 @@ use super::{
     native::{self, Failure},
     plan::{self, Environment, Plan},
     pretty_json,
+    properties::{Document, Properties},
     witness::Trace,
 };
 use crate::{
@@ -33,10 +34,22 @@ struct Counterexample {
     parameters: BTreeMap<String, serde_json::Value>,
     #[serde(deserialize_with = "super::schema::object")]
     environment: Environment,
+    #[serde(
+        default,
+        deserialize_with = "document",
+        skip_serializing_if = "Option::is_none"
+    )]
+    properties: Option<Document>,
     #[serde(deserialize_with = "super::schema::object")]
     expected: Failure,
     #[serde(deserialize_with = "super::schema::object")]
     witness: Trace,
+}
+
+fn document<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Document>, D::Error> {
+    super::schema::object(d).map(Some)
 }
 
 #[derive(Serialize)]
@@ -94,23 +107,44 @@ pub(super) fn mismatch(span: Span, message: impl Into<String>) -> Box<Diagnostic
     )
 }
 
-pub(super) fn capture(design: &SimDesign, plan: &Plan, dir: &Path, sv: &str) -> Result<Capture> {
+pub(super) fn capture(
+    design: &SimDesign,
+    plan: &Plan,
+    dir: &Path,
+    sv: &str,
+    harness: &super::harness::Harness,
+) -> Result<Capture> {
     let witness = Trace::read(&dir.join(plan.mode.witness()))
         .map_err(|err| invalid(format!("invalid SMTBMC witness: {err}")))?;
     let mut steps = witness.decode(design, &plan.environment)?;
-    let run = native::first_failure(design, &plan.environment, &steps, None)?;
-    if run.failure.cycle > u64::from(plan.depth) {
+    let run = native::first_failure(
+        design,
+        &plan.environment,
+        &steps,
+        None,
+        plan.properties.as_ref(),
+    )?;
+    if run.observed.cycle > u64::from(plan.depth) {
         return Err(mismatch(
-            run.failure.span,
+            run.span(),
             "native failure beyond the bounded prefix",
         ));
     }
     let log = fs::read_to_string(dir.join(plan.mode.base_log())).map_err(io_error)?;
-    evidence::verify(design, sv, dir, &log, &run.failure)?;
-    let span = run.failure.span;
+    if plan.properties.is_some() && evidence::first_failure_step(&log) != Some(run.observed.cycle) {
+        return Err(mismatch(
+            run.span(),
+            "native failure does not match the first failing step in SBY",
+        ));
+    }
+    match &run.failure {
+        Some(failure) => evidence::verify_dut(design, sv, dir, &log, failure)?,
+        None => evidence::verify_property(harness, &log, &run.observed)?,
+    }
+    let span = run.span();
     let message = format!(
         "{}. Reproduced natively. See counterexample.json and stimulus.json",
-        run.failure
+        run.observed
     );
     let observation = Observation::new(run, steps.len(), &witness);
     let counterexample = Counterexample {
@@ -118,6 +152,7 @@ pub(super) fn capture(design: &SimDesign, plan: &Plan, dir: &Path, sv: &str) -> 
         top: plan.top.clone(),
         parameters: plan.parameters.clone(),
         environment: plan.environment.clone(),
+        properties: plan.properties.as_ref().map(|p| p.document.clone()),
         expected: observation.failure.clone(),
         witness,
     };
@@ -214,7 +249,7 @@ pub(crate) struct WitnessInfo {
 }
 
 pub(crate) struct Verified {
-    pub failure: AssertionFailure,
+    pub failure: Option<AssertionFailure>,
     pub info: WitnessInfo,
     observation: Observation,
     steps: Vec<super::witness::Step>,
@@ -254,15 +289,26 @@ pub(crate) fn verify(
             "counterexample clock, reset or assumptions do not match the design",
         ));
     }
+    let properties = case
+        .properties
+        .map(|doc| Properties::bind(doc, design, env))
+        .transpose()
+        .map_err(|err| invalid(err.message))?;
+    if case.expected.properties_sha256.as_ref() != properties.as_ref().map(|p| &p.properties_sha256)
+    {
+        return Err(invalid(
+            "counterexample property document does not match properties_sha256",
+        ));
+    }
     let mut steps = case.witness.decode(design, env)?;
     let record = record
         .map(|writer| crate::trace::with_provenance(writer, snapshot, design))
         .transpose()
         .map_err(io_error)?;
-    let run = native::first_failure(design, env, &steps, record)?;
+    let run = native::first_failure(design, env, &steps, record, properties.as_ref())?;
     if run.observed != case.expected {
         return Err(mismatch(
-            run.failure.span,
+            run.span(),
             format!(
                 "expected cycle {}, {}: {} ({} bytes {}..{}), observed {} ({} bytes {}..{})",
                 case.expected.cycle,
@@ -271,7 +317,7 @@ pub(crate) fn verify(
                 case.expected.module,
                 case.expected.byte_start,
                 case.expected.byte_end,
-                run.failure,
+                run.observed,
                 run.observed.module,
                 run.observed.byte_start,
                 run.observed.byte_end,
@@ -281,7 +327,7 @@ pub(crate) fn verify(
     let witness_steps = steps.len();
     // Deterministic simulation stops at the first violation. No proper prefix
     // can contain the expected failure, so there is no quadratic prefix search.
-    steps.truncate(run.failure.cycle as usize);
+    steps.truncate(run.observed.cycle as usize);
     Ok(Verified {
         failure: run.failure.clone(),
         info: WitnessInfo {

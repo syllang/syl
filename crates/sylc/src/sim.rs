@@ -1,6 +1,8 @@
 mod batch;
 mod json;
+mod live;
 mod models;
+mod pulse;
 mod stimulus;
 use crate::{
     cli::SimArgs,
@@ -8,6 +10,7 @@ use crate::{
     output::{Destination, OutputError, write_stdout_line},
 };
 pub(crate) use models::ModelOptions;
+use pulse::{Pulse, SampleError, SignalValue, check_sample};
 use std::{
     cell::Cell,
     fs::{self, File},
@@ -16,6 +19,8 @@ use std::{
 };
 use syl_sim::*;
 use syl_span::{Diagnostic, Span};
+pub(crate) const MAX_INTERACTIVE_BYTES: usize = 1024 * 1024;
+
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
 fn error(message: impl ToString) -> Box<Diagnostic> {
@@ -89,18 +94,12 @@ impl Waves {
         self.time += 1;
         Ok(())
     }
-    fn pulse(&mut self, sim: &mut Simulator, clocks: &[DomainId], step: u64) -> Result<()> {
-        sim.eval_comb().map_err(runtime)?;
-        self.sample(sim, step, "drive")?;
-        if !clocks.is_empty() {
-            let edges = [ClockEvent::Rising, ClockEvent::Falling];
-            for (phase, edge) in ["rising", "falling"].into_iter().zip(edges) {
-                let group = clocks.iter().copied().map(edge).collect::<Vec<_>>();
-                sim.step_clocks(&group).map_err(runtime)?;
-                self.sample(sim, step, phase)?;
-            }
-        }
-        Ok(())
+    fn pulse(&mut self, sim: &mut Simulator, pulse: &Pulse, step: u64) -> Result<()> {
+        pulse.run(
+            sim,
+            |e, _| runtime(e),
+            |sim, phase| self.sample(sim, step, phase),
+        )
     }
 }
 
@@ -111,6 +110,9 @@ pub(super) fn run<'a>(
     protected: impl Iterator<Item = &'a Path>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<()> {
+    if args.interactive {
+        return live::run(snapshot, design, args);
+    }
     let bindings = models::Bindings::resolve(design, &args.models)?;
     let mut protected: Vec<_> = protected.collect();
     protected.extend(bindings.paths());
@@ -187,51 +189,44 @@ pub(super) fn run<'a>(
         time: 0,
         models,
     };
-    let check = |sim: &Simulator| -> Result<()> {
-        if args.fail_on_x
-            && let Some(p) = design
-                .top_ports()
-                .iter()
-                .find(|p| p.direction != HwDirection::In && !sim.read(p.signal).is_known())
-        {
-            return Err(located(
-                design.signal(p.signal).source.span(),
+    let check = |sim: &Simulator, step: u64, expect: &[SignalValue]| {
+        check_sample(sim, expect, args.fail_on_x).map_err(|failure| match failure {
+            SampleError::Mismatch {
+                signal,
+                name,
+                expected,
+            } => located(
+                design.signal(signal).source.span(),
+                format!(
+                    "step {step}, {}.{name}: expected {expected}, observed {}",
+                    design.instances[0].source.path,
+                    sim.read(signal)
+                ),
+            ),
+            SampleError::UnknownOutput(port) => located(
+                design.signal(port.signal).source.span(),
                 format!(
                     "cycle {}: unknown output {}={}",
                     sim.cycle(),
-                    p.name,
-                    sim.read(p.signal)
+                    port.name,
+                    sim.read(port.signal)
                 ),
-            ));
-        }
-        Ok(())
+            ),
+        })
     };
     if let Some(steps) = steps {
         if steps.is_empty() {
-            check_logs(waves.pulse(&mut sim, &[], 0))?;
-            check(&sim)?
+            check_logs(waves.pulse(&mut sim, &Pulse::new(&[]), 0))?;
+            check(&sim, 0, &[])?
         }
         for (i, step) in steps.into_iter().enumerate() {
             for port in step.drive {
                 waves.drive(&mut sim, port.signal, port.value)?;
             }
-            check_logs(waves.pulse(&mut sim, &step.clocks, i as u64))?;
-            for port in step.expect {
-                let id = port.signal;
-                let name = port.name;
-                let expected = port.value.resized(design.signal(id).width);
-                if sim.read(id) != &expected {
-                    return Err(located(
-                        design.signal(id).source.span(),
-                        format!(
-                            "step {i}, {}.{name}: expected {expected}, observed {}",
-                            design.instances[0].source.path,
-                            sim.read(id)
-                        ),
-                    ));
-                }
-            }
-            check(&sim)?;
+            let i = i as u64;
+            let pulse = Pulse::new(&step.clocks);
+            check_logs(waves.pulse(&mut sim, &pulse, i))?;
+            check(&sim, i, &step.expect)?;
         }
     } else {
         for p in design
@@ -245,17 +240,18 @@ pub(super) fn run<'a>(
                 Value::zero(design.signal(p.signal).width),
             )?;
         }
+        let pulse = Pulse::new(&clocks);
         for i in 0..args.cycles {
             for r in design.resets.iter().filter(|r| top_input(r.signal)) {
                 let high = (i == 0) == (r.polarity == HwResetPolarity::ActiveHigh);
                 waves.drive(&mut sim, r.signal, Value::from_u64(1, high.into()))?;
             }
-            check_logs(waves.pulse(&mut sim, &clocks, i))?;
-            check(&sim)?;
+            check_logs(waves.pulse(&mut sim, &pulse, i))?;
+            check(&sim, i, &[])?;
         }
         if args.cycles == 0 {
-            check_logs(waves.pulse(&mut sim, &[], 0))?;
-            check(&sim)?
+            check_logs(waves.pulse(&mut sim, &Pulse::new(&[]), 0))?;
+            check(&sim, 0, &[])?
         }
     }
     if let Some(writer) = waves.writer {

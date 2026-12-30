@@ -8,7 +8,7 @@ mod provenance;
 mod report;
 mod rtl;
 
-pub(crate) use provenance::with_provenance;
+pub(crate) use provenance::{source_digest, with_provenance};
 
 use crate::{cli::CommonArgs, cli_error};
 use budget::Budget;

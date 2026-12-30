@@ -1,5 +1,5 @@
 //! Resolve all names, widths, roles and domains on the same concrete design as replay.
-use super::{Result, args, invalid};
+use super::{Result, args, invalid, properties::Properties};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use syl_emit::EmittedSvBundle;
@@ -28,6 +28,7 @@ impl Mode {
 pub(super) enum Goal {
     OutputHigh { port: String },
     StallThenTransfer { stream: String },
+    Property { name: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +156,8 @@ pub(super) struct Plan {
     pub parameters: BTreeMap<String, serde_json::Value>,
     pub environment: Environment,
     pub assertions: Vec<String>,
+    #[serde(flatten)]
+    pub properties: Option<Properties>,
     pub goal: Option<Goal>,
     pub depth: u32,
     pub solver_depth: u64,
@@ -163,18 +166,20 @@ pub(super) struct Plan {
 }
 
 impl Goal {
-    pub fn resolve(c: &args::CoverOptions, design: &SimDesign) -> Result<Self> {
+    pub fn resolve(c: &args::CoverOptions, design: &SimDesign) -> Result<Option<Self>> {
         if let Some(port) = &c.goal {
             require_port(design, port, HwDirection::Out, true)?;
-            Ok(Self::OutputHigh { port: port.clone() })
+            Ok(Some(Self::OutputHigh { port: port.clone() }))
         } else if let Some(stream) = &c.cover_stream {
             stream_ports(design, stream, HwDirection::Out)?;
-            Ok(Self::StallThenTransfer {
+            Ok(Some(Self::StallThenTransfer {
                 stream: stream.clone(),
-            })
+            }))
+        } else if c.options.properties.is_some() {
+            Ok(None)
         } else {
             Err(invalid(
-                "cover requires --goal OUTPUT or --cover-stream SOURCE",
+                "cover requires --goal OUTPUT, --cover-stream SOURCE or a cover in --properties",
             ))
         }
     }
@@ -195,14 +200,19 @@ pub(super) fn parameters(design: &SimDesign) -> Result<BTreeMap<String, serde_js
 }
 
 impl Plan {
+    pub fn assumptions(&self) -> usize {
+        self.environment.hold_valid_and_payload_after_stall.len() * 2
+            + self.properties.as_ref().map_or(0, Properties::assumptions)
+    }
+
     pub fn resolve(
         options: &args::Options,
         mode: Mode,
-        goal: Option<Goal>,
+        mut goal: Option<Goal>,
         design: &SimDesign,
         bundle: &EmittedSvBundle,
     ) -> Result<(Self, String)> {
-        if goal.is_none() && design.assertions.is_empty() {
+        if mode != Mode::Cover && design.assertions.is_empty() && options.properties.is_none() {
             return Err(invalid(
                 "no instantiated Syl assertions in the selected top",
             ));
@@ -217,6 +227,40 @@ impl Plan {
         if options.depth <= environment.reset_cycles() {
             return Err(invalid(
                 "--depth must include at least one cycle after reset",
+            ));
+        }
+        let properties = options
+            .properties
+            .as_deref()
+            .map(|path| Properties::load(path, design, &environment))
+            .transpose()?;
+        let mut assertions: Vec<_> = design
+            .assertions
+            .iter()
+            .map(|a| a.source.path.clone())
+            .collect();
+        if let Some(p) = &properties {
+            assertions.extend(p.assertions());
+            for name in p.covers() {
+                if mode != Mode::Cover || goal.is_some() {
+                    return Err(invalid(
+                        "a named cover requires cover mode and must be the only goal",
+                    ));
+                }
+                goal = Some(Goal::Property {
+                    name: name.to_owned(),
+                });
+            }
+            if p.uses_past() && options.depth - environment.reset_cycles() < 2 {
+                return Err(invalid("past requires at least two cycles after reset"));
+            }
+        }
+        if mode == Mode::Cover && goal.is_none() {
+            return Err(invalid("cover requires exactly one goal"));
+        }
+        if goal.is_none() && assertions.is_empty() {
+            return Err(invalid(
+                "no instantiated Syl assertions or host assertions in the selected top",
             ));
         }
         let top = &design.families[design.instances[0].template.0];
@@ -242,11 +286,8 @@ impl Plan {
             module,
             parameters: parameters(design)?,
             environment,
-            assertions: design
-                .assertions
-                .iter()
-                .map(|a| a.source.path.clone())
-                .collect(),
+            assertions,
+            properties,
             goal,
             depth: options.depth,
             // SMTBMC observes a registered check one state after its sampling edge.
@@ -258,7 +299,7 @@ impl Plan {
     }
 }
 
-fn check_name(name: &str) -> Result<()> {
+pub(super) fn check_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.starts_with(|c: char| c.is_ascii_digit())
         || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')

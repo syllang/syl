@@ -107,6 +107,10 @@ pub(crate) fn run(
         RunMode::Case(path, options) => resolve()?.with_analysis(report, |analysis, _| {
             crate::case::run(analysis, &path, &options)
         }),
+        RunMode::Sim(args) if args.interactive && common.machine => Err(crate::cli_error(
+            "E_CLI",
+            "--interactive conflicts with --machine",
+        )),
         RunMode::Sim(args) => resolve()?.with_analysis(report, |analysis, report| {
             let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
             let target =

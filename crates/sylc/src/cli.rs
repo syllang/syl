@@ -211,6 +211,13 @@ pub(crate) struct SimArgs {
     /// Name of the top cell to simulate.
     #[arg(long)]
     pub top: Option<String>,
+    /// Run a persistent four-state reference simulation over JSON Lines on stdin/stdout.
+    #[arg(long, conflicts_with_all = [
+        "cycles", "stimulus", "vcd", "backend", "batch", "seed", "threads",
+        "cpu_mode", "gpu_mode", "replay_vcd", "gpu_cache_dir", "no_gpu_cache",
+        "externs", "reference_model", "model_timeout_ms",
+    ])]
+    pub interactive: bool,
     /// Number of automatic clock cycles, including the reset cycle.
     #[arg(long, conflicts_with = "stimulus", default_value_t = 1)]
     pub cycles: u64,

@@ -128,10 +128,12 @@ occurrence.
   `report.json` under `--out-dir` (default `build`). `sylc synth --top NAME [FILE_OR_DIR ...]`
   also runs Yosys and reports mapped primitives. `sylc report [PATH]` reads a saved report
   without loading a project.
-- `sylc prove --top NAME [FILE_OR_DIR ...]` uses k-induction on Syl assertions. With `--bmc`
-  it checks only the bounded prefix. `sylc cover --top NAME` takes either `--goal OUTPUT` for
-  a single-bit high value after reset or `--cover-stream SOURCE` for a stall followed by a
-  transfer on the next edge. Both commands use SymbiYosys with Yices by default or
+- `sylc prove --top NAME [FILE_OR_DIR ...]` uses k-induction on assertions. With `--bmc`
+  it checks only the bounded prefix. `sylc cover --top NAME` selects one goal via
+  `--goal OUTPUT` for a single-bit high value after reset, `--cover-stream SOURCE` for a
+  stall followed by a transfer on the next edge, or a named cover property. Both commands
+  accept [`--properties FILE`](../../docs/verification-protocol.md#check-a-property-without-editing-the-circuit)
+  for predicates supplied by the test author. They use SymbiYosys with Yices by default or
   `--solver z3`. `sylc replay --top NAME --witness PATH` reproduces an expected first
   assertion failure in the native simulator.
 - `sylc import-sv --top MODULE --out-dir DIR SOURCE...` uses Verilator to bind a SystemVerilog
@@ -152,6 +154,11 @@ occurrence.
   `--json` for schema v1 stdout output and `E_EXPLAIN` for unsupported codes.
 
 ## Native simulation
+
+For a feedback loop, run `sylc sim examples/formal/checked_skid.syl --top CheckedSkid --interactive`.
+Read the `ready` event before sending requests. The [JSON Lines guide](../../docs/verification-protocol.md)
+shows how to drive ports, step clocks, read internal signals and report failures without writing a VCD.
+This mode owns stdin and stdout. It rejects `--machine` and explicit batch, model or waveform options.
 
 ```sh
 sylc sim examples/std/cdc.syl --top Sync2FFAsyncLow --cycles 4
@@ -340,10 +347,12 @@ cells are skipped. `--reset-cycles 1 --cycles 16` specifies the defaults. Here `
 counts cycles after reset, so a passing default run reports 17 cycles. `--filter NAME` selects
 by substring. `--json` writes a machine-readable summary including captured logs, elapsed
 microseconds, and the first assertion failure to stdout. Failures and empty selections exit
-nonzero. `sylc test --plan FILE` runs declarative schema v1 JSON test plans defining `top`,
-`params`, `seed`, `clocks`, `resets`, `steps`, `monitors`, `scoreboards`, and `coverage`, as
-illustrated in
-[examples/verification/skid_test.json](../../examples/verification/skid_test.json).
+nonzero. `sylc test --plan FILE` runs a [schema v1 test plan](../../api/test-plan-v1.schema.json)
+with a top, parameter bindings, seeded inputs, clocks, resets, steps, monitors, scoreboards and
+coverage bins. See [examples/verification/skid_test.json](../../examples/verification/skid_test.json).
+Use [`observe` aliases](../../docs/verification-protocol.md#put-a-read-into-a-test-plan) to read
+internal state and check it alongside top outputs. With `test`, `--instance FILE` requires
+`--plan`. It checks the plan against a saved concrete top and effective parameters.
 
 ```sh
 sylc test examples/std/skid.syl --plan examples/verification/skid_test.json --replay skid.json

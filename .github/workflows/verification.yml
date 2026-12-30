@@ -1,0 +1,131 @@
+name: verification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/verification.yml
+      - bindings/**
+      - scripts/test_bindings.py
+      - tests/test_bindings_runner.py
+      - tests/bindings/interop_test.py
+      - crates/syl_sim/src/**
+      - crates/sylc/src/sim.rs
+      - crates/sylc/src/sim/**
+      - crates/sylc/src/formal/**
+      - crates/sylc/src/cli.rs
+      - crates/sylc/src/instance.rs
+      - crates/sylc/src/dispatch.rs
+      - crates/sylc/src/invocation.rs
+      - crates/sylc/src/plan.rs
+      - crates/sylc/src/strict_json.rs
+      - api/sim-interactive-*.schema.json
+      - api/formal-properties-*.schema.json
+      - api/session-record-*.schema.json
+      - api/instance-*.schema.json
+      - api/test-plan-*.schema.json
+      - examples/std/**
+      - examples/formal/**
+      - examples/verification/**
+      - examples/rv32/*.syl
+      - examples/onboarding/firmware.hex
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/verification.yml
+      - bindings/**
+      - scripts/test_bindings.py
+      - tests/test_bindings_runner.py
+      - tests/bindings/interop_test.py
+      - crates/syl_sim/src/**
+      - crates/sylc/src/sim.rs
+      - crates/sylc/src/sim/**
+      - crates/sylc/src/formal/**
+      - crates/sylc/src/cli.rs
+      - crates/sylc/src/instance.rs
+      - crates/sylc/src/dispatch.rs
+      - crates/sylc/src/invocation.rs
+      - crates/sylc/src/plan.rs
+      - crates/sylc/src/strict_json.rs
+      - api/sim-interactive-*.schema.json
+      - api/formal-properties-*.schema.json
+      - api/session-record-*.schema.json
+      - api/instance-*.schema.json
+      - api/test-plan-*.schema.json
+      - examples/std/**
+      - examples/formal/**
+      - examples/verification/**
+      - examples/rv32/*.syl
+      - examples/onboarding/firmware.hex
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verification-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bindings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.96.0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_TEST_THREADS: "2"
+      SYL_REQUIRE_FORMAL: "1"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.7"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: sbt
+          cache-dependency-path: |
+            bindings/scala/build.sbt
+            bindings/scala/project/build.properties
+      - uses: sbt/setup-sbt@9491e4c02f17d1c7117b88ca1d882a6eb61c1895 # v1
+        with:
+          sbt-runner-version: "2.0.8"
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - name: Cache Cargo dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'bindings/rust/Cargo.lock') }}
+      - name: Cache the pinned CAD archive
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/cad.tgz
+          key: oss-cad-suite-linux-x64-20260915
+      - name: Verify and unpack the same formal tools as the hardware workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          if [[ ! -f cad.tgz ]]; then
+            curl --proto '=https' -fsSL --retry 3 --max-time 900 -o cad.tgz \
+              https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-09-15/oss-cad-suite-linux-x64-20260915.tgz
+          fi
+          echo "76659e8463895c926569271bd412d0e23d53e8363fb9c9388f0ca8928a804af4  cad.tgz" | sha256sum --check
+          tar --no-same-owner -xzf cad.tgz
+          echo "$PWD/oss-cad-suite/bin" >> "$GITHUB_PATH"
+      - name: Check SDK test selection and report handling
+        run: python3 -B -m unittest discover -s tests -p 'test_bindings_runner.py' -v
+      - name: Run Python, Rust and Scala simulation and formal tests
+        run: python3 -B scripts/test_bindings.py
+      - name: Replay sessions across Python, Rust and Scala
+        run: python3 -IB tests/bindings/interop_test.py --sylc "$PWD/target/debug/sylc"
+      - name: Check for unexpected changes to tracked files
+        run: git diff --exit-code HEAD

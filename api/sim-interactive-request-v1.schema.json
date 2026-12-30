@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl interactive simulation request v1",
+  "description": "One line sent to sylc sim --interactive after its ready event. The compiler additionally checks the request byte budget, uniqueness of all map keys, total bit count, signal bindings and widths before execution.",
+  "oneOf": [
+    {"$ref": "#/$defs/step"},
+    {"$ref": "#/$defs/peek"},
+    {"$ref": "#/$defs/memory"},
+    {"$ref": "#/$defs/describe"},
+    {"$ref": "#/$defs/signals"},
+    {"$ref": "#/$defs/close"}
+  ],
+  "$defs": {
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": {"const": "step"},
+        "drive": {"$ref": "#/$defs/values", "description": "Physical top inputs and inouts other than clocks."},
+        "clocks": {"$ref": "#/$defs/names", "description": "Physical clock ports pulsed together. Defaults to no pulses."},
+        "repeat": {"type": "integer", "minimum": 1, "maximum": 100000, "default": 1},
+        "read": {"$ref": "#/$defs/names", "description": "Read only on the final iteration."},
+        "expect": {"$ref": "#/$defs/values", "description": "Check only on the final iteration."}
+      }
+    },
+    "peek": {
+      "description": "Read settled signals after a completed step. A memory read does not satisfy this requirement.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "read"],
+      "properties": {
+        "op": {"const": "peek"},
+        "read": {"$ref": "#/$defs/names"}
+      }
+    },
+    "memory": {
+      "description": "Read consecutive words without settling, starting immediately after ready. The whole range must fit in the memory and contain at most 8388608 bits.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "path", "address"],
+      "properties": {
+        "op": {"const": "memory"},
+        "path": {"type": "string", "minLength": 1},
+        "address": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "count": {"type": "integer", "minimum": 1, "maximum": 256, "default": 1}
+      }
+    },
+    "describe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "paths"],
+      "properties": {
+        "op": {"const": "describe"},
+        "paths": {"$ref": "#/$defs/names"}
+      }
+    },
+    "signals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": {"const": "signals"},
+        "prefix": {"type": "string", "default": ""},
+        "offset": {"type": "integer", "minimum": 0, "default": 0},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 256, "default": 128}
+      }
+    },
+    "close": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {"op": {"const": "close"}}
+    },
+    "names": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 4096,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "values": {
+      "type": "object",
+      "maxProperties": 4096,
+      "propertyNames": {"minLength": 1},
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[01xz]+$",
+        "description": "MSB first. Short known values are zero-extended. A value containing x or z must match the exact signal width."
+      }
+    }
+  }
+}

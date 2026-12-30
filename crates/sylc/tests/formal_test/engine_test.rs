@@ -230,3 +230,91 @@ fn real_cover_evidence_rejects_corrupt_memory_metadata_or_unknown_input() {
     let dump = p.read(&format!("job/run/{vcd}"));
     reject("observed", vcd, &dump.replace("bxxxxxxxx ", "b00000000 "));
 }
+
+#[test]
+fn host_evidence_must_point_to_the_right_harness_declaration() {
+    if !tools_available() {
+        return;
+    }
+    let p = Project::new(SIMPLE);
+    let cmd = |out: &str| {
+        p.command(&[
+            "prove",
+            "--bmc",
+            "--top",
+            "Top",
+            "--properties",
+            "props_test.json",
+            "--out-dir",
+            out,
+        ])
+    };
+    let props = |bits: &str| {
+        p.write(
+            "props_test.json",
+            &json!({"schema_version":1,"properties":[
+                {"name":"first","kind":"assert","expr":{"bits":"1"}},
+                {"name":"second","kind":"assert","expr":{"bits":bits}}
+            ]})
+            .to_string(),
+        )
+    };
+    props("1");
+    result(&cmd("good").output().unwrap(), "bounded", true);
+    props("0");
+    let failure = result(&cmd("bad").output().unwrap(), "failed", false);
+    assert_eq!(
+        failure["native_replay"]["failure"]["path"],
+        "property.second"
+    );
+    for tool in ["yosys", "yosys-smtbmc", "yices-smt2"] {
+        executable(&p, tool, "exit 1");
+    }
+    let run = |src: &str, exit: i32, out: &str, status: &str| {
+        executable(
+            &p,
+            "sby",
+            &format!("/bin/cp -R ../{src}/run run; exit {exit}"),
+        );
+        result(
+            &cmd(out).env("PATH", p.0.path()).output().unwrap(),
+            status,
+            false,
+        )
+    };
+    let harness = p.read("bad/harness.sv");
+    let line = |name: &str| {
+        let n = harness.lines().position(|l| l.ends_with(name)).unwrap() + 1;
+        format!("harness.sv:{n}.")
+    };
+    let replace = |path: &str| {
+        let original = p.read(path);
+        let edited = original.replace(&line("property.second"), &line("property.first"));
+        assert_ne!(original, edited);
+        p.write(path, &edited);
+    };
+    let log = "bad/run/engine_0/logfile.txt";
+    let original = p.read(log);
+    replace(log);
+    let verdict = run("bad", 2, "wrong_site", "failed");
+    assert_eq!(verdict["native_replay"]["status"], "unavailable");
+    assert!(!p.0.path().join("wrong_site/counterexample.json").exists());
+    let earlier = format!(
+        "Assert failed in SylFormalHarness: {}1-1.3 (first) (step 1)\n",
+        line("property.first")
+    );
+    p.write(log, &format!("{earlier}{original}"));
+    let verdict = run("bad", 2, "wrong_cycle", "failed");
+    assert_eq!(verdict["native_replay"]["status"], "unavailable");
+    p.write(log, &original.replace("Status: failed", "Status: passed"));
+    run("bad", 2, "contradictory", "error");
+    props("1");
+    replace("good/run/model/design_smt2.smt2");
+    let verdict = run("good", 0, "wrong_model", "error");
+    assert!(
+        verdict["message"]
+            .as_str()
+            .unwrap()
+            .contains("property sources")
+    );
+}

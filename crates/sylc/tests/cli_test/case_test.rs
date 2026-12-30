@@ -1,6 +1,10 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+#[path = "case_instance_test.rs"]
+mod instance_test;
+#[path = "case_observation_test.rs"]
+mod observation_test;
 #[path = "case_replay_test.rs"]
 mod replay;
 #[path = "case_resource_test.rs"]

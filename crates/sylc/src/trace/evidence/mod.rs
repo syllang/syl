@@ -47,6 +47,9 @@ pub(super) fn witness(
     if args.compare.is_none() {
         return query(args, links, native);
     }
+    let failure = verified
+        .failure
+        .ok_or_else(|| error("a host property has no Syl assertion source to compare"))?;
     let replay = Replay {
         file: witness.display().to_string(),
         schema_version: 1,
@@ -65,8 +68,8 @@ pub(super) fn witness(
         Verified {
             replay,
             native,
-            original_cycle: verified.failure.cycle,
-            failure: Failure::Assertion(verified.failure),
+            original_cycle: failure.cycle,
+            failure: Failure::Assertion(failure),
         },
     )
 }

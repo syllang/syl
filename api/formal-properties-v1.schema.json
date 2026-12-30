@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syl formal properties v1",
+  "description": "Input to sylc prove and cover. The compiler checks names, port roles, widths, reset history, resource limits and the number of goals after binding to a concrete top.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "properties"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "properties": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {"$ref": "#/$defs/property"},
+      "contains": {"properties": {"kind": {"const": "cover"}}},
+      "minContains": 0,
+      "maxContains": 1
+    }
+  },
+  "$defs": {
+    "property": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "expr"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"},
+        "kind": {"enum": ["assert", "assume", "cover"]},
+        "expr": {"$ref": "#/$defs/expression", "description": "One-bit predicate sampled before an active rising edge."},
+        "enable": {"$ref": "#/$defs/expression", "description": "Optional one-bit condition sampled at the same edge."}
+      }
+    },
+    "expression": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "port": {"type": "string", "minLength": 1, "description": "Physical top port other than a clock or reset."},
+        "bits": {"type": "string", "pattern": "^[01]+$", "maxLength": 4096, "description": "Exact width, most significant bit first."},
+        "not": {"$ref": "#/$defs/expression"},
+        "past": {
+          "description": "Previous active sample. Nested past operators are invalid.",
+          "allOf": [{"$ref": "#/$defs/expression"}, {"$ref": "#/$defs/noPast"}]
+        },
+        "eq": {"$ref": "#/$defs/pair"},
+        "neq": {"$ref": "#/$defs/pair"},
+        "and": {"$ref": "#/$defs/pair"},
+        "or": {"$ref": "#/$defs/pair"},
+        "implies": {"$ref": "#/$defs/pair"}
+      }
+    },
+    "noPast": {
+      "description": "Inside past, disallow past at any depth, including inside a binary operand.",
+      "properties": {"past": false},
+      "additionalProperties": {"$ref": "#/$defs/noPast"},
+      "items": {"$ref": "#/$defs/noPast"}
+    },
+    "pair": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {"$ref": "#/$defs/expression"}
+    }
+  }
+}

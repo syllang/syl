@@ -8,6 +8,7 @@ mod harness;
 mod memory;
 mod native;
 mod plan;
+mod properties;
 mod replay;
 mod schema;
 mod witness;
@@ -29,6 +30,8 @@ use std::{
 use syl_emit::{EmitOptions, SystemVerilogBackend};
 use syl_sim::SimDesign;
 use syl_span::{Diagnostic, Span};
+
+pub(crate) const MAX_PROPERTY_BYTES: usize = 64 * 1024;
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
@@ -79,7 +82,7 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
             if p.bmc { Mode::Bmc } else { Mode::Prove },
             None,
         ),
-        args::Command::Cover(c) => (&c.options, Mode::Cover, Some(Goal::resolve(c, design)?)),
+        args::Command::Cover(c) => (&c.options, Mode::Cover, Goal::resolve(c, design)?),
         args::Command::Replay(args) => return replay::run(args, design, analysis),
     };
     let bundle = SystemVerilogBackend::new()
@@ -96,23 +99,24 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
     let harness = plan.harness(design);
     let job = engine::Job::prepare(&plan, &dir);
     let script = plan.script(job.as_ref().is_ok_and(|job| job.legacy_sby));
-    write_outputs(
-        vec![
-            (dir.join("design.sv"), &sv),
-            (dir.join("harness.sv"), &harness),
-            (dir.join("formal.sby"), &script),
-        ],
-        protected.iter().copied(),
-    )?;
+    let mut inputs = vec![
+        (dir.join("design.sv"), sv.as_str()),
+        (dir.join("harness.sv"), harness.sv.as_str()),
+        (dir.join("formal.sby"), script.as_str()),
+    ];
+    if let Some(properties) = &plan.properties {
+        inputs.push((dir.join("properties.json"), properties.canonical.as_str()));
+    }
+    write_outputs(inputs, protected.iter().copied())?;
     let mut outcome = match job {
-        Ok(job) => job.run(design),
+        Ok(job) => job.run(design, &harness),
         Err(outcome) => outcome,
     };
     let mut span = Span::default();
     let mut native_replay = None;
     let mut files = Vec::new();
     if outcome.status == engine::Status::Failed {
-        native_replay = Some(match replay::capture(design, &plan, &dir, &sv) {
+        native_replay = Some(match replay::capture(design, &plan, &dir, &sv, &harness) {
             Ok(captured) => {
                 files.push((dir.join("counterexample.json"), captured.counterexample));
                 files.push((dir.join("stimulus.json"), captured.stimulus));
@@ -176,6 +180,14 @@ pub(super) fn run(analysis: &Analysis, command: &args::Command) -> Result<()> {
         }
         if env.hold_valid_and_payload_after_stall.is_empty() {
             writeln!(stdout, "no Stream assumptions").unwrap();
+        }
+        if let Some(p) = &plan.properties {
+            writeln!(
+                stdout,
+                "{} host assumptions, see properties.json",
+                p.assumptions()
+            )
+            .unwrap();
         }
         for stream in &env.hold_valid_and_payload_after_stall {
             writeln!(

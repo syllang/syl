@@ -13,7 +13,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
-use syl_sim::bench::{MAX_PLAN_BYTES, RunOptions, TestPlan, TestReport};
+use syl_sim::bench::{MAX_PLAN_BYTES, ObservedReport, RunOptions, TestPlan};
 use syl_span::Diagnostic;
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -22,6 +22,7 @@ type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 #[command(group(clap::ArgGroup::new("capture").args(["replay", "case_out"]).multiple(true)))]
 pub(crate) struct PlanArgs {
     /// Run a version 1 JSON test plan (see examples/verification/skid_test.json).
+    /// With --instance, require the same top and effective parameter values.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["cycles", "reset_cycles", "filter"])]
     pub plan: Option<PathBuf>,
     /// Override the test plan's random seed.
@@ -50,9 +51,13 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
     let error = |e| cli_error("E_TEST_PLAN", format!("{}: {e}", path.display()));
     let plan = TestPlan::parse(&bytes).map_err(error)?;
     let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
-    analysis.validate_resources(plan.top())?;
-    // Keep the plan's top spelling and explicit overrides for binding and case export.
-    analysis.specialize_overrides(Some(plan.top()), plan.parameters(), "E_SIM")?;
+    if let Some(saved) = analysis.concrete_instance()? {
+        verify_selection(analysis, &plan, saved, path)?;
+    } else {
+        analysis.validate_resources(plan.top())?;
+        analysis.specialize_overrides(Some(plan.top()), plan.parameters(), "E_SIM")?;
+    }
+    // Keep the plan's own top spelling and explicit choices for binding and case export.
     let design = plan
         .design_with_images(hwir, |d| analysis.read_image(d))
         .map_err(|e| analysis.load_error(e))?;
@@ -63,15 +68,16 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
         minimize: args.minimize,
     };
     let mut vcd = WaveBuffer::default();
-    let mut report = if args.failure_vcd.is_some() {
-        let writer = crate::trace::with_provenance(&mut vcd, &analysis.snapshot, &design)
-            .map_err(crate::project_error_io)?;
-        bench.run_with_failure_vcd(run_options, writer)
+    let writer: Option<&mut dyn Write> = if args.failure_vcd.is_some() {
+        Some(
+            crate::trace::with_provenance(&mut vcd, &analysis.snapshot, &design)
+                .map_err(crate::project_error_io)?,
+        )
     } else {
-        bench.run(run_options)
-    }
-    .map_err(error)?;
-
+        None
+    };
+    let mut outcome = bench.run_observed(run_options, writer).map_err(error)?;
+    let report = &mut outcome.report;
     let mut outputs = Vec::new();
     let replay;
     if let Some(file) = &args.replay {
@@ -80,7 +86,7 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
     }
     let case;
     if let Some(file) = &args.case_out {
-        case = crate::case::export(analysis, &design, &plan, bytes, &mut report)?;
+        case = crate::case::export(analysis, &design, &plan, bytes, report)?;
         outputs.push((file.clone(), Some(case.as_str())));
     }
     if let Some(file) = &args.failure_vcd {
@@ -96,11 +102,12 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
     }
 
     let result = if options.json {
-        json(&report)?
+        json(&outcome)?
     } else {
-        human(&report)
+        human(&outcome)
     };
     output::write_stdout(&result)?;
+    let report = outcome.report;
     if let Some(f) = report.failure {
         let message = format!(
             "{} step {} iteration {} tick {} ({}): {}",
@@ -115,13 +122,59 @@ pub(super) fn run(analysis: &Analysis, options: &TestOptions, path: &Path) -> Re
     Ok(())
 }
 
+/// The project has already verified the saved instance and its resource pins.
+/// Use the plan's own defaults, even if the saved instance overrides them.
+fn verify_selection(
+    analysis: &Analysis,
+    plan: &TestPlan,
+    saved: &syl_session::instance::Instance,
+    path: &Path,
+) -> Result<()> {
+    let hwir = analysis.snapshot.hwir().ok_or_else(missing_graph)?;
+    let selected = hwir
+        .select_top(plan.top())
+        .map_err(|e| cli_error("E_SIM", e.to_string()))?;
+    let mismatch =
+        |message: String| cli_error("E_TEST_PLAN", format!("{}: {message}", path.display()));
+    // HWIR names are unique within this verified snapshot, including when
+    // two different modules share a Syl short name.
+    if selected.top().name() != saved.module() {
+        return Err(mismatch(format!(
+            "plan top {} differs from saved instance top {}",
+            plan.top(),
+            saved.top()
+        )));
+    }
+    let effective = analysis.specialize_selected(plan.top(), plan.parameters(), "E_SIM")?;
+    if &effective != saved.parameters() {
+        let show = |values: &syl_session::hardware::Bindings| {
+            values
+                .iter()
+                .map(|(name, value)| match value {
+                    syl_session::hardware::ParamValue::Nat(n) => format!("{name}={n}"),
+                    syl_session::hardware::ParamValue::Bool(b) => format!("{name}={b}"),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        return Err(mismatch(format!(
+            "effective plan parameters ({}) differ from saved instance {} ({})",
+            show(&effective),
+            saved.top(),
+            show(saved.parameters())
+        )));
+    }
+    Ok(())
+}
+
 fn json(value: &impl Serialize) -> Result<String> {
     let mut text = serde_json::to_string(value).map_err(|e| cli_error("E_IO", e.to_string()))?;
     text.push('\n');
     Ok(text)
 }
 
-fn human(report: &TestReport) -> String {
+fn human(outcome: &ObservedReport) -> String {
+    let report = &outcome.report;
     let mut text = String::new();
     for log in &report.logs {
         writeln!(text, "{log}").unwrap();
@@ -157,6 +210,14 @@ fn human(report: &TestReport) -> String {
             text,
             "coverage {name} hits={} required={}",
             bin.hits, bin.min_hits
+        )
+        .unwrap();
+    }
+    for (alias, sample) in &outcome.observations {
+        writeln!(
+            text,
+            "observe @{alias} {}={} width={} tick={} cycle={} phase={}",
+            sample.path, sample.value, sample.width, sample.tick, sample.cycle, sample.phase
         )
         .unwrap();
     }

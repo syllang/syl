@@ -4,7 +4,52 @@ use super::{Result, io_error, replay::mismatch};
 use std::{fs, io, path::Path};
 use syl_sim::{AssertionFailure, SimAssert, SimDesign, SourceLocation};
 
-pub(super) fn verify(
+fn events(log: &str) -> impl Iterator<Item = (u64, &str)> {
+    let mut checked_step = None;
+    log.lines().filter_map(move |line| {
+        if let Some((_, step)) = line.split_once("Checking assertions in step ") {
+            checked_step = step.strip_suffix("..").and_then(|s| s.parse::<u64>().ok());
+            return None;
+        }
+        let (_, event) = line.split_once("Assert failed in SylFormalHarness: ")?;
+        // On cover traces the SBY summary reports the goal's cycle, which can
+        // be later than the violation. SMTBMC records the exact assertion step.
+        let step = match event.rsplit_once(" (step ") {
+            Some((_, s)) => s.strip_suffix(')')?.parse::<u64>().ok()?,
+            None => checked_step?,
+        };
+        Some((step, event))
+    })
+}
+
+pub(super) fn first_failure_step(log: &str) -> Option<u64> {
+    events(log).map(|(step, _)| step).min()
+}
+
+pub(super) fn verify_property(
+    harness: &super::harness::Harness,
+    log: &str,
+    failure: &super::native::Failure,
+) -> Result<()> {
+    let matched = events(log).any(|(step, event)| {
+        let location = event.split_whitespace().next().unwrap_or_default();
+        step == failure.cycle
+            && harness
+                .property(location)
+                .is_some_and(|origin| origin.kind == "assert" && origin.path == failure.path)
+    });
+    if !matched {
+        return Err(mismatch(
+            syl_span::Span::default(),
+            format!(
+                "native failure does not match the base-case property and cycle in SBY: {failure}"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn verify_dut(
     design: &SimDesign,
     sv: &str,
     dir: &Path,
@@ -24,23 +69,8 @@ pub(super) fn verify(
         None
     };
     let sv_lines: Vec<_> = sv.lines().collect();
-    let mut checked_step = None;
-    for line in log.lines() {
-        if let Some((_, step)) = line.split_once("Checking assertions in step ") {
-            checked_step = step.strip_suffix("..").and_then(|s| s.parse::<u64>().ok());
-            continue;
-        }
-        let Some((_, event)) = line.split_once("Assert failed in SylFormalHarness: ") else {
-            continue;
-        };
-        // On cover traces the SBY summary reports the goal's cycle, which can
-        // be later than the violation. SMTBMC records the exact assertion step.
-        let step = event
-            .rsplit_once(" (step ")
-            .and_then(|(_, s)| s.strip_suffix(')'))
-            .and_then(|s| s.parse::<u64>().ok())
-            .or(checked_step);
-        if step != Some(failure.cycle) {
+    for (step, event) in events(log) {
+        if step != failure.cycle {
             continue;
         }
         let location = event.split_whitespace().next().unwrap_or_default();

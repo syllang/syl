@@ -1,0 +1,29 @@
+[package]
+name = "syltest"
+version = "0.1.0"
+description = "Run interactive Syl hardware tests and formal checks from Rust"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/syllang/syl"
+readme = "README.md"
+
+[workspace]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "1"
+
+[features]
+live-tests = []
+formal-tests = []
+
+[[test]]
+name = "rust_live_test"
+required-features = ["live-tests"]
+
+[[test]]
+name = "rust_formal_test"
+required-features = ["formal-tests"]

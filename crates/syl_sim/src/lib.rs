@@ -8,6 +8,7 @@ mod fast_cpu;
 mod jit_cpu;
 pub use jit_cpu::{JitCpuSimulator, JitProgram};
 pub mod gpu_cuda;
+pub mod live;
 mod lower;
 mod memory;
 pub mod runtime;
