@@ -1,0 +1,39 @@
+// Board profile. This clock-only macro cannot be stalled. Reserve one slot,
+// accept again on the response edge, and hold any blocked result outside it.
+extern cell mult_gen_0(CLK: in Clock, A: in UInt<32>, B: in UInt<32>, P: out UInt<64>)
+
+cell KillableMulLo<WIDTH: nat, LATENCY: nat>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    req_valid: in Bit, req_ready: out Bit,
+    req_lhs: in UInt<32>, req_rhs: in UInt<32>,
+    req_token: in UInt<32>,
+    rsp_valid: out Bit, rsp_ready: in Bit,
+    rsp_value: out UInt<32>, rsp_token: out UInt<32>,
+    kill_valid: in Bit, kill_token: in UInt<32>,
+    stall: in Bit, flush: in Bit,
+) {
+    if WIDTH != 32 || LATENCY != 6 { compile_error("Board multiplier is 32x32, six stages") }
+    signal product: UInt<64>
+    place mult_gen_0(CLK: clk, A: req_lhs, B: req_rhs, P: product)
+    reg token: UInt<32> reset(rst, 0)
+    reg held: UInt<32> reset(rst, 0)
+    reg age: UInt<3> reset(rst, 0)
+    let clear = not (rst eq zero<Reset<Sync, ActiveHigh>>()) or flush
+    let killed = kill_valid and (token eq kill_token)
+    let available = ((age eq 6) or (age eq 7)) and not killed and not clear
+    let drain = available and rsp_ready
+    let accept = not stall and not clear and ((age eq 0) or killed or drain)
+        and not (kill_valid and (req_token eq kill_token))
+    req_ready := accept
+    rsp_valid := available
+    rsp_value := select priority { age eq 7 => held, default => product[31:0], }
+    rsp_token := token
+    next age := select priority {
+        accept and req_valid => 1,
+        clear or killed or drain => 0,
+        (age eq 0) or (age eq 7) => age,
+        default => age + 1,
+    }
+    next held := select priority { age eq 6 => product[31:0], default => held, }
+    next token := select priority { accept and req_valid => req_token, default => token, }
+}
