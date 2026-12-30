@@ -1,0 +1,111 @@
+use cores.inorder.v0.V0
+use cores.inorder.v11.V11
+use cores.ooo.p0.P0
+
+// Narrow, blocking instruction adapter. One accepted instruction at a
+// time, with the next address taken exclusively from the retirement port.
+// An executing instruction owns the data bus until it retires.
+cell SystemHost<KIND: nat = 0, ADD4: bool = true>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    boot_pc: in UInt<32>, stop_pc: in UInt<32>,
+    cmd_valid: out Bit, cmd_ready: in Bit, cmd_id: out UInt<8>, cmd_addr: out UInt<32>,
+    cmd_write: out Bit, cmd_data: out UInt<32>, cmd_mask: out UInt<4>,
+    rsp_valid: in Bit, rsp_ready: out Bit, rsp_id: in UInt<8>, rsp_data: in UInt<32>, rsp_err: in Bit,
+    fetch: out Bit, halted: out Bit, fault: out Bit, retire: out Bit, trap: out Bit,
+    token: out UInt<32>, pc: out UInt<32>, insn: out UInt<32>, next_pc: out UInt<32>,
+    rd: out UInt<5>, result: out UInt<32>,
+) {
+    if KIND > 2 { compile_error("SystemHost KIND must be 0 (V0), 1 (P0), or 2 (V11)") }
+    reg initialized: Bit reset(rst, 0)
+    reg stopped: Bit reset(rst, 0)
+    reg failed: Bit reset(rst, 0)
+    reg address: UInt<32> reset(rst, 0)
+    reg waiting: Bit reset(rst, 0)
+    reg present: Bit reset(rst, 0)
+    reg running: Bit reset(rst, 0)
+    reg word: UInt<32> reset(rst, 0)
+    signal low: Bit := 0
+    signal high: Bit := 1
+    signal complete: Bit
+    signal accepted: Bit
+    signal exception: Bit
+    signal here: UInt<32>
+    signal after: UInt<32>
+    signal request: Bit
+    signal write: Bit
+    signal addr: UInt<32>
+    signal payload: UInt<32>
+    signal mask: UInt<4>
+    signal identity: UInt<8>
+    signal listen: Bit
+    let live = initialized and not stopped and not failed and not rst
+    let get = live and not running and not present and not waiting
+    let incoming = waiting and rsp_valid and not rst
+    let bad = incoming and (rsp_err or (rsp_id != 255))
+    let valid = live and present
+    next initialized := 1
+    next address := select priority {
+        not initialized => boot_pc,
+        complete => after,
+        default => address,
+    }
+    next waiting := (get and cmd_ready) or (waiting and not incoming)
+    next word := select priority { incoming => rsp_data, default => word, }
+    next present := (incoming and not bad) or (present and not accepted)
+    next running := (running or (valid and accepted)) and not complete
+    next stopped := stopped or (complete and (after eq stop_pc))
+    next failed := failed or bad or (complete and exception)
+    halted := stopped and not rst
+    fault := failed and not rst
+    pc := here
+    next_pc := after
+    trap := exception
+    retire := complete and not rst
+    fetch := get
+    cmd_valid := get or (running and request)
+    cmd_id := select priority { running => identity, default => 255, }
+    cmd_addr := select priority { running => addr, default => address, }
+    cmd_write := running and write
+    cmd_data := select priority { running => payload, default => 0, }
+    cmd_mask := select priority { running => mask, default => 15, }
+    rsp_ready := (waiting or (running and listen)) and not rst
+
+    if KIND != 2 {
+        request := 0
+        write := 0
+        addr := 0
+        payload := 0
+        mask := 0
+        identity := 0
+        listen := 0
+        if KIND == 0 {
+            place V0<3, 0, true, true, ADD4, ADD4, true, true>(
+                clk: clk, rst: rst, v0: valid, pc0: address, insn0: word, take0: accepted,
+                v1: low, pc1: 0, insn1: 0, freeze: low, flush: low, wb_ready: high,
+                cmd_ready0: high, respond0: high, local_reset0: low, cmd_ready1: high, respond1: high, local_reset1: low,
+                retire: complete, pc: here, insn: insn, rd: rd, data: result, trap: exception, token: token,
+            )
+            after := here + 4
+        } else {
+            place P0<3, 0, ADD4, ADD4, true, true>(
+                clk: clk, rst: rst, valid0: valid, pc0: address, insn0: word, ready0: accepted,
+                valid1: low, pc1: 0, insn1: 0, advance: high,
+                cmd_ready0: high, respond0: high, local_reset0: low, cmd_ready1: high, respond1: high, local_reset1: low,
+                commit0: complete, tag0: token, retire_pc0: here, retire_insn0: insn,
+                next_pc0: after, rd0: rd, data0: result,
+            )
+            exception := 0
+        }
+    } else {
+        place V11<3, 0, true, true, ADD4, ADD4, true, true, false, false>(
+            clk: clk, rst: rst, v0: valid, pc0: address, insn0: word, take0: accepted,
+            v1: low, pc1: 0, insn1: 0, freeze: low, flush: low, wb_ready: high,
+            cmd_ready0: high, respond0: high, local_reset0: low, cmd_ready1: high, respond1: high, local_reset1: low,
+            retire: complete, pc: here, insn: insn, rd: rd, data: result, trap: exception, token: token,
+            next_pc: after, cmd_valid: request, cmd_ready: cmd_ready and running, cmd_id: identity,
+            cmd_write: write, cmd_data: payload, cmd_mask: mask, cmd_addr: addr,
+            rsp_valid: running and rsp_valid, rsp_ready: listen, rsp_data: rsp_data,
+            rsp_id: rsp_id, rsp_err: rsp_err,
+        )
+    }
+}
