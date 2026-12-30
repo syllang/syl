@@ -37,7 +37,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='route_') as tmp:
         root = Path(tmp)
-        for path in ('packages/mul', 'extensions'):
+        for path in ('packages/mul', 'packages/storage', 'cores/lsu', 'extensions'):
             shutil.copytree(args.lab/path, root/path)
         shutil.copytree(LAB/'cores/inorder', root/'cores/inorder')
         (root/'bindings').mkdir()
@@ -46,7 +46,7 @@ def main():
         assert binding.count(match) == 1
         (root/'bindings/v0.syl').write_text(binding.replace(match, '(insn1 and 0xfe00707f) eq 0x2b'))
         args.bindings_root = args.cwd = root
-        for top in ('V0',):
+        for top in ('V0', 'V11'):
             args.top = top
             args.source = f'cores/inorder/{top.lower()}.syl'
             for primary in (False, True):

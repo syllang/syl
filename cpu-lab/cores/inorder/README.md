@@ -43,3 +43,70 @@ The test uses the public ISA oracle, directed input words and a seeded
 random tail. Each JSONL log starts with the configuration and source hash,
 then records input and pre-edge output dictionaries. Reset edges have
 empty output dictionaries.
+
+## V11 ordered integer pipeline
+
+`V11` reuses V0's slot format, response merge, ALU, prefix arbiter and
+external execution binding. It adds a selectable late layer, a shared 4R1W
+register file and the scalar LSU. It accepts the same instruction stream
+and adds BEQ, BNE, LB, LH, LW, LBU, LHU, SB, SH and SW. The instruction
+source must discard its remaining prefix on a retiring redirect and resume
+at `next_pc`. On a trap, `next_pc` reports the faulting PC. Trap handling
+and instruction fetch are external. Reset the processor and peers together.
+
+From `cpu-lab` with Python 3, Icarus and the repository Syl toolchain:
+
+```sh
+python3 -B tests/inorder/v11_test.py --bindings-root manual --out /tmp/v11
+python3 -B tests/inorder/timing_test.py --bindings-root manual --out /tmp/timing
+sylc synth --package-root manual cores/inorder/v11.syl --top V11 \
+  --param RF=1 --param LATENCY=3 --param LATE=true --out-dir /tmp/v11-synth
+```
+
+To change the implementation, point `--bindings-root` at an external package
+root supplying `bindings/v0.syl`. No processor edits are needed for a
+replacement obeying the same decode, operand, issue and response ports.
+The supplied test runs both ADD4 placements and each placement separately.
+Set `REQUIRE_ADD4=true` to reject configurations without an enabled
+placement. Otherwise removing both placements restores illegal instruction
+behavior. `sylc sim` evaluates the configuration guards during initialization.
+
+### Scheduling and visibility
+
+| Resource | When the consumer can proceed |
+|---|---|
+| RF read | With RF=0, immediately. With RF=1, once the registered source addresses match. ReadOld repairs a same-edge collision using the previous write, even with BYPASS=false. |
+| Resident producer | Producer selects the youngest match before considering its completion. Both source ports must be available. Disabling BYPASS waits until the writer leaves. |
+| Early or late integer ALU | ADD, SUB and ADDI capture results at dispatch in early mode. With LATE=true they capture operands and execute on the next unfrozen advancement. |
+| Long unit | The response must carry the reservation's tag. Only the multiplier receives LATENCY. The host makes no numeric delivery predictions. |
+| Two candidates | Prefix grants the younger only with the older, a free second slot, supported operation, disjoint destinations and no same-pair RAW. |
+| Writeback | Each issue reserves a slot through completion and any output stalls. Only the head retires. A concurrent return may write its own slot while a different token retires. |
+
+The processor accepts at most one outstanding long-unit command and one
+ordered data operation at a time. Simple operations may issue into the
+second reservation while the oldest operation waits. `reserved` reports
+occupancy. `bypassed` includes explicit read-old correction. The LSU uses
+ordered device mode for every address. Command and response are separate
+valid/ready transfers. `cmd_addr` is word aligned. Lane bits in `cmd_mask`
+and `cmd_data` identify the byte accesses. Return the eight-bit `cmd_id`
+as `rsp_id`, including on errors and same-cycle responses. Only a matching
+response is accepted. A failed store must have no external effect.
+
+`irreversible` records that a device grant has been issued. Until its
+retirement, flush drops the younger work and preserves this head. Local CFU
+reset requires the component to drain its accepted command. A synchronous
+trap suppresses all younger effects. A host must eventually supply matching
+responses and release output stalls for the queue to drain.
+
+The V11 test compares against the ISA oracle and independently checks the
+command protocol, age priority, stalled slots, precise faults, canceled
+multiply, cross-instance resets and redirects. It replays the resulting
+traces in emitted SystemVerilog and compares every sampled output. The
+timing test copies the multiplier to a temporary directory and changes its
+physical depth by one in each direction while keeping the V0 host contract
+at three cycles. It reports the first observable violation in each trace.
+
+Run `python3 -B tests/inorder/route_test.py --out /tmp/v-route` to move
+the secondary ADD4 to custom-1 in an isolated external binding. Both hosts
+route an unmatched head to the secondary map, whether the original primary
+operation is installed or removed. Only the binding interprets its opcode.

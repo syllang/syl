@@ -1,7 +1,41 @@
+use bindings.v0.V0Units
+use cores.inorder.prefix.Prefix
 use cores.inorder.v0.Slot
 use cores.inorder.hazard.ReadOld
 use cores.inorder.hazard.Producer
 use packages.storage.rf.RegisterFile
+use cores.inorder.v0.update_slot
+use cores.inorder.prefix.simple
+use cores.inorder.v0.alu
+use cores.inorder.v0.src_b
+use cores.lsu.lsu.Lsu
+
+// Each dispatch reserves an ordered destination *and* return storage.
+// Late ALUs keep actual operands across stalls, not just the result.
+bundle Resident {
+    op: Slot, late: Bit, lhs: UInt<32>, rhs: UInt<32>,
+    memory: Bit, jump: Bit, target: UInt<32>,
+}
+
+map with_result(r: Resident, s: Slot) -> Resident =
+    Resident {
+        op: s, late: r.late, lhs: r.lhs, rhs: r.rhs,
+        memory: r.memory, jump: r.jump, target: r.target,
+    }
+
+map advance_alu(r: Resident, s: Slot, enable: Bit) -> Resident =
+    with_result(r, update_slot(s, enable and r.late and not s.complete,
+        alu(s.insn, r.lhs, r.rhs), zero<Bit>()))
+
+map branch_target(i: UInt<32>, pc: UInt<32>) -> UInt<32> =
+    pc + ((sext<32>(i[31:31]) << 12) or (zext<32>(i[7:7]) << 11) or
+        (zext<32>(i[30:25]) << 5) or (zext<32>(i[11:8]) << 1))
+
+map offset(i: UInt<32>, store: Bit) -> UInt<32> =
+    select priority {
+        store => (sext<32>(i[31:25]) << 5) or zext<32>(i[11:7]),
+        default => sext<32>(i[31:20]),
+    }
 
 // Request both operand pairs every cycle. Each result is reusable only
 // for the same source address. Save the concurrent write for read-old RFs.
@@ -69,4 +103,241 @@ cell ReadPorts<RF: nat, BYPASS: bool>(
         blocked[i] := wait_src[2 * i] or wait_src[2 * i + 1]
         forwarded[i] := hit[2 * i] or hit[2 * i + 1]
     }
+}
+
+cell V11<
+    LATENCY: nat = 3, RF: nat = 0, DUAL: bool = true, BYPASS: bool = true,
+    ADD0: bool = true, ADD1: bool = true, CFU0: bool = true, CFU1: bool = true,
+    LATE: bool = false, REQUIRE_ADD4: bool = false,
+>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    v0: in Bit, pc0: in UInt<32>, insn0: in UInt<32>, take0: out Bit,
+    v1: in Bit, pc1: in UInt<32>, insn1: in UInt<32>, take1: out Bit,
+    freeze: in Bit, flush: in Bit, wb_ready: in Bit,
+    cmd_ready0: in Bit, respond0: in Bit, local_reset0: in Bit,
+    cmd_ready1: in Bit, respond1: in Bit, local_reset1: in Bit,
+    cmd_valid0: out Bit, count0: out UInt<32>, cmd_valid1: out Bit, count1: out UInt<32>,
+    retire: out Bit, pc: out UInt<32>, insn: out UInt<32>, rd: out UInt<5>,
+    data: out UInt<32>, trap: out Bit, token: out UInt<32>,
+    redirect: out Bit, next_pc: out UInt<32>,
+    cmd_valid: out Bit, cmd_ready: in Bit, cmd_addr: out UInt<32>,
+    cmd_data: out UInt<32>, cmd_write: out Bit, cmd_mask: out UInt<4>, cmd_id: out UInt<8>,
+    rsp_valid: in Bit, rsp_ready: out Bit, rsp_data: in UInt<32>, rsp_err: in Bit, rsp_id: in UInt<8>,
+    raw: out Bit, waw: out Bit, conflict: out Bit, bypassed: out Bit,
+    tag0: out UInt<32>, tag1: out UInt<32>,
+    mul_issue: out Bit, mul_done: out Bit, mul_tag: out UInt<32>,
+    reserved: out UInt<2>, irreversible: out Bit,
+) {
+    if RF > 1 { compile_error("V11 RF read latency must be 0 or 1") }
+    if REQUIRE_ADD4 && !ADD0 && (!DUAL || !ADD1) {
+        compile_error("V11 requires ADD4 but no enabled lane provides it")
+    }
+    reg sequence_id: UInt<32> reset(rst, 0)
+    reg va: Bit reset(rst, 0)
+    reg vb: Bit reset(rst, 0)
+    reg a: Resident reset(rst, zero<Resident>())
+    reg b: Resident reset(rst, zero<Resident>())
+    reg promised: Bit reset(rst, 0)
+    let run = not rst and not freeze and not flush
+    let cancel = flush and not promised
+    reserved := select priority { vb => 2, va => 1, default => 0, }
+    irreversible := promised
+
+    // Unrelated advancement domains meet only at tagged delivery events.
+    signal fx_valid: Bit
+    signal fx_tag: UInt<32>
+    signal fx_data: UInt<32>
+    signal mem_valid: Bit
+    signal mem_tag: UInt<32>
+    signal mem_data: UInt<32>
+    signal mem_error: Bit
+    signal consumed: Bit
+    signal offer0: Bit
+    signal offer1: Bit
+    let fx_a = fx_valid and va and (a.op.tag eq fx_tag) and not a.op.complete
+    let fx_b = fx_valid and vb and (b.op.tag eq fx_tag) and not b.op.complete
+    let memory_done = mem_valid and va and a.memory and (a.op.tag eq mem_tag)
+    let device_reset = not a.op.complete and
+        ((a.op.cfu0 and local_reset0) or (a.op.cfu1 and local_reset1))
+    let abort = (memory_done and mem_error) or device_reset
+    signal returned: UInt<32> := select priority { memory_done => mem_data, default => fx_data, }
+    signal first: Slot := update_slot(a.op, fx_a or memory_done, returned, abort)
+    signal second: Slot := update_slot(b.op, fx_b, fx_data, zero<Bit>())
+    let pop = va and first.complete and run and wb_ready
+    let fault = va and first.trap
+    let stop = fault or (va and a.jump)
+    let write = pop and not fault and (first.rd != 0)
+    pc := first.pc
+    insn := first.insn
+    token := first.tag
+    rd := select priority { fault => 0, default => first.rd, }
+    data := first.value
+    retire := pop
+    trap := pop and fault
+    redirect := pop and a.jump and not fault
+    next_pc := select priority {
+        fault => first.pc, a.jump => a.target, default => first.pc + 4,
+    }
+    conflict := va and vb and first.complete and second.complete
+    cmd_valid0 := offer0
+    cmd_valid1 := offer1
+    let authorized = consumed or (first.cfu0 and offer0) or (first.cfu1 and offer1)
+    next promised := not pop and va and (promised or authorized)
+
+    let load = (insn0[6:0] eq 3) and ((insn0[14:12] <= 2) or (insn0[14:13] eq 2))
+    let store = (insn0[6:0] eq 0x23) and (insn0[14:12] <= 2)
+    let memory = load or store
+    let branch = (insn0 and 0x607f) eq 0x63
+    signal dest: UInt<5> := select priority { branch or store => 0, default => insn0[11:7], }
+    signal rt: UInt<5> := select priority { load => 0, default => src_b(insn0), }
+    signal source: [4] UInt<5>
+    source[0] := insn0[19:15]
+    source[1] := rt
+    source[2] := insn1[19:15]
+    source[3] := src_b(insn1)
+    signal operands: [4] UInt<32>
+    signal readable: [2] Bit
+    signal blocked: [2] Bit
+    signal forwarded: [2] Bit
+    place ReadPorts<RF, BYPASS>(
+        clk: clk, rst: rst, src: source, write: write, va: va, a: first, vb: vb, b: second,
+        values: operands, ready: readable, blocked: blocked, forwarded: forwarded,
+    )
+    let x = operands[0]
+    let y = operands[1]
+    let z = operands[2]
+    let w = operands[3]
+    let jump = branch and ((x eq y) != insn0[12])
+    let target = branch_target(insn0, pc0)
+
+    // All accesses use the LSU's ordered device mode. A response with a
+    // different ID cannot complete the head even on the command edge.
+    signal req: Bit
+    signal available: Bit
+    signal accept_response: Bit
+    let id_match = rsp_id eq a.op.tag[7:0]
+    cmd_id := a.op.tag[7:0]
+    rsp_ready := accept_response and id_match
+    signal always_ready: Bit := 1
+    place Lsu(
+        clk: clk, rst: rst, valid: req, flush: cancel, tag: sequence_id,
+        addr: x + offset(insn0, store), data: y, store: store,
+        size: insn0[13:12], unsigned_load: insn0[14], device: always_ready,
+        head_valid: va and a.memory and run, head_tag: a.op.tag, done_ready: always_ready,
+        cmd_ready: cmd_ready, rsp_valid: rsp_valid and id_match, rsp_data: rsp_data, rsp_err: rsp_err,
+        ready: available, done_valid: mem_valid, done_tag: mem_tag,
+        done_data: mem_data, done_err: mem_error, consumed: consumed,
+        cmd_valid: cmd_valid, cmd_write: cmd_write, cmd_addr: cmd_addr, cmd_data: cmd_data,
+        cmd_mask: cmd_mask, rsp_ready: accept_response,
+    )
+
+    signal start: Bit
+    signal fx_ready: Bit
+    signal mul: Bit
+    signal div: Bit
+    signal cfu0: Bit
+    signal cfu1: Bit
+    signal add0: Bit
+    signal add1: Bit
+    signal sum0: UInt<32>
+    signal sum1: UInt<32>
+    // Try the secondary operation map only if every primary decoder missed.
+    signal steer: Bit
+    if DUAL && ADD1 {
+        steer := not (simple(insn0) or branch or memory or mul or div or cfu0 or cfu1 or add0)
+    } else {
+        steer := 0
+    }
+    place V0Units<LATENCY, ADD0, ADD1, CFU0, CFU1>(
+        clk: clk, rst: rst, insn0: insn0,
+        insn1: select priority { steer => insn0, default => insn1, },
+        lhs: x, rhs: y,
+        lhs1: select priority { steer => x, default => z, },
+        rhs1: select priority { steer => y, default => w, },
+        tag: sequence_id, start: start, freeze: freeze, flush: cancel,
+        add0: add0, add1: add1, sum0: sum0, sum1: sum1,
+        mul: mul, div: div, cfu0: cfu0, cfu1: cfu1,
+        ready: fx_ready, done: fx_valid, done_tag: fx_tag, value: fx_data,
+        cmd_ready0: cmd_ready0, respond0: respond0, local_reset0: local_reset0,
+        cmd_ready1: cmd_ready1, respond1: respond1, local_reset1: local_reset1,
+        cmd_valid0: offer0, cmd_valid1: offer1, count0: count0, count1: count1,
+    )
+
+    let cfu = cfu0 or cfu1
+    let long_op = mul or div or cfu
+    let illegal = not (memory or branch or long_op or simple(insn0) or add0 or (steer and add1))
+    let bad = illegal or (jump and (target[1:0] != 0))
+    let free_head = not va or (pop and not vb)
+    let room = not vb or pop
+    let serial = memory or branch or cfu or bad
+    let safe = free_head or not (serial or (long_op and (a.memory or first.cfu0 or first.cfu1)))
+    let candidate = run and room and safe and not stop and v0 and readable[0] and not blocked[0]
+    let busy = (va and not first.complete) or (vb and not second.complete)
+    req := candidate and memory
+    start := candidate and long_op and not busy
+    let allowed = (not memory or available) and (not long_op or (not busy and fx_ready))
+    signal grant: Bit
+    signal pair: Bit
+    signal dependency: Bit
+    let use_secondary = steer and add1
+    place Prefix<DUAL>(
+        valid0: candidate, ready0: allowed, rd0: dest, valid1: v1, rd1: insn1[11:7],
+        rs1: insn1[19:15], rs2: source[3],
+        ready1: free_head and readable[1] and (simple(insn1) or add1) and not blocked[1],
+        stop: jump or bad or use_secondary,
+        grant0: grant, grant1: pair, raw: dependency, waw: waw,
+    )
+    raw := (v0 and blocked[0]) or (grant and v1 and blocked[1]) or dependency
+    bypassed := (grant and forwarded[0]) or (pair and forwarded[1])
+    take0 := grant
+    take1 := pair
+    tag0 := sequence_id
+    tag1 := sequence_id + 1
+    mul_issue := grant and mul
+    mul_done := (fx_a and first.mul) or (fx_b and second.mul)
+    mul_tag := fx_tag
+
+    signal late0: Bit
+    signal late1: Bit
+    if LATE {
+        late0 := simple(insn0)
+        late1 := simple(insn1)
+    } else {
+        late0 := 0
+        late1 := 0
+    }
+    signal op0: Slot := Slot {
+        pc: pc0, insn: insn0, tag: sequence_id, rd: dest,
+        complete: not (late0 or long_op or memory), trap: bad,
+        mul: mul, cfu0: cfu0, cfu1: cfu1,
+        value: select priority { add0 => sum0, use_secondary => sum1, late0 => 0, default => alu(insn0, x, y), },
+    }
+    signal op1: Slot := Slot {
+        pc: pc1, insn: insn1, tag: sequence_id + 1, rd: insn1[11:7],
+        complete: not late1, trap: 0, mul: 0, cfu0: 0, cfu1: 0,
+        value: select priority { add1 => sum1, late1 => 0, default => alu(insn1, z, w), },
+    }
+    signal head: Resident := Resident {
+        op: op0, late: late0, lhs: x, rhs: y, memory: memory, jump: jump, target: target,
+    }
+    signal companion: Resident := Resident {
+        op: op1, late: late1, lhs: z, rhs: w, memory: 0, jump: 0, target: 0,
+    }
+    let tail = advance_alu(b, second, run)
+    next sequence_id := select priority {
+        pair => sequence_id + 2, grant => sequence_id + 1, default => sequence_id,
+    }
+    next va := not cancel and not (pop and stop) and (grant or vb or (va and not pop))
+    next vb := not flush and not stop and (pair or (grant and not free_head) or (vb and not pop))
+    next a := select priority {
+        pop and vb => tail, grant and free_head => head,
+        default => advance_alu(a, first, run),
+    }
+    next b := select priority {
+        pair => companion, grant and not free_head => head, default => tail,
+    }
+    assert(not vb or va, "younger reservation without predecessor")
+    assert(not fx_valid or (fx_a != fx_b), "execution returned an unowned or ambiguous token")
+    assert(not mem_valid or memory_done, "LSU returned an unowned token")
+    assert(not (vb and b.memory), "memory command bypassed its predecessor")
 }
