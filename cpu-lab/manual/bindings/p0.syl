@@ -1,0 +1,107 @@
+use packages.mul.killable_mul_lo.KillableMulLo
+use extensions.fx.FreezeDiv
+use extensions.fx.CountCfu
+use extensions.fx.add4
+
+// The host owns allocation and permits only one issue per cycle. Independent
+// response slots may become ready together and share a single result bus.
+cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    flush: in Bit, advance: in Bit,
+    valid: in Bit, ready: out Bit, tag: in UInt<32>,
+    lhs: in UInt<32>, rhs: in UInt<32>, alu: in UInt<32>,
+    mul: in Bit, add4_en: in Bit, freeze: in Bit, cfu0: in Bit, cfu1: in Bit,
+    cmd_ready0: in Bit, respond0: in Bit, local_reset0: in Bit,
+    cmd_ready1: in Bit, respond1: in Bit, local_reset1: in Bit,
+    cmd_valid0: out Bit, count0: out UInt<32>, cmd_valid1: out Bit, count1: out UInt<32>,
+    result_valid: out Bit, result_tag: out UInt<32>, result: out UInt<32>,
+) {
+    signal m_ready: Bit
+    signal m_valid: Bit
+    signal m_tag: UInt<32>
+    signal m_data: UInt<32>
+    place KillableMulLo<32, LATENCY>(
+        clk: clk, rst: rst, req_valid: valid and mul, req_token: tag,
+        req_lhs: lhs, req_rhs: rhs, kill_valid: 0, kill_token: 0,
+        stall: 0, flush: flush, rsp_ready: 1, req_ready: m_ready,
+        rsp_valid: m_valid, rsp_token: m_tag, rsp_value: m_data,
+    )
+
+    signal d_ready: Bit
+    signal d_valid: Bit
+    signal d_tag: UInt<32>
+    signal d_data: UInt<32>
+    place FreezeDiv<32>(
+        clk: clk, rst: rst, valid: valid and freeze, tag: tag, lhs: lhs, rhs: rhs,
+        kill: flush, advance: advance, out_ready: not m_valid, ready: d_ready,
+        out_valid: d_valid, out_tag: d_tag, result: d_data,
+    )
+
+    signal take0: Bit := not (m_valid or d_valid)
+    signal can0: Bit
+    signal valid0: Bit
+    signal tag0: UInt<32>
+    signal data0: UInt<32>
+    if CFU0 {
+        place CountCfu<32>(
+            clk: clk, rst: rst, valid: valid and cfu0, tag: tag,
+            lhs: lhs, rhs: rhs, kill: flush, permit: 1, local_reset: local_reset0,
+            cmd_ready: cmd_ready0, respond: respond0, out_ready: take0,
+            cmd_valid: cmd_valid0, count: count0, ready: can0,
+            out_valid: valid0, out_tag: tag0, result: data0,
+        )
+    } else {
+        cmd_valid0 := 0
+        count0 := 0
+        can0 := 0
+        valid0 := 0
+        tag0 := 0
+        data0 := 0
+    }
+    signal take1: Bit := take0 and not valid0
+    signal can1: Bit
+    signal valid1: Bit
+    signal tag1: UInt<32>
+    signal data1: UInt<32>
+    if CFU1 {
+        place CountCfu<32>(
+            clk: clk, rst: rst, valid: valid and cfu1, tag: tag,
+            lhs: lhs, rhs: rhs, kill: flush, permit: 1, local_reset: local_reset1,
+            cmd_ready: cmd_ready1, respond: respond1, out_ready: take1,
+            cmd_valid: cmd_valid1, count: count1, ready: can1,
+            out_valid: valid1, out_tag: tag1, result: data1,
+        )
+    } else {
+        cmd_valid1 := 0
+        count1 := 0
+        can1 := 0
+        valid1 := 0
+        tag1 := 0
+        data1 := 0
+    }
+
+    reg pending: Bit reset(rst, 0)
+    reg identity: UInt<32> reset(rst, 0)
+    reg value: UInt<32> reset(rst, 0)
+    let run = not flush and (rst eq zero<Reset<Sync, ActiveHigh>>())
+    let take_alu = take1 and not valid1
+    let space = not pending or take_alu
+    let enqueue = run and valid and space and not (mul or freeze or cfu0 or cfu1)
+    let simple = select priority { add4_en => add4(lhs, rhs), default => alu, }
+    next pending := enqueue or (run and pending and not take_alu)
+    next identity := select priority { enqueue => tag, default => identity, }
+    next value := select priority { enqueue => simple, default => value, }
+    ready := select priority {
+        not run => 0, mul => m_ready, freeze => d_ready,
+        cfu0 => can0, cfu1 => can1, default => space,
+    }
+    result_valid := run and (m_valid or d_valid or valid0 or valid1 or pending)
+    result_tag := select priority {
+        m_valid => m_tag, d_valid => d_tag, valid0 => tag0,
+        valid1 => tag1, default => identity,
+    }
+    result := select priority {
+        m_valid => m_data, d_valid => d_data, valid0 => data0,
+        valid1 => data1, default => value,
+    }
+}
