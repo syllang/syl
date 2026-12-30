@@ -9,6 +9,7 @@ if __name__ == '__main__':
 import sim
 
 
+OPERATIONS = {'operation0', 'operation1'}
 P_INPUTS = set('cmd_ready rsp_valid rsp_data rsp_err'.split())
 P_OUTPUTS = set('cmd_valid cmd_write cmd_addr cmd_data cmd_mask rsp_ready drained '
                 'store_error consumed trap store0 store_addr store_mask store_data'.split())
@@ -60,14 +61,22 @@ def check_row(row, top=None):
     sim.check(type(cycle) is int and cycle >= 0, 'invalid cycle', cycle)
     for phase in ('pre', 'post'):
         fields = row[phase]
-        sim.check(type(fields) is dict and fields.keys() <= OUTPUTS,
+        sim.check(type(fields) is dict and fields.keys() <= OUTPUTS | OPERATIONS,
                   'invalid observation fields', cycle, phase)
     # Classify once for both phases. Even a single P-only signal requires
     # the complete set of P controls, including on the initial post sample.
     pins = stimulus(row['drive'], cycle)
     has_lsu = (P_INPUTS.intersection(pins) or P_OUTPUTS.intersection(row['pre']) or
                P_OUTPUTS.intersection(row['post']))
-    model = 'P' if has_lsu else 'P0'
+    installed = any(OPERATIONS.intersection(row[phase]) for phase in ('pre', 'post'))
+    model = 'PInstalled' if installed else ('P' if has_lsu else 'P0')
+    if installed:
+        # The wrapper has two fixed classification outputs, even on a
+        # non-retiring cycle. An unsampled initial pre may still be empty.
+        for phase in ('pre', 'post'):
+            if cycle == 0 and phase == 'pre' and not row[phase]:
+                continue
+            sim.check(OPERATIONS <= row[phase].keys(), 'missing operation pair', cycle, phase)
     sim.check(top is None or top == model, 'wrong model', cycle, top, model)
     if cycle == 0 and pins.get('rst') != 1:
         raise AssertionError('missing initial synchronous reset')
@@ -102,7 +111,9 @@ def check_row(row, top=None):
                     require(f'{field}{i}', 32)
                 require(f'rd{i}', 5)
                 require(f'data{i}', 32)
-        if model == 'P':
+                if installed:
+                    require(f'operation{i}', 3)
+        if model != 'P0':
             for name in ('cmd_valid', 'rsp_ready', 'drained', 'store_error', 'consumed',
                          'trap', 'store0'):
                 require(name)
@@ -139,7 +150,7 @@ def checked_driver(factory):
 
 
 def replay_sv(folder, top, ports, rows):
-    model = top if top in ('P', 'P0') else None
+    model = top if top in ('P', 'P0', 'PInstalled') else None
     for row in rows:
         model = check_row(row, model)
     try:
@@ -171,7 +182,7 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description='Validate complete P/P0 native or SV JSONL samples')
     parser.add_argument('trace', type=Path)
-    parser.add_argument('--top', choices=('P', 'P0'), help='require this model from cycle zero')
+    parser.add_argument('--top', choices=('P', 'P0', 'PInstalled'), help='require this model from cycle zero')
     args = parser.parse_args()
     with args.trace.open() as stream:
         print('PASS', check_trace(stream, args.top), 'cycles')
@@ -204,10 +215,13 @@ def check_record(row, top):
 
 def check_trace(stream, top=None):
     count = 0
+    model = None
     for line in stream:
         row = json.loads(line, object_pairs_hook=unique_fields)
-        top = check_row(row, top)
-        check_record(row, top)
+        model = check_row(row, model)
+        sim.check(top is None or top == model or (top == 'P' and model == 'PInstalled'),
+                  'wrong model', count, top, model)
+        check_record(row, model)
         sim.check(row['cycle'] == count, 'cycle', count)
         count += 1
     sim.check(count > 0, 'empty trace')

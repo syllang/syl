@@ -78,6 +78,41 @@ class Trace(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, 'row fields'):
                 check_trace([json.dumps(row)])
 
+    def test_installed_signature_and_commits(self):
+        reset, live = record(0), record(1)
+        for row in (reset, live):
+            for phase in ('pre', 'post'):
+                row[phase].update(operation0='x', operation1='Z')
+        first = json.dumps(reset)
+        for top in (None, 'P', 'PInstalled'):
+            self.assertEqual(check_trace([first, json.dumps(live)], top), 2)
+        for rows, top in [([first], 'P0'), ([json.dumps(record(0))], 'PInstalled'),
+                          ([first, json.dumps(record(1))], 'P'),
+                          ([json.dumps(record(0)), json.dumps(live)], None)]:
+            with self.assertRaisesRegex(AssertionError, 'wrong model'):
+                check_trace(rows, top)
+        for phase in ('pre', 'post'):
+            for i in (0, 1):
+                key = f'operation{i}'
+                partial = deepcopy(reset)
+                del partial[phase][key]
+                with self.assertRaisesRegex(AssertionError, 'operation pair'):
+                    check_trace([json.dumps(partial)])
+                active = deepcopy(live)
+                pins = active[phase]
+                pins[f'commit{i}'] = 1
+                for field in ('tag', 'retire_pc', 'retire_insn', 'next_pc', 'rd', 'data'):
+                    pins[f'{field}{i}'] = 0
+                for bad in ('X', 'z', False, -1, 8):
+                    pins[key] = bad
+                    with self.assertRaisesRegex(AssertionError, key):
+                        check_trace([first, json.dumps(active)])
+                pins[key] = 6
+                self.assertEqual(check_trace([first, json.dumps(active)]), 2)
+        live['post']['operation2'] = 1
+        with self.assertRaisesRegex(AssertionError, 'observation fields'):
+            check_trace([first, json.dumps(live)])
+
     def test_sampled_inputs_and_sparse_drives(self):
         self.assertEqual(stimulus({'rst': 1}, 0), {'rst': 1})
         row = record(0)

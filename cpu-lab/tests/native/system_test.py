@@ -58,6 +58,7 @@ def run(args):
     from extension_test import drive
     from recovery_test import program, stimulus, verify
     from sim import native, replay_sv, command
+    from pin_test import check_row
 
     compiler = os.environ.get("SYLC", "sylc")
     source = "system/p.syl"
@@ -93,6 +94,8 @@ def run(args):
     (root / "filelist.f").write_text("core.sv\n")
     rtl = replay_sv(root, top, ports, samples)
     for backend, rows in (("cpu-ref", samples), ("Icarus", rtl)):
+        for row in rows:
+            check_row(row, top)
         print(backend, json.dumps(checker(rows, commands), sort_keys=True))
 
 

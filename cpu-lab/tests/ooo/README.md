@@ -18,3 +18,7 @@ python3 -IB cpu-lab/tests/ooo/pin_test.py /tmp/p0/native.jsonl
 Python 驱动请求可省略默认输入。模拟器填零后，CLI 检查的 JSONL 记录必须包含从周期 0 开始、逐一递增的 `cycle`，以及每拍的 `drive`、`pre`、`post` 对象。每拍都要记录全部输入控制位和有效载荷，空闲载荷允许省略或保留 X/Z。首拍必须同步复位，允许首拍的 `pre` 是空对象。未知端口、重复键、缺少必需字段、型号混用和周期跳跃都会失败。
 
 已知被测型号时，建议使用 `python3 -IB cpu-lab/tests/ooo/pin_test.py --top P /tmp/p-recover/native.jsonl` 或指定 `--top P0`。自动模式根据首拍三个对象中是否存在任一 P 专属端口确定型号，后续要求型号一致。若整份 P 记录的全部专属端口都被剥离，剩余字段与 P0 相同，自动模式无法识别这种删改。指定 `--top P` 会拒绝它。检查器验证所给样本的形状和已知性，无法从样本本身证明预期的总长度或程序执行结果。
+
+`--top P` 也接受安装版 PInstalled。首拍起至文件结束必须保持相同的端口集合类型。PInstalled 在每个采样相位都要成对提供 `operation0`、`operation1`，仅允许省略首拍完整的复位前采样内容（保留空对象）。对应的 `commit` 为 1 时，分类值必须是 0 至 7 的整数，空闲时可含 X/Z。与其他空闲输出相同，JSONL 仍要求非负整数或含未知位的二进制字符串，但不检查空闲整数的位宽。若全程删去两个分类端口，记录与普通 P 无法区分，应指定 `--top PInstalled` 来防止这种删改。
+
+可用 `python3 -IB cpu-lab/tests/native/system_test.py --out /tmp/p-installed` 运行真实封装的双引擎回归。另选新的输出目录并加 `--recovery` 可核对恢复路径。两种用例均检查原生与 RTL 记录中的分类端口。
