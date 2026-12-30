@@ -40,7 +40,11 @@ cell SystemHost<KIND: nat = 0, ADD4: bool = true>(
     signal identity: UInt<8>
     signal listen: Bit
     let live = initialized and not stopped and not failed and not rst
-    let get = live and not running and not present and not waiting
+    // A fetch on UART data can consume RX before the first instruction.
+    // Fail locally for the entire board device window, even under stalls.
+    let want = live and not running and not present and not waiting
+    let device = (address >> 10) eq (UInt<32>(0xbfd00000) >> 10)
+    let get = want and not device
     let incoming = waiting and rsp_valid and not rst
     let bad = incoming and (rsp_err or (rsp_id != 255))
     let valid = live and present
@@ -55,7 +59,7 @@ cell SystemHost<KIND: nat = 0, ADD4: bool = true>(
     next present := (incoming and not bad) or (present and not accepted)
     next running := (running or (valid and accepted)) and not complete
     next stopped := stopped or (complete and (after eq stop_pc))
-    next failed := failed or bad or (complete and exception)
+    next failed := failed or bad or (want and device) or (complete and exception)
     halted := stopped and not rst
     fault := failed and not rst
     pc := here

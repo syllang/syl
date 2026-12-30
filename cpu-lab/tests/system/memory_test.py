@@ -47,10 +47,10 @@ def program(host):
                 0x50000800 if host == "p" else 0x00000463,
                 access(6, 12, 0),  # skipped read must never take a byte
                 access(6, 13, 0), access(6, 13, 0, 0, True)])
-    # Two illegal stores with a valid-looking TX payload. They are separate
+    # Illegal stores with a valid-looking TX payload. They are separate
     # programs because both cores stop on the first precise exception.
     prefix = ops[:7]
-    return ops, [prefix + [access(6, 7, off, 0, True)] for off in (1, 4)]
+    return ops, [prefix + [access(6, 7, off, 0, True)] for off in (1, 4, 1020)]
 
 
 def require(condition, detail):
@@ -91,16 +91,31 @@ class Scenario:
         self.case(engine, "copy", PC, len(self.programs[0]))
         self.dma.finish()
         require(not self.reference and not self.jobs, "incomplete workload")
-        for index, name in enumerate(("uart-lane", "uart-status"), 1):
+        for index, name in enumerate(("uart-lane", "uart-status", "uart-last"), 1):
             self.case(engine, name, PC + index*256, len(self.programs[index]))
         for name, address in [("below", BOOT-4), ("above", END),
-                              ("window-last", UART+1020), ("window-past", UART+1024)]:
+                              ("window-before", UART-4), ("window-past", UART+1024)]:
             self.case(engine, name, address, 1)
+        for offset in (0, 4, 1020):
+            self.blocked_fetch(engine, UART + offset)
         self.case(engine, "sram-error", PC, 1, inject=True)
         require(self.memory == self.expected, "final memory mismatch")
         require(self.stats["overlap"] and self.stats["rx"] == self.stats["tx"] == 1,
                 self.stats)
         require(self.stats["rx_wait"] == self.stats["tx_wait"] == 4, self.stats)
+
+    def blocked_fetch(self, engine, pc):
+        start = len(engine.rows)
+        for step in range(16):
+            x, post = engine.cycle(dict(rst=int(step == 0), boot_pc=pc, stop_pc=0,
+                start=0, channel=0, src=0, dst=0, words=0,
+                ram_ready=0, ram_rdata=0, ram_err=0, tx_ready=1, rx_valid=1, rx_data=RX),
+                self.memory)
+            require(not any(x[k] for k in ("fetch", "cmd_valid", "rsp_valid", "retire",
+                    "ram_valid", "tx_valid", "rx_ready")), ("device fetch", pc, step, x))
+            require(post["fault"] == int(step >= 2) and not post["halted"],
+                    ("device fetch fault", pc, step, post))
+        self.log.append([start, "device-boot", pc, "fault", start+2, "rx", 0])
 
     def case(self, engine, name, boot, size, inject=False):
         expected_trap = name.startswith("uart-")
@@ -178,8 +193,12 @@ class Scenario:
                 errors += x["rsp_err"]
                 if x["rsp_err"]:
                     self.log.append([t, name, "error", *cpu])
+                    expected = {"uart-lane": (UART, 1, 2, 0x4500),
+                                "uart-status": (UART+4, 1, 1, 0x45),
+                                "uart-last": (UART+1020, 1, 1, 0x45)}
                     require(not normal and x["rsp_data"] == 0 and
-                            (not expected_trap or cpu[1]), (name, t, "unexpected error"))
+                            cpu == expected.get(name, (boot, 0, 15, 0)),
+                            (name, t, "unexpected error", cpu))
                 cpu = None
             if x["retire"]:
                 if normal:

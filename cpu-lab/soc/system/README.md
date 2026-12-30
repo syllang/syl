@@ -152,3 +152,23 @@ Both hosts exercise byte and halfword writes, a skipped RX read, blocked
 RX and TX, status and invalid writes while DMA spans the bank boundary.
 The system error bit combines decode and slave errors. Dedicated bus
 tests check the distinction.
+
+## Instruction boundary
+
+SystemHost treats an attempted fetch anywhere in 0xbfd00000..0xbfd003ff
+as a local fetch error. The host asserts sticky `fault` on the next edge
+without issuing a command. Reset clears the error. Data operations still
+go through BoardIo. The full memory test keeps RX valid during forbidden
+boots and checks zero device handshakes. It also sends data writes to
+the last word of the window and fetches just outside each boundary.
+
+The supported relative branches cannot reach UART from either mapped
+SRAM. The isolated host test supplies one instruction at UART minus eight
+from a controlled responder. It checks the real branch retirement and
+the absence of a second fetch. Run it in the generated system directory
+with LAB set to the absolute cpu-lab path. For V11 omit `+la`.
+
+```sh
+iverilog -g2012 -s branch_test -o branch -f filelist.f "$LAB/tests/system/branch_test.sv"
+vvp branch +la
+```
