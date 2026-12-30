@@ -75,7 +75,7 @@ flat addressing. PC fetch protection, instruction translation, external
 interrupts, coherent executable memory, a third hart and Linux SMP are
 outside the tested cluster. Leave MPRV off for untranslated machine
 data. Firmware can set MPRV and MPP.S for translated supervisor data.
-All physical page-table reads use supervisor PMP permissions. The MMU
+Physical addresses must fit in 56 bits. Wider bare addresses produce access faults. All physical page-table reads use supervisor PMP permissions. The MMU
 private D cache stays bypassed to ensure that both physical page walks
 and translated data pass through the snooped hierarchy.
 

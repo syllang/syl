@@ -134,7 +134,7 @@ cell CoherentHart<X: nat = 64, F: bool = false, D: bool = false>(
         clk: clk, rst: rst, valid: dv or maintenance, op: op, va: zext<64>(da), size: ds, wdata: zext<64>(wd),
         rv32: rv32, satp: zext<64>(translated), priv: effective, mxr: status32[19], sum: status32[18],
         ready: dr, rdata: read_data, page_fault: dpage, access_fault: dfault,
-        check_pa: check_pa, check_size: width, ptw: walk, deny: not allow, uncached: 1,
+        check_pa: check_pa, check_size: width, ptw: walk, deny: not allow or (check_pa[63:56] != 0), uncached: 1,
         mem_valid: v, mem_store: wr, mem_addr: addr, mem_size: size, mem_wdata: payload,
         mem_ready: ready, mem_rdata: result, mem_error: fault, mem_retry: 0,
         tlb_hit: _, cache_hit: _, writeback: _,

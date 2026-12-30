@@ -19,7 +19,7 @@ module cluster_test;
     wire [63:0] cmd_addr,cmd_data,rsp_data;
     wire invalidated,lost,writeback,contention;
 
-    bit denied,wide,litmus,pmp_block;
+    bit denied,wide,litmus,pmp_block,high;
     wire illegal=(X==32) && wide;
     function automatic [31:0] branch(input integer regno,input integer off);
         branch={off[12],off[10:5],5'd0,regno[4:0],3'd1,off[4:1],off[11],7'h63};
@@ -33,8 +33,8 @@ module cluster_test;
         case(a)
             // Configure PMP NAPOT for memory, satp root PPN 1 and
             // MPRV with supervisor access. Distinct virtual aliases.
-            'h1000: rom='hfff00513; // li x10,-1
-            'h1004: rom='h3b051073; // csrw pmpaddr0,x10
+            'h1000: rom=high ? 'hff800093 : 'hfff00513; // li x10,-1
+            'h1004: rom=high ? atom(2,0,5) : 'h3b051073; // csrw pmpaddr0,x10
             'h1008: rom=pmp_block ? 'h01900513 : 'h01f00513;
             'h100c: rom='h3a051073; // csrw pmpcfg0,x10
             'h1010: rom='h00100513;
@@ -94,6 +94,7 @@ module cluster_test;
     localparam HEAD=64'hffffffffffffff80;
     initial begin
         litmus=$test$plusargs("litmus");
+        high=$test$plusargs("high");
         pmp_block=$test$plusargs("pmp");
         denied=$test$plusargs("denied");
         wide=$test$plusargs("wide");
@@ -218,24 +219,26 @@ module cluster_test;
             end
         endcase
     endtask
-    wire [5:0] expected=illegal ? 2 : pmp_block ? 7 : 15;
+    wire [5:0] expected=high ? 5 : illegal ? 2 : pmp_block ? 7 : 15;
     bit saw_flag;
     always @(posedge clk) if(!rst) begin
         ticks<=ticks+1;
         if(ticks>30000) $fatal(1,"timeout %h %h",pc0,pc1);
+        if(high && cmd_valid) $fatal(1,"oversized physical address escaped to memory");
         if(cmd_valid && cmd_ready && cmd_write && (denied || pmp_block || (cmd_addr!=='h4100 && cmd_addr!=='h4118 && !(litmus && cmd_addr=='h4108))))
             $fatal(1,"unexpected writeback %h",cmd_addr);
         if(lost) kills++;
         if(invalidated) invalidations++;
         if(writeback) backs++;
         if(exception0 || exception1) begin
-            if(!(denied||illegal||pmp_block) || (exception0 && cause0!==expected) ||
+            if(!(denied||illegal||pmp_block||high) || (exception0 && cause0!==expected) ||
                (exception1 && cause1!==expected))
                 $fatal(1,"exception %h/%h %h/%h",pc0,cause0,pc1,cause1);
             if(exception0) finished[0]=1;
             if(exception1) finished[1]=1;
             if(&finished) begin
-                if(illegal) $display("PASS RV32 illegal AMO.D both harts");
+                if(high) $display("PASS RV64 out-of-range LR access faults both harts");
+                else if(illegal) $display("PASS RV32 illegal AMO.D both harts");
                 else if(pmp_block) $display("PASS RV%0d PMP AMO access faults both harts",X);
                 else $display("PASS RV%0d read-only AMO page faults both harts",X);
                 $finish;
@@ -249,7 +252,7 @@ module cluster_test;
         end
         if(!litmus && retire0) commit(0,pc0,rd0,data0);
         if(!litmus && retire1) commit(1,pc1,rd1,data1);
-        if(&finished && !denied && !illegal && !pmp_block) begin
+        if(&finished && !denied && !illegal && !pmp_block && !high) begin
             if(FP!=0 && mem[CELL+3]!==(DP ? 64'h4008000000000000 : 64'h40400000))
                 $fatal(1,"FP writeback");
             if(!kills || !retries || !(&seen) || amo_ok[0]!=N || amo_ok[1]!=N || sc_ok[0]!=N || sc_ok[1]!=N ||

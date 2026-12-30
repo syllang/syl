@@ -35,6 +35,7 @@ for profile in 320 640 321 641 642; do
             run_rtl
             run_rtl +denied
             run_rtl +pmp
+            if [ "$x" -eq 64 ]; then run_rtl +high; fi
             run_rtl +litmus
             run_rtl +wide
         elif [ "$x" -eq 64 ]; then
