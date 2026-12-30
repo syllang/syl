@@ -104,7 +104,7 @@ def host():
         "environment": {
             name: os.environ.get(name) for name in (
                 "PATH", "LANG", "RUSTUP_TOOLCHAIN", "RAYON_NUM_THREADS",
-                "YOSYS_MAX_THREADS", "CARGO_BUILD_JOBS",
+                "YOSYS_MAX_THREADS", "CARGO_BUILD_JOBS", "SYLC", "SYLC_C", "ASSEMBLY", "YOSYS",
             )
         },
     }
@@ -168,17 +168,21 @@ def trial(root, folder, workload, variant, inventory):
                 ):
                     raise ValueError(f"required token missing from {path}")
             if workload.get("required_metrics"):
-                metrics = json.loads((workspace / "metrics.json").read_bytes())
+                relative = workload.get("metrics_file", "metrics.json")
+                metrics_path = workspace / relative
+                if not metrics_path.resolve().is_relative_to(workspace):
+                    raise ValueError(f"metrics file escapes workspace: {relative}")
+                metrics = json.loads(metrics_path.read_bytes())
                 if not validate_metrics(metrics, workload["required_metrics"]):
                     raise ValueError("missing or invalid scenario metrics")
                 row["metrics"] = metrics
-        except (OSError, ValueError, AttributeError) as error:
+        except (OSError, ValueError, TypeError, AttributeError) as error:
             row.update(ok=False, error=str(error))
     write_json(folder / "trial.json", row)
     return row
 
 
-def stats(rows):
+def stats(rows, metric_names):
     good = [row for row in rows if row["ok"]]
     result = {"successful": len(good), "failed": len(rows) - len(good)}
     if good:
@@ -187,6 +191,15 @@ def stats(rows):
             p50_ms=rank(durations, 50) / 1e6,
             p95_ms=rank(durations, 95) / 1e6,
             peak_rss_kib=max(row["peak_rss_kib"] for row in good),
+            metrics={
+                name: {
+                    "p50": rank([row["metrics"][name] for row in good], 50),
+                    "p95": rank([row["metrics"][name] for row in good], 95),
+                    "min": min(row["metrics"][name] for row in good),
+                    "max": max(row["metrics"][name] for row in good),
+                }
+                for name in metric_names
+            },
         )
     return result
 
@@ -211,7 +224,7 @@ def run_case(root, output, workload, manifest_variants):
                 trial(root, output / f"{index + 1:03d}-{name}", workload, variants[name], inventory)
             )
 
-    summary = {name: stats(rows) for name, rows in samples.items()}
+    summary = {name: stats(rows, workload.get("required_metrics", [])) for name, rows in samples.items()}
     comparable = True
     for path in workload.get("equal_outputs", []):
         hashes = {row["outputs"].get(path) for rows in samples.values() for row in rows if row["ok"]}
@@ -228,13 +241,21 @@ def run_case(root, output, workload, manifest_variants):
                 key: (result[key] / baseline[key] - 1) * 100
                 for key in ("p50_ms", "peak_rss_kib") if baseline[key] > 0
             }
+            for key in workload.get("regression_p50_metrics", []):
+                basis = baseline["metrics"][key]["p50"]
+                if basis > 0:
+                    deltas[key] = (result["metrics"][key]["p50"] / basis - 1) * 100
             if any(delta > 15 for delta in deltas.values()):
                 reruns[name] = deltas
 
-    exceeded = {
-        name: [key for key, cap in workload.get("caps", {}).items() if result.get(key, math.inf) > cap]
-        for name, result in summary.items()
-    }
+    exceeded = {}
+    for name, result in summary.items():
+        exceeded[name] = [
+            key for key, cap in workload.get("caps", {}).items() if result.get(key, math.inf) > cap
+        ]
+        for key, cap in workload.get("metrics_p95_caps", {}).items():
+            if result.get("metrics", {}).get(key, {}).get("p95", math.inf) > cap:
+                exceeded[name].append(key)
     return {
         "statistics": summary,
         "equal_outputs": comparable,
