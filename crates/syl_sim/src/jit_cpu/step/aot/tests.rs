@@ -138,6 +138,10 @@ fn native_words_match_scalar_at_boundaries_and_reject_corruption() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     assert_eq!(entries.len(), 1);
+    let source = entries[0].path().join("model.c");
+    fs::write(&source, "stale").unwrap();
+    assert!(load(cache.path(), &c).is_err());
+    fs::write(&source, &c).unwrap();
     fs::write(entries[0].path().join("sha256"), "invalid").unwrap();
     assert!(load(cache.path(), &c).is_err());
 }

@@ -82,6 +82,10 @@ pub(super) fn compile(
     state: &[u64],
 ) -> Result<Program, RuntimeError> {
     let mut source = String::from(emit::HEADER);
+    // Record the selected schedule even when both plans happen to emit the
+    // same operations. The full source, including this marker, keys the cache.
+    #[cfg(feature = "jit-edgecut")]
+    source.push_str("/* jit-edgecut */\n");
     let mut settle = |name, published: &[u64]| {
         let mut inputs = published.to_vec();
         let ops = liveness::trace(p.comb.iter(), &mut inputs);
@@ -173,8 +177,9 @@ fn load(dir: &Path, source: &str) -> Result<(Library, usize), RuntimeError> {
     }
     let library = Library(handle);
     eprintln!(
-        "cpu-aot cache_hit={hit} path={path:?} sha256={digest} object_bytes={} text_bytes={bytes} command={CC} {}",
+        "cpu-aot cache_hit={hit} path={path:?} sha256={digest} object_bytes={} text_bytes={bytes} edgecut={} command={CC} {}",
         object.len(),
+        cfg!(feature = "jit-edgecut"),
         FLAGS.join(" ")
     );
     Ok((library, bytes))

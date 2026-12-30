@@ -46,7 +46,7 @@ cell Top<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, en: in Bit,
             .value = read(clk);
         d.regs[0].next = read(if source_name == "clk" { clk } else { y });
         assert!(FastProgram::new(&d).unwrap().clock_used_in_comb);
-        for options in [
+        let steppers = [
             JitStepOptions::default(),
             JitStepOptions {
                 reuse: true,
@@ -58,8 +58,23 @@ cell Top<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, en: in Bit,
                 pending: true,
                 ..Default::default()
             },
-        ] {
-            let mut sim = JitStepper::with_options(&d, Some(&[req]), options).unwrap();
+        ]
+        .map(|options| JitStepper::with_options(&d, Some(&[req]), options).unwrap());
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        let steppers = {
+            let mut steppers = Vec::from(steppers);
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            for selection in [None, Some([req].as_slice())] {
+                // SAFETY: test-owned private directory with trusted local compiler.
+                let sim = unsafe { JitStepper::with_aot(&d, selection, dir.path()) }.unwrap();
+                assert_eq!(sim.backend(), "cpu-aot");
+                steppers.push(sim);
+            }
+            steppers
+        };
+        for mut sim in steppers {
             for _ in 0..2 {
                 sim.restart();
                 assert_eq!(sim.failure(), None);
