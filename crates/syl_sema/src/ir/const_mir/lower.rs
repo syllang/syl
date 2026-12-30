@@ -26,6 +26,7 @@ pub(super) struct ExprLowerer<'a> {
     unsupported_span: Option<Span>,
     const_stack: BTreeSet<DefId>,
     guards: Option<&'a GuardEvaluator<'a>>,
+    step_check: Option<&'a dyn Fn(Span) -> bool>,
 }
 
 struct StructAssignmentRewrite {
@@ -46,12 +47,18 @@ impl<'a> ExprLowerer<'a> {
             unsupported: false,
             unsupported_span: None,
             guards: None,
+            step_check: None,
             const_stack: ctx
                 .is_const_owner(owner)
                 .then_some(owner)
                 .into_iter()
                 .collect(),
         }
+    }
+
+    pub(super) fn with_step_check(mut self, check: &'a dyn Fn(Span) -> bool) -> Self {
+        self.step_check = Some(check);
+        self
     }
 
     pub(super) fn with_guards(mut self, guards: &'a GuardEvaluator<'a>) -> Self {
@@ -91,6 +98,9 @@ impl<'a> ExprLowerer<'a> {
     }
 
     pub(super) fn lower_expr(&mut self, expr: &HirBodyExpr) -> ConstExpr {
+        if self.step_check.is_some_and(|check| !check(expr.span())) {
+            return self.unsupported_expr(expr.span(), expr.id());
+        }
         match &expr.node {
             HirExprNode::Ident(name) => match self.ctx.expr_resolution(self.owner, expr) {
                 Ok(Some(HirResolution::Def(def))) => {

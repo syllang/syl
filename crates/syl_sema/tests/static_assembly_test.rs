@@ -110,17 +110,25 @@ fn limits_apply_across_stages_and_cannot_be_reset_by_calls() {
 fn cancellation_is_checked_inside_mir_and_during_each_traversal() {
     checked(CPU, |tir| {
         let polls = Cell::new(0);
+        let threshold = Cell::new(3);
         let cancel = || {
             polls.set(polls.get() + 1);
-            polls.get() >= 3
+            polls.get() >= threshold.get()
         };
         let mut eval = StaticEval::new(tir, Limits::default(), &cancel);
         let add = id(tir, "ADD4");
         let expr = &tir.hir().consts()[&add].value;
-        assert!(matches!(
-            eval.constant(add, expr),
-            Err(StaticError::Cancelled(_))
-        ));
+        // The first stop is during lowering, the second during MIR evaluation.
+        for stop in [3, 7] {
+            polls.set(0);
+            threshold.set(stop);
+            assert!(matches!(
+                eval.constant(add, expr),
+                Err(StaticError::Cancelled(_))
+            ));
+            assert_eq!(polls.get(), stop);
+        }
+        threshold.set(3);
         let at = expr.span();
         polls.set(0);
         let rows = StaticEval::new(tir, Limits::default(), &|| false)
@@ -241,4 +249,22 @@ fn dma_uses_checked_placements_and_empty_or_singleton_channels() {
             assert_eq!(eval.fold(&beats, 0, |sum, b| sum + b).unwrap(), expected);
         }
     });
+}
+
+#[test]
+fn unspecialized_identity_cannot_key_a_generic_row() {
+    checked(
+        "struct Request<T> { count:T } const A = Request<nat>{ count:2 } const B = Request<bool>{ count:true }",
+        |tir| {
+            let mut eval = StaticEval::new(tir, Limits::default(), &|| false);
+            for name in ["A", "B"] {
+                let def = id(tir, name);
+                let at = tir.hir().consts()[&def].span;
+                assert!(matches!(
+                    eval.record(def, None, at),
+                    Err(StaticError::InvalidRecord(_))
+                ));
+            }
+        },
+    );
 }

@@ -47,7 +47,7 @@ pub enum StaticError {
     Cancelled(Span),
     #[error("static assembly exceeded its {0} budget")]
     Exhausted(&'static str, Span),
-    #[error("expected a constant record with the same declared struct type")]
+    #[error("expected a constant record with the same non-generic struct type")]
     InvalidRecord(Span),
     #[error("expected a checked cell or extern cell declaration")]
     InvalidDeclaration(Span),
@@ -125,7 +125,17 @@ impl<'tir, 'cancel> StaticEval<'tir, 'cancel> {
         let ConstValue::Struct(record) = self.constant(value, &item.value)? else {
             return Err(StaticError::InvalidRecord(at));
         };
-        if expected.is_some_and(|def| record.kind().def() != def) {
+        // A DefId identifies a generic declaration, not its specialization.
+        // Do not conflate distinct actual arguments under one row kind.
+        let kind = record.kind().def();
+        if expected.is_some_and(|def| kind != def)
+            || !self
+                .tir
+                .hir()
+                .structs()
+                .get(&kind)
+                .is_some_and(|item| item.generics.is_empty())
+        {
             return Err(StaticError::InvalidRecord(at));
         }
         Self::charge(&mut self.remaining.records, "record", at)?;
@@ -175,7 +185,10 @@ impl<'tir, 'cancel> StaticEval<'tir, 'cancel> {
             stopped.get().is_none()
         };
         let evaluator = || program.evaluator().with_step_check(&poll);
-        let lowered = builder.lower_const_expr_in(owner, expr, &env, evaluator);
+        let lowered = super::lower::ExprLowerer::new(&builder, owner)
+            .with_step_check(&poll)
+            .with_guards(&|guard| evaluator().expr_value(guard, &mut env.clone()).ok())
+            .lower_expr(expr);
         let value = evaluator().expr_value(&lowered, &mut env);
         self.remaining.steps = remaining.get();
         match stopped.get() {
