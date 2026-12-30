@@ -1,5 +1,7 @@
 //! Opt-in Linux experiment. The cache is an executable trust boundary, like
 //! Cargo's target directory. Only use a process-owner-private local directory.
+#[cfg(feature = "aot-cone")]
+mod cone;
 mod emit;
 #[cfg(test)]
 mod tests;
@@ -183,12 +185,13 @@ fn load(dir: &Path, source: &str) -> Result<(Library, usize), RuntimeError> {
     }
     let library = Library(handle);
     eprintln!(
-        "cpu-aot cache_hit={hit} path={path:?} sha256={digest} object_bytes={} text_bytes={bytes} edgecut={} zero={} part_select={} truncated_shr={} command={CC} {}",
+        "cpu-aot cache_hit={hit} path={path:?} sha256={digest} object_bytes={} text_bytes={bytes} edgecut={} zero={} part_select={} truncated_shr={} cone={} command={CC} {}",
         object.len(),
         cfg!(feature = "jit-edgecut"),
         cfg!(feature = "jit-const-zero"),
         cfg!(feature = "fast-part-select"),
         cfg!(feature = "fast-truncated-shr"),
+        cfg!(feature = "aot-cone"),
         FLAGS.join(" ")
     );
     Ok((library, bytes))

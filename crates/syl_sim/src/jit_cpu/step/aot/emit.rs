@@ -53,6 +53,8 @@ pub(super) fn phase(c: &mut String, name: &str, ops: &[Op], inputs: &[u64], outp
             writeln!(c, "const U v{}=p[{slot}];", slot + 1).unwrap();
         }
     }
+    #[cfg(feature = "aot-cone")]
+    let mut plan = super::cone::Plan::new(ops, &ids, outputs);
     for (index, &op) in ops.iter().enumerate() {
         let v = |slot: usize| format!("v{}", ids[slot]);
         let rhs = match op {
@@ -139,8 +141,17 @@ pub(super) fn phase(c: &mut String, name: &str, ops: &[Op], inputs: &[u64], outp
             Op::Stop => continue,
         };
         let id = inputs.len() + index + 1;
-        writeln!(c, "const U v{id}={rhs};").unwrap();
         ids[op.dst().unwrap()] = id;
+        #[cfg(feature = "aot-cone")]
+        if let Some(plan) = &mut plan {
+            plan.push(rhs);
+            continue;
+        }
+        writeln!(c, "const U v{id}={rhs};").unwrap();
+    }
+    #[cfg(feature = "aot-cone")]
+    if let Some(plan) = plan {
+        plan.write(c);
     }
     for (slot, &id) in ids.iter().enumerate() {
         if outputs[slot] != 0 && id > inputs.len() {
