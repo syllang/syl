@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from shutil import which
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ LAB = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(LAB))
 import events
 
-SYLC = os.environ.get("SYLC", "sylc")
+SYLC = os.environ.get("SYLC") or which("sylc-c") or "sylc"
 LSP = os.environ.get("SYL_LSP", "syl_lsp")
 
 
@@ -97,6 +98,10 @@ def run(root):
     out = root / "build"
     options = ["--root", root, "--source", source, "--out", out, "--bindings", bindings,
                "--pin", lock]
+    original = bindings.read_text()
+    bindings.write_text(json.dumps(dict(probes=[])))
+    cli("capture", "--top", "Counter", *options, error="invalid contribution manifest")
+    bindings.write_text(original)
     saved = cli("capture", "--top", "Counter", *options)
     sim = Simulation(root, source, out)
     sim.cycle(rst=1)

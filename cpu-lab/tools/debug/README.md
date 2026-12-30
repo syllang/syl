@@ -1,30 +1,31 @@
 # From the first retirement difference to RTL
 
-Run from the repository root with Python 3.10+, `sylc` and optionally the
-matching `syl_lsp` and `syl-assembly` on PATH. Set `SYLC`, `SYL_LSP`
-(for tests) and `SYL_ASSEMBLY` to absolute executable paths to override
-these defaults. All examples use the adjacent `cpu-lab/events` package.
+Run from the repository root with Python 3.10+ and a matching compiler
+and language server. The debug tools prefer `sylc-c` on PATH and fall back
+to a local `sylc`. Set `SYLC` to override the compiler. The tests accept
+`SYL_LSP` for the server. All examples use the adjacent `cpu-lab/events` package.
+
+For an installed native SDK, set `SYLC=$SDK/bin/sylc-c`,
+`SYL_LSP=$SDK/bin/syl_lsp` and `CPU_LAB=$SDK/cpu-lab` in the environment.
+For direct replay pass `--lsp "$SYL_LSP"`.
 
 ## Reproduce
 
 ```sh
 cargo build --locked -p sylc -p syl_lsp
-cargo install --locked --path cpu-lab/tools/assembly --root target/debug-tools
-export PATH="$PWD/target/debug:$PWD/target/debug-tools/bin:$PATH"
+export PATH="$PWD/target/debug:$PATH"
 python3 -IB cpu-lab/tests/debug/debug_test.py
 python3 -IB cpu-lab/tests/debug/cores_test.py
-python3 -IB cpu-lab/tests/debug/cores_test.py --native
 ```
 
 The first test simulates a counter with two retirements at the same PC,
 checks the second token and exercises absent probes, stale source, image,
-lock, map and RTL, and changes to the replay prefix. The last two commands
-inject a real multiplier defect in isolated copies of V0 and P0, compare
-native simulation to the independent ISA oracle, and check the execution
-grant, writeback and commit. Both paths compare the full focused inspection
-to a running stdio language server. The B path verifies installation and
-service origins. The native path checks parent offer and request spans,
-capacity and priority. Each test also rejects a renamed installation.
+lock, map and RTL, and changes to the replay prefix. The second test
+injects a multiplier defect into isolated copies of V0 and P0, compares
+simulation to the independent ISA oracle, and checks the execution grant,
+writeback and commit. It checks offer and request spans, capacity and
+priority and rejects a renamed installation. Both tests compare the
+focused CLI and stdio LSP reports.
 Set `CPU_LAB` to use another staged tree for the hardware and profiles.
 
 ## Capture
@@ -42,7 +43,7 @@ Unpinned images are rejected. The output must be a new directory. Its
 read-only files include a strict v1 instance, combined RTL, source map
 and the independent `syl.debug.build/1` envelope.
 
-For an explicit connection use a probe file like this one.
+For an explicit connection (manual control A) use a probe file like this one.
 
 ```json
 {"package":"arithmetic@1","probes":[
@@ -51,31 +52,10 @@ For an explicit connection use a probe file like this one.
 ]}
 ```
 
-For a native named placement omit `reason`. The tool then requires
+For a native named placement (production C) omit `reason`. Capture and replay require
 the named instance in the hierarchy and reads its incoming service
 requests and selected offers from the parent. Both variants accept
 a pair of integer `mask` and `value` fields for instruction matching.
-
-For a B installation add `--profile profiles/b/v0.profile` and set
-`--root` to the installation's `src` directory, `--source` to its
-`top.syl`, and `--top Bv0`. A probe file for that profile looks like this.
-
-```json
-{"probes":[{"slot":0,"stage":"execute","endpoint":"pipe",
-            "signal":"V0_0.V0Units_0.KillableMulLo_0.rsp_value"}]}
-```
-
-For B, the debug instance covers the entire generated `src` directory,
-including reserved decoders used during installation. Pass that directory
-as the simulation input, with `--package-root` pointing to the same
-directory and `--instance` naming the debug instance. Keep `--source`
-pointing to `top.syl` for the editor. This keeps the CLI and editor source
-sets identical even if the top omits an import.
-
-The installer verifies its own build, lock and generator. The plan
-provides the decode, package version, circuit, schedule, chosen and
-rejected providers. Origin positions are relative to the profile
-directory. Edit the original declarations and regenerate after a rename.
 
 ## Replay
 
@@ -93,7 +73,7 @@ python3 -IB cpu-lab/tools/debug explain --root src --source src/top.syl \
   --failure failure --evidence "$EVIDENCE" --lsp syl_lsp
 ```
 
-Repeat all profile, resource and pin arguments used for capture. Explanation
+Repeat all resource and pin arguments used for capture. Explanation
 verifies current inputs before replaying the comparison. For a DIFF it
 joins hart and order to the DUT token, follows the recorded timeline and
 selects a unique probe by slot, stage and optional decode. Each hit gives the

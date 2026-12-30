@@ -61,12 +61,8 @@ def explain(args):
         if args.lsp:
             editor.compare(args, probe["signal"], report)
         link = locate(args, report)
-        binding = probe.get("binding")
-        if binding:
-            circuit = binding["request"]["unit"]["circuit"]
-            require(("." + link["implementation"]).endswith("." + circuit),
-                    "selected circuit differs from assembly endpoint")
-        package = (binding or data)["package"]
+        binding = None
+        package = data["package"]
         reason = probe.get("reason")
         if not reason:
             binding = assembly.native(probe, report)
@@ -103,7 +99,6 @@ def main():
     for sub in (make, show):
         for name in ("root", "source", "bindings", "out"):
             sub.add_argument("--" + name, type=absolute, required=True)
-        sub.add_argument("--profile", type=absolute)
         sub.add_argument("--resource", action="append", default=[],
                          help="DECLARED=PATH relative to --root, repeat per image")
         sub.add_argument("--pin", type=absolute, action="append", default=[])

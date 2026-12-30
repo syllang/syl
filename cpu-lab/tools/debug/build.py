@@ -40,26 +40,22 @@ def fingerprint(value):
 
 def run(args, command, *options):
     resources = [x for r in args.resource for x in ("--resource", r)]
-    # A generated package includes reserved decoders used by the installer
-    # even if the emitted top never imports them. Match the editor's roots.
-    inputs = args.root if args.profile else args.source
     return subprocess.check_output(
-        [args.sylc, command, "--package-root", args.root, inputs, *resources, *options],
+        [args.sylc, command, "--package-root", args.root, args.source, *resources, *options],
         cwd=args.root,
     )
 
 
 def config(args):
-    args.sylc = Path(which(os.environ.get("SYLC", "sylc")) or "sylc").resolve(strict=True)
+    command = os.environ.get("SYLC") or which("sylc-c") or "sylc"
+    executable = which(command)
+    require(executable, f"compiler unavailable: {command}")
+    args.sylc = Path(executable).resolve(strict=True)
     args.source.relative_to(args.root)
     require(args.root.is_dir() and args.source.is_file(), "missing design inputs")
     pins = [args.bindings, *args.pin]
     require(len(set(pins)) == len(pins), "duplicate pin")
-    assembly = None
-    if args.profile:
-        from assembly import verify_install
-        assembly = verify_install(args)
-    return dict(assembly=assembly, compiler=digest(args.sylc), resources=sorted(args.resource),
+    return dict(assembly=None, compiler=digest(args.sylc), resources=sorted(args.resource),
                 root=str(args.root), source=str(args.source),
                 bindings=str(args.bindings), inputs={str(p): digest(p) for p in pins})
 
@@ -72,22 +68,16 @@ def inventory(args, current):
 
 def probes(args):
     data = read(args.bindings)
-    if args.profile:
-        from assembly import resolve
-        data = resolve(args, data)
-    else:
-        require(set(data) == {"package", "probes"} and isinstance(data["probes"], list),
-                "invalid contribution manifest")
-        require(isinstance(data["package"], str) and data["package"].strip(), "missing package")
+    require(set(data) == {"package", "probes"} and isinstance(data["probes"], list),
+            "invalid contribution manifest")
+    require(isinstance(data["package"], str) and data["package"].strip(), "missing package")
     for probe in data["probes"]:
         fields = {"slot", "stage", "install", "signal"}
-        if args.profile or "reason" in probe:
+        if "reason" in probe:
             fields.add("reason")
-        if args.profile:
-            fields.add("binding")
         require(set(probe) in (fields, fields | {"mask", "value"}), "invalid probe")
         require(type(probe["slot"]) is int and probe["slot"] >= 0, "invalid slot")
-        for key in fields - {"slot", "binding"}:
+        for key in fields - {"slot"}:
             require(isinstance(probe[key], str) and probe[key].strip(), f"invalid {key}")
         if "mask" in probe:
             mask, value = probe["mask"], probe["value"]
@@ -108,8 +98,14 @@ def capture(args):
             "missing image pin, pass --resource DECLARED=PATH")
     run(args, "emit", "--instance", instance_file, "--out", args.out / "design.sv",
         "--source-map", args.out / "rtl.json")
-    for signal in sorted({p["signal"] for p in data["probes"]}):
-        inspect(args, signal)
+    from assembly import native
+    reports = {}
+    for probe in data["probes"]:
+        signal = probe["signal"]
+        if signal not in reports:
+            reports[signal] = inspect(args, signal)
+        if "reason" not in probe:
+            native(probe, reports[signal])
     require(current == config(args), "changed inputs during capture")
     record = inventory(args, current)
     path = args.out / "debug.json"

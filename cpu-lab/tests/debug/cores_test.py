@@ -1,11 +1,10 @@
-"""Inject a multiplier defect before generation in an isolated copy of both CPUs."""
+"""Inject a multiplier defect before compilation in an isolated copy of both CPUs."""
 
 import argparse
 import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -16,8 +15,8 @@ sys.path.insert(0, str(LAB / "tests"))
 from oracle import Machine, frames
 
 CASES = {
-    "v0": ("rv32", [0x00300093, 0x00400113, 0x022081b3], "V0_0.V0Units_0"),
-    "p0": ("la32r", [0x02800c01, 0x02801002, 0x001c0823], "P0_0.P0Execute_0"),
+    "v0": ("rv32", [0x00300093, 0x00400113, 0x022081b3], "V0Units_0"),
+    "p0": ("la32r", [0x02800c01, 0x02801002, 0x001c0823], "P0Execute_0"),
 }
 
 
@@ -65,45 +64,34 @@ def run_sim(sim, words, rv):
     raise AssertionError("timeout")
 
 
-def run_core(temp, name, native):
+def run_core(temp, name):
     isa, words, owner = CASES[name]
-    profile = temp / f"profiles/b/{name}.profile"
-    tool = os.environ.get("SYL_ASSEMBLY", "syl-assembly")
-    install = temp / name
+    root = temp / name
     out = temp / (name + "-debug")
     binding = temp / (name + ".json")
-    if native:
-        root = install
-        for file in ("extensions/fx.syl", "packages/mul/killable_mul_lo.syl"):
-            (root / file).parent.mkdir(parents=True)
-            shutil.copy(temp / file, root / file)
-        host = "cores/inorder" if isa == "rv32" else "cores/ooo"
-        source = root / host / (name + ".syl")
-        source.parent.mkdir(parents=True)
-        shutil.copy(temp / host / source.name, source)
-        # Copy only the import closure. The editor verifies the complete source set.
-        reservation = "prefix.syl" if isa == "rv32" else "base.syl"
-        shutil.copy(temp / host / reservation, source.parent)
-        (root / "bindings").mkdir()
-        shutil.copy(temp / "profiles/c/bindings" / source.name, root / "bindings")
-        signal = owner.split(".")[1] + ".multiply.rsp_value"
-        probe = dict(slot=0, stage="execute", install="multiply", signal=signal)
-        binding.write_text(json.dumps(dict(package="mul@1", probes=[probe])))
-        extra = []
-        top = name.upper()
-    else:
-        subprocess.run([tool, "lock", profile], check=True)
-        subprocess.run([tool, "build", profile, install], check=True)
-        root = install / "src"
-        source = root / "top.syl"
-        probe = dict(slot=0, stage="execute", endpoint="pipe",
-                     signal=owner + ".KillableMulLo_0.rsp_value")
-        binding.write_text(json.dumps(dict(probes=[probe])))
-        extra = ["--profile", profile]
-        top = "B" + name
-    options = ["--root", root, "--source", source, "--bindings", binding, "--out", out, *extra]
+    for file in ("extensions/fx.syl", "packages/mul/killable_mul_lo.syl"):
+        (root / file).parent.mkdir(parents=True)
+        shutil.copy(temp / file, root / file)
+    host = "cores/inorder" if isa == "rv32" else "cores/ooo"
+    source = root / host / (name + ".syl")
+    source.parent.mkdir(parents=True)
+    shutil.copy(temp / host / source.name, source)
+    # Copy only the import closure. The editor verifies the complete source set.
+    reservation = "prefix.syl" if isa == "rv32" else "base.syl"
+    shutil.copy(temp / host / reservation, source.parent)
+    (root / "bindings").mkdir()
+    shutil.copy(temp / "profiles/c/bindings" / source.name, root / "bindings")
+    signal = owner + ".multiply.rsp_value"
+    probe = dict(slot=0, stage="execute", install="multiply", signal=signal)
+    binding.write_text(json.dumps(dict(package="mul@1", probes=[probe])))
+    top = name.upper()
+    options = ["--root", root, "--source", source, "--bindings", binding, "--out", out]
+    wrong = temp / (name + "-wrong.json")
+    wrong.write_text(json.dumps(dict(package="mul@1", probes=[dict(probe, install="divide")])))
+    cli("capture", "--top", top, "--root", root, "--source", source, "--bindings", wrong,
+        "--out", temp / (name + "-mismatch"), error="wrong native placement")
     saved = cli("capture", "--top", top, *options)
-    sim = Simulation(root, source if native else root, out)
+    sim = Simulation(root, source, out)
     try:
         actual = list(run_sim(sim, words, isa == "rv32"))
     finally:
@@ -117,41 +105,31 @@ def run_core(temp, name, native):
     assert diff["observed"]["token"] == hit["event"]["token"]
     assert [e["stage"] for e in result["timeline"]] == ["accept", "execute", "writeback", "commit"]
     assert hit["implementation"].endswith(".KillableMulLo")
-    if native:
-        services = hit["binding"]["services"]
-        assert {edge["dst"] for edge in services} == {"multiply.req_lhs", "multiply.req_rhs"}
-        assert all(edge["capacity"] == 2 and edge["priority"] == 0 for edge in services)
-    else:
-        assert hit["binding"]["origins"]["product"]["file"] == profile.name
-        assert hit["binding"]["services"]["write"]["provider"] == "wb"
+    services = hit["binding"]["services"]
+    assert {edge["dst"] for edge in services} == {"multiply.req_lhs", "multiply.req_rhs"}
+    assert all(edge["capacity"] == 2 and edge["priority"] == 0 for edge in services)
     assert hit["key"]["package"] == "mul@1"
     print("PASS", name, diff["field"], diff["observed"]["gpr"], hit["event"],
           hit["signal"], hit["rtl"]["range"])
-    if native:
-        source = root / "bindings" / source.name
-        source.write_text(source.read_text().replace("multiply", "renamed"))
-        cli("explain", *options, *prefix, error="instance mismatch")
-        return
-    profile.write_text(profile.read_text().replace("install product ", "install renamed "))
-    cli("explain", *options, *prefix, error="stale")
+    source = root / "bindings" / source.name
+    source.write_text(source.read_text().replace("multiply", "renamed"))
+    cli("explain", *options, *prefix, error="instance mismatch")
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--native", action="store_true")
-    args = parser.parse_args()
+    argparse.ArgumentParser(description=__doc__).parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         temp = Path(tmp).resolve()
         src = Path(os.environ.get("CPU_LAB", LAB))
-        for path in ("profiles/c" if args.native else "profiles/b", "cores/inorder", "cores/ooo", "extensions", "packages/mul"):
-            shutil.copytree(src / path, temp / path)
+        for path in ("profiles/c", "cores/inorder", "cores/ooo", "extensions", "packages/mul"):
+            shutil.copytree(src / path, temp / path, copy_function=shutil.copyfile)
         os.environ["CPU_LAB"] = str(temp)
         multiplier = temp / "packages/mul/killable_mul_lo.syl"
         text = multiplier.read_text()
         assert text.count("req_lhs * req_rhs") == 1
         multiplier.write_text(text.replace("req_lhs * req_rhs", "req_lhs + req_rhs"))
         for name in CASES:
-            run_core(temp, name, args.native)
+            run_core(temp, name)
 
 
 if __name__ == "__main__":
