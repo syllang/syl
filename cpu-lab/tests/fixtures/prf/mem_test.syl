@@ -1,0 +1,6 @@
+cell TwoWrites(clk: in Clock, a: in UInt<6>, b: in UInt<6>, x: in UInt<32>, y: in UInt<32>, en0: in Bit, en1: in Bit, q: out UInt<32>) {
+    mem words: [64] UInt<32>
+    mem_write(words, clk, en0, a, x)
+    mem_write(words, clk, en1, b, y)
+    q := words[a]
+}

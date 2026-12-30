@@ -1,0 +1,20 @@
+cell SmallPrf(clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    wen: in Bit, waddr: in UInt<3>, wdata: in UInt<32>, en: in Bit,
+    raddr: in [2] UInt<3>, async_data: out [2] UInt<32>, sync_data: out [2] UInt<32>,
+) {
+    reg words: [8] UInt<32> reset(rst, zero<[8] UInt<32>>())
+    reg saved: [2] UInt<32> reset(rst, zero<[2] UInt<32>>())
+    signal updated: [8] UInt<32>
+    signal values: [2] UInt<32>
+    updated[0] := 0
+    for i in 1..8 {
+        updated[i] := select priority { wen and (waddr eq i) => wdata, default => words[i], }
+    }
+    next words := updated
+    for p in 0..2 {
+        values[p] := words[raddr[p]]
+        async_data[p] := values[p]
+        sync_data[p] := saved[p]
+    }
+    next saved := select priority { en => values, default => saved, }
+}
