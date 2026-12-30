@@ -4,7 +4,7 @@
 //! on the host. User expressions enter through [StaticEval::constant] and
 //! execute in const MIR. References borrow signatures from one checked design.
 
-use super::{ConstEvalEnv, ConstMirBuilder, ConstMirProgram, ConstValue};
+use super::{ConstEvalEnv, ConstMirBuilder, ConstMirProgram, ConstStructValue, ConstValue};
 use crate::tir::{Phase, TirDesign};
 use std::cell::Cell;
 use syl_hir::{DefId, HirBodyExpr};
@@ -47,6 +47,8 @@ pub enum StaticError {
     Cancelled(Span),
     #[error("static assembly exceeded its {0} budget")]
     Exhausted(&'static str, Span),
+    #[error("expected a constant record with the same declared struct type")]
+    InvalidRecord(Span),
     #[error("expected a checked cell or extern cell declaration")]
     InvalidDeclaration(Span),
     #[error("topology requires a checked constant, runtime signals are not allowed")]
@@ -62,6 +64,7 @@ impl StaticError {
         match self {
             Self::Cancelled(s)
             | Self::Exhausted(_, s)
+            | Self::InvalidRecord(s)
             | Self::InvalidDeclaration(s)
             | Self::NotConstant(s)
             | Self::Unknown(s)
@@ -101,6 +104,32 @@ impl<'tir, 'cancel> StaticEval<'tir, 'cancel> {
             .checked_sub(1)
             .ok_or(StaticError::Exhausted(resource, at))?;
         Ok(())
+    }
+
+    /// Read a named software record, checking nominal identity even when
+    /// two packages declare identical field names and field types. Use the
+    /// first row's `kind().def()` as the expected type on subsequent reads.
+    pub fn record(
+        &mut self,
+        value: DefId,
+        expected: Option<DefId>,
+        at: Span,
+    ) -> Result<ConstStructValue, StaticError> {
+        self.step(at)?;
+        let item = self
+            .tir
+            .hir()
+            .consts()
+            .get(&value)
+            .ok_or(StaticError::InvalidRecord(at))?;
+        let ConstValue::Struct(record) = self.constant(value, &item.value)? else {
+            return Err(StaticError::InvalidRecord(at));
+        };
+        if expected.is_some_and(|def| record.kind().def() != def) {
+            return Err(StaticError::InvalidRecord(at));
+        }
+        Self::charge(&mut self.remaining.records, "record", at)?;
+        Ok(record)
     }
 
     /// Evaluate a checked expression without any runtime bindings. Unknown
