@@ -1,0 +1,90 @@
+use cores.lsu.lsu.Lsu
+
+bundle LoadEntry {
+    tag: UInt<32>,
+    addr: UInt<32>,
+    size: UInt<2>,
+    positive: Bit,
+}
+
+// Ordered-load ring. Stores and devices may issue only after all older loads.
+// Keep a load counted through the done handshake, including a stalled reply.
+cell QueueLsu<LQ: nat = 8, SQ: nat = 8>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    flush: in Bit, valid: in Bit, tag: in UInt<32>, addr: in UInt<32>,
+    data: in UInt<32>, store: in Bit, size: in UInt<2>,
+    unsigned_load: in Bit, device: in Bit,
+    head_valid: in Bit, head_tag: in UInt<32>, done_ready: in Bit,
+    cmd_ready: in Bit, rsp_valid: in Bit, rsp_data: in UInt<32>, rsp_err: in Bit,
+    ready: out Bit, done_valid: out Bit, done_tag: out UInt<32>,
+    done_data: out UInt<32>, done_err: out Bit, consumed: out Bit,
+    cmd_valid: out Bit, cmd_write: out Bit, cmd_addr: out UInt<32>,
+    cmd_data: out UInt<32>, cmd_mask: out UInt<4>, rsp_ready: out Bit,
+    drained: out Bit, store_error: out Bit, idle: out Bit,
+) {
+    if LQ < 1 || LQ > 32 { compile_error("QueueLsu requires 1 <= LQ <= 32") }
+    mem ring: [LQ] LoadEntry
+    reg used: UInt<6> reset(rst, 0)
+    reg rd: UInt<5> reset(rst, 0)
+    reg wr: UInt<5> reset(rst, 0)
+    reg issued: Bit reset(rst, 0)
+    signal entry: LoadEntry := LoadEntry {
+        tag: tag, addr: addr, size: size, positive: unsigned_load,
+    }
+    signal pending: LoadEntry := ring[rd]
+    signal empty: Bit := used eq 0
+    signal load: Bit := not store and not device
+    signal take: Bit
+    signal finished: Bit
+    signal quiet: Bit
+    signal enabled: Bit := not flush and not rst
+    signal open_slot: Bit := enabled and select priority {
+        load => used != UInt<6>(LQ),
+        default => empty and take,
+    }
+    signal push: Bit := open_slot and valid and load
+    signal pass: Bit := enabled and empty and valid and not load
+    signal dispatch: Bit := not empty and not issued and enabled
+    signal fire: Bit := finished and done_ready
+    signal pop: Bit := issued and fire
+    mem_write(ring, clk, push, wr, entry)
+
+    next used := select priority {
+        flush => 0,
+        push and not pop => used + 1,
+        pop and not push => used - 1,
+        default => used,
+    }
+    next rd := select priority {
+        flush => 0,
+        pop and (rd eq UInt<5>(LQ - 1)) => 0,
+        pop => rd + 1,
+        default => rd,
+    }
+    next wr := select priority {
+        flush => 0,
+        push and (wr eq UInt<5>(LQ - 1)) => 0,
+        push => wr + 1,
+        default => wr,
+    }
+    next issued := not flush and ((issued and not pop) or (dispatch and take))
+
+    signal chosen: LoadEntry := select priority { empty => entry, default => pending, }
+    signal is_store: Bit := empty and store
+    signal is_device: Bit := empty and device
+    signal write_data: UInt<32> := select priority { is_store => data, default => 0, }
+    place Lsu<SQ>(
+        clk: clk, rst: rst, flush: flush, valid: pass or dispatch,
+        tag: chosen.tag, addr: chosen.addr, data: write_data,
+        store: is_store, size: chosen.size, unsigned_load: chosen.positive, device: is_device,
+        head_valid: head_valid, head_tag: head_tag, done_ready: done_ready,
+        cmd_ready: cmd_ready, rsp_valid: rsp_valid, rsp_data: rsp_data, rsp_err: rsp_err,
+        ready: take, done_valid: finished, done_tag: done_tag, done_data: done_data,
+        done_err: done_err, consumed: consumed, cmd_valid: cmd_valid,
+        cmd_write: cmd_write, cmd_addr: cmd_addr, cmd_data: cmd_data, cmd_mask: cmd_mask,
+        rsp_ready: rsp_ready, drained: drained, store_error: store_error, idle: quiet,
+    )
+    ready := open_slot
+    done_valid := finished
+    idle := quiet and empty
+}

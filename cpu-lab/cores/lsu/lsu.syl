@@ -1,0 +1,221 @@
+// P scalar LSU. Memory ops issue in age order, after address resolution.
+// Only a checked, irrevocable ROB head may grant. Reset both bus peers together.
+map expand_lanes(m: UInt<4>) -> UInt<32> =
+    sext<32>(m[0:0]) and UInt<32>(0xff) or
+    sext<32>(m[1:1]) and UInt<32>(0xff00) or
+    sext<32>(m[2:2]) and UInt<32>(0xff0000) or
+    sext<32>(m[3:3]) and UInt<32>(0xff000000)
+
+map pick_bytes(a: UInt<32>, b: UInt<32>, m: UInt<32>) -> UInt<32> =
+    (a and not m) or (b and m)
+
+bundle StoreEntry {
+    token: UInt<32>,
+    address: UInt<32>,
+    strobes: UInt<4>,
+    payload: UInt<32>,
+}
+
+// Slot zero is oldest. The highest matching index wins, independently by lane.
+map youngest(h: UInt<16>) -> UInt<4> = select priority {
+    h[15] => 15, h[14] => 14, h[13] => 13, h[12] => 12,
+    h[11] => 11, h[10] => 10, h[9] => 9, h[8] => 8,
+    h[7] => 7, h[6] => 6, h[5] => 5, h[4] => 4,
+    h[3] => 3, h[2] => 2, h[1] => 1, default => 0,
+}
+
+cell StoreLane(
+    current: in UInt<100>, moved: in UInt<100>, entry: in StoreEntry,
+    insert: in Bit, occupied: in Bit, probe: in UInt<32>,
+    pending: out UInt<100>, h0: out Bit, h1: out Bit, h2: out Bit, h3: out Bit,
+) {
+    signal here: StoreEntry := unpack<StoreEntry>(as_bits(current))
+    signal hit: Bit := occupied and (here.address eq probe)
+    h0 := hit and here.strobes[0]
+    h1 := hit and here.strobes[1]
+    h2 := hit and here.strobes[2]
+    h3 := hit and here.strobes[3]
+    pending := select priority { insert => as_uint(pack(entry)), default => moved, }
+}
+
+cell Lsu<SQ: nat = 2,>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    flush: in Bit, valid: in Bit, tag: in UInt<32>, addr: in UInt<32>,
+    data: in UInt<32>, store: in Bit, size: in UInt<2>,
+    unsigned_load: in Bit, device: in Bit,
+    head_valid: in Bit, head_tag: in UInt<32>, done_ready: in Bit,
+    cmd_ready: in Bit, rsp_valid: in Bit, rsp_data: in UInt<32>, rsp_err: in Bit,
+    ready: out Bit, done_valid: out Bit, done_tag: out UInt<32>,
+    done_data: out UInt<32>, done_err: out Bit, consumed: out Bit,
+    cmd_valid: out Bit, cmd_write: out Bit, cmd_addr: out UInt<32>,
+    cmd_data: out UInt<32>, cmd_mask: out UInt<4>, rsp_ready: out Bit,
+    drained: out Bit, store_error: out Bit, idle: out Bit,
+) {
+    if SQ < 1 || SQ > 16 { compile_error("Lsu requires 1 <= SQ <= 16") }
+    // Only the low 'used' entries are live, with a prefix of 'committed'.
+    reg slots: [SQ] UInt<100> reset(rst, zero<[SQ] UInt<100>>())
+    reg used: UInt<5> reset(rst, 0)
+    reg committed: UInt<5> reset(rst, 0)
+    signal entries: [16] StoreEntry :=
+        unpack<[16] StoreEntry>(as_bits(zext<1600>(as_uint(pack(slots)))))
+    signal oldest: StoreEntry := entries[0]
+    signal candidate: StoreEntry := entries[committed[3:0]]
+    signal v0: Bit := used != 0
+    signal c0: Bit := committed != 0
+    signal full: Bit := used eq UInt<5>(SQ)
+
+    // One foreground instruction, including its reply slot.
+    reg live: Bit reset(rst, 0)
+    reg complete: Bit reset(rst, 0)
+    reg identity: UInt<32> reset(rst, 0)
+    reg io: Bit reset(rst, 0)
+    reg promised: Bit reset(rst, 0)
+    reg write: Bit reset(rst, 0)
+    reg address: UInt<32> reset(rst, 0)
+    reg width: UInt<2> reset(rst, 0)
+    reg positive: Bit reset(rst, 0)
+    reg lanes: UInt<4> reset(rst, 0)
+    reg payload: UInt<32> reset(rst, 0)
+    reg overlay: UInt<32> reset(rst, 0)
+    reg word: UInt<32> reset(rst, 0)
+    reg error: Bit reset(rst, 0)
+
+    // Bus ownership persists from the first offer through the response.
+    reg active: Bit reset(rst, 0)
+    reg background: Bit reset(rst, 0)
+    reg sent: Bit reset(rst, 0)
+    reg killed: Bit reset(rst, 0)
+
+    signal allowed: Bit := not rst and not flush
+    signal aligned: UInt<32> := addr and 0xfffffffc
+    signal bad: Bit := (size eq 3) or ((size eq 1) and addr[0]) or
+        ((size eq 2) and (addr[1:0] != 0))
+    signal mask: UInt<4> := select priority {
+        size eq 0 => 1, size eq 1 => 3, default => 15,
+    }
+    signal strobes: UInt<4> := mask << addr[1:0]
+    signal shifted: UInt<32> := (data << (zext<32>(addr[1:0]) << 3)) and expand_lanes(strobes)
+    signal post: Bit := store and not device and not bad
+    signal open_slot: Bit := allowed and not live and not (post and full)
+    signal take: Bit := valid and open_slot
+    signal push: Bit := take and post
+    ready := open_slot
+
+    // Snapshot at issue. Later queue movement or drain cannot change the bytes.
+    signal hit0: UInt<SQ>
+    signal hit1: UInt<SQ>
+    signal hit2: UInt<SQ>
+    signal hit3: UInt<SQ>
+    signal idx0: UInt<4> := youngest(zext<16>(hit0))
+    signal byte0: StoreEntry := entries[idx0]
+    signal idx1: UInt<4> := youngest(zext<16>(hit1))
+    signal byte1: StoreEntry := entries[idx1]
+    signal idx2: UInt<4> := youngest(zext<16>(hit2))
+    signal byte2: StoreEntry := entries[idx2]
+    signal idx3: UInt<4> := youngest(zext<16>(hit3))
+    signal byte3: StoreEntry := entries[idx3]
+    signal forwarded: UInt<32> := (byte0.payload and 0xff) or (byte1.payload and 0xff00)
+        or (byte2.payload and 0xff0000) or (byte3.payload and 0xff000000)
+    signal covered: UInt<4>
+    covered[0] := (hit0 != 0) and not device
+    covered[1] := (hit1 != 0) and not device
+    covered[2] := (hit2 != 0) and not device
+    covered[3] := (hit3 != 0) and not device
+    signal bypass: Bit := not store and ((covered and strobes) eq strobes)
+    signal immediate: Bit := bad or post or bypass
+
+    signal grant: Bit := head_valid and allowed
+    signal give: Bit := grant and (committed != used) and (head_tag eq candidate.token)
+    signal gio: Bit := grant and live and io and not complete and not promised
+        and not v0 and (head_tag eq identity)
+    consumed := give or gio
+
+    // A stalled ordinary read keeps its request through flush, then discards
+    // its response. An MMIO operation only enters arbitration with a ticket.
+    signal want_read: Bit := live and not complete and not io and not flush
+    signal start_fg: Bit := not active and (want_read or gio)
+    signal start_bg: Bit := not active and c0
+    signal bg: Bit := start_bg or (active and background)
+    signal request: Bit := (active or start_fg or start_bg) and not rst
+    signal offer: Bit := request and not sent
+    signal accept_reply: Bit := request and (sent or cmd_ready)
+    signal reply: Bit := accept_reply and rsp_valid
+    signal pop: Bit := reply and bg
+    signal returned: Bit := reply and not bg
+    signal drop_read: Bit := killed or (flush and not io)
+    signal retain: Bit := request and not reply
+    next active := retain
+    next background := retain and bg
+    next sent := retain and (sent or cmd_ready)
+    next killed := retain and not bg and drop_read
+    cmd_valid := offer
+    cmd_write := bg or write
+    cmd_addr := select priority { bg => oldest.address, default => address and 0xfffffffc, }
+    cmd_mask := select priority { bg => oldest.strobes, default => lanes, }
+    cmd_data := select priority { bg => oldest.payload, default => payload, }
+    rsp_ready := accept_reply
+    drained := returned and drop_read
+    store_error := pop and rsp_err
+
+    signal after_pop: UInt<5> := select priority { pop => used - 1, default => used, }
+    signal keep: UInt<5> := select priority { pop => committed - 1, default => committed, }
+    next used := select priority {
+        flush => keep, push => after_pop + 1, default => after_pop,
+    }
+    next committed := select priority { give => keep + 1, default => keep, }
+    signal one: UInt<SQ> := 1
+    signal occupied: UInt<SQ> := (one << used) - 1
+    signal insert: UInt<SQ> := select priority { push => one << after_pop, default => 0, }
+    signal entry: StoreEntry := StoreEntry {
+        token: tag, address: aligned, strobes: strobes, payload: shifted,
+    }
+    signal moved: [SQ] UInt<100> := select priority {
+        pop => unpack<[SQ] UInt<100>>(as_bits(as_uint(pack(slots)) >> 100)),
+        default => slots,
+    }
+    signal pending: [SQ] UInt<100>
+    let parts = for i in 0..SQ {
+        place StoreLane(
+            current: slots[i], moved: moved[i], entry: entry, insert: insert[i],
+            occupied: occupied[i], probe: aligned, pending: pending[i],
+            h0: hit0[i], h1: hit1[i], h2: hit2[i], h3: hit3[i],
+        )
+    }
+    next slots := pending
+
+    signal visible: Bit := live and complete and (not flush or promised) and not rst
+    signal hold: Bit := live and not (visible and done_ready) and
+        (not flush or promised or (retain and not bg)) and not (returned and drop_read)
+    next live := take or hold
+    next promised := hold and (promised or gio)
+    next complete := (take and immediate) or (hold and (complete or returned))
+    next identity := select priority { take => tag, default => identity, }
+    next io := select priority { take => device, default => io, }
+    next write := select priority { take => store, default => write, }
+    next address := select priority { take => addr, default => address, }
+    next width := select priority { take => size, default => width, }
+    next positive := select priority { take => unsigned_load, default => positive, }
+    next lanes := select priority { take => strobes, default => lanes, }
+    next payload := select priority { take => shifted, default => payload, }
+    next overlay := select priority { take => expand_lanes(covered), default => overlay, }
+    next word := select priority {
+        take => forwarded,
+        returned => pick_bytes(rsp_data, word, overlay),
+        default => word,
+    }
+    next error := select priority { take => bad, returned => rsp_err, default => error, }
+
+    signal part: UInt<32> := word >> (zext<32>(address[1:0]) << 3)
+    done_data := select priority {
+        write or error => 0,
+        (width eq 0) and positive => zext<32>(part[7:0]),
+        width eq 0 => sext<32>(part[7:0]),
+        (width eq 1) and positive => zext<32>(part[15:0]),
+        width eq 1 => sext<32>(part[15:0]),
+        default => part,
+    }
+    done_valid := visible
+    done_tag := identity
+    done_err := error
+    idle := not live and not v0 and not active
+}
