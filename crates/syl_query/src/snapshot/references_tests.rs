@@ -396,6 +396,27 @@ cell Top(a: in Bit, result: out Bit) {
 }
 
 #[test]
+fn assembly_endpoints_follow_imported_predicate_references() {
+    use crate::AnalysisQueries;
+    let op = "map active(w: UInt<32>) -> Bit = (w and 0x7f) eq 0x0b";
+    let top = "use op.active
+@assembly()
+@disjoint(active, active)
+@offer(k, valid)
+@request(k, matched)
+cell Top(word: in UInt<32>, matched: out Bit) { signal valid: Bit := active(word) }";
+    let (s, uris) = workspace(&[("op", op), ("top", top)]);
+    let p = position(top, "active)");
+    let def = s.definition_at(&uris[1], p).unwrap();
+    assert_eq!(def.uri, uris[0]);
+    assert_eq!(def.range.start, position(op, "active("));
+    let edits = s.rename_at(&uris[1], p, "renamed").unwrap().unwrap();
+    assert_eq!(edits.changes[&uris[0]].len(), 1);
+    assert_eq!(edits.changes[&uris[1]].len(), 3);
+    assert_eq!(edits.changes[&uris[1]][1].range.start, p);
+}
+
+#[test]
 fn update_labels_instantiate_generic_fields_in_maps_and_cells() {
     use crate::AnalysisQueries;
     let source = "bundle Flags { ready: Bit, fault: Bit }

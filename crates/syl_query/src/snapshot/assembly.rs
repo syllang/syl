@@ -53,28 +53,34 @@ fn segments<'a>(
             continue;
         };
         for attr in &cell.attrs {
-            let dir = match attr.name.as_str() {
-                "offer" => HirPortDirection::In,
-                "request" => HirPortDirection::Out,
-                _ => continue,
+            // These declaration references live outside the cell's body.
+            // The resource key itself is never a reference to a local.
+            let declaration = match attr.name.as_str() {
+                "offer" => attr.args.get(2).map(|arg| (arg, HirDefKind::Const)),
+                "disjoint" => attr.args.get(1).map(|arg| (arg, HirDefKind::Map)),
+                _ => None,
             };
-            if attr.name == "offer"
-                && let Some(policy) = attr.args.get(2)
-                && matches!(policy.node, HirExprNode::Ident(_))
-                && cursor.is_none_or(|pos| ident_span::contains(policy.span, pos))
+            if let Some((arg, kind)) = declaration
+                && matches!(arg.node, HirExprNode::Ident(_))
+                && cursor.is_none_or(|pos| ident_span::contains(arg.span, pos))
             {
                 let choices = design
                     .visible_def_ids(owner)
                     .into_iter()
                     .filter_map(|id| design.def(id))
-                    .filter(|d| matches!(d.kind, HirDefKind::Const))
+                    .filter(|d| d.kind == kind)
                     .map(|d| (Target::Def(d.id), d.name.as_str()))
                     .collect();
                 out.push(Segment {
-                    span: policy.span,
+                    span: arg.span,
                     choices,
                 });
             }
+            let dir = match attr.name.as_str() {
+                "offer" => HirPortDirection::In,
+                "request" => HirPortDirection::Out,
+                _ => continue,
+            };
             let Some(arg) = attr.args.get(1) else {
                 continue;
             };
@@ -216,10 +222,12 @@ pub(super) fn complete(
                 label: label.to_owned(),
                 kind: CompletionItemKind::Field,
                 detail: Some(
-                    if matches!(target, Target::Def(_)) {
-                        "assembly policy"
-                    } else {
-                        "assembly endpoint"
+                    match target {
+                        Target::Def(id) if hir.design().maps().contains_key(&id) => {
+                            "assembly predicate"
+                        }
+                        Target::Def(_) => "assembly policy",
+                        _ => "assembly endpoint",
                     }
                     .to_owned(),
                 ),
