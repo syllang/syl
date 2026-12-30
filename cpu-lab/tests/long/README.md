@@ -107,3 +107,15 @@ This suite measures straight-line arithmetic on the V0, V11 and P0 interfaces.
 Branch recovery, memory, privilege, Linux, board operation and different
 production interfaces need their own tests. A short four-state comparison
 does not establish absence of unknowns on every long-run cycle.
+
+To run a generated installation, build the chosen assembly tool first.
+With `syl-assembly` and `sylc` on PATH, from the repository root run
+
+```sh
+(cd cpu-lab && CPU_LAB="$PWD" syl-assembly generate profiles/b/v0.profile /tmp/generated-v)
+python3 -IB cpu-lab/tests/long/run_test.py --profile dual --binding /tmp/generated-v/src --out /tmp/dual-b
+```
+
+Use `p0.profile` and `--profile ooo` for the out-of-order host. Generate
+each candidate from the same common hardware snapshot used by this runner.
+The selected host parameters come from the long-test profile.

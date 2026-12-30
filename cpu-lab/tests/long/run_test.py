@@ -72,7 +72,9 @@ def build(args, profile, root):
             saved = source / item.relative_to(args.lab)
             if saved.exists() and digest(saved) != digest(item):
                 raise ValueError(f"conflicting source in candidate: {saved}")
-        shutil.copytree(args.lab / name, source / name, dirs_exist_ok=True)
+            if not saved.exists():
+                saved.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(item, saved)
     target = source / "cores" / core / (top.lower() + ".syl")
     options = ["--package-root", source, target, "--top", top]
     for p in params:
