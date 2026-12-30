@@ -1,0 +1,46 @@
+use std.arbiter.RoundRobinArbiter
+use std.arbiter.first_request
+
+// Equality produces a vector, including multiple hits. A disabled lane
+// cannot win even when the lane's key is unknown.
+cell MatchVector<N: nat = 4, W: nat = 8>(
+    enabled: in UInt<N>, keys: in [N] UInt<W>, target: in UInt<W>,
+) -> hits: UInt<N> {
+    if N < 1 || W < 1 { compile_error("MatchVector requires positive widths") }
+    for i in 0..N {
+        hits[i] := enabled[i] and (keys[i] eq target)
+    }
+}
+
+// OR of the selected words. Zero-hot returns zero. One-hot gives a mux.
+// Combine four leaves in two levels, with no internal tri-state drivers.
+cell MaskedOr4<W: nat = 32>(words: in [4] UInt<W>, enable: in UInt<4>) -> result: UInt<W> {
+    signal leaves: [4] UInt<W>
+    for i in 0..4 {
+        leaves[i] := select priority { enable[i] => words[i], default => 0, }
+    }
+    result := (leaves[0] or leaves[1]) or (leaves[2] or leaves[3])
+}
+
+// Lower indices have priority in fixed mode. Hold valid and payload
+// through stalls. Only an accepted transfer rotates round-robin priority.
+cell SelectGrant<N: nat = 4, RR: bool = false, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, req: in UInt<N>, ready: in Bit,
+) -> grant: UInt<N> {
+    if N < 1 { compile_error("SelectGrant requires a nonempty request vector") }
+    if RR {
+        signal valid: Bit
+        place RoundRobinArbiter<N, D>(
+            clk: clk, rst: rst, req: req, ready: ready, grant: grant, grant_valid: valid,
+        )
+    } else {
+        reg locked: UInt<N> reset(rst, 0)
+        signal chosen: UInt<N> := select priority {
+            rst != zero<Reset<D>>() => 0,
+            locked eq 0 => first_request<N>(req),
+            default => locked,
+        }
+        next locked := select priority { ready => 0, default => chosen, }
+        grant := chosen
+    }
+}
