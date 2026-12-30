@@ -5,6 +5,7 @@
 //! paths to a published word or observable operation pass a disabling select.
 use super::{Frame, I64, InstBuilder, IntCC, JitStepOptions, MemFlags, Value};
 use crate::{HwBinaryOp as B, fast_cpu::kernel::FastOp as Op};
+use std::collections::HashMap;
 
 fn counter(op: Op) -> Option<i32> {
     match op {
@@ -33,7 +34,7 @@ fn emit(frame: &mut Frame<'_, '_>, op: Op, count: bool) {
 // Each consumer contributes one disjunct. Bound growth at reconvergent
 // fan-out by weakening the condition, never by dropping a consumer.
 type Term = Vec<(usize, bool)>;
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 enum Demand {
     #[default]
     Always,
@@ -90,9 +91,31 @@ fn plan(ops: &[Op], outputs: &[u64]) -> Plan {
     let mut args = Vec::with_capacity(ops.len());
     let mut pure = vec![true; slots];
     let mut costly = vec![false; slots];
+    // Synchronous resets lower to separate one-bit extractions and, for
+    // active-low, equality tests. Intern just these guard identities without
+    // changing dataflow. Distinct source versions stay in separate domains.
+    let mut canonical = last.clone();
+    let mut guards = HashMap::new();
     for (i, &op) in ops.iter().enumerate() {
         let inputs = op.operands().map(|s| s.map(|slot| last[slot]));
         args.push(inputs);
+        let key = match op {
+            Op::Bits {
+                shift: 0,
+                mask: 1,
+                merge: false,
+                ..
+            } => Some((canonical[inputs[0].unwrap()], None)),
+            Op::Binary {
+                op: B::Eq, mask: 1, ..
+            } => Some((
+                canonical[inputs[0].unwrap()],
+                Some(canonical[inputs[1].unwrap()]),
+            )),
+            _ => None,
+        };
+        let id = slots + i;
+        canonical.push(key.map_or(id, |k| *guards.entry(k).or_insert(id)));
         let expensive = counter(op).is_some();
         // Never move RAM reads, or allow an arithmetic node to decide its
         // own execution, even through a transitive dependency.
@@ -136,7 +159,7 @@ fn plan(ops: &[Op], outputs: &[u64]) -> Plan {
             if let Some((cond, sense)) = gate
                 && pure[cond]
             {
-                demand[v - slots].include(&needed.gated(cond, sense));
+                demand[v - slots].include(&needed.gated(canonical[cond], sense));
             } else {
                 demand[v - slots].include(&needed);
             }
@@ -166,9 +189,7 @@ fn plan(ops: &[Op], outputs: &[u64]) -> Plan {
     }
 }
 
-fn guarded(frame: &mut Frame<'_, '_>, op: Op, paths: &[Term], values: &[Value], count: bool) {
-    let dst = op.dst().unwrap();
-    let zero = frame.imm(0);
+fn predicate(frame: &mut Frame<'_, '_>, paths: &[Term], values: &[Value]) -> Value {
     let mut any = None;
     for term in paths {
         let mut all = None;
@@ -190,20 +211,85 @@ fn guarded(frame: &mut Frame<'_, '_>, op: Op, paths: &[Term], values: &[Value], 
             Some(prev) => frame.b.ins().bor(prev, bit),
         });
     }
-    let Some(enabled) = any else {
-        frame.values[dst] = zero;
-        return;
-    };
-    let run = frame.b.create_block();
-    let join = frame.b.create_block();
-    let result = frame.b.append_block_param(join, I64);
-    frame.b.ins().brif(enabled, run, &[], join, &[zero.into()]);
-    frame.b.switch_to_block(run);
-    emit(frame, op, count);
-    let value = frame.read(dst);
-    frame.b.ins().jump(join, &[value.into()]);
-    frame.b.switch_to_block(join);
-    frame.values[dst] = result;
+    any.unwrap()
+}
+
+impl Plan {
+    fn restore(&self, frame: &mut Frame<'_, '_>, values: &[Value], i: usize, op: Op) {
+        // This also restores partial merges and recycled temporaries.
+        for (slot, v) in op.operands().into_iter().zip(self.args[i]) {
+            if let (Some(s), Some(id)) = (slot, v) {
+                frame.values[s] = values[id];
+            }
+        }
+    }
+
+    // Share a guard only for nearby arithmetic with identical demand and
+    // already available inputs. No arithmetic can consume a sibling's result.
+    fn groups(&self, ops: &[Op]) -> Vec<Vec<usize>> {
+        let slots = self.last.len();
+        let mut groups = vec![Vec::new(); ops.len()];
+        let mut taken = vec![false; ops.len()];
+        for (i, &op) in ops.iter().enumerate() {
+            if taken[i]
+                || counter(op).is_none()
+                || !matches!(&self.demand[i], Demand::Paths(p) if !p.is_empty())
+            {
+                continue;
+            }
+            groups[i].push(i);
+            for j in i + 1..ops.len().min(i + 64) {
+                if !taken[j]
+                    && counter(ops[j]).is_some()
+                    && self.demand[i] == self.demand[j]
+                    && self.args[j]
+                        .iter()
+                        .flatten()
+                        .all(|&v| v < slots + i || self.early[v])
+                {
+                    groups[i].push(j);
+                    taken[j] = true;
+                    if groups[i].len() == 8 {
+                        break;
+                    }
+                }
+            }
+        }
+        groups
+    }
+
+    fn guarded(
+        &self,
+        frame: &mut Frame<'_, '_>,
+        ops: &[Op],
+        group: &[usize],
+        values: &mut [Value],
+        count: bool,
+    ) {
+        let Demand::Paths(paths) = &self.demand[group[0]] else {
+            unreachable!()
+        };
+        let enabled = predicate(frame, paths, values);
+        let zero = frame.imm(0);
+        let run = frame.b.create_block();
+        let join = frame.b.create_block();
+        let mut skipped = Vec::new();
+        for &i in group {
+            values[self.last.len() + i] = frame.b.append_block_param(join, I64);
+            skipped.push(zero.into());
+        }
+        frame.b.ins().brif(enabled, run, &[], join, &skipped);
+        frame.b.switch_to_block(run);
+        let mut results = Vec::new();
+        for &i in group {
+            let op = ops[i];
+            self.restore(frame, values, i, op);
+            emit(frame, op, count);
+            results.push(frame.read(op.dst().unwrap()).into());
+        }
+        frame.b.ins().jump(join, &results);
+        frame.b.switch_to_block(join);
+    }
 }
 
 pub(super) fn execute(
@@ -223,6 +309,7 @@ pub(super) fn execute(
         return;
     }
     let plan = plan(ops, outputs);
+    let groups = plan.groups(ops);
     let slots = outputs.len();
     let mut values = frame.values[..slots].to_vec();
     values.resize(slots + ops.len(), frame.failed);
@@ -231,20 +318,25 @@ pub(super) fn execute(
             if plan.early[slots + i] != early {
                 continue;
             }
-            // Restore the exact operand versions, including overlapping
-            // slice merges and temporary slots recycled by the compiler.
-            for (slot, v) in op.operands().into_iter().zip(plan.args[i]) {
-                if let (Some(s), Some(id)) = (slot, v) {
-                    frame.values[s] = values[id];
-                }
-            }
             if counter(op).is_some()
                 && let Demand::Paths(paths) = &plan.demand[i]
             {
-                guarded(frame, op, paths, &values, options.count_arithmetic);
-            } else {
-                emit(frame, op, options.count_arithmetic);
+                if paths.is_empty() {
+                    values[slots + i] = frame.imm(0);
+                } else if !groups[i].is_empty() {
+                    plan.guarded(
+                        frame,
+                        ops,
+                        &groups[i],
+                        &mut values,
+                        options.count_arithmetic,
+                    );
+                }
+                // Other members have already been lowered at the group leader.
+                continue;
             }
+            plan.restore(frame, &values, i, op);
+            emit(frame, op, options.count_arithmetic);
             if let Some(dst) = op.dst() {
                 values[slots + i] = frame.read(dst);
             }
@@ -254,3 +346,6 @@ pub(super) fn execute(
         frame.values[dst] = values[version];
     }
 }
+
+#[cfg(test)]
+mod tests;
