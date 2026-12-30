@@ -62,7 +62,10 @@ Related safety checks are available in four subpackages.
 - [`std.contract.fifo`](contract/fifo.syl) provides `QueueOrder`, `SyncFifoContract` and
   `StreamSyncFifoContract` for accepted transfers and queue behavior.
 - [`std.contract.pipeline`](contract/pipeline.syl) checks stage stability, cancellation,
-  dropping and elastic delay.
+  dropping and elastic delay. `FrozenSlotContract<T, D>` checks a clock-enabled slot where
+  freeze blocks transfers in both directions. Include any identity fields in `T`. Cancel
+  still removes the current item while frozen. An unfrozen slot allows replacement on
+  the cancellation edge.
 - [`std.contract.axi`](contract/axi.syl) provides `Axi4LiteContract` for a passive tap and
   `CheckedAxi4Lite` for a zero-cycle connection. `CHECK_MASTER` and `CHECK_SLAVE` select which
   roles to assert.

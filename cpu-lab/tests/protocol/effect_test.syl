@@ -1,0 +1,57 @@
+use packages.protocol.ports.EffectPort
+use packages.protocol.contract.EffectContract
+
+cell CheckedPort<D: Domain, SPECULATIVE: bool = false>(
+    clk: in Clock<D>, rst: in Reset<D>, local_reset: in Bit,
+    req_valid: in Bit, req_token: in UInt<3>, req_data: in UInt<8>,
+    grant_valid: in Bit, grant_token: in UInt<3>, cancel: in Bit,
+    cmd_ready: in Bit, rsp_valid: in Bit, rsp_token: in UInt<3>, rsp_data: in UInt<8>,
+    done_ready: in Bit,
+    req_ready: out Bit, busy: out Bit, token: out UInt<3>, consume: out Bit,
+    cmd_valid: out Bit, cmd_data: out UInt<8>, rsp_ready: out Bit,
+    done_valid: out Bit, done_data: out UInt<8>, drained: out Bit, committed: out Bit,
+    immediate: out Bit, resumed: out Bit,
+) {
+    signal ready: Bit
+    signal live: Bit
+    signal owner: UInt<3>
+    signal permit: Bit
+    signal offer: Bit
+    signal word: UInt<8>
+    signal listen: Bit
+    signal complete: Bit
+    signal result: UInt<8>
+    signal drop: Bit
+    signal obligated: Bit
+    place EffectPort<UInt<3>, UInt<8>, UInt<8>, D, SPECULATIVE>(
+        clk: clk, rst: rst, local_reset: local_reset, req_valid: req_valid,
+        req_token: req_token, req_data: req_data, grant_valid: grant_valid,
+        grant_token: grant_token, cancel: cancel, cmd_ready: cmd_ready,
+        rsp_valid: rsp_valid, rsp_token: rsp_token, rsp_data: rsp_data, done_ready: done_ready,
+        req_ready: ready, busy: live, token: owner, consume: permit, cmd_valid: offer,
+        cmd_data: word, rsp_ready: listen, done_valid: complete, done_data: result,
+        drained: drop, committed: obligated,
+    )
+    place EffectContract<UInt<3>, UInt<8>, UInt<8>, D, SPECULATIVE>(
+        clk: clk, rst: rst, local_reset: local_reset, req_valid: req_valid,
+        req_token: req_token, req_data: req_data, grant_valid: grant_valid,
+        grant_token: grant_token, cancel: cancel, cmd_ready: cmd_ready,
+        rsp_valid: rsp_valid, rsp_token: rsp_token, rsp_data: rsp_data, done_ready: done_ready,
+        req_ready: ready, busy: live, token: owner, consume: permit, cmd_valid: offer,
+        cmd_data: word, rsp_ready: listen, done_valid: complete, done_data: result,
+        drained: drop, committed: obligated,
+    )
+    req_ready := ready
+    busy := live
+    token := owner
+    consume := permit
+    cmd_valid := offer
+    cmd_data := word
+    rsp_ready := listen
+    done_valid := complete
+    done_data := result
+    drained := drop
+    committed := obligated
+    immediate := permit and listen and rsp_valid
+    resumed := obligated and offer and cmd_ready and cancel
+}
