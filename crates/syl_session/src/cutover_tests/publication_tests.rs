@@ -1,0 +1,70 @@
+//! Fresh hosts can reuse Salsa results until either publishes an edit.
+use crate::{AnalysisHost, AnalysisSnapshot, CancellationToken, DocumentUri, DocumentVersion};
+
+const BASE: &str = "cell Top(y: out Bit) { y := 1 }";
+const BAD: &str = "cell Top(y: out Bit) { y := missing }";
+const URI: &str = "untitled:syl/publication";
+
+fn load(source: &str, version: u64) -> (AnalysisHost, AnalysisSnapshot) {
+    let mut host = AnalysisHost::new();
+    host.open_document(
+        DocumentUri::new(URI),
+        source.into(),
+        DocumentVersion::new(version),
+    );
+    let snapshot = host.snapshot().unwrap();
+    (host, snapshot)
+}
+
+#[test]
+fn identical_hosts_detach_on_concurrent_publication_and_retain_old_answers() {
+    let (mut left, earlier) = load(BASE, 1);
+    let (mut right, peer) = load(BASE, 1);
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    assert!(earlier.hwir_with_token(&cancelled).is_err());
+    assert!(std::ptr::eq(earlier.hwir().unwrap(), peer.hwir().unwrap()));
+    let changed = std::thread::spawn(move || {
+        left.update_document(&DocumentUri::new(URI), BAD.into())
+            .unwrap();
+        let bad = left.snapshot().unwrap();
+        assert!(!bad.semantic_diagnostics().is_empty());
+        assert!(bad.hwir().is_none());
+        bad
+    });
+    right
+        .update_document(&DocumentUri::new(URI), BASE.replace("Top", "Other"))
+        .unwrap();
+    let latest = right.snapshot().unwrap();
+    assert_eq!(latest.hwir().unwrap().modules()[0].name(), "Other");
+    let bad = changed.join().unwrap();
+    assert!(bad.hwir().is_none());
+    for snapshot in [peer, earlier] {
+        assert!(snapshot.semantic_diagnostics().is_empty());
+        assert_eq!(snapshot.hwir().unwrap().modules()[0].name(), "Top");
+        assert_eq!(snapshot.input_text(URI).as_deref(), Some(BASE));
+    }
+}
+
+#[test]
+fn differing_versions_and_differing_sources_do_not_share() {
+    let (_first, first) = load(BASE, 1);
+    let (_second, second) = load(BASE, 2);
+    assert!(!std::ptr::eq(first.hwir().unwrap(), second.hwir().unwrap()));
+    let (_third, third) = load(BAD, 2);
+    assert!(third.hwir().is_none());
+    assert!(second.semantic_diagnostics().is_empty());
+}
+
+#[test]
+fn weak_slot_does_not_keep_a_project_alive_after_hosts_close() {
+    let (only, snapshot) = load(BASE, 1);
+    assert!(snapshot.hwir().is_some());
+    drop(only);
+    let (_host, fresh) = load(BASE, 1);
+    assert_eq!(fresh.execution_count("workspace_elaboration("), 0);
+    assert!(!std::ptr::eq(
+        snapshot.hwir().unwrap(),
+        fresh.hwir().unwrap()
+    ));
+}

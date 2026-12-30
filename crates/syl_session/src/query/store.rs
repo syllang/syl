@@ -2,9 +2,10 @@
 //! place, so declaration memos survive a new snapshot. A snapshot copies the
 //! inputs it published and, once those inputs move, answers from that copy.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use salsa::Setter;
 use syl_sema::OpaqueSummaryTable;
@@ -39,6 +40,23 @@ impl Generation {
             generation_id: 0,
             inputs: BTreeMap::new(),
         }
+    }
+
+    // Compare every Salsa input in publication order, never the per-database ids.
+    fn same_inputs(&self, other: &Self) -> bool {
+        let (left, right) = (&self.db, &other.db);
+        let files = self.revision.files(left);
+        let peers = other.revision.files(right);
+        files.len() == peers.len()
+            && self.revision.opaque(left) == other.revision.opaque(right)
+            && files.iter().zip(peers).all(|(a, b)| {
+                a.uri(left) == b.uri(right)
+                    && a.version(left) == b.version(right)
+                    && a.source_id(left) == b.source_id(right)
+                    && a.module_path(left) == b.module_path(right)
+                    && a.scope(left) == b.scope(right)
+                    && a.text(left) == b.text(right)
+            })
     }
 
     pub(crate) fn from_specs(specs: &[FileSpec], opaque: &OpaqueSummaryTable) -> Self {
@@ -164,7 +182,21 @@ impl<'a> PublishStaging<'a> {
     }
 }
 
+// Multiple fresh hosts loading the same workspace can use the same read-only
+// Salsa generation. Each host still discovers its own files and bindings.
+// A weak slot retains no project data after the last host leaves. Only the
+// latest initial publication on this thread is a sharing candidate.
+thread_local! {
+    static LAST_PUBLICATION: RefCell<Weak<Publication>> = const { RefCell::new(Weak::new()) };
+}
+
+struct Publication {
+    current: Arc<Mutex<Generation>>,
+    inflight: Arc<RwLock<()>>,
+}
+
 pub(crate) struct QueryStore {
+    publication: Option<Arc<Publication>>,
     current: Arc<Mutex<Generation>>,
     /// Held for the whole query. Publish takes the write side, so two queries
     /// can share one Salsa database and a publish waits until they finish.
@@ -180,6 +212,7 @@ impl fmt::Debug for QueryStore {
 impl QueryStore {
     pub(crate) fn new() -> Self {
         Self {
+            publication: None,
             current: Arc::new(Mutex::new(Generation::new())),
             inflight: Arc::new(RwLock::new(())),
         }
@@ -198,15 +231,49 @@ impl QueryStore {
         opaque: &OpaqueSummaryTable,
         build: impl FnOnce(&mut PublishStaging<'_>) -> Result<R, ProjectError>,
     ) -> Result<R, ProjectError> {
-        let _inflight = self
+        // Revoke the weak slot atomically before any mutation, even when a
+        // host moved to another thread. Snapshots keep the generation and
+        // its lock, but only hosts own the publication. A sole writer can
+        // thus keep incremental memos across edits exactly as before.
+        if let Some(publication) = self.publication.take()
+            && Arc::try_unwrap(publication).is_err()
+        {
+            *self = Self::new();
+        }
+        let inflight = self
             .inflight
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut current = lock(&self.current);
+        let first = current.generation_id == 0;
         let mut staging = PublishStaging::new(&mut current);
         let resolved = build(&mut staging)?;
         staging.finish(opaque);
+        drop(current);
+        drop(inflight);
+        if first {
+            self.share_initial();
+        }
         Ok(resolved)
+    }
+
+    fn share_initial(&mut self) {
+        LAST_PUBLICATION.with(|slot| {
+            if let Some(previous) = slot.borrow().upgrade()
+                && lock(&self.current).same_inputs(&lock(&previous.current))
+            {
+                self.current = Arc::clone(&previous.current);
+                self.inflight = Arc::clone(&previous.inflight);
+                self.publication = Some(previous);
+                return;
+            }
+            let published = Arc::new(Publication {
+                current: Arc::clone(&self.current),
+                inflight: Arc::clone(&self.inflight),
+            });
+            *slot.borrow_mut() = Arc::downgrade(&published);
+            self.publication = Some(published);
+        });
     }
 }
 
