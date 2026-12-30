@@ -1,4 +1,5 @@
 //! Host-driven simulation. Generated settle functions never run edge operations.
+mod reuse;
 use super::*;
 use crate::{HwDirection, SignalId, fast_cpu::kernel::FastOp};
 use cranelift_module::FuncId;
@@ -34,6 +35,8 @@ impl Port {
 /// Independent compilation experiments. Default settings use the full schedule.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct JitStepOptions {
+    /// Cache the static request cone across feedback. Requires requests and no sparse plan.
+    pub reuse: bool,
     /// Reuse partitions whose inputs have not changed.
     pub sparse: bool,
     /// Restrict change detection to live bits. Requires sparse evaluation.
@@ -55,6 +58,7 @@ pub struct JitStepOptions {
 pub struct JitStepper {
     module: Option<JITModule>,
     requests: Option<Phase>,
+    reuse: Option<reuse::Cache>,
     full: Phase,
     edge: Phase,
     bytes: usize,
@@ -95,6 +99,11 @@ impl JitStepper {
         requests: Option<&[SignalId]>,
         options: JitStepOptions,
     ) -> Result<Self, RuntimeError> {
+        if options.reuse && (requests.is_none_or(|ports| ports.is_empty()) || options.sparse) {
+            return Err(invalid(
+                "request reuse requires selected outputs and a non-sparse schedule",
+            ));
+        }
         if options.bits && !options.sparse {
             return Err(invalid("bit-level activation requires sparse evaluation"));
         }
@@ -154,6 +163,19 @@ impl JitStepper {
         let mut module = native_module(&p)?;
         let mut bytes = 0;
         let mut build = || {
+            let reuse = options
+                .reuse
+                .then(|| {
+                    reuse::compile(
+                        &mut module,
+                        &mut bytes,
+                        &p,
+                        &mut request_words,
+                        &outputs,
+                        options,
+                    )
+                })
+                .transpose()?;
             let (req, full, extra) = if options.sparse {
                 let (id, extra) =
                     sparse::emit_sparse(&mut module, &mut bytes, &p, &outputs, options)?;
@@ -190,9 +212,9 @@ impl JitStepper {
                 true,
             )?;
             module.finalize_definitions().map_err(invalid)?;
-            Ok((req, full, edge, slots))
+            Ok((req, full, edge, slots, reuse))
         };
-        let (req, full, edge, slots) = match build() {
+        let (req, full, edge, slots, reuse) = match build() {
             Ok(ids) => ids,
             Err(e) => {
                 // SAFETY: no entry point has been published.
@@ -206,6 +228,12 @@ impl JitStepper {
         };
         let mut sim = Self {
             requests: req.map(phase),
+            reuse: reuse.map(|(id, guard)| reuse::Cache {
+                phase: phase(id),
+                guard,
+                pending: None,
+                counts: (0, 0),
+            }),
             full: phase(full),
             edge: phase(edge),
             module: Some(module),
@@ -231,6 +259,10 @@ impl JitStepper {
             self.plane[self.prefix + slot] = value;
         }
         self.status = Status::Dirty;
+        if let Some(cache) = &mut self.reuse {
+            cache.pending = None;
+            cache.counts = (0, 0);
+        }
         self.failure = None;
         self.cycle = 0;
     }
@@ -239,6 +271,12 @@ impl JitStepper {
     /// All counters start at zero and stay zero when instrumentation is disabled.
     pub fn arithmetic_counts(&self) -> [u64; 4] {
         self.plane[..self.prefix].try_into().unwrap_or_default()
+    }
+
+    /// Counts of reused and invalidated request phases since restart.
+    /// Full settles without a pending request do not affect either count.
+    pub fn reuse_counts(&self) -> (u64, u64) {
+        self.reuse.as_ref().map_or((0, 0), |cache| cache.counts)
     }
 
     pub fn backend(&self) -> &'static str {
@@ -285,7 +323,15 @@ impl JitStepper {
             return Err(invalid("expected a non-clock input"));
         }
         let (slot, mask) = port.word(limb)?;
-        self.plane[self.prefix + slot] = value & mask;
+        let word = &mut self.plane[self.prefix + slot];
+        let value = value & mask;
+        if let Some(cache) = &mut self.reuse
+            && cache.pending == Some(true)
+            && (value ^ *word) & cache.guard[slot] != 0
+        {
+            cache.pending = Some(false);
+        }
+        *word = value;
         self.status = Status::Dirty;
         Ok(())
     }
@@ -303,6 +349,9 @@ impl JitStepper {
     pub fn settle_requests(&mut self) {
         if let Some(phase) = self.requests {
             self.run(phase);
+            if let Some(cache) = &mut self.reuse {
+                cache.pending = Some(true);
+            }
             self.status = Status::Requests;
         } else {
             self.settle();
@@ -311,7 +360,18 @@ impl JitStepper {
 
     /// Evaluate all outputs and prepare for commit at clock low.
     pub fn settle(&mut self) {
-        self.run(self.full);
+        let mut phase = self.full;
+        if let Some(cache) = &mut self.reuse
+            && let Some(valid) = cache.pending.take()
+        {
+            if valid {
+                phase = cache.phase;
+                cache.counts.0 = cache.counts.0.saturating_add(1);
+            } else {
+                cache.counts.1 = cache.counts.1.saturating_add(1);
+            }
+        }
+        self.run(phase);
         self.status = Status::Settled;
     }
 
