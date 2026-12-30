@@ -185,6 +185,9 @@ impl<'hw> Builder<'_, 'hw> {
                 .iter()
                 .filter(|edge| edge.owner.as_slice() == module.canonical_path())
                 .map(|edge| super::AssemblyBinding {
+                    priority: edge.priority,
+                    capacity: edge.capacity,
+                    rejected: edge.rejected.clone(),
                     key: edge.key.clone(),
                     src: edge.src.clone(),
                     dst: edge.dst.clone(),

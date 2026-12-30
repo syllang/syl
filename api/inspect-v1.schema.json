@@ -68,6 +68,9 @@
               "key": {"type": "string"},
               "src": {"type": "string"},
               "dst": {"type": "string"},
+              "priority": {"type": "integer", "minimum": 0},
+              "capacity": {"type": "integer", "minimum": 1},
+              "rejected": {"type": "array", "items": {"type": "string"}},
               "offer": {"$ref": "#/$defs/source"},
               "request": {"$ref": "#/$defs/source"}
             }

@@ -54,6 +54,9 @@ pub struct Instance {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct AssemblyBinding {
+    pub priority: u32,
+    pub capacity: u32,
+    pub rejected: Vec<String>,
     pub key: String,
     pub src: String,
     pub dst: String,
