@@ -205,8 +205,10 @@ cell P0<LATENCY: nat = 1, RF: nat = 0, ADD0: bool = true, ADD1: bool = true,
     signal eligible: [4] Bit
     for i in 0..4 {
         let row = rob[i]
-        let ready_a = (waiting and p_bit(row.a)) eq 0
-        let ready_b = (waiting and p_bit(row.b)) eq 0
+        // Read the old busy table in parallel with the validated bypass.
+        // The 40-bit broadcast mask still drives the PRF and next busy state.
+        let ready_a = ((busy and p_bit(row.a)) eq 0) or (write and (owner.dest eq row.a))
+        let ready_b = ((busy and p_bit(row.b)) eq 0) or (write and (owner.dest eq row.b))
         let imm = row.word[31:22] eq 10
         let permit = not p_cfu(row.word) or (head eq i)
         eligible[i] := queued[i] and permit and (p_branch(row.word) or (ready_a and (imm or ready_b)))

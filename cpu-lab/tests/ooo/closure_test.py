@@ -41,6 +41,50 @@ def resets(rf):
         check(sends == 1 and p['empty'], 'device did not drain')
 
 
+def hazards(rf):
+    yield from resets(rf)
+    yield dict(rst=1)
+    # The independent r5 writer may issue while r3 is busy. Neither of
+    # the two r3 inputs can become ready until the multiply broadcasts.
+    # The later r3 writer must not change that older source mapping.
+    words = [0x02800c01, 0x02801002, 0x001c0823, 0x00100c64,
+             0x02800405, 0x00101083, 0x00100c06, 0x001c04c0]
+    expected = [(1, 3), (2, 4), (3, 12), (4, 24), (5, 1), (3, 48), (6, 48), (0, 144)]
+    issued, completed = {}, {}
+    pos = retired = 0
+    for t in range(48):
+        pins = {}
+        for i in range(2):
+            if pos + i < len(words):
+                pins[f'valid{i}'] = 1
+                pins[f'insn{i}'] = words[pos + i]
+                pins[f'pc{i}'] = 4 * (pos + i)
+        row = yield pins
+        p = row['pre']
+        pos += sum(pins.get(f'valid{i}', 0) and p[f'ready{i}'] for i in range(2))
+        if p['issue']:
+            tag = p['issue_tag']
+            check(tag not in issued, 'duplicate issue', row)
+            issued[tag] = t
+        if p['wb']:
+            tag = p['wb_tag']
+            check(tag in issued and tag not in completed, 'invalid completion', row)
+            completed[tag] = t
+            check(p['wake'] == (tag != 7), 'wrong wake', row)
+        for i in range(2):
+            if p[f'commit{i}']:
+                check(p[f'tag{i}'] == retired and
+                      (p[f'rd{i}'], p[f'data{i}']) == expected[retired], 'rename / bypass', row)
+                retired += 1
+        if retired == len(words) and p['empty']:
+            break
+    check(retired == len(words) and len(completed) == retired, 'not drained')
+    check(issued[4] < issued[3], 'unrelated producer blocked', issued)
+    # In RF0 the pending r5 result loses to MUL and holds the ALU slot.
+    # Check the following contention-free double-source RAW edge instead.
+    check(issued[5] == completed[3] + rf, 'same-cycle wake lost', issued, completed)
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument('--profile', choices=CONFIG, required=True)
@@ -58,7 +102,7 @@ def main():
                '--param', 'LATENCY=3', '--param', f'RF={rf}']
     if bits is not None:
         options += ['--param', f'GEN_BITS={bits}']
-    ports, rows = native(out, compiler, options, resets(rf))
+    ports, rows = native(out, compiler, options, hazards(rf))
     command(out, [compiler, 'emit', *options, '--out', 'core.sv'])
     (out / 'filelist.f').write_text('core.sv\n')
     replay_sv(out, top, ports, rows)
