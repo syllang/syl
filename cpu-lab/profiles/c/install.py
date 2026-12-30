@@ -29,7 +29,7 @@ def save(path, value):
     path.chmod(0o444)
 
 
-def install(root, lab, profile):
+def install(root, lab, profile, override):
     relative, top = PROFILES[profile]
     deps = (["dma/dma.syl"] if profile == "D" else
             ["extensions/fx.syl", "packages/mul/killable_mul_lo.syl"])
@@ -47,7 +47,7 @@ def install(root, lab, profile):
     (root / "syl.toml").write_text("\n".join(manifest) + "\n")
     (root / "src/bindings").mkdir(parents=True)
     binding = Path("bindings") / (profile.lower() + ".syl")
-    shutil.copyfile(HERE / binding, root / "src" / binding)
+    shutil.copyfile(override or HERE / binding, root / "src" / binding)
     source = Path("src") / relative
     if profile != "D":
         (root / source).parent.mkdir(parents=True)
@@ -73,7 +73,7 @@ def portable(value, root):
 
 
 def products(root):
-    return {p.name: digest(p) for p in sorted((root / "rtl").glob("*.sv"))}
+    return {p.name: digest(p) for p in sorted((root / "rtl").iterdir()) if p.is_file()}
 
 
 def map_digest(root):
@@ -90,7 +90,7 @@ def sources(root):
 def build(args):
     root = args.out.resolve()
     root.mkdir(parents=True)
-    source, top = install(root, args.lab, args.profile)
+    source, top = install(root, args.lab, args.profile, args.binding)
     sylc = Path(shutil.which(os.environ.get("SYLC", "sylc")) or "sylc").resolve()
 
     compiler_hash = digest(sylc)
@@ -159,5 +159,6 @@ if __name__ == "__main__":
     parser.add_argument("--lab", type=Path, default=HERE.parents[1])
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--param", action="append", default=[])
+    parser.add_argument("--binding", type=Path, help="edited Syl source for this installation")
     parser.add_argument("--verify", type=Path, help="prior assembly.json with sibling syl.lock")
     build(parser.parse_args())
