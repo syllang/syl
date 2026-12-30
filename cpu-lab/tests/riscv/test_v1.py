@@ -5,6 +5,7 @@ from pathlib import Path
 import json
 import os
 import random
+import runpy
 import subprocess
 import tempfile
 
@@ -154,8 +155,14 @@ def simulate(folder, image, fault=0, turn=0, log="rtl.txt", fast=False):
     raise RuntimeError(proc.stdout[-800:])
 
 
-def check(folder, config, seed, architecture_only=False):
+def check(folder, config, seed, architecture_only=False, verify_extension=False):
     folder.mkdir(exist_ok=True)
+    if verify_extension:
+        # Check the package actually being compiled, including an overlay
+        # selected with LAB. The checker itself belongs to the test kit.
+        checker = runpy.run_path(str(HERE.parents[1]/"cores/riscv/lane_check.py"))
+        report = checker["verify"](LAB, config, SYLC)
+        (folder/"lane_check.json").write_text(json.dumps(report, indent=2)+"\n")
     image = assemble(folder, config["X"], config["M"], config["C"], config["ADD4"], seed)
     expected = reference(image, config["X"])
     (folder/"oracle.json").write_text(json.dumps(expected))
@@ -185,7 +192,8 @@ def main(out, seed, full, architecture_only):
             (True, False, True, False, True), (False, True, False, True, True)]
         for fields in points:
             config = params(x, *fields, add4=fields[1])
-            stats = check(out/f"case{len(runs)}", config, seed, architecture_only)
+            stats = check(out/f"case{len(runs)}", config, seed, architecture_only,
+                          verify_extension=full)
             runs.append(stats)
             print(stats, flush=True)
     (out/"results.json").write_text(json.dumps(dict(seed=seed, runs=runs), indent=2)+"\n")

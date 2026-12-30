@@ -51,7 +51,7 @@ def main(out, seed, full):
                     cfg = dict(params(x, True, True, True, True, dual, True),
                                LATENCY=latency, BYPASS=bypass, RF=rf, QUEUE=True)
                     folder = out / f"case{len(runs)}"
-                    run = check(folder, cfg, seed)
+                    run = check(folder, cfg, seed, verify_extension=full)
                     run["directed"] = directed(folder, cfg)
                     timing[latency, bypass] = run["directed"]["cycles"]
                     runs.append(run)

@@ -14,7 +14,9 @@ SYLC=sylc python3 -B cpu-lab/tests/riscv/test_native.py
 ```
 
 Use Python 3 with unicorn 2.1.4, Clang with RISC-V targets, LLD, Icarus and
-vvp. Add `--out DIR` to preserve source, images, oracle states and raw traces.
+vvp. Both full matrices also require Yosys with SAT support for the
+integer binding check below. Use the matrix scripts' output directory
+option to preserve source, images, oracle states and raw traces.
 Default seed 20261230 drives both instruction generation and ready stalls.
 The quick run uses eight profiles. Full mode crosses XLEN, M, C, CACHE,
 PREDICT and DUAL (64 configurations), coupling ADD4 to C for this sweep.
@@ -187,3 +189,44 @@ SYLC=sylc python3 -B cpu-lab/tests/riscv/test_extension.py
 The test installs a custom XOR on each lane separately, compares the
 retirement stream against a program using standard XOR, observes the
 pair PCs, and verifies that removing the binding restores illegal traps.
+
+### Integer binding compatibility
+
+LANE selects an implementation site. For an instruction claimed by
+both active lanes, the two results must agree for the same input operands.
+Different encodings can implement different operations. A single-lane
+installation is legal. Instruction semantics cannot depend on cache warmth,
+pairing or the position of an instruction in its issue group.
+
+Installing without parameters copies source only and reports V1_UNCHECKED.
+For checked installation, pass the three parameters that reach the integer
+adapter. For example, from the repository root with the custom directory
+above and a fresh output path:
+
+```sh
+python3 -B cpu-lab/cores/riscv/install.py --bindings "$work/custom" --out "$work/checked" \
+  --param X=64 --param ADD4=false --param DUAL=true
+python3 -B cpu-lab/cores/riscv/install.py --check-installed "$work/checked" \
+  --param X=64 --param ADD4=false --param DUAL=true
+python3 -B cpu-lab/tests/riscv/test_lane_check.py
+```
+
+The first command checks staged source before publishing the package.
+The second reads the current package, including any later changes.
+Use SYLC and YOSYS to select the executables. Both full matrix scripts
+run the same check on their actual LAB root and profile before simulation,
+including when policy-specific counters are disabled. Save the output
+directory for the per-case lane_check.json report. Recheck after changing
+sources, compiler or settings. Direct compilation alone skips this check.
+
+The SAT check uses arbitrary defined instruction and operand bits, including
+operand combinations that may be unreachable in a particular register file.
+It compares legal with different operands for each active lane. For DUAL=true
+it also compares values where both legal outputs are high and the host
+accepts the opcode as custom. A counterexample reports the binding path,
+configuration and inputs. For clash inspect x0 and x1 on the same a and b.
+For unstable compare legal on a,b and u,v. Missing tools, unsupported
+logic and timeouts fail verification. Only combinational adapters are
+supported. Agreement cannot detect a shared incorrect arithmetic function,
+prove a specific operation is installed, or validate the ISA specification.
+Separate instruction-level differential tests remain necessary.
