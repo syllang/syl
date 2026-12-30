@@ -89,12 +89,22 @@ impl Builder<'_> {
                 // Mirror unsigned Shr operand context exactly: the left
                 // operand has its natural width, the distance is self-sized.
                 #[cfg(feature = "fast-truncated-shr")]
+                let shift = match expr.as_ref() {
+                    // truncate<N> inserts an unsigned conversion. It is
+                    // width-preserving here because the shift is wider than N.
+                    E::Unary {
+                        op: HwUnaryOp::Unsigned,
+                        expr,
+                    } => expr.as_ref(),
+                    other => other,
+                };
+                #[cfg(feature = "fast-truncated-shr")]
                 if *width <= 64
                     && let E::Binary {
                         op: B::Shr,
                         left,
                         right,
-                    } = expr.as_ref()
+                    } = shift
                     && !signed(left)
                     && self.width(left)? > 64
                 {

@@ -51,3 +51,6 @@ impl Builder<'_> {
         self.mux(outside, self.zero, combined, width)
     }
 }
+
+#[cfg(all(test, feature = "fast-truncated-shr"))]
+mod tests;
