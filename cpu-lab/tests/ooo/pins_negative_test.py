@@ -1,5 +1,6 @@
 """Inject invalid observations at the same boundary as the P/P0 CPU tests."""
 from copy import deepcopy
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -7,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from closure_test import hazards
-from pin_test import check_row, replay_sv, stimulus
+from pin_test import P_INPUTS, P_OUTPUTS, check_row, check_trace, replay_sv, stimulus
 from sim import number
 
 
@@ -16,6 +17,83 @@ def sample():
                        'count1 commit0 commit1 ready0 ready1 cmd_valid rsp_ready drained '
                        'store_error consumed trap store0').split(), 0)
     return dict(cycle=1, drive=dict(valid0=1, valid1=1, rsp_valid=0), pre=p, post=p.copy())
+
+
+def record(cycle, model='P'):
+    row = sample()
+    row['cycle'] = cycle
+    row['drive'] = dict.fromkeys(('rst valid0 valid1 advance cmd_ready0 cmd_ready1 '
+                                  'respond0 respond1 local_reset0 local_reset1').split(), 0)
+    row['drive']['rst'] = int(cycle == 0)
+    if model == 'P':
+        row['drive'].update(cmd_ready=0, rsp_valid=0)
+    else:
+        for phase in ('pre', 'post'):
+            for key in P_OUTPUTS:
+                row[phase].pop(key, None)
+    return row
+
+
+class Trace(unittest.TestCase):
+    def test_missing_selectors_still_require_lsu_controls(self):
+        row = record(0)
+        row['post']['trap'] = 'x'
+        del row['drive']['rsp_valid'], row['post']['cmd_valid']
+        with self.assertRaisesRegex(AssertionError, 'cmd_valid'):
+            check_trace([json.dumps(row)])
+        # No single selector is trusted. The pre-reset sample may also
+        # establish the port set, though its values are not checked.
+        for phase, fields in [('drive', P_INPUTS), ('pre', P_OUTPUTS), ('post', P_OUTPUTS)]:
+            for field in fields:
+                row = record(0, 'P0')
+                row[phase][field] = 0
+                with self.assertRaisesRegex(AssertionError, 'invalid pin'):
+                    check_row(row)
+
+    def test_model_order_and_shape(self):
+        for model, other in [('P0', 'P'), ('P', 'P0')]:
+            first = json.dumps(record(0, model))
+            self.assertEqual(check_trace([first], model), 1)
+            with self.assertRaisesRegex(AssertionError, 'wrong model'):
+                check_trace([first], other)
+            with self.assertRaisesRegex(AssertionError, 'wrong model'):
+                check_trace([first, json.dumps(record(1, other))])
+            for t in (0, 2, True, 1.0):
+                with self.assertRaisesRegex(AssertionError, 'cycle'):
+                    check_trace([first, json.dumps(record(t, model))])
+        with self.assertRaisesRegex(AssertionError, 'empty trace'):
+            check_trace([])
+        text = json.dumps(record(0)).replace('"trap": 0', '"trap": "x", "trap": 0')
+        with self.assertRaisesRegex(AssertionError, 'duplicate'):
+            check_trace([text])
+        for phase, key, value in [('drive', 'validO', 0), ('post', 'ready0', {}),
+                                  ('pre', 'trap', None), ('post', 'Ready0', 'x')]:
+            row = record(0)
+            row[phase][key] = value
+            with self.assertRaises(AssertionError):
+                check_trace([json.dumps(row)])
+        for key in ('cycle', 'drive', 'pre', 'post'):
+            row = record(0)
+            del row[key]
+            with self.assertRaisesRegex(AssertionError, 'row fields'):
+                check_trace([json.dumps(row)])
+
+    def test_sampled_inputs_and_sparse_drives(self):
+        self.assertEqual(stimulus({'rst': 1}, 0), {'rst': 1})
+        row = record(0)
+        row['drive'].update(insn0='x', pc1='Z', rsp_data='z')
+        row['post'].update(ready0='X', wb_value='z')
+        self.assertEqual(check_trace([json.dumps(row)]), 1)
+        for key in row['drive'].keys() - {'insn0', 'pc1', 'rsp_data'}:
+            bad = deepcopy(row)
+            del bad['drive'][key]
+            with self.assertRaises(AssertionError):
+                check_trace([json.dumps(bad)])
+        for valid, missing in [('valid0', 'pc0'), ('valid1', 'insn1'), ('rsp_valid', 'rsp_err')]:
+            bad = record(0)
+            bad['drive'][valid] = 1
+            with self.assertRaisesRegex(AssertionError, missing):
+                check_trace([json.dumps(bad)])
 
 
 class Pins(unittest.TestCase):

@@ -9,6 +9,25 @@ if __name__ == '__main__':
 import sim
 
 
+P_INPUTS = set('cmd_ready rsp_valid rsp_data rsp_err'.split())
+P_OUTPUTS = set('cmd_valid cmd_write cmd_addr cmd_data cmd_mask rsp_ready drained '
+                'store_error consumed trap store0 store_addr store_mask store_data'.split())
+INPUTS = {'rst', 'advance'} | P_INPUTS
+OUTPUTS = set('issue issue_mul issue_tag wb wb_tag wb_value wake redirect target empty'.split()) | P_OUTPUTS
+for lane in (0, 1):
+    INPUTS.update(f'{name}{lane}' for name in
+                  ('valid', 'pc', 'insn', 'cmd_ready', 'respond', 'local_reset'))
+    OUTPUTS.update(f'{name}{lane}' for name in
+                   ('ready', 'token', 'cmd_valid', 'count', 'commit', 'tag',
+                    'retire_pc', 'retire_insn', 'next_pc', 'rd', 'data'))
+
+
+def unique_fields(pairs):
+    obj = dict(pairs)
+    sim.check(len(obj) == len(pairs), 'duplicate JSON field')
+    return obj
+
+
 def known(value, cycle, phase, name, width=1):
     if type(value) is not int or not 0 <= value < (1 << width):
         raise AssertionError('invalid pin', cycle, phase, name, value)
@@ -16,6 +35,7 @@ def known(value, cycle, phase, name, width=1):
 
 def stimulus(pins, cycle):
     """Validate before sim.native formats numbers. Its omitted inputs default to zero."""
+    sim.check(type(pins) is dict and pins.keys() <= INPUTS, 'invalid drive fields', cycle)
     pins = pins.copy()
     for key, value in pins.items():
         if key in ('pc0', 'pc1', 'insn0', 'insn1', 'rsp_data', 'rsp_err'):
@@ -33,9 +53,22 @@ def stimulus(pins, cycle):
     return pins
 
 
-def check_row(row):
+def check_row(row, top=None):
+    sim.check(type(row) is dict and row.keys() == {'cycle', 'drive', 'pre', 'post'},
+              'invalid row fields')
     cycle = row['cycle']
+    sim.check(type(cycle) is int and cycle >= 0, 'invalid cycle', cycle)
+    for phase in ('pre', 'post'):
+        fields = row[phase]
+        sim.check(type(fields) is dict and fields.keys() <= OUTPUTS,
+                  'invalid observation fields', cycle, phase)
+    # Classify once for both phases. Even a single P-only signal requires
+    # the complete set of P controls, including on the initial post sample.
     pins = stimulus(row['drive'], cycle)
+    has_lsu = (P_INPUTS.intersection(pins) or P_OUTPUTS.intersection(row['pre']) or
+               P_OUTPUTS.intersection(row['post']))
+    model = 'P' if has_lsu else 'P0'
+    sim.check(top is None or top == model, 'wrong model', cycle, top, model)
     if cycle == 0 and pins.get('rst') != 1:
         raise AssertionError('missing initial synchronous reset')
     for phase in ('pre', 'post'):
@@ -69,7 +102,7 @@ def check_row(row):
                     require(f'{field}{i}', 32)
                 require(f'rd{i}', 5)
                 require(f'data{i}', 32)
-        if 'rsp_valid' in pins or 'cmd_valid' in p:
+        if model == 'P':
             for name in ('cmd_valid', 'rsp_ready', 'drained', 'store_error', 'consumed',
                          'trap', 'store0'):
                 require(name)
@@ -82,6 +115,7 @@ def check_row(row):
                 require('store_addr', 32)
                 require('store_mask', 4)
                 require('store_data', 32)
+    return model
 
 
 def checked_driver(factory):
@@ -91,9 +125,11 @@ def checked_driver(factory):
         driver = factory(*args, **kwargs)
         pins = next(driver)
         cycle = 0
+        model = None
         while True:
             row = yield stimulus(pins, cycle)
-            check_row(row)
+            model = check_row(row, model)
+            sim.check(row['cycle'] == cycle, 'cycle', cycle)
             try:
                 pins = driver.send(row)
             except StopIteration:
@@ -103,8 +139,9 @@ def checked_driver(factory):
 
 
 def replay_sv(folder, top, ports, rows):
+    model = top if top in ('P', 'P0') else None
     for row in rows:
-        check_row(row)
+        model = check_row(row, model)
     try:
         rtl = sim.replay_sv(folder, top, ports, rows)
     except AssertionError as exc:
@@ -113,9 +150,9 @@ def replay_sv(folder, top, ports, rows):
         # sim writes the entire trace before comparing. Only inactive X/Z
         # differences may be ignored. Recheck every other field and cycle.
         with (folder / 'sv.jsonl').open() as log:
-            rtl = [json.loads(line) for line in log]
+            rtl = [json.loads(line, object_pairs_hook=unique_fields) for line in log]
     for ref, actual in zip(rows, rtl, strict=True):
-        check_row(actual)
+        check_row(actual, model)
         sim.check(actual['cycle'] == ref['cycle'] and actual['drive'] == ref['drive'],
                   'wrong replay input', ref['cycle'])
         for phase in ('pre', 'post'):
@@ -134,16 +171,47 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description='Validate complete P/P0 native or SV JSONL samples')
     parser.add_argument('trace', type=Path)
+    parser.add_argument('--top', choices=('P', 'P0'), help='require this model from cycle zero')
     args = parser.parse_args()
-    count = 0
     with args.trace.open() as stream:
-        for line in stream:
-            row = json.loads(line)
-            sim.check(type(row['cycle']) is int and row['cycle'] == count, 'cycle', count)
-            check_row(row)
-            count += 1
+        print('PASS', check_trace(stream, args.top), 'cycles')
+
+
+def check_record(row, top):
+    # Unlike sparse generator requests, persisted observations are sampled
+    # after the simulator has filled control defaults. Missing valid bits
+    # cannot be interpreted as proof that an unknown payload was inactive.
+    drive = row['drive']
+    required = INPUTS - {'pc0', 'pc1', 'insn0', 'insn1', 'rsp_data', 'rsp_err'}
+    if top == 'P0':
+        required -= P_INPUTS
+    elif drive.get('rsp_valid') == 1:
+        required.update(('rsp_data', 'rsp_err'))
+    for i in (0, 1):
+        if drive.get(f'valid{i}') == 1:
+            required.update((f'pc{i}', f'insn{i}'))
+    sim.check(required <= drive.keys(), 'missing sampled input', row['cycle'],
+              sorted(required - drive.keys()))
+    # Inactive payloads may be absent or contain X/Z. Nested objects,
+    # null and booleans are never simulator pin values.
+    for phase in ('pre', 'post'):
+        for key, value in row[phase].items():
+            if type(value) is int and value >= 0:
+                continue
+            sim.check(type(value) is str and set(value) <= set('01xXzZ')
+                      and set(value) & set('xXzZ'), 'invalid sample', row['cycle'], phase, key)
+
+
+def check_trace(stream, top=None):
+    count = 0
+    for line in stream:
+        row = json.loads(line, object_pairs_hook=unique_fields)
+        top = check_row(row, top)
+        check_record(row, top)
+        sim.check(row['cycle'] == count, 'cycle', count)
+        count += 1
     sim.check(count > 0, 'empty trace')
-    print('PASS', count, 'cycles')
+    return count
 
 
 if __name__ == '__main__':
