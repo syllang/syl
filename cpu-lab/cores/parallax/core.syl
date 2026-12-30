@@ -3,13 +3,14 @@ use cores.parallax.isa.LaDecode
 use cores.parallax.isa.LaExecute
 use cores.parallax.rename.LaRename
 use cores.parallax.rename.LaPick
-use packages.mul.killable_mul_lo.KillableMulLo
+use cores.parallax.profile.LaProducts
 use cores.lsu.queue.QueueLsu
+use cores.lsu.queue.PipedLsu
 
 // Single-wide rename, issue and retirement. The 16 ROB slots also address
 // the IQ. A sequence number, independent of the circular index, names each
 // operation on the variable-latency paths.
-cell Parallax<LQ: nat = 8, SQ: nat = 8>(
+cell Parallax<LQ: nat = 8, SQ: nat = 8, PIPE: nat = 0>(
     clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
     i_ready: in Bit, i_rsp_valid: in Bit, i_rsp_data: in UInt<32>, i_rsp_error: in Bit,
     d_ready: in Bit, d_rsp_valid: in Bit, d_rsp_data: in UInt<32>, d_rsp_error: in Bit,
@@ -38,7 +39,7 @@ cell Parallax<LQ: nat = 8, SQ: nat = 8>(
     mem src2: [16] UInt<6>
     mem dst: [16] UInt<6>
     mem regs: [16] UInt<5>
-    mem flags: [16] UInt<4>
+    mem flags: [16] UInt<5>
     mem targets: [16] UInt<32>
     mem causes: [16] UInt<4>
     mem prf: [64] UInt<32>
@@ -50,7 +51,7 @@ cell Parallax<LQ: nat = 8, SQ: nat = 8>(
     signal retire: Bit := active and (depth != 0) and completed[head]
     signal pc_h: UInt<32> := pcs[head]
     signal cause: UInt<4> := causes[head]
-    signal info: UInt<4> := flags[head]
+    signal info: UInt<5> := flags[head]
     signal result_p: UInt<6> := dst[head]
     signal target: UInt<32> := targets[head]
     signal trap: Bit := cause != 0
@@ -101,20 +102,28 @@ cell Parallax<LQ: nat = 8, SQ: nat = 8>(
     signal width: UInt<2>
     signal sign_load: Bit
     signal immediate: UInt<32>
-    place LaDecode(insn: insn, legal: legal, src_a: ra, src_b: rb, dest: rd, is_mul: mul,
+    signal extra: Bit
+    signal base_a: UInt<5>
+    signal base_b: UInt<5>
+    signal base_d: UInt<5>
+    place LaDecode(insn: insn, legal: legal, src_a: base_a, src_b: base_b, dest: base_d, is_mul: mul,
         is_control: ctrl, is_load: ld, is_store: st, is_idle: idle, size: width,
         signed_load: sign_load, imm: immediate)
+    ra := select priority { extra => insn[9:5], default => base_a, }
+    rb := select priority { extra => insn[14:10], default => base_b, }
+    rd := select priority { extra => insn[4:0], default => base_d, }
     signal p: UInt<6>
     signal q: UInt<6>
     signal dest: UInt<6>
     place LaRename(clk: clk, rst: rst, flush: flush, dispatch: dispatch, src_a: ra,
         src_b: rb, dest: rd, src_p: p, src_q: q, dest_p: dest, space: space,
         commit: commit, rd: regs[head], phys: result_p)
-    signal attributes: UInt<4>
+    signal attributes: UInt<5>
     attributes[0] := idle
     attributes[1] := ctrl
     attributes[2] := mul
     attributes[3] := fetch_error
+    attributes[4] := extra
     // Embed the slot in the low bits. No canceled response may cross
     // recovery, even after a sequence wrap.
     signal ticket: UInt<32> := (serial << 4) or zext<32>(tail)
@@ -137,9 +146,21 @@ cell Parallax<LQ: nat = 8, SQ: nat = 8>(
 
     // Memory issues in order. A waiting operand blocks only its consumers
     // and younger memory operations, leaving independent ALU work eligible.
+    signal mv: Bit
+    signal mt: UInt<32>
+    signal md: UInt<32>
+    signal fast_slot: UInt<4> := mt[3:0]
+    signal fast_flags: UInt<5> := flags[fast_slot]
+    signal fast_phys: UInt<6> := dst[fast_slot]
+    signal forward: Bit := active and mv and fast_flags[4] and (fast_phys != 0) and
+        (ids[fast_slot] eq mt) and not completed[fast_slot]
+    signal blocked: UInt<64> := select priority {
+        forward => busy and not (UInt<64>(1) << fast_phys),
+        default => busy,
+    }
     signal operands: UInt<16>
     for lane in 0..16 {
-        operands[lane] := not busy[src1[UInt<4>(lane)]] and not busy[src2[UInt<4>(lane)]]
+        operands[lane] := not blocked[src1[UInt<4>(lane)]] and not blocked[src2[UInt<4>(lane)]]
     }
     signal first_mem: UInt<16>
     signal mem_slot: UInt<4>
@@ -150,11 +171,15 @@ cell Parallax<LQ: nat = 8, SQ: nat = 8>(
     place LaPick(mask: candidates, head: head, one: selected, slot: slot)
     signal xpc: UInt<32> := pcs[slot]
     signal xword: UInt<32> := words[slot]
-    signal xflags: UInt<4> := flags[slot]
+    signal xflags: UInt<5> := flags[slot]
     signal x_p: UInt<6> := src1[slot]
     signal x_q: UInt<6> := src2[slot]
-    signal a: UInt<32> := select priority { x_p eq 0 => 0, default => prf[x_p], }
-    signal b: UInt<32> := select priority { x_q eq 0 => 0, default => prf[x_q], }
+    signal a: UInt<32> := select priority {
+        x_p eq 0 => 0, forward and (x_p eq fast_phys) => md, default => prf[x_p],
+    }
+    signal b: UInt<32> := select priority {
+        x_q eq 0 => 0, forward and (x_q eq fast_phys) => md, default => prf[x_q],
+    }
     signal x_value: UInt<32>
     signal x_next: UInt<32>
     signal x_addr: UInt<32>
@@ -163,13 +188,12 @@ cell Parallax<LQ: nat = 8, SQ: nat = 8>(
     signal device: Bit
     place LaExecute(pc: xpc, insn: xword, a: a, b: b, value: x_value, next_pc: x_next,
         taken: x_taken, address: x_addr, fault: x_fault, device: device)
-    signal exc: UInt<4> := select priority { xflags[3] => 4, default => x_fault, }
-    signal to_mul: Bit := xflags[2] and (exc eq 0)
+    signal exc: UInt<4> := select priority {
+        xflags[3] => 4, xflags[4] and (x_fault eq 1) => 0, default => x_fault,
+    }
+    signal to_mul: Bit := (xflags[2] or xflags[4]) and (exc eq 0)
     signal to_mem: Bit := memory[slot] and (exc eq 0)
     signal mr: Bit
-    signal mv: Bit
-    signal mt: UInt<32>
-    signal md: UInt<32>
     signal lr: Bit
     signal lv: Bit
     signal lt: UInt<32>
@@ -178,32 +202,50 @@ cell Parallax<LQ: nat = 8, SQ: nat = 8>(
     signal eligible: Bit := active and (selected != 0)
     signal alu: Bit := eligible and not to_mul and not to_mem and not mv and not lv
     signal issue: Bit := alu or (eligible and ((to_mul and mr) or (to_mem and lr)))
-    place KillableMulLo<32, 6>(
-        clk: clk, rst: rst, req_valid: eligible and to_mul, req_ready: mr,
-        req_lhs: a, req_rhs: b, req_token: ids[slot], rsp_valid: mv, rsp_ready: 1,
-        rsp_value: md, rsp_token: mt, kill_valid: 0, kill_token: 0, stall: 0, flush: flush,
+    place LaProducts(
+        clk: clk, rst: rst, flush: flush, decode_word: insn, issue_word: xword, extra: extra, multiply: xflags[2],
+        req_valid: eligible and to_mul, req_ready: mr, lhs: a, rhs: b, req_token: ids[slot],
+        rsp_valid: mv, rsp_value: md, rsp_token: mt,
     )
     signal grant: Bit
     signal rsp_ready: Bit
     signal drained: Bit
     signal store_error: Bit
-    place QueueLsu<LQ, SQ>(
-        clk: clk, rst: rst, flush: flush, valid: eligible and to_mem, tag: ids[slot],
-        addr: x_addr, data: b, store: xword[24], size: xword[23:22],
-        unsigned_load: xword[25], device: device, head_valid: active and (depth != 0),
-        head_tag: ids[head], done_ready: not mv, cmd_ready: d_ready,
-        rsp_valid: d_rsp_valid, rsp_data: d_rsp_data, rsp_err: d_rsp_error,
-        ready: lr, done_valid: lv, done_tag: lt, done_data: ld_data, done_err: le,
-        consumed: grant, cmd_valid: d_valid, cmd_write: d_write, cmd_addr: d_addr,
-        cmd_data: d_wdata, cmd_mask: d_mask, rsp_ready: rsp_ready, drained: drained,
-        store_error: store_error, idle: drained_all,
-    )
+    if PIPE > 1 { compile_error("PIPE expects 0 or 1") }
+    if PIPE == 1 {
+        place PipedLsu<LQ, SQ>(
+            clk: clk, rst: rst, flush: flush, valid: eligible and to_mem, tag: ids[slot],
+            addr: x_addr, data: b, store: xword[24], size: xword[23:22],
+            unsigned_load: xword[25], device: device, head_valid: active and (depth != 0),
+            head_tag: ids[head], done_ready: not mv, cmd_ready: d_ready,
+            rsp_valid: d_rsp_valid, rsp_data: d_rsp_data, rsp_err: d_rsp_error,
+            ready: lr, done_valid: lv, done_tag: lt, done_data: ld_data, done_err: le,
+            consumed: grant, cmd_valid: d_valid, cmd_write: d_write, cmd_addr: d_addr,
+            cmd_data: d_wdata, cmd_mask: d_mask, rsp_ready: rsp_ready, drained: drained,
+            store_error: store_error, idle: drained_all,
+        )
+    } else {
+        place QueueLsu<LQ, SQ>(
+            clk: clk, rst: rst, flush: flush, valid: eligible and to_mem, tag: ids[slot],
+            addr: x_addr, data: b, store: xword[24], size: xword[23:22],
+            unsigned_load: xword[25], device: device, head_valid: active and (depth != 0),
+            head_tag: ids[head], done_ready: not mv, cmd_ready: d_ready,
+            rsp_valid: d_rsp_valid, rsp_data: d_rsp_data, rsp_err: d_rsp_error,
+            ready: lr, done_valid: lv, done_tag: lt, done_data: ld_data, done_err: le,
+            consumed: grant, cmd_valid: d_valid, cmd_write: d_write, cmd_addr: d_addr,
+            cmd_data: d_wdata, cmd_mask: d_mask, rsp_ready: rsp_ready, drained: drained,
+            store_error: store_error, idle: drained_all,
+        )
+    }
 
     // Single writeback port. The multiplier never stalls, the LSU retains
     // a colliding result, and arithmetic reissues from the IQ.
-    signal wb: Bit := active and (mv or lv or alu)
+    signal returned: Bit := active and (mv or lv or alu)
     signal tag: UInt<32> := select priority { mv => mt, lv => lt, default => ids[slot], }
     signal w: UInt<4> := tag[3:0]
+    // An obsolete generation can never clear a newer dependency or
+    // update the PRF. Tag checks are hardware gates as well as assertions.
+    signal wb: Bit := returned and (ids[w] eq tag) and not completed[w]
     signal wp: UInt<6> := dst[w]
     signal data: UInt<32> := select priority { mv => md, lv => ld_data, default => x_value, }
     signal fault: UInt<4> := select priority {
@@ -236,10 +278,11 @@ cell Parallax<LQ: nat = 8, SQ: nat = 8>(
     next completed := select priority {
         flush => 0, default => (completed and not remove) or finished,
     }
+    assert(not dispatch or not (extra and legal), "profile overlaps stock LA32R")
     assert(depth <= 16, "ROB overflow")
     assert(not busy[0], "p0 became busy")
-    assert(not wb or (ids[w] eq tag), "stale execution response")
-    assert(not wb or not completed[w], "duplicate completion")
+    assert(not returned or (ids[w] eq tag), "stale execution response")
+    assert(not returned or not completed[w], "duplicate completion")
     assert(not (retire and recovery), "retirement during redirect")
     assert(not store_error, "posted store failed after retirement")
 }

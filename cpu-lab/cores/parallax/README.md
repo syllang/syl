@@ -1,5 +1,7 @@
 # Parallax LA32R profile
 
+For downstream execution units and configuration, see [EXTENSIONS.md](EXTENSIONS.md).
+
 This core uses the instruction set and scalar widths of
 [limi edf477ab](https://github.com/moinfra/limi/tree/edf477ab351a471cc0e5e1f3272b2551a2f4f9df).
 `hw/spinal/parallax/CoreNSCSCC.scala` lines 322–459 select four instructions

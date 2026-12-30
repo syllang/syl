@@ -1,0 +1,18 @@
+use cores.parallax.multiply.LaMul
+
+// Stock long-latency arithmetic resource. The SDK supplies an alternate
+// profile with a second tagged pipeline when an operation is installed.
+cell LaProducts(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>, flush: in Bit,
+    decode_word: in UInt<32>, issue_word: in UInt<32>, extra: out Bit, multiply: in Bit,
+    req_valid: in Bit, req_ready: out Bit,
+    lhs: in UInt<32>, rhs: in UInt<32>, req_token: in UInt<32>,
+    rsp_valid: out Bit, rsp_token: out UInt<32>, rsp_value: out UInt<32>,
+) {
+    extra := 0
+    place LaMul(
+        clk: clk, rst: rst, req_valid: req_valid and multiply, req_ready: req_ready,
+        lhs: lhs, rhs: rhs, req_token: req_token, rsp_valid: rsp_valid,
+        rsp_value: rsp_value, rsp_token: rsp_token, flush: flush,
+    )
+}

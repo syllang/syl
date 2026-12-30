@@ -1,0 +1,8 @@
+lq = 4
+sq = 4
+
+[operation]
+opcode = 0xfc020000
+latency = 3
+source = "operation_test.syl"
+cell = "SumInverted"

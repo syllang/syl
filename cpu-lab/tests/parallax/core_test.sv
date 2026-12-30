@@ -16,9 +16,14 @@ module core_test;
     integer n, cycle, count, delay_i, delay_d, seed, goal, inject, k;
     integer hits, misses, max_depth, mul, collisions, bypass, predictions;
     integer lq_peak=0, sq_peak=0, drained=0, posted_flush=0;
-    wire [5:0] lq = dut.QueueLsu_0_inst.used;
-    wire [4:0] sq = dut.QueueLsu_0_inst.Lsu_0_inst.used;
-    wire [4:0] posted = dut.QueueLsu_0_inst.Lsu_0_inst.committed;
+`ifdef PIPED
+    `define QUEUE dut.gen_if_1.PipedLsu_0_inst.QueueLsu_0_inst
+`else
+    `define QUEUE dut.gen_if_1_else.QueueLsu_0_inst
+`endif
+    wire [5:0] lq = `QUEUE.used;
+    wire [4:0] sq = `QUEUE.Lsu_0_inst.used;
+    wire [4:0] posted = `QUEUE.Lsu_0_inst.committed;
     task tick;
         begin #4; clk = 1; #4; clk = 0; #2; end
     endtask
@@ -56,6 +61,13 @@ module core_test;
             d_rsp_data=ram[da[14:2]];
             d_rsp_error=inject==5;
             #1;
+            if ($test$plusargs("events")) begin
+                if (dut.issue)
+                    $display("ISSUE %0d %08h %08h %08h %0d %0d %08h %08h",
+                        cycle,dut.ids[dut.slot],dut.xpc,dut.xword,dut.x_p,dut.x_q,dut.a,dut.b);
+                if (dut.wb)
+                    $display("WB %0d %08h %0d %08h %b",cycle,dut.tag,dut.wp,dut.data,dut.forward);
+            end
             if ($test$plusargs("replay"))
                 $display("BUS %b %b %08h %b %b %b %08h %b %b %08h %b %08h %b %08h %x %b %b",
                     i_ready,i_rsp_valid,i_rsp_valid ? i_rsp_data : 0,i_rsp_error,
