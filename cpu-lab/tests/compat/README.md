@@ -39,3 +39,31 @@ and disabled, including SRAM fault injection. It needs `iverilog` and
 `vvp` installed under /usr/bin or /bin. Results include the command log,
 output artifacts, exact package lock and a completion receipt. A receipt
 does not cover timing, board operation or the independent usability trials.
+
+## Production gate
+
+From a clean native checkout, use the release compiler and language server
+as absolute paths and a new output directory.
+
+```sh
+python3 -IB cpu-lab/tests/compat/production_test.py --only C --compiler "$NATIVE" \
+  --lsp "$NATIVE_LSP" --out "$OUT"
+```
+
+The gate builds a system SDK with debug tools. It checks rejected routes,
+missing or unexpected tools, modified cores, relocated V11 and P builds,
+both register read modes, command recovery and the four system runs.
+It checks the DMA source in the lock, installed instance, BoardIo instance
+and each system result. Removing DmaTop from a private copy must prevent
+elaboration. A separate injected fault must change the first DMA write
+at the recorded cycle, channel and address. Keep the archive, SDK lock,
+command logs, system traces, dma-fault/detected.json and passed.json.
+
+Add `--products` for a tree containing Parallax, RISC-V and privileged
+products, MMU and FP. This also runs the product gate. To rerun just
+the latter on a package containing these tests, use
+`bash cpu-lab/tests/compat/products_test.sh "$SDK" C "$NEW_PROJECT"`.
+Supply Python 3.11+, Unicorn 2.1.4, Clang and LLD with RISC-V support,
+Icarus and vvp. It installs the native Parallax operation from an editable
+project, checks its decode conflict and runs the front-end and privilege
+extension tests. The build directory must be separate from package imports.

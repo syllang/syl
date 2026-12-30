@@ -56,13 +56,27 @@ def pack(args):
         trees.extend(VALIDATION)
     if args.products:
         trees.extend(PRODUCTS)
+        require((lab / "profiles/c/bindings/extra.syl").is_file(), "missing native P extension")
+        for name in ("cores/privileged/installed.syl.in", "tests/privileged/example/test_policy.syl",
+                     "cores/riscv/bindings/extension.syl", "tests/parallax/package/profile_test.toml",
+                     "tests/parallax/tag_test.sv"):
+            require((lab / name).is_file(), f"missing product dependency {name}")
         for name in PRODUCTS:
             require((lab / "cores" / Path(name).name).is_dir(), f"missing core for {name}")
     if args.debug:
         trees.extend(DEBUG)
     if args.system:
         trees.extend(SYSTEM)
+        helpers = ("tools/matrix/sim.py", "tests/ooo/extension_test.py",
+                   "tests/ooo/recovery_test.py", "tests/system/binding_test.py",
+                   "tests/native/system_test.py", "tests/native/products_test.py")
+        for name in helpers:
+            require((lab / name).is_file(), f"missing system dependency {name}")
+            require(not (lab / name).is_symlink(), f"bad source {name}")
+            files["cpu-lab/" + name] = lab / name
         for name in ("cores/ooo/p.syl", "cores/inorder/v11.syl", "cores/lsu/lsu.syl",
+                     "profiles/c/system/p.syl", "profiles/c/bindings/extra.syl",
+                     "profiles/c/bindings/v11.syl", "cores/inorder/reserved.syl",
                      "packages/storage/rf.syl", "soc/system/system.sv"):
             require((lab / name).is_file(), f"missing system dependency {name}")
     for tree in sorted(set(trees)):
@@ -70,7 +84,7 @@ def pack(args):
         for src in (lab / tree).rglob("*"):
             if set(src.relative_to(lab / tree).parts) & {"target", "__pycache__", "build"}:
                 continue
-            if src.suffix in {".syl", ".toml", ".lock", ".pkg", ".profile", ".py", ".md",
+            if src.suffix in {".syl", ".toml", ".lock", ".py", ".md",
                               ".sv", ".vim", ".rs", ".S", ".c", ".h", ".ld", ".json", ".in"}:
                 require(src.is_file() and not src.is_symlink(), f"bad source {src}")
                 files[f"cpu-lab/{src.relative_to(lab)}"] = src
@@ -116,7 +130,7 @@ def verify(root):
     require(lock["variants"] == "C", "wrong archive selection")
     require((root / "bin/sylc-c").is_file(), "missing native compiler")
     for item in ("bin/syl-assembly", "bin/sylc", "bin/syl_lsp-base",
-                 "cpu-lab/tools/assembly", "cpu-lab/profiles/b", "cpu-lab/manual"):
+                 "cpu-lab/tools/assembly", "cpu-lab/tests/assembly", "cpu-lab/profiles/b", "cpu-lab/manual"):
         require(not (root / item).exists(), f"unexpected SDK entry {item}")
     check_sources(root / "cpu-lab")
 
@@ -128,8 +142,8 @@ def install(args):
         selection = json.load(package.extractfile("lock.json"))["variants"]
         require(selection == "C", "wrong archive selection")
     prefix = args.prefix.absolute()
-    prefix.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(dir=prefix) as scratch:
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=prefix.parent) as scratch:
         stage = Path(scratch) / "sdk"
         stage.mkdir()
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as package:
@@ -142,13 +156,17 @@ def install(args):
                 with target.open("xb") as dest:
                     shutil.copyfileobj(package.extractfile(entry), dest)
                 target.chmod(mode(entry.name))
-        for child in stage.iterdir():
-            child.rename(prefix / child.name)
-    for path in prefix.rglob("*"):
-        if path.is_dir():
-            path.chmod(0o555)
-    prefix.chmod(0o555)
-    verify(prefix)
+        for path in stage.rglob("*"):
+            if path.is_dir():
+                path.chmod(0o555)
+        stage.chmod(0o555)
+        verify(stage)
+        # Reserve a fresh name only after the entire archive passed verification.
+        # Moving a directory across parents updates its .. entry.
+        stage.chmod(0o755)
+        prefix.mkdir()
+        stage.replace(prefix)
+        prefix.chmod(0o555)
 
 
 def init(args):
@@ -157,7 +175,8 @@ def init(args):
     require(args.variant == "C", "candidate not installed")
     lab = sdk / "cpu-lab"
     args.work.mkdir(parents=True)
-    for name in sorted(set(SHARED + DEBUG + SYSTEM + PRODUCTS)):
+    links = SHARED + DEBUG + SYSTEM + PRODUCTS + ("tools/matrix", "tests/ooo", "tests/native")
+    for name in sorted(set(links)):
         if (lab / name).is_dir():
             target = args.work / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -186,7 +205,7 @@ def init(args):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(required=True)
-    p = commands.add_parser("pack")
+    p = commands.add_parser("pack", allow_abbrev=False)
     for name in ("lab", "sylc-c", "out", "lsp"):
         p.add_argument("--" + name, type=Path, required=name in {"lab", "out", "sylc-c"})
     p.add_argument("--debug", action="store_true", help="include tools/debug and events")

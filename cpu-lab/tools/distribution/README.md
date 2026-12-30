@@ -31,7 +31,7 @@ in the repository for historical comparison instructions.
 
 ## Create an archive
 
-From the repository root, with the compiler and assembly tool built from
+From the repository root, with the compiler and language server built from
 the intended revisions, run the following. Cache the dependencies before
 disconnecting if building from source. The packer and installer never run
 Cargo, download dependencies or regenerate source locks.
@@ -51,10 +51,13 @@ Record the commit and executable hashes alongside the archive.
   The language server works independently of this option.
 * `--validation` adds the native validation matrix for use in `$SDK/cpu-lab`.
 * `--system` adds the SRAM/UART interconnect, oracle and wired system replay.
+  The board uses the verified native DMA binding with two channels,
+  round-robin arbitration and latency three. The system gate exercises
+  the V11 and P installations and rejects a missing DMA entry point.
   These tests require Icarus Verilog with vvp.
 * `--products` adds the Parallax, RISC-V and privileged test trees. It
   needs all three product sources and their dependencies. In the initialized
-  project edit `package/profile.toml` for Parallax, `bindings/` for the
+  project edit `package/profile_test.toml` for Parallax, `bindings/` for the
   RISC-V front end and `extensions/policy.syl` for privileged policy.
   Consult each product's documentation for additional tools.
 
