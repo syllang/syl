@@ -1,0 +1,205 @@
+use cores.riscv.fetch.Fetch
+use cores.riscv.compressed.Expand
+use cores.riscv.execute.Integer
+use cores.riscv.execute.MultiplyDivide
+use cores.riscv.execute.Registers
+use cores.inorder.prefix.Prefix
+
+cell V1<X: nat = 64, M: bool = true, C: bool = true, CACHE: bool = true, PREDICT: bool = true, DUAL: bool = true, ADD4: bool = false, A: bool = false, F: bool = false, D: bool = false>(
+ clk: in Clock, rst: in Reset<Sync, ActiveHigh>, boot: in UInt<X>,
+ iv: out Bit, ia: out UInt<X>, ir: in Bit, idata: in UInt<32>, ifault: in Bit,
+ dv: out Bit, da: out UInt<X>, dw: out Bit, ds: out UInt<2>, wd: out UInt<X>, dr: in Bit, rdata: in UInt<X>, dfault: in Bit,
+ retire: out Bit, pc: out UInt<X>, insn: out UInt<32>, rd: out UInt<5>, data: out UInt<X>,
+ retire1: out Bit, pc1: out UInt<X>, insn1: out UInt<32>, rd1: out UInt<5>, data1: out UInt<X>,
+ exception: out Bit, cause: out UInt<6>, tval: out UInt<X>,
+ sys: out Bit, src1: out UInt<X>, src2: out UInt<X>, sys_ok: in Bit, sys_data: in UInt<X>,
+ redirect: in Bit, target: in UInt<X>, invalidate: in Bit,
+ prediction: out Bit, miss: out Bit, hit: out Bit, boundary: out Bit,
+ datomic: out Bit, damo: out UInt<5>, ipage: in Bit, dpage: in Bit, fence_i: out Bit,
+ expanded: out UInt<32>, fp_ok: in Bit, fp_store: in UInt<X>, fp_write_x: in Bit, fp_result: in UInt<X>
+) {
+    if X != 32 && X != 64 { compile_error("V1 requires XLEN 32 or 64") }
+    if D && !F { compile_error("D requires F") }
+    if D && X != 64 { compile_error("D requires a 64-bit memory port") }
+    signal wide: Bit
+    if X == 64 { wide := 1 } else { wide := 0 }
+    signal compressed: Bit
+    if C { compressed := 1 } else { compressed := 0 }
+
+    signal p: UInt<X>
+    signal raw: UInt<32>
+    signal younger: UInt<32>
+    signal active: Bit
+    signal half: Bit
+    signal pair: Bit
+    signal fault: Bit
+    signal page: Bit
+    signal badpc: Bit
+    signal fault_va: UInt<X>
+    signal commit: Bit
+    signal commit1: Bit
+    signal sequential: UInt<X>
+    signal resolved: UInt<X>
+    signal control: Bit
+    signal taken: Bit
+    signal purge: Bit
+    place Fetch<X,C,CACHE,PREDICT>(
+        clk: clk, rst: rst, boot: boot, iv: iv, ia: ia, ir: ir, idata: idata, ifault: ifault, ipage: ipage,
+        advance: commit, sequential: sequential, resolved: resolved, control: control, taken: taken,
+        redirect: redirect, target: target, invalidate: purge, active: active, pc: p, insn: raw,
+        short: half, candidate: pair, second: younger, fault: fault, page: page, badpc: badpc,
+        fault_va: fault_va, prediction: prediction, miss: miss, hit: hit, boundary: boundary,
+    )
+    let first_c = place Expand(h: raw[15:0], wide: wide)
+    let second_c = place Expand(h: younger[15:0], wide: wide)
+    signal i: UInt<32> := select priority { half => first_c, default => raw, }
+    signal j: UInt<32> := select priority { half => second_c, default => younger, }
+    signal increment: UInt<X> := select priority { half => 2, default => 4, }
+    signal fall: UInt<X> := p + increment
+    pc := p
+    pc1 := fall
+    insn := raw
+    insn1 := younger
+    expanded := i
+
+    signal a: UInt<X>
+    signal b: UInt<X>
+    signal c: UInt<X>
+    signal e: UInt<X>
+    signal dest: UInt<5>
+    signal other: UInt<5>
+    signal result: UInt<X>
+    signal second_y: UInt<X>
+    place Registers<X>(
+        clk: clk, rst: rst, rd: dest, rd1: other, data: result, data1: second_y,
+        ra: i[19:15], rb: i[24:20], rc: j[19:15], re: j[24:20], a: a, b: b, c: c, e: e,
+    )
+    src1 := a
+    src2 := b
+    signal simple: Bit
+    signal simple1: Bit
+    signal alu: UInt<X>
+    signal ra: UInt<5>
+    signal rb: UInt<5>
+    signal rc: UInt<5>
+    signal re: UInt<5>
+    place Integer<X,ADD4>(ins: i, p: p, a: a, b: b, valid: simple, y: alu, ra: ra, rb: rb)
+    place Integer<X,ADD4>(ins: j, p: fall, a: c, b: e, valid: simple1, y: second_y, ra: rc, rb: re)
+    signal md: Bit
+    signal md_y: UInt<X>
+    if M {
+        place MultiplyDivide<X>(ins: i, a: a, b: b, valid: md, y: md_y)
+    } else {
+        md := 0
+        md_y := 0
+    }
+
+    signal op: UInt<7> := i[6:0]
+    signal f: UInt<3> := i[14:12]
+    signal branch: Bit := (op eq 0x63) and (f[2:1] != 1)
+    signal jal: Bit := op eq 0x6f
+    signal jalr: Bit := (op eq 0x67) and (f eq 0)
+    signal jump: Bit := jal or jalr
+    signal cond: Bit := select priority {
+        f[2:1] eq 0 => a eq b, f[2:1] eq 2 => as_sint(a) < as_sint(b), default => a < b,
+    }
+    control := branch or jump
+    taken := (branch and (cond xor f[0])) or jump
+    signal boff: UInt<X> := (sext<X>(i[31:31]) << 12) or (zext<X>(i[7:7]) << 11) or
+        (zext<X>(i[30:25]) << 5) or (zext<X>(i[11:8]) << 1)
+    signal joff: UInt<X> := (sext<X>(i[31:31]) << 20) or (zext<X>(i[19:12]) << 12) or
+        (zext<X>(i[20:20]) << 11) or (zext<X>(i[30:21]) << 1)
+    signal imm: UInt<X> := sext<X>(i[31:20])
+    signal address: UInt<X> := select priority {
+        jalr => (a + imm) and not UInt<X>(1), jal => p + joff, default => p + boff,
+    }
+    signal low: UInt<32> := truncate<32>(address)
+    signal misjump: Bit := taken and not compressed and low[1]
+    sequential := select priority { commit1 => fall + increment, default => fall, }
+    resolved := select priority { taken => address, default => sequential, }
+
+    signal ec: Bit := i eq 0x73
+    signal brk: Bit := i eq 0x100073
+    signal system_op: Bit := (op eq 0x73) and not (ec or brk)
+    signal sync_i: Bit := (op eq 0x0f) and (f eq 1)
+    signal fence: Bit := (op eq 0x0f) and (f <= 1)
+    sys := active and system_op and not (fault or badpc)
+    fence_i := commit and sync_i
+    purge := invalidate or (commit and sync_i)
+
+    signal kind: UInt<5> := i[31:27]
+    signal lr: Bit := kind eq 2
+    signal atomic: Bit
+    if A {
+        atomic := (op eq 0x2f) and ((f eq 2) or (wide and (f eq 3))) and
+            ((kind eq 0) or (kind eq 1) or (lr and (i[24:20] eq 0)) or
+             (kind eq 3) or (kind eq 4) or (kind eq 8) or (kind eq 12) or
+             (kind eq 16) or (kind eq 20) or (kind eq 24) or (kind eq 28))
+    } else { atomic := 0 }
+    signal fp: Bit
+    if F { fp := fp_ok } else { fp := 0 }
+    signal load: Bit := ((op eq 3) and ((f <= 2) or (f[2:1] eq 2) or
+        (wide and ((f eq 3) or (f eq 6))))) or (fp and (op eq 7))
+    signal store: Bit := ((op eq 0x23) and ((f <= 2) or (wide and (f eq 3)))) or
+        (fp and (op eq 0x27))
+    signal memory: Bit := load or store or atomic
+    signal writing: Bit := store or (atomic and not lr)
+    signal soff: UInt<X> := (sext<X>(i[31:25]) << 5) or zext<X>(i[11:7])
+    signal ea: UInt<X> := select priority { atomic => a, store => a + soff, default => a + imm, }
+    signal part: UInt<32> := truncate<32>(ea)
+    signal badaddr: Bit := memory and (((f[1:0] eq 1) and part[0]) or
+        ((f[1:0] eq 2) and (part[1:0] != 0)) or ((f[1:0] eq 3) and (part[2:0] != 0)))
+    signal request: Bit := active and memory and not (fault or badpc or badaddr)
+    dv := request
+    da := ea
+    ds := f[1:0]
+    dw := writing
+    wd := select priority { fp => fp_store, default => b, }
+    datomic := atomic
+    damo := kind
+    signal derror: Bit := request and dr and (dfault or dpage)
+    signal loaded: UInt<X> := select priority {
+        f eq 0 => sext<X>(rdata[7:0]), f eq 1 => sext<X>(rdata[15:0]),
+        f eq 2 => sext<X>(rdata[31:0]), f eq 4 => zext<X>(rdata[7:0]),
+        f eq 5 => zext<X>(rdata[15:0]), f eq 6 => zext<X>(rdata[31:0]),
+        default => rdata,
+    }
+
+    signal legal: Bit := simple or md or control or memory or fp or fence or (system_op and sys_ok)
+    signal trap: Bit := badpc or fault or not legal or misjump or badaddr or derror
+    exception := active and trap
+    cause := select priority {
+        badpc => 0, page => 12, fault => 1, ec => 11, brk => 3, not legal => 2,
+        misjump => 0, badaddr and writing => 6, badaddr => 4,
+        dpage and writing => 15, dpage => 13, writing => 7, default => 5,
+    }
+    tval := select priority {
+        badpc => p, fault => fault_va, ec => 0, brk => p, not legal => zext<X>(raw),
+        misjump => address, default => ea,
+    }
+
+    signal writes: Bit := simple or md or jump or atomic or (load and not fp) or
+        (fp and fp_write_x) or (system_op and (f != 0))
+    signal rd0: UInt<5> := select priority { writes => i[11:7], default => 0, }
+    signal raw_dep: Bit
+    signal waw_dep: Bit
+    place Prefix<DUAL>(
+        valid0: active, ready0: not trap and (not memory or dr), rd0: rd0,
+        valid1: pair, ready1: simple1, rd1: j[11:7], rs1: rc, rs2: re,
+        stop: not simple, grant0: commit, grant1: commit1, raw: raw_dep, waw: waw_dep,
+    )
+    dest := select priority { commit => rd0, default => 0, }
+    other := select priority { commit1 => j[11:7], default => 0, }
+    result := select priority {
+        jump => fall, md => md_y, fp => fp_result, memory => loaded,
+        system_op => sys_data, default => alu,
+    }
+    retire := commit
+    retire1 := commit1
+    rd := dest
+    rd1 := other
+    data := result
+    data1 := second_y
+    assert(not commit1 or (commit and not (raw_dep or waw_dep)), "invalid paired retirement")
+    assert(not (commit and trap), "faulting instruction retired")
+}

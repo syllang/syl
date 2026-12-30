@@ -1,0 +1,133 @@
+// A 16-word direct-mapped instruction cache. Look up the predicted PC at
+// the interrupt boundary. On a miss or redirect, fetch the actual address.
+// Never send a speculative request outside the cache (including to MMIO).
+cell Fetch<X: nat = 64, C: bool = true, CACHE: bool = true, PREDICT: bool = true>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>, boot: in UInt<X>,
+    iv: out Bit, ia: out UInt<X>, ir: in Bit, idata: in UInt<32>, ifault: in Bit, ipage: in Bit,
+    advance: in Bit, sequential: in UInt<X>, resolved: in UInt<X>, control: in Bit, taken: in Bit,
+    redirect: in Bit, target: in UInt<X>, invalidate: in Bit,
+    active: out Bit, pc: out UInt<X>, insn: out UInt<32>, short: out Bit,
+    candidate: out Bit, second: out UInt<32>,
+    fault: out Bit, page: out Bit, badpc: out Bit, fault_va: out UInt<X>,
+    prediction: out Bit, miss: out Bit, hit: out Bit, boundary: out Bit,
+) {
+    signal compressed: Bit
+    if C { compressed := 1 } else { compressed := 0 }
+    reg started: Bit reset(rst, 0)
+    reg fetching: Bit reset(rst, 0)
+    reg running: Bit reset(rst, 0)
+    reg saved: UInt<X> reset(rst, 0)
+    reg split: Bit reset(rst, 0)
+    reg lower: UInt<16> reset(rst, 0)
+    signal p: UInt<X> := select priority { started => saved, default => boot, }
+    signal idle: Bit := not (fetching or running) and not rst
+    boundary := idle
+    active := running and not rst
+    pc := p
+    next started := 1
+    next saved := select priority {
+        redirect => target, advance => resolved, default => p,
+    }
+
+    // Tagged last-target predictor. Train only on successful transfers.
+    mem tags: [16] UInt<X>
+    mem destinations: [16] UInt<X>
+    reg known: UInt<16> reset(rst, 0)
+    reg expected: UInt<X> reset(rst, 0)
+    signal index: UInt<4> := p[4:1]
+    signal enabled: Bit
+    if PREDICT { enabled := 1 } else { enabled := 0 }
+    signal predict: Bit := enabled and known[index] and (tags[index] eq p)
+    signal guess: UInt<X> := select priority { predict => destinations[index], default => sequential, }
+    signal train: Bit := advance and control and enabled
+    signal mask: UInt<16> := UInt<16>(1) << index
+    mem_write(tags, clk, train, index, p)
+    mem_write(destinations, clk, train, index, resolved)
+    next known := select priority {
+        invalidate => 0, train and taken => known or mask,
+        train => known and not mask, default => known,
+    }
+    next expected := select priority {
+        redirect => target, advance => guess, default => expected,
+    }
+    prediction := advance and predict
+    miss := advance and (guess != resolved)
+
+    mem lines: [16] UInt<32>
+    mem addresses: [16] UInt<X>
+    reg present: UInt<16> reset(rst, 0)
+    signal cacheable: Bit
+    if CACHE { cacheable := 1 } else { cacheable := 0 }
+    signal aligned: UInt<X> := p and not UInt<X>(3)
+    signal actual: UInt<X> := select priority { split => aligned + 4, default => aligned, }
+    signal lookup: UInt<X> := select priority {
+        idle and started => expected and not UInt<X>(3), default => actual,
+    }
+    signal slot: UInt<4> := lookup[5:2]
+    signal found: Bit := cacheable and present[slot] and (addresses[slot] eq lookup)
+    signal plow: UInt<32> := truncate<32>(p)
+    signal misalign: Bit := plow[0] or (not compressed and plow[1])
+    signal cached: Bit := (fetching or idle) and found and (lookup eq actual)
+    signal request: Bit := fetching and not found and not rst
+    iv := request
+    ia := actual
+    signal response: Bit := request and ir
+    signal error: Bit := response and (ifault or ipage)
+    signal fill: Bit := cacheable and response and not error
+    mem_write(lines, clk, fill, slot, idata)
+    mem_write(addresses, clk, fill, slot, actual)
+    next present := select priority {
+        invalidate => 0, fill => present or (UInt<16>(1) << slot), default => present,
+    }
+    hit := cached
+    signal arrived: Bit := cached or response or (idle and misalign)
+    signal word: UInt<32> := select priority { cached => lines[slot], default => idata, }
+    signal half: UInt<16> := select priority { plow[1] => word[31:16], default => word[15:0], }
+    signal is_c: Bit := compressed and (half[1:0] != 3) and not split
+    signal more: Bit := plow[1] and not (is_c or split or error or misalign)
+    signal complete: Bit := arrived and not more
+    next split := not redirect and ((split and not arrived) or (arrived and more))
+    next lower := select priority { arrived and more => half, default => lower, }
+    next fetching := not (redirect or complete) and (idle or fetching)
+    next running := not (redirect or advance) and (running or complete)
+
+    reg raw: UInt<32> reset(rst, 0)
+    reg is_short: Bit reset(rst, 0)
+    reg failed: Bit reset(rst, 0)
+    reg page_error: Bit reset(rst, 0)
+    reg va: UInt<X> reset(rst, 0)
+    next raw := select priority {
+        not complete => raw, error or misalign => 0,
+        split => (word << 16) or zext<32>(lower),
+        is_c => zext<32>(half), default => word,
+    }
+    next is_short := select priority { complete => is_c, default => is_short, }
+    next failed := select priority { complete => error, default => failed, }
+    next page_error := select priority { complete => error and ipage, default => page_error, }
+    next va := select priority { not complete => va, split => actual, default => p, }
+    fault := failed
+    page := page_error
+    fault_va := va
+    badpc := misalign
+    insn := raw
+    short := is_short
+
+    // No second bus access. Pair adjacent compressed instructions, or
+    // use the next cached word for an aligned pair of normal instructions.
+    reg younger: UInt<32> reset(rst, 0)
+    reg paired: Bit reset(rst, 0)
+    signal following: UInt<X> := aligned + 4
+    signal idx: UInt<4> := following[5:2]
+    signal neighbor: UInt<32> := lines[idx]
+    signal pair_c: Bit := is_c and (word[17:16] != 3)
+    signal pair_i: Bit := not is_c and cacheable and present[idx] and
+        (addresses[idx] eq following) and (neighbor[1:0] eq 3)
+    next paired := select priority {
+        complete => not plow[1] and (pair_c or pair_i), default => paired,
+    }
+    next younger := select priority {
+        not complete => younger, pair_c => zext<32>(word[31:16]), default => neighbor,
+    }
+    candidate := paired
+    second := younger
+}

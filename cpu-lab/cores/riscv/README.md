@@ -1,0 +1,58 @@
+# V1 integer core
+
+Compile from the repository root with a concrete top. The package root includes
+`cores/inorder/prefix.syl` and `extensions/fx.syl`, shared with the in-order host.
+
+```sh
+sylc emit --package-root cpu-lab cpu-lab/cores/riscv/v1.syl --top V1 \
+  --param X=64 --param M=true --param C=true --out /tmp/v1.sv
+SYLC=sylc python3 -B cpu-lab/tests/riscv/test_v1.py --full
+SYLC=sylc python3 -B cpu-lab/tests/riscv/test_faults.py
+```
+
+Use Python 3 with unicorn 2.1.4, Clang with RISC-V targets, LLD, Icarus and
+vvp. Add `--out DIR` to preserve source, images, oracle states and raw traces.
+Default seed 20261230 drives both instruction generation and ready stalls.
+The quick run uses eight profiles. Full mode crosses XLEN, M, C, CACHE,
+PREDICT and DUAL (64 configurations), coupling ADD4 to C for this sweep.
+It compares PC, original encoding, all 32 architectural registers after
+each retire, store address/size/bytes and terminal breakpoint. The reference
+steps Unicorn and implements the custom ADD4 separately. Directed tests
+cover illegal encodings, disabled extensions, faults, redirection, same-pair
+hazards and self-modification with FENCE.I.
+
+| Parameter | Contract |
+|---|---|
+| X | 32 or 64. Base integer ISA including FENCE and Zifencei. |
+| M | All multiply/divide variants, including RV64 W forms. Combinational datapath. |
+| C | Expand compressed encodings. Without C, IALIGN is four bytes. |
+| ADD4 | Enable `extensions.fx` custom-0 packed byte addition. RV64 uses low 32 bits and clears upper bits. |
+| DUAL | Shared Prefix grants a second simple integer operation on an independent pair. Two compressed instructions in a word or two aligned 32-bit instructions with a cached neighbor can pair. With neither CACHE nor C, fetch supplies only one instruction. |
+| CACHE | Direct mapped, 16 aligned 32-bit words. Use only for a flat executable address space. Disable with external translation or protection checks. |
+| PREDICT | Last-taken tagged target table. The guess selects an early cache lookup. Mispredictions refetch at the resolved PC, speculative addresses never reach the external port. In uncached mode the predictor still trains and exposes counters but cannot accelerate fetch. |
+| A | Decode LR/SC and AMOs. Requires external atomic memory service. |
+| F, D | External FpUnit must validate expanded encodings and FS before asserting fp_ok. D requires F and a 64-bit bus. |
+| SYSTEM | External privilege unit via sys, sys_ok and sys_data. ECALL reports cause 11 for mode adjustment by the privilege unit. |
+
+The integer sweep ties external services low. Tests of atomicity, floating
+point, privilege or Linux require their respective integrations. Configuration
+errors use Syl compile_error. On the baseline compiler a parameterized error
+can be deferred to an elaborated SystemVerilog time-zero diagnostic. The
+negative tests check that diagnostic as well.
+
+All signals are sampled before the rising edge. Reset is synchronous active
+high, with boot sampled on the first live edge. Instruction addresses are
+aligned to four bytes. Data addresses are exact, ds is log2(bytes), and
+wd/rdata are right justified. A transfer completes on valid and ready.
+Hold the response, including fault classification, at that edge. A failed
+store must have no external effect. Instruction and data page faults take
+precedence over access faults. A split fetch reports the faulting portion
+in tval while retaining pc at the first halfword.
+
+Drive redirect/target at a boundary for interrupts, during exception for
+synchronous traps, or with an accepted SYSTEM return. The boundary precedes
+a new instruction with no outstanding request. Keep redirect low while
+waiting for either bus. Invalidate on address space changes. Retirement
+has two lanes, pc/insn are the original instruction, expanded supplies the
+32-bit execution encoding and rd=0 means no integer write. Trap outputs
+remain asserted until redirected or reset.
