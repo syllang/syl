@@ -1,0 +1,24 @@
+use source_test.Reader
+use source_test.shared_pair
+
+@assembly
+@offer(read, fallback, 2, 5)
+@offer(read, selected, shared_pair)
+@offer(read, single, 1, 0)
+@request(read, left.data)
+@request(read, right.data)
+@depends(output_a, read)
+@depends(output_b, read)
+@offer(output_a, left.value)
+@offer(output_b, right.value)
+@request(output_a, a)
+@request(output_b, b)
+cell Pair(selected: in UInt<8>, fallback: in UInt<8>, single: in UInt<8>,
+          a: out UInt<8>, b: out UInt<8>) {
+    signal read_left: UInt<8>
+    signal read_right: UInt<8>
+    signal out_left: UInt<8>
+    signal out_right: UInt<8>
+    let left = place Reader<8>(data: read_left, value: out_left)
+    let right = place Reader<8>(value: out_right, data: read_right)
+}
