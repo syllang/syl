@@ -1,4 +1,5 @@
 mod api;
+mod assembly;
 mod completion_context;
 mod diagnostics;
 #[cfg(test)]
