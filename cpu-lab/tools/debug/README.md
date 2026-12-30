@@ -65,6 +65,13 @@ For a B installation add `--profile profiles/b/v0.profile` and set
             "signal":"V0_0.V0Units_0.KillableMulLo_0.rsp_value"}]}
 ```
 
+For B, the debug instance covers the entire generated `src` directory,
+including reserved decoders used during installation. Pass that directory
+as the simulation input, with `--package-root` pointing to the same
+directory and `--instance` naming the debug instance. Keep `--source`
+pointing to `top.syl` for the editor. This keeps the CLI and editor source
+sets identical even if the top omits an import.
+
 The installer verifies its own build, lock and generator. The plan
 provides the decode, package version, circuit, schedule, chosen and
 rejected providers. Origin positions are relative to the profile

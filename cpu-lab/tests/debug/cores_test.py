@@ -103,7 +103,7 @@ def run_core(temp, name, native):
         top = "B" + name
     options = ["--root", root, "--source", source, "--bindings", binding, "--out", out, *extra]
     saved = cli("capture", "--top", top, *options)
-    sim = Simulation(root, source, out)
+    sim = Simulation(root, source if native else root, out)
     try:
         actual = list(run_sim(sim, words, isa == "rv32"))
     finally:

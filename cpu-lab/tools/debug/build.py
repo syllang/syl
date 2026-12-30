@@ -40,8 +40,11 @@ def fingerprint(value):
 
 def run(args, command, *options):
     resources = [x for r in args.resource for x in ("--resource", r)]
+    # A generated package includes reserved decoders used by the installer
+    # even if the emitted top never imports them. Match the editor's roots.
+    inputs = args.root if args.profile else args.source
     return subprocess.check_output(
-        [args.sylc, command, "--package-root", args.root, args.source, *resources, *options],
+        [args.sylc, command, "--package-root", args.root, inputs, *resources, *options],
         cwd=args.root,
     )
 
