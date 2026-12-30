@@ -18,6 +18,7 @@ def run(args):
     candidate = out / "mutant"
     shutil.copytree(args.lab / "manual", candidate)
     binding = candidate / "bindings" / "v0.syl"
+    binding.chmod(binding.stat().st_mode | 0o600)
     text = binding.read_text()
     expression = "m_valid => m_value,"
     if text.count(expression) != 1:

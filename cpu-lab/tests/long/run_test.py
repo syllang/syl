@@ -67,6 +67,11 @@ def build(args, profile, root):
     top, core, params = PROFILES[profile]
     source = root / "src"
     shutil.copytree(args.binding, source, ignore=shutil.ignore_patterns("__pycache__"))
+    # copytree preserves permissions of a read-only installed SDK. Make
+    # only the new staging directories writable, leaving files untouched.
+    for folder, _, _ in os.walk(source):
+        path = Path(folder)
+        path.chmod(path.stat().st_mode | 0o700)
     for name in ("cores", "extensions", "packages"):
         # Generated bindings may include a copy of the common hardware.
         # Refuse a stale host or package instead of silently replacing it.
