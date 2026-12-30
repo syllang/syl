@@ -1292,6 +1292,7 @@ syl_query|field|syl_query::navigation::DocumentSymbolResult::selection_range|syl
 syl_query|field|syl_query::navigation::HoverResult::contents|String
 syl_query|field|syl_query::navigation::HoverResult::range|Option<syl_span::SourceRange>
 syl_query|function|syl_query::format_document|fn(snapshot: &syl_session::AnalysisSnapshot, uri: &syl_session::DocumentUri) -> Option<TextEditResult>
+syl_query|function|syl_query::hardware::inspection_target|fn(snapshot: &syl_session::AnalysisSnapshot, saved: &syl_session::instance::Instance) -> Result<syl_session::instance::Instance, syl_session::instance::InstanceError>
 syl_query|method|syl_query::navigation::DiagnosticPackage::name|fn(self: &Self) -> &str
 syl_query|method|syl_query::navigation::DiagnosticRelatedResult::message|fn(self: &Self) -> &str
 syl_query|method|syl_query::navigation::DiagnosticRelatedResult::range|fn(self: &Self) -> SourceRange
