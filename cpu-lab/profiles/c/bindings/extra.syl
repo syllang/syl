@@ -1,5 +1,22 @@
+use bindings.p0.p_extension
+use cores.ooo.base.p_base
+
 // P's optional two-source operation uses the existing ALU writeback slot.
 map p_two_read(w: UInt<32>) -> Bit = (w and 0xffff8000) eq 0xfc020000
 
 map p_execute(w: UInt<32>, lhs: UInt<32>, rhs: UInt<32>) -> UInt<32> =
     select priority { p_two_read(w) => lhs xor rhs, default => 0, }
+
+// The retirement probe uses the same predicate maps as execution. Its
+// classification has meaning only when the corresponding commit is valid.
+@assembly()
+@partition(decode, p_extension, p_base, 5)
+@disjoint(decode, p_two_read)
+@offer(retired_operation, decoded)
+@request(retired_operation, operation)
+cell PDecode(w: in UInt<32>, operation: out UInt<3>) {
+    signal decoded: UInt<3> := select priority {
+        p_two_read(w) => 6,
+        default => p_extension(w),
+    }
+}
