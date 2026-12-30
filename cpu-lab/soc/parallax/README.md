@@ -100,3 +100,49 @@ surrounding sentinels. It does not certify upstream behavior. On the pinned
 RTL the five-word case shows a response coincident with a flush application
 while the queue head continues to wait. The firmware also stresses two
 pending AGU outputs on a redirect. The diagnostic never edits upstream RTL.
+
+## Physical flow
+
+Use Vivado 2019.2 with Artix-7 support. Source its settings64.sh and keep
+sylc on PATH. Run the normalized simulation with the default divisor first.
+The following part is an exploratory target. The vendor IP recipes implement
+the documented ports, widths, 50 to 150 MHz clock ratio and six multiplier
+stages. They are independent configurations because the pinned project
+does not contain original XCI or PCB XDC files.
+
+```sh
+src="$PWD/cpu-lab/soc/parallax"
+tests="$PWD/cpu-lab/tests/psoc"
+work="$PWD/out"
+part=xc7a200tfbg676-2
+mkdir "$work/ip-run" "$work/device"
+(cd "$work/ip-run" && vivado -mode batch -source "$src/ip.tcl" -tclargs "$part" &&
+    bash "$tests/xsim_test.sh")
+(cd "$work/device" && vivado -mode batch -source "$src/implement.tcl" \
+    -tclargs "$part" "$work/ip-run" "$work/rtl")
+tclsh "$tests/constraints_test.tcl" "$work/rtl" "$work/device"
+```
+
+The IP run records property reports, XCI, DCP, and an XSim check of both
+vendor netlists. Device runs save synth, placement and route checkpoints,
+utilization, clock, timing, route and DRC reports. A zero exit in device
+mode only indicates that reports were produced. Inspect setup and hold,
+unconstrained paths and pin diagnostics. The exploratory target has no
+PCB timing or pin guarantees. No bitstream is generated.
+
+For a matched board, independently confirm the exact FPGA and speed grade,
+pin subset, bank voltages, SRAM access/hold requirements and board delays.
+Regenerate IP for that part, then append the absolute path to the verified
+board XDC as the fourth argument to implement.tcl in a fresh directory.
+The IP already provides the 50 MHz constraint. Check for duplicated clocks.
+The board gate checks pin assignment before placement, explicit input/output
+delays, critical DRC violations and routed setup/hold slack. Review async
+exceptions and pulse widths against the actual component data sheets.
+Archive the constraints, tool/IP manifest, routed reports, serial number,
+board revision, bitstream digest, firmware digest and timestamped duplex
+serial capture together. For field comparison the monitor expects direct
+TTL UART, 9600 8N1. Issue the bytes from host.hex in order after the TX
+byte count in each entry's upper 24 bits. Compare the response with
+expected.hex, preserving any extra bytes. Record actual memory readback
+separately. Board identification, programming and capture are outside
+these scripts.
