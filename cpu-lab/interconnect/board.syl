@@ -1,0 +1,62 @@
+use interconnect.client.BusClient
+use interconnect.fabric.AxiPair
+use interconnect.target.BoardTarget
+
+cell BusBoard<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    a_cmd_valid: in Bit, a_cmd_ready: out Bit, a_cmd_id: in UInt<8>, a_cmd_addr: in UInt<32>,
+    a_cmd_write: in Bit, a_cmd_data: in UInt<32>, a_cmd_mask: in UInt<4>,
+    a_rsp_valid: out Bit, a_rsp_ready: in Bit, a_rsp_id: out UInt<8>, a_rsp_data: out UInt<32>, a_rsp_err: out Bit,
+    b_cmd_valid: in Bit, b_cmd_ready: out Bit, b_cmd_id: in UInt<8>, b_cmd_addr: in UInt<32>,
+    b_cmd_write: in Bit, b_cmd_data: in UInt<32>, b_cmd_mask: in UInt<4>,
+    b_rsp_valid: out Bit, b_rsp_ready: in Bit, b_rsp_id: out UInt<8>, b_rsp_data: out UInt<32>, b_rsp_err: out Bit,
+    ram_valid: out Bit, ram_ready: in Bit, ram_bank: out Bit, ram_word: out UInt<20>,
+    ram_write: out Bit, ram_mask: out UInt<4>, ram_wdata: out UInt<32>,
+    ram_rdata: in UInt<32>, ram_err: in Bit,
+    tx_valid: out Bit, tx_ready: in Bit, tx_data: out UInt<8>,
+    rx_valid: in Bit, rx_ready: out Bit, rx_data: in UInt<8>,
+) {
+    let a = place BusClient<32, 32, 8, D, 4>(clk: clk, rst: rst,
+        cmd_valid: a_cmd_valid,
+        cmd_ready: a_cmd_ready,
+        cmd_id: a_cmd_id,
+        cmd_addr: a_cmd_addr,
+        cmd_write: a_cmd_write,
+        cmd_data: a_cmd_data,
+        cmd_mask: a_cmd_mask,
+        rsp_valid: a_rsp_valid,
+        rsp_ready: a_rsp_ready,
+        rsp_id: a_rsp_id,
+        rsp_data: a_rsp_data,
+        rsp_err: a_rsp_err)
+    let b = place BusClient<32, 32, 8, D, 4>(clk: clk, rst: rst,
+        cmd_valid: b_cmd_valid,
+        cmd_ready: b_cmd_ready,
+        cmd_id: b_cmd_id,
+        cmd_addr: b_cmd_addr,
+        cmd_write: b_cmd_write,
+        cmd_data: b_cmd_data,
+        cmd_mask: b_cmd_mask,
+        rsp_valid: b_rsp_valid,
+        rsp_ready: b_rsp_ready,
+        rsp_id: b_rsp_id,
+        rsp_data: b_rsp_data,
+        rsp_err: b_rsp_err)
+    let link = place AxiPair<32, 32, 8, D, 4, 9>(clk: clk, rst: rst, a: a, b: b)
+    place BoardTarget<9, D>(clk: clk, rst: rst, bus: link,
+        ram_valid: ram_valid,
+        ram_ready: ram_ready,
+        ram_bank: ram_bank,
+        ram_word: ram_word,
+        ram_write: ram_write,
+        ram_mask: ram_mask,
+        ram_wdata: ram_wdata,
+        ram_rdata: ram_rdata,
+        ram_err: ram_err,
+        tx_valid: tx_valid,
+        tx_ready: tx_ready,
+        tx_data: tx_data,
+        rx_valid: rx_valid,
+        rx_ready: rx_ready,
+        rx_data: rx_data)
+}
