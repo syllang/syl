@@ -10,7 +10,9 @@ import sys
 
 LAB = Path(os.getenv("CPU_LAB", Path(__file__).resolve().parents[2])).resolve()
 sys.path[:0] = [str(LAB), str(LAB / "tests"), str(LAB / "tools/matrix")]
-from sim import native, replay_sv, command, check
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sim import native, command, check
+from pin_test import checked_driver, check_row, replay_sv
 from oracle import Machine, frames
 import events
 
@@ -36,6 +38,7 @@ def image(seed):
     return words
 
 
+@checked_driver
 def drive(words):
     yield dict(rst=1)
     pos = 0
@@ -55,7 +58,7 @@ def drive(words):
         elif pos == len(words) and p['empty']:
             return
         else:
-            pos += sum(p[f'ready{i}'] and pins.get(f'valid{i}', 0) for i in (0, 1))
+            pos += sum(pins.get(f'valid{i}', 0) == 1 and p[f'ready{i}'] == 1 for i in (0, 1))
 
 
 def check_trace(trace, latency, rf):
@@ -65,13 +68,13 @@ def check_trace(trace, latency, rf):
     redirect = None
     records = [events.frame(0, inputs=trace[0]['drive'])]
     for row in trace[1:]:
+        check_row(row)
         t, p, pins = row['cycle'], row['pre'], row['drive']
-        check(all(type(v) is int for v in p.values()), 'unknown output', row)
         arch, debug = [], []
         check(bool(p['redirect']) == (redirect is not None), 'redirect timing', t)
         if p['redirect']:
             check(p['target'] == redirect, 'redirect target', t)
-            check(not any(p[x] for x in ['ready0', 'ready1', 'issue', 'wb', 'commit0',
+            check(not any(p[x] == 1 for x in ['ready0', 'ready1', 'issue', 'wb', 'commit0',
                                          'commit1', 'cmd_valid0', 'cmd_valid1']), 'flush leak', row)
             for tag in live:
                 debug.append(events.debug(tag % 4, str(tag), 'cancel'))
@@ -83,7 +86,7 @@ def check_trace(trace, latency, rf):
             redirect = None
             hits['redirect'] += 1
         for i in (0, 1):
-            if p[f'ready{i}'] and pins[f'valid{i}']:
+            if pins[f'valid{i}'] == 1 and p[f'ready{i}'] == 1:
                 tag = p[f'token{i}']
                 check(all(tag % 4 != old % 4 for old in live), 'slot busy', tag)
                 live[tag] = pins[f'insn{i}']

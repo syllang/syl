@@ -7,12 +7,15 @@ import sys
 
 LAB = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(LAB / 'tools/matrix'))
-from sim import native, replay_sv, command, check
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sim import native, command, check
+from pin_test import checked_driver, replay_sv
 
 CONFIG = {'ooo': ('P0', 0, None), 'ooo-sync': ('P0', 1, None),
           'ooo-wrap': ('P', 0, 1), 'ooo-p': ('P', 1, 30)}
 
 
+@checked_driver
 def resets(rf):
     # A younger add writes back while the head CFU is stalled. Its result
     # must not terminate protection, even when the CFU targets r0.
@@ -41,6 +44,7 @@ def resets(rf):
         check(sends == 1 and p['empty'], 'device did not drain')
 
 
+@checked_driver
 def hazards(rf):
     yield from resets(rf)
     yield dict(rst=1)

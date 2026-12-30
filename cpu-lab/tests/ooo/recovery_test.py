@@ -9,7 +9,9 @@ import sys
 
 LAB = Path(os.getenv("CPU_LAB", Path(__file__).resolve().parents[2])).resolve()
 sys.path[:0] = [str(LAB), str(LAB / "tests"), str(LAB / "tools/matrix")]
-from sim import native, replay_sv, command, check
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sim import native, command, check
+from pin_test import checked_driver, check_row, replay_sv
 from oracle import Machine
 
 
@@ -29,6 +31,7 @@ def program():
     return words
 
 
+@checked_driver
 def stimulus(words):
     yield dict(rst=1)
     index = 0
@@ -90,11 +93,11 @@ def verify(rows, words):
     stalled = None
     serial = 0
     for row in rows[1:]:
+        check_row(row)
         p, pins, t = row['pre'], row['drive'], row['cycle']
-        check(all(type(v) is int for v in p.values()), 'unknown', row)
         check(bool(p['redirect']) == (redirect is not None), 'redirect timing', t)
         if p['redirect']:
-            check(redirect == p['target'] and not any(p[k] for k in
+            check(redirect == p['target'] and not any(p[k] == 1 for k in
                   ('ready0', 'ready1', 'issue', 'wb', 'wake', 'commit0', 'commit1', 'consumed')),
                   'recovery leak', row)
             coverage['cancel'] += len(outstanding)

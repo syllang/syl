@@ -4,8 +4,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from recovery_test import Machine, check, replay
+from pin_test import checked_driver, check_row
 
 
+@checked_driver
 def drive(words):
     yield dict(rst=1)
     pos = 0
@@ -36,6 +38,7 @@ def verify(trace, words):
     live, completed = {}, {}
     count = writes = bypass = 0
     for row in trace[1:]:
+        check_row(row)
         t, p, pins = row['cycle'], row['pre'], row['drive']
         if p['redirect']:
             live.clear()

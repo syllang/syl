@@ -7,9 +7,12 @@ import sys
 
 LAB = Path(os.getenv("CPU_LAB", Path(__file__).resolve().parents[2])).resolve()
 sys.path.insert(0, str(LAB / 'tools/matrix'))
-from sim import native, replay_sv, command, check
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sim import native, command, check
+from pin_test import checked_driver, check_row, replay_sv
 
 
+@checked_driver
 def drive():
     yield dict(rst=1)
     # First accepted CFU is stalled. Reset the device during this stall.
@@ -32,6 +35,7 @@ def verify(trace):
     commits = []
     sends = [0, 0]
     for row in trace[1:]:
+        check_row(row)
         p = row['pre']
         for i in (0, 1):
             sends[i] += p[f'cmd_valid{i}'] and row['drive'][f'cmd_ready{i}']
