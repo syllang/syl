@@ -341,6 +341,37 @@ fn bundle_update_completion_and_rename_follow_the_base() {
 }
 
 #[test]
+fn assembly_endpoints_on_generic_placements_edit_port_and_call() {
+    use crate::AnalysisQueries;
+    let child = "cell Pass<W: nat>(x: in UInt<W>, y: out UInt<W>) { y := x }";
+    let top = "use child.Pass\n@assembly()\n@offer(k, stage.y)\n@request(k, result)\ncell Top(a: in UInt<8>, result: out UInt<8>) { signal b: UInt<8>\n let stage = place Pass<8>(x: a, y: b) }";
+    let (s, uris) = workspace(&[("child", child), ("top", top)]);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    let p = position(top, "y)");
+    let def = s.definition_at(&uris[1], p).unwrap();
+    assert_eq!(def.uri, uris[0]);
+    assert_eq!(def.range.start, position(child, "y: out"));
+    let edits = s.rename_at(&uris[1], p, "payload").unwrap().unwrap();
+    assert_eq!(edits.changes[&uris[0]].len(), 2);
+    assert_eq!(edits.changes[&uris[1]].len(), 2);
+    let completion = s.completions_at(&uris[1], p);
+    assert_eq!(
+        completion
+            .items
+            .iter()
+            .map(|i| i.label.as_str())
+            .collect::<Vec<_>>(),
+        ["y"]
+    );
+    let placement = position(top, "stage.y");
+    assert_eq!(
+        s.definition_at(&uris[1], placement).unwrap().range.start,
+        position(top, "stage =")
+    );
+    assert_eq!(s.references_at(&uris[1], placement, true).len(), 2);
+}
+
+#[test]
 fn update_labels_instantiate_generic_fields_in_maps_and_cells() {
     use crate::AnalysisQueries;
     let source = "bundle Flags { ready: Bit, fault: Bit }
