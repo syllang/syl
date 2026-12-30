@@ -21,6 +21,7 @@ syl-assembly build "$profile" "$out"
 syl-assembly verify "$profile" "$out"
 syl-assembly explain "$profile" rv.ADD4
 python3 -IB tests/assembly/assembly_test.py
+python3 -IB tests/assembly/decoder_test.py
 python3 -IB tools/matrix/run.py --candidate B --permutations 20 --out "$prefix/matrix"
 ```
 

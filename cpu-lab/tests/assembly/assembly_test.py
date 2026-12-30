@@ -31,7 +31,7 @@ def install(root):
     profiles = root / "profiles/b"
     shutil.copytree(LAB / "profiles/b", profiles)
     for lock in profiles.glob("*.lock"):
-        for source, digest in read(lock)["sources"].items():
+        for source in read(lock)["sources"]:
             dst = root / source
             if dst.exists():
                 continue
