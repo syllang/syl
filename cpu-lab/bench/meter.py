@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Run trusted, local comparison manifests and preserve each trial."""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import shutil
+import signal
+import subprocess
+import threading
+import time
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+
+
+def rank(samples, percentile):
+    return sorted(samples)[((len(samples) - 1) * percentile + 50) // 100]
+
+
+def measure(argv, cwd, folder, timeout, env=None):
+    """Read the specific child's Linux high-water RSS with wait4."""
+    folder.mkdir()
+    expired = threading.Event()
+    started = time.monotonic_ns()
+    with (folder / "stdout").open("wb") as stdout, (folder / "stderr").open("wb") as stderr:
+        try:
+            child = subprocess.Popen(
+                argv, cwd=cwd, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL,
+                start_new_session=True, env=env,
+            )
+        except OSError as error:
+            return {"error": str(error), "ok": False, "argv": argv}
+
+        def expire():
+            expired.set()
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+        timer = threading.Timer(timeout, expire)
+        timer.start()
+        try:
+            _, status, usage = os.wait4(child.pid, 0)
+            elapsed = time.monotonic_ns() - started
+            child.returncode = os.waitstatus_to_exitcode(status)
+        finally:
+            timer.cancel()
+            timer.join()
+    return {
+        "argv": argv,
+        "elapsed_ns": elapsed,
+        "peak_rss_kib": usage.ru_maxrss,
+        "returncode": child.returncode,
+        "timed_out": expired.is_set(),
+        "ok": child.returncode == 0 and not expired.is_set(),
+        "loadavg": os.getloadavg(),
+        "stdout_bytes": (folder / "stdout").stat().st_size,
+        "stdout_sha256": digest(folder / "stdout"),
+        "stderr_sha256": digest(folder / "stderr"),
+    }
+
+
+def files(root, relative_paths):
+    inventory = {}
+    for relative in relative_paths:
+        source = root / relative
+        if not source.resolve().is_relative_to(root):
+            raise ValueError(f"input escapes root: {relative}")
+        entries = sorted(source.rglob("*")) if source.is_dir() else [source]
+        for path in entries:
+            if path.is_symlink():
+                raise ValueError(f"symlink in input inventory: {path}")
+            if path.is_file():
+                inventory[str(path.relative_to(root))] = digest(path)
+            elif not path.is_dir():
+                raise ValueError(f"unavailable input: {path}")
+    if not inventory:
+        raise ValueError("empty input inventory")
+    return inventory
+
+
+def host():
+    cpu_info = Path("/proc/cpuinfo").read_text().splitlines()
+    return {
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "cpu": next(line.partition(":")[2].strip() for line in cpu_info if line.startswith("model name")),
+        "affinity": sorted(os.sched_getaffinity(0)),
+        "environment": {
+            name: os.environ.get(name) for name in (
+                "PATH", "LANG", "RUSTUP_TOOLCHAIN", "RAYON_NUM_THREADS",
+                "YOSYS_MAX_THREADS", "CARGO_BUILD_JOBS",
+            )
+        },
+    }
+
+
+def executable(argv, root):
+    name = argv[0]
+    path = root / name if "/" in name else shutil.which(name)
+    if path is None or not Path(path).is_file():
+        raise ValueError(f"unavailable executable: {name}")
+    resolved = Path(path).resolve()
+    return {"path": str(resolved), "sha256": digest(resolved)}
+
+
+def materialize(source, target, inventory):
+    target.mkdir()
+    for relative, expected in inventory.items():
+        dest = target / relative
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / relative, dest)
+        if digest(dest) != expected:
+            raise ValueError(f"input changed after registration: {relative}")
+
+
+def validate_metrics(values, required):
+    return all(
+        type(values.get(key)) in (int, float)
+        and math.isfinite(values[key])
+        and (values[key] >= 0 or key == "worst_slack_ns")
+        for key in required
+    )
+
+
+def trial(root, folder, workload, variant, inventory):
+    folder.mkdir()
+    workspace = folder / "inputs"
+    materialize(root, workspace, inventory)
+    argv = [value.replace("{inputs}", str(workspace)) for value in variant["argv"]]
+    env = dict(os.environ, **variant.get("env", {}))
+    run_folder = folder / "run"
+    try:
+        checked_executable = executable(variant["argv"], root)
+        argv[0] = checked_executable["path"]
+        row = measure(argv, workspace, run_folder, workload["timeout_s"], env)
+        row["executable"] = checked_executable
+    except (OSError, ValueError) as error:
+        row = {"error": str(error), "argv": argv, "ok": False}
+    if row["ok"]:
+        try:
+            output = (run_folder / "stdout").read_bytes()
+            if any(token.encode() not in output for token in workload.get("stdout_contains", [])):
+                raise ValueError("required output token missing")
+            checks = workload.get("file_contains", {})
+            outputs = sorted(
+                set(workload.get("outputs", [])) | set(workload.get("equal_outputs", [])) | set(checks)
+            )
+            row["outputs"] = files(workspace, outputs) if outputs else {}
+            for path, tokens in checks.items():
+                if path not in row["outputs"] or any(
+                    token.encode() not in (workspace / path).read_bytes() for token in tokens
+                ):
+                    raise ValueError(f"required token missing from {path}")
+            if workload.get("required_metrics"):
+                metrics = json.loads((workspace / "metrics.json").read_bytes())
+                if not validate_metrics(metrics, workload["required_metrics"]):
+                    raise ValueError("missing or invalid scenario metrics")
+                row["metrics"] = metrics
+        except (OSError, ValueError, AttributeError) as error:
+            row.update(ok=False, error=str(error))
+    write_json(folder / "trial.json", row)
+    return row
+
+
+def stats(rows):
+    good = [row for row in rows if row["ok"]]
+    result = {"successful": len(good), "failed": len(rows) - len(good)}
+    if good:
+        durations = [row["elapsed_ns"] for row in good]
+        result.update(
+            p50_ms=rank(durations, 50) / 1e6,
+            p95_ms=rank(durations, 95) / 1e6,
+            peak_rss_kib=max(row["peak_rss_kib"] for row in good),
+        )
+    return result
+
+
+def run_case(root, output, workload, manifest_variants):
+    variants = workload["variants"]
+    if not variants or set(variants) - set(manifest_variants):
+        raise ValueError("missing or unregistered case variant")
+    minimum = 21 if workload["kind"] == "short" else 7
+    count = workload.get("count", minimum)
+    if type(count) is not int or count < minimum:
+        raise ValueError("too few samples for registered workload")
+    inventory = files(root, workload["inputs"])
+    output.mkdir()
+    write_json(output / "inputs.json", inventory)
+    names = sorted(variants)
+    samples = {name: [] for name in names}
+    for index in range(count):
+        pivot = index % len(names)
+        for name in names[pivot:] + names[:pivot]:
+            samples[name].append(
+                trial(root, output / f"{index + 1:03d}-{name}", workload, variants[name], inventory)
+            )
+
+    summary = {name: stats(rows) for name, rows in samples.items()}
+    comparable = True
+    for path in workload.get("equal_outputs", []):
+        hashes = {row["outputs"].get(path) for rows in samples.values() for row in rows if row["ok"]}
+        comparable &= len(hashes) == 1 and None not in hashes
+
+    reruns = {}
+    reference = workload.get("reference")
+    if reference:
+        baseline = summary[reference]
+        for name, result in summary.items():
+            if name == reference or result["failed"] or baseline["failed"]:
+                continue
+            deltas = {
+                key: (result[key] / baseline[key] - 1) * 100
+                for key in ("p50_ms", "peak_rss_kib") if baseline[key] > 0
+            }
+            if any(delta > 15 for delta in deltas.values()):
+                reruns[name] = deltas
+
+    exceeded = {
+        name: [key for key, cap in workload.get("caps", {}).items() if result.get(key, math.inf) > cap]
+        for name, result in summary.items()
+    }
+    return {
+        "statistics": summary,
+        "equal_outputs": comparable,
+        "over_budget": exceeded,
+        "rerun_required": reruns,
+        "ok": comparable and not any(exceeded.values()) and not reruns
+        and not any(result["failed"] for result in summary.values()),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--root", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    root = args.root.resolve()
+    manifest = json.loads(args.manifest.read_bytes())
+    if manifest["version"] != 1:
+        parser.error("unsupported measurement manifest version")
+    names = list(manifest["workloads"]) + list(manifest["variants"])
+    if any(not name or not all(c.isascii() and (c.isalnum() or c in "_-") for c in name) for name in names):
+        parser.error("case and variant names must be ASCII letters, digits, underscores or hyphens")
+    output = args.output.resolve()
+    output.mkdir(parents=True)
+    write_json(output / "manifest.json", manifest)
+    write_json(output / "host.json", host())
+    results = {}
+    for name, workload in manifest["workloads"].items():
+        results[name] = run_case(root, output / name, workload, manifest["variants"])
+        write_json(output / "summary.json", results)
+    return 0 if results and all(row["ok"] for row in results.values()) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
