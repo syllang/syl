@@ -30,6 +30,31 @@ def read_filelist(folder):
     return b"\n".join(inputs)
 
 
+
+def comparable_trace(rows):
+    # The public matrix audit uses these same transfer validity guards. Preserve
+    # every raw sample in native.jsonl/rtl/sv.jsonl for debugging.
+    validity = {
+        "mul_tag": "mul_done",
+        "req_id": "req_valid",
+        "req_data": "req_valid",
+        "req_addr": "req_valid",
+        "req_write": "req_valid",
+    }
+    normalized = []
+    for row in rows:
+        result = {**row}
+        for phase in ("pre", "post"):
+            sample = row[phase]
+            result[phase] = {
+                signal: value for signal, value in sample.items()
+                if sample.get(validity.get(signal)) != 0
+            }
+        if row["cycle"] == 0:
+            result["pre"] = {}
+        normalized.append(result)
+    return normalized
+
 def authored_paths(lab, out, candidate, stem):
     if candidate == "A":
         return [lab / "manual/bindings" / (("d" if stem == "dma" else stem) + ".syl")]
@@ -88,9 +113,9 @@ def evaluate(lab, out, candidate, host, variant, route=False):
     if observed_metrics != expected_metrics:
         raise ValueError("native and emitted RTL evidence diverged")
 
-    # Native/RTL equality was checked before discarding the unsampled pre-reset row.
+    # Native/RTL equality was already checked on the entire active trace.
     write_json(out / "comparison.json", {
-        "observations": actual[1:],
+        "observations": comparable_trace(actual),
         "architecture": observed_metrics,
     })
     t = monotonic_ns()
