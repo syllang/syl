@@ -41,7 +41,12 @@ one execution thread, zero initialization, assertions enabled and no tracing.
 `SIM_BUILD_JOBS` sets build parallelism only. `v2` keeps the historical
 optimization flags and the installed Makefile's OPT_FAST. It uses the same new
 instrumented runner as the other builds. `os`, `o3` and `lto` explicitly set
-OPT_FAST to -Os, -O3 and -O3 -flto respectively. Check actual flag order in
+OPT_FAST to -Os, -O3 and -O3 -flto respectively. The os build also sets
+-CFLAGS to -Os. In the V2 toolchain Verilator 5.053 prepends OPT_FAST to
+the generated model's compiler arguments but appends it for the runner.
+This makes v2 effectively -O3 for generated code and -Os for the runner.
+Inspect manifest.optimization_flags per translation unit before comparing
+variants. Treat identical effective builds as a single candidate. Check actual flag order in
 `build.log` and tool versions, hashes and effective OPT_FAST in `manifest.json`.
 With GCC, `pgo` requires an independent workload in `SIM_TRAIN_IMAGES`.
 The generator must shut down cleanly before `SIM_TRAIN_LIMIT` (default

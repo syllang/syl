@@ -14,6 +14,20 @@ from verify_inputs import HERE, check, digest
 OPT = {'v2': None, 'os': '-Os', 'o3': '-O3', 'lto': '-O3 -flto', 'pgo': '-O3'}
 
 
+def optimization_flags(log):
+    """Capture flags in compiler order. The last -O flag wins in GCC."""
+    result = {}
+    for line in log.splitlines():
+        if ' -c ' not in line or '.cpp' not in line:
+            continue
+        argv = shlex.split(line)
+        flags = [token for token in argv if token.startswith('-O')]
+        for token in argv:
+            if token.endswith('.cpp') and flags:
+                result[Path(token).name] = {'order': flags, 'effective': flags[-1]}
+    return result
+
+
 def build(args):
     lab = args.cpu_lab.resolve()
     root = args.build.resolve()
@@ -41,7 +55,10 @@ def build(args):
          '--param', f'CACHE={args.cache}', '--param', 'EXT=false', '--param', 'F=false',
          '--param', 'D=false', '--out-dir', 'rtl', lab / 'cores/privileged/system.syl'])
     frontend_ns = time.monotonic_ns() - start
-    flags = f'-O3 -march=native -std=c++17 -DSIM_CACHE={int(args.cache == "true")}'
+    # Some Verilator Makefiles prepend OPT_FAST for the model but append
+    # it for user code. Specify -Os in both places for a genuine size build.
+    optimization = '-Os' if args.variant == 'os' else '-O3'
+    flags = f'{optimization} -march=native -std=c++17 -DSIM_CACHE={int(args.cache == "true")}'
     ldflags = '-lcrypto'
     if args.variant == 'lto':
         flags += ' -flto'
@@ -94,11 +111,13 @@ def build(args):
     run([*make, '-j', jobs], obj)
     build_ns = time.monotonic_ns() - start
 
+    build_log = log.read_text()
     manifest = {
         'engine': 'verilator', 'variant': args.variant, 'training': training, 'cache': args.cache == 'true',
         'compiler': version(*shlex.split(cxx)), 'cxx': cxx, 'opt_fast': opt_fast,
         'verilator': version('verilator'), 'sylc': version(sylc), 'host': platform.platform(),
-        'unoptflat': log.read_text().count('%Warning-UNOPTFLAT'),
+        'optimization_flags': optimization_flags(build_log),
+        'unoptflat': build_log.count('%Warning-UNOPTFLAT'),
         'assertions': True, 'trace': False, 'threads': 1, 'init': 'zero',
         'clock_hz': 100000000, 'commands': commands, 'build_ns': build_ns,
         'frontend_ns': frontend_ns, 'rtl': hashes, 'runner_sha256': digest(runner),

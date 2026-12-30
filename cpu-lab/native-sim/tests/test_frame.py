@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from build_verilator import optimization_flags
 from compare import COMMON, compare
 from verify_inputs import check
 
@@ -58,6 +59,13 @@ class FrameTests(unittest.TestCase):
         (self.right / 'chunks.txt').write_text('')
         with self.assertRaises(ValueError):
             compare(self.left, self.right)
+
+    def test_make_flag_order(self):
+        result = optimization_flags(
+            "g++ -Os -O3 -march=native -c VSystemCore.cpp\n"
+            "g++ -O3 -march=native -Os -c -o verilator.o /tmp/verilator.cpp\n")
+        self.assertEqual(result['VSystemCore.cpp']['effective'], '-O3')
+        self.assertEqual(result['verilator.cpp']['effective'], '-Os')
 
     def test_lock(self):
         manifest = self.right / 'lock'
