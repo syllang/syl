@@ -187,3 +187,100 @@ fn constant_and_or_masks_do_not_hide_observed_changes() {
         assert_eq!(plane[4], 0x8f);
     });
 }
+
+#[test]
+fn request_closure_includes_gather_and_preserves_deferred_fanout() {
+    // One operation per group, all in a single bitmap word. The address
+    // producer has no dynamic users, yet is essential in the request pass.
+    let ops = [
+        Op::Copy(1, 0),
+        Op::Gather {
+            dst: 2,
+            base: 7,
+            depth: 2,
+            address: 1,
+        },
+        Op::Copy(3, 2),
+        Op::Copy(4, 2),
+        Op::Copy(5, 6),
+    ];
+    let live = [0, 0, 0, !0, !0, !0, 0, 0, 0];
+    let mut req = [0; 9];
+    req[3] = !0;
+    let plan = plan::build(&ops, &live, config(true)).unwrap();
+    let (request, full, end) = pending::schedules(&plan, &req, true).unwrap();
+    assert_eq!(request.served, [0b111]);
+    let mut module = JITModule::new(JITBuilder::new(default_libcall_names()).unwrap());
+    assert_eq!(module.target_config().pointer_type(), I64);
+    let options = JitStepOptions {
+        sparse: true,
+        bits: true,
+        pending: true,
+        count_pending: true,
+        ..Default::default()
+    };
+    let [r, f] = [&request, &full].map(|s| {
+        emit_phase(
+            &mut module,
+            &mut 0,
+            &plan,
+            live.len(),
+            options,
+            false,
+            Some(s),
+        )
+        .unwrap()
+    });
+    module.finalize_definitions().unwrap();
+    let mut plane = vec![0u64; end];
+    type Run = unsafe extern "C" fn(*mut u64) -> u64;
+    let settle = |id, plane: &mut [u64]| {
+        assert_eq!(plane.len(), end);
+        // SAFETY: both entries use the same checked plane, including RAM
+        // words 7..9 and the complete instrumentation tail, with the host ABI.
+        unsafe {
+            let run = std::mem::transmute::<*const u8, Run>(module.get_finalized_function(id));
+            assert_eq!(run(plane.as_mut_ptr()), u64::MAX);
+        }
+    };
+    plane[7] = 10;
+    plane[8] = 20;
+    plane[6] = 9;
+    settle(r, &mut plane);
+    assert_eq!(&plane[3..6], &[10, 0, 0]);
+    settle(f, &mut plane);
+    assert_eq!(&plane[3..6], &[10, 10, 9]);
+    assert_eq!(&plane[end - 6..], &[5, 3, 1, 3, 3, 1]);
+
+    // Same-address write between edges and an independent non-request input.
+    plane[7] = 11;
+    plane[6] = 7;
+    settle(r, &mut plane);
+    settle(r, &mut plane);
+    assert_eq!(&plane[3..6], &[11, 10, 9]);
+    settle(f, &mut plane);
+    assert_eq!(&plane[3..6], &[11, 11, 7]);
+
+    // Response changes the address. A second request must see the new RAM
+    // value, and restoring the original address must wake the first group.
+    plane[0] = 1;
+    settle(r, &mut plane);
+    assert_eq!(plane[3], 20);
+    plane[0] = 0;
+    settle(f, &mut plane);
+    assert_eq!(&plane[3..6], &[11, 11, 7]);
+    plane[0] = 7;
+    settle(r, &mut plane);
+    assert_eq!(plane[3], 0);
+    settle(f, &mut plane);
+    assert_eq!(plane[4], 0);
+
+    // Restart and enter through full settle with no preceding request.
+    plane.fill(0);
+    plane[7] = 33;
+    settle(f, &mut plane);
+    assert_eq!(&plane[3..6], &[33, 33, 0]);
+    assert_eq!(&plane[end - 6..], &[5, 3, 1, 0, 5, 0]);
+    // SAFETY: neither entry will be invoked again.
+    unsafe { module.free_memory() }
+}
