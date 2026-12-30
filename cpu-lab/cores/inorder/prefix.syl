@@ -18,3 +18,8 @@ cell Prefix<DUAL: bool = true>(
         grant1 := 0
     }
 }
+
+// The package validators and both hosts use this RV32 base predicate.
+map simple(i: UInt<32>) -> Bit =
+    ((i and 0x707f) eq 0x13) or
+    ((i and 0xbe00707f) eq 0x33)

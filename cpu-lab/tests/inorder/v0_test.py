@@ -41,12 +41,14 @@ class Sim:
     def __init__(self, args, params, name):
         cmd = [args.sylc, 'sim', '--interactive', '--fail-on-x',
                '--package-root', str(args.bindings_root.resolve()),
-               'cores/inorder/v0.syl', '--top', args.top]
+               getattr(args, 'source', 'cores/inorder/v0.syl'), '--top', args.top]
         for k, v in params.items():
             cmd.extend(['--param', f'{k}={str(v).lower()}'])
+        self.cmd = cmd
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  text=True, cwd=LAB)
+                                  text=True, cwd=getattr(args, 'cwd', LAB))
         hello = json.loads(self.p.stdout.readline())
+        self.ports = hello["ports"]
         self.outputs = [p['name'] for p in hello['ports'] if p['direction'] == 'out']
         self.defaults = {p['name']: 0 for p in hello['ports']
                          if p['direction'] == 'in' and not p['clock']}

@@ -1,4 +1,5 @@
 use cores.inorder.prefix.Prefix
+use cores.inorder.prefix.simple
 use bindings.v0.V0Units
 
 bundle Slot {
@@ -66,8 +67,7 @@ cell ReadOperand<RF: nat, BYPASS: bool>(
     }
 }
 
-map immediate(i: UInt<32>) -> Bit = (i and 0x707f) eq 0x13
-map simple(i: UInt<32>) -> Bit = immediate(i) or ((i and 0xbe00707f) eq 0x33)
+map immediate(i: UInt<32>) -> Bit = simple(i) and not i[5]
 map src_b(i: UInt<32>) -> UInt<5> =
     select priority { immediate(i) => 0, default => i[24:20], }
 map alu(i: UInt<32>, x: UInt<32>, y: UInt<32>) -> UInt<32> =
@@ -170,11 +170,11 @@ cell V0<LATENCY: nat = 1, RF: nat = 0, DUAL: bool = true, BYPASS: bool = true, A
         va: va, a: first, vb: vb, b: second,
     )
 
-    // With only the secondary ADD4 installation, steer a head custom
-    // instruction there. Never grant that physical unit twice.
+    // Probe the other lane when the primary decoders decline the head
+    // instruction. The binding owns all extension encodings.
     signal steer: Bit
-    if !ADD0 && ADD1 && DUAL {
-        steer := (insn0[6:0] eq 0x0b) and (insn0[14:12] eq 0)
+    if ADD1 && DUAL {
+        steer := not (simple(insn0) or mul or div or cfu0 or cfu1 or add0)
     } else {
         steer := 0
     }
