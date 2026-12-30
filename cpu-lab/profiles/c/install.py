@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 
 HERE = Path(__file__).resolve().parent
@@ -31,33 +32,36 @@ def save(path, value):
 
 def install(root, lab, profile, override):
     relative, top = PROFILES[profile]
+    origins = {}
+
+    def stage(path, target, *, readonly=True):
+        dest = root / target
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, dest)
+        origins[dest.relative_to(root).as_posix()] = path.resolve()
+        if readonly:
+            dest.chmod(0o444)
+
     deps = (["dma/dma.syl"] if profile == "D" else
             ["extensions/fx.syl", "packages/mul/killable_mul_lo.syl"])
     manifest = ['schema_version=1', '[paths]', 'workspace_roots=["src"]', '[dependencies]']
     for source in deps:
         package = source.split("/")[0]
         manifest.append(f'{package}={{path="vendor/{package}", version="1.0.0"}}')
-        target = root / "vendor" / source
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(lab / source, target)
-        target.chmod(0o444)
+        stage(lab / source, Path("vendor") / source)
         pin = root / "vendor" / package / "syl.toml"
         pin.write_text(f'schema_version=1\n[project]\nname="{package}"\nversion="1.0.0"\n')
         pin.chmod(0o444)
     (root / "syl.toml").write_text("\n".join(manifest) + "\n")
-    (root / "src/bindings").mkdir(parents=True)
     binding = Path("bindings") / (profile.lower() + ".syl")
-    shutil.copyfile(override or HERE / binding, root / "src" / binding)
+    stage(override or HERE / binding, Path("src") / binding, readonly=False)
     source = Path("src") / relative
     if profile != "D":
-        (root / source).parent.mkdir(parents=True)
-        shutil.copyfile(lab / relative, root / source)
-        (root / source).chmod(0o444)
+        stage(lab / relative, source)
     if profile == "V0":
         prefix = Path("cores/inorder/prefix.syl")
-        shutil.copyfile(lab / prefix, root / "src" / prefix)
-        (root / "src" / prefix).chmod(0o444)
-    return str(source), top
+        stage(lab / prefix, Path("src") / prefix)
+    return str(source), top, origins
 
 
 def portable(value, root):
@@ -90,14 +94,24 @@ def sources(root):
 def build(args):
     root = args.out.resolve()
     root.mkdir(parents=True)
-    source, top = install(root, args.lab, args.profile, args.binding)
+    source, top, origins = install(root, args.lab, args.profile, args.binding)
     sylc = Path(shutil.which(os.environ.get("SYLC", "sylc")) or "sylc").resolve()
 
     compiler_hash = digest(sylc)
 
     def run(*argv):
-        return subprocess.run([sylc, *argv], cwd=root, check=True,
-                              stdout=subprocess.PIPE, text=True).stdout
+        process = subprocess.run([sylc, *argv], cwd=root, capture_output=True, text=True)
+        for line in process.stderr.splitlines():
+            # Preserve both primary and related locations on the editable originals.
+            location = line.lstrip()
+            if location.startswith("--> "):
+                name, sep, position = location[4:].partition(":")
+                if sep and name in origins:
+                    line = f"  --> {origins[name]}:{position}"
+            print(line, file=sys.stderr)
+        if process.returncode:
+            raise SystemExit(process.returncode)
+        return process.stdout
 
     expected = None
     if args.verify:
@@ -161,4 +175,7 @@ if __name__ == "__main__":
     parser.add_argument("--param", action="append", default=[])
     parser.add_argument("--binding", type=Path, help="edited Syl source for this installation")
     parser.add_argument("--verify", type=Path, help="prior assembly.json with sibling syl.lock")
-    build(parser.parse_args())
+    try:
+        build(parser.parse_args())
+    except (OSError, ValueError) as error:
+        raise SystemExit(str(error)) from None

@@ -72,6 +72,27 @@ def run_case(args, case, profile, params):
         if profile == "D":
             subprocess.run([sys.executable, "-IB", HERE / "lsp_test.py", root], check=True)
             stale_checks(root, replay, compiler, source)
+            edit_checks(root, install, source)
+
+
+def edit_checks(root, install, source):
+    original = (root / source).read_text()
+    edited = root.parent / "ChangedDma.syl"
+    edited.write_text(original.replace("fabric.", "copy_engine.").replace(
+        "let fabric =", "let copy_engine ="))
+    custom = root.with_name(root.name + "-edited")
+    subprocess.run([*install, "--out", custom, "--binding", edited], check=True)
+    record = json.loads((custom / "assembly.json").read_text())
+    assert all(edge["src"].startswith("copy_engine.")
+               for edge in record["hierarchy"][0]["assembly"])
+    edited.write_text(original.replace("@assembly()",
+                                       "@assembly()\n@offer(memory_address, fabric.req_data)"))
+    bad = root.with_name(root.name + "-conflict")
+    check = subprocess.run([*install, "--out", bad, "--binding", edited],
+                           capture_output=True, text=True)
+    assert check.returncode and "Traceback" not in check.stderr, check
+    assert "ambiguous providers" in check.stderr and check.stderr.count(str(edited)) == 3, check
+    print("persistent edit and three original diagnostic locations passed", flush=True)
 
 
 def stale_checks(root, replay, compiler, source):

@@ -37,6 +37,28 @@ cell. The two operand services each admit two consumers. Reduce the
 declared capacity to one to see the conflicting requests. See
 [endpoint semantics](ENDPOINTS.md) for directions and priority.
 
+## Keeping an editor change
+
+For example, in a distribution containing the installed tools and the
+`cpu-lab` tree, use the following workflow from its root. Point `SYLC`
+and `SYL_LSP` at the supplied executables.
+
+```sh
+work=$(mktemp -d)
+installer=cpu-lab/profiles/c/install.py
+python3 -IB "$installer" --profile D --out "$work/dma"
+# Open $work/dma and rename fabric to copy_engine in src/bindings/d.syl.
+binding="$work/dma/src/bindings/d.syl"
+python3 -IB "$installer" --profile D --binding "$binding" --out "$work/edited"
+python3 -IB "$installer" --profile D --binding "$binding" --out "$work/replay" \
+  --verify "$work/edited/assembly.json"
+```
+
+Keep editing the file named by `--binding`. Its contents enter each new
+installation. Compiler errors during installation point back to that file
+and to the original dependency sources. The edited directory's old record
+will fail verification. Open the new project to inspect the new instance.
+
 ## Reading the record
 
 `assembly.json` contains a distinct `syl.nativeAssembly` schema version,
