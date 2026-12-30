@@ -30,28 +30,80 @@ def install(lab, profile, out, *extra, reject=None):
     return json.loads((out / "assembly.json").read_text())
 
 
-def reservations(lab, root):
+def reservations(lab, root, host):
+    root.mkdir()
     text = (lab / "profiles/c/bindings/v0.syl").read_text()
-    for name, opcode, widths in (("branch", 0x63, [0, 1]), ("store", 0x23, [0, 1, 2]),
-                                 ("load", 3, [0, 1, 2, 4, 5])):
-        for width in widths:
-            target = root / f"{name}-{width}"
-            source = target.with_suffix(".syl")
-            source.write_text(text.replace("0x02000033", hex(opcode | width << 12)))
-            install(lab, "V11", target, "--binding", source, reject="overlap")
-    # Lane one can supply ADD4 even when lane zero is absent.
-    target = root / "secondary"
-    source = target.with_suffix(".syl")
-    source.write_text(text.replace("is_add4(insn1)", "secondary_op(insn1)") +
-                      "\nmap secondary_op(w: UInt<32>) -> Bit = (w and 0x707f) eq 0x2003\n")
-    install(lab, "V11", target, "--binding", source, "--param", "ADD0=false", reject="overlap")
-    install(lab, "V11", root / "missing", "--param", "REQUIRE_ADD4=true",
-            "--param", "ADD0=false", "--param", "ADD1=false", reject="no enabled lane")
-    # Neither the unsigned word load nor the other branch conditions are
-    # implemented by this host. Do not accidentally reserve the whole opcode.
+    if host == "V11":
+        for name, opcode, widths in (("branch", 0x63, [0, 1]), ("store", 0x23, [0, 1, 2]),
+                                     ("load", 3, [0, 1, 2, 4, 5])):
+            for width in widths:
+                code = opcode | width << 12
+                for lane in (0, 1):
+                    target = root / f"{name}-{width}-lane{lane}"
+                    source = target.with_suffix(".syl")
+                    source.write_text(remap(text, lane, code))
+                    install(lab, host, target, "--binding", source, reject="overlap")
+                    error = target.with_suffix(".log").read_text()
+                    assert f"v11_{name}" in error and "custom_add" in error
+                    assert str(source) in error and "reserved.syl" in error
+    for name, encoding in (("add4", "0xb"), ("freeze", "0x100b"),
+                           ("cfu0", "0x200b"), ("cfu1", "0x0200200b")):
+        source = root / f"{name}.syl"
+        source.write_text(text.replace("0x02000033", encoding))
+        install(lab, host, root / name, "--binding", source, reject="overlap")
+    if host == "V11":
+        install(lab, host, root / "missing", "--param", "REQUIRE_ADD4=true",
+                "--param", "ADD0=false", "--param", "ADD1=false", reject="no enabled lane")
+    # Leave the unimplemented unsigned word load available.
     source = root / "outside.syl"
     source.write_text(text.replace("0x02000033", "0x6003"))
-    install(lab, "V11", root / "outside", "--binding", source)
+    install(lab, host, root / "outside", "--binding", source)
+
+
+def remap(text, lane, opcode):
+    old = f"is_add4(insn{lane})"
+    assert text.count(old) == 1
+    return (text.replace(old, f"custom_add(insn{lane})") +
+            f"\nmap custom_add(w: UInt<32>) -> Bit = (w and 0xfe00707f) eq {opcode:#x}\n")
+
+
+def reroute(lab, root, host):
+    source = root / "custom.syl"
+    text = (lab / "profiles/c/bindings/v0.syl").read_text()
+    # Reuse V11's LW encoding on V0. The V11 test above rejects the
+    # exact same downstream map on both lanes.
+    opcode = 0x2003 if host == "V0" else 0x2b
+    source.write_text(remap(text, 1, opcode))
+    flags = ["--binding", source, "--param", "ADD0=false"]
+    folder = root / "custom"
+    record = install(lab, host, folder, *flags)
+    # 255 and 1 produce zero with byte-wise addition but 256 with normal ADD.
+    # Issue the custom word at the head alongside a competing younger word.
+    # Finish with the same operands on the original, now uninstalled opcode.
+    words = [0x0ff00093, 0x00100113, 0x00208180 | opcode, 0x00700213, 0x0020828b]
+
+    def stimulus():
+        yield {"rst": 1}
+        index = 0
+        for _ in range(24):
+            pins = {"wb_ready": 1}
+            if index < len(words):
+                pins.update(v0=1, pc0=4 * index, insn0=words[index])
+                if index == 2:
+                    pins.update(v1=1, pc1=12, insn1=words[3])
+            row = yield pins
+            index += row["pre"]["take0"]
+
+    for rows in execute(folder, record, stimulus()):
+        events = [row["pre"] for row in rows[1:] if row["pre"]["retire"]]
+        assert [e["insn"] for e in events] == words
+        assert [e["pc"] for e in events] == [0, 4, 8, 12, 16]
+        assert [e["trap"] for e in events] == [0, 0, 0, 0, 1]
+        assert [e["data"] for e in events[:-1]] == [255, 1, 0, 7]
+        assert not any(row["pre"]["take1"] for row in rows[1:])
+    install(lab, host, root / "custom-replay", *flags, "--verify", folder / "assembly.json")
+    install(lab, host, root / "changed", "--verify", folder / "assembly.json",
+            reject="stale assembly instance")
 
 
 def word(rv, device, rd):
@@ -221,6 +273,9 @@ if __name__ == "__main__":
     sys.path.insert(0, str(lab / "tools/matrix"))
     out = args.out.resolve()
     out.mkdir(parents=True)
-    reservations(lab, out)
+    for host in ("V0", "V11"):
+        root = out / f"{host}-decode"
+        reservations(lab, root, host)
+        reroute(lab, root, host)
     for profile in ("V11", "P"):
         exercise(lab, profile, out / profile)

@@ -56,13 +56,22 @@ python3 -IB "$CPU_LAB/tests/native/system_test.py" --lab "$CPU_LAB" --out "$work
 python3 -IB "$CPU_LAB/tests/native/system_test.py" --lab "$CPU_LAB" --out "$work/faults" --recovery
 ```
 
-V11 uses the same `bindings/v0.syl` as V0. Both now reserve the V11 host
-encodings BEQ, BNE, LB, LH, LW, LBU, LHU, SB, SH and SW in both partitions.
-The masked predicates mirror the V11 host conditions. Update them alongside
-any host ISA change. The compiler checks the declared maps against the
-installed predicates. It cannot infer new host conditions from arbitrary
-expressions in the pipeline. The test tries every listed encoding and a
-collision on the secondary lane. `REQUIRE_ADD4=true` additionally requires
+Both RV hosts use the selectors in `bindings/v0.syl`. The V0 host checks
+the installed operations against ADDI, ADD and SUB. V11 adds a read-only
+`bindings/v11.syl` adapter. It checks both lanes against the same
+`cores/inorder/reserved.syl` maps used for BEQ, BNE, LB, LH, LW, LBU,
+LHU, SB, SH and SW in the host. A downstream change still uses
+`--binding path/to/v0.syl` for either host. In the V11 instance inspect
+`V11Units_0.units` for the execution units formerly under `V0Units_0`.
+Both new files participate in the source lock. Regenerate instances and
+probes when switching to this hierarchy.
+
+The test changes the ADD4 predicate on each lane to collide with every
+reserved V11 encoding. It also installs the secondary LW encoding as a
+byte-wise add on V0, where LW is available for custom use. A separate
+V11 secondary-only installation uses opcode 0x2b. Both exercises check
+retirement, removal of the old encoding and replay of the changed binding.
+`REQUIRE_ADD4=true` additionally requires
 an enabled route in V11. An absent CFU raises an illegal instruction trap
 there. P keeps its input ready low for that instruction.
 
