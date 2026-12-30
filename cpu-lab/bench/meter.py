@@ -95,6 +95,9 @@ def host():
     cpu_info = Path("/proc/cpuinfo").read_text().splitlines()
     return {
         "platform": platform.platform(),
+        "start_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "start_loadavg": os.getloadavg(),
+        "elapsed_boundary": "process launch to wait4 completion, before output validation",
         "python": platform.python_version(),
         "cpu": next(line.partition(":")[2].strip() for line in cpu_info if line.startswith("model name")),
         "affinity": sorted(os.sched_getaffinity(0)),

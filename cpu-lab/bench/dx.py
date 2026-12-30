@@ -147,10 +147,9 @@ def close(args, root, events, stage):
     for previous, following in zip(STAGES, STAGES[1:]):
         if following in boundaries:
             durations[previous] = (boundaries[following] - boundaries[previous]) / 1e9
-    for phase in ("implement", "repair"):
-        succeeded = passes(events, phase)
-        if succeeded:
-            durations[phase] = (succeeded[0]["monotonic_ns"] - boundaries[phase]) / 1e9
+    succeeded = passes(events, "implement")
+    if succeeded:
+        durations["implement"] = (succeeded[0]["monotonic_ns"] - boundaries["implement"]) / 1e9
     feedback = [
         row["elapsed_ns"] for row in events
         if row["kind"] == "feedback" and row["role"] == "warm" and row["ok"]
@@ -170,6 +169,7 @@ def close(args, root, events, stage):
             if row["monotonic_ns"] > faults[0]["monotonic_ns"]
         )
         durations["repair"] = (repair["monotonic_ns"] - faults[0]["monotonic_ns"]) / 1e9
+    internal_reads = [row for row in events if row["kind"] == "internal-read"]
     outcome = {
         "active_stage": stage,
         "recorded_at": now(),
@@ -179,7 +179,7 @@ def close(args, root, events, stage):
         "changed_files": changed,
         "duplicate_fact_count": args.duplicate_facts,
         "attested": sorted(set(args.attest)),
-        "internal_source_reads": [row for row in events if row["kind"] == "internal-read"],
+        "internal_source_reads": internal_reads,
         "manual_steps": [row for row in events if row["kind"] == "step"],
         "warm_feedback_samples": len(feedback),
         "warm_feedback_p95_ms": rank(feedback, 95) / 1e6 if feedback else None,
@@ -188,6 +188,7 @@ def close(args, root, events, stage):
             args.status == "pass" and stage == "repair" and passes(events, "implement")
             and has_repair and len(feedback) >= 21 and args.duplicate_facts == 0
             and set(args.attest) == set(ATTESTATIONS)
+            and not any(row.get("scheduler", False) for row in internal_reads)
         ),
     }
     write_json(args.folder / "result.json", outcome)
@@ -209,7 +210,9 @@ def main():
     perform.add_argument("--timeout", type=float, default=120)
     perform.add_argument("--role", choices=("ordinary", "oracle", "fault", "warm"), default="ordinary")
     perform.add_argument("argv", nargs=argparse.REMAINDER)
-    commands.add_parser("internal-read").add_argument("path")
+    read = commands.add_parser("internal-read")
+    read.add_argument("path")
+    read.add_argument("--scheduler", action="store_true")
     commands.add_parser("step").add_argument("description")
     end = commands.add_parser("close")
     end.add_argument("--status", choices=("pass", "fail", "blocked"), required=True)
@@ -228,7 +231,9 @@ def main():
     elif args.command == "close":
         return close(args, root, events, stage)
     elif args.command == "internal-read":
-        append(args.folder, {"kind": "internal-read", "stage": stage, "path": args.path})
+        append(args.folder, {
+            "kind": "internal-read", "stage": stage, "path": args.path, "scheduler": args.scheduler,
+        })
     elif args.command == "step":
         append(args.folder, {"kind": "step", "stage": stage, "description": args.description})
     return 0

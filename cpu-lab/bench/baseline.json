@@ -7,7 +7,7 @@
       "timeout_s": 30,
       "inputs": ["examples/mvp", "examples/std"],
       "file_contains": {"mvp.sv": ["module AlignedPipeline"]},
-      "outputs": ["mvp.sv"],
+      "equal_outputs": ["mvp.sv"],
       "variants": {
         "baseline": {
           "argv": ["sylc", "emit", "examples/mvp", "--std-root", "examples/std", "--out", "mvp.sv"]
