@@ -201,3 +201,31 @@ fn a_root_is_an_explicit_instance_boundary() {
     assert!(out.diagnostics()[0].message.contains("use place"));
     assert!(out.hwir().is_none());
 }
+
+#[test]
+fn installed_signature_resolves_named_and_positional_actuals() {
+    let src = FIXTURE
+        .replace("result, forwarded", "result, child.y")
+        .replace("data, payload", "data, child.x");
+    for call in [
+        src.clone(),
+        src.replace("x: payload, y: forwarded", "payload, forwarded"),
+    ] {
+        let tir = analyze(&call);
+        let full = HardwareCompiler::new().output_for_tir(&tir);
+        assert!(full.diagnostics().is_empty(), "{:?}", full.diagnostics());
+        let edges = full.metadata().unwrap().bindings();
+        assert_eq!(edges[0].dst, "child.x");
+        assert_eq!(edges[1].src, "child.y");
+    }
+    for (bad, reason) in [
+        ("child.x", "wrong direction"),
+        ("child.unknown", "unknown port"),
+        ("missing.y", "unknown installation"),
+    ] {
+        let tir = analyze(&src.replace("child.y", bad));
+        let err = freeze(tir.design(), None).unwrap_err();
+        assert!(err.diagnostic().message.contains(reason), "{err}");
+        assert!(!err.diagnostic().related.is_empty());
+    }
+}

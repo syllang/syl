@@ -1,9 +1,15 @@
 //! Type-checked declarations in an explicit cell scope. The allocator in
 //! elaboration only sees resolved local identities and literal policy values.
 use super::{BindingRef, TirDesign, TirType};
-use crate::{CompileError, TirError};
+use crate::{
+    ActualFormalBinder, CompileError, TirError,
+    ir::const_mir::assembly::{Limits, StaticEval},
+};
 use std::collections::BTreeMap;
-use syl_hir::{DefId, HirBodyExpr, HirExprNode, HirPortDirection, HirStmt, LocalId};
+use syl_hir::{
+    DefId, HirBodyExpr, HirExprNode, HirPortDirection, HirResolution, HirSignatureParam, HirStmt,
+    LocalId,
+};
 use syl_span::Span;
 
 #[derive(Clone, Debug)]
@@ -11,6 +17,8 @@ use syl_span::Span;
 pub struct Endpoint<'a> {
     pub key: &'a str,
     pub name: &'a str,
+    /// For an installed endpoint, the root-local place and its formal.
+    pub port: Option<(&'a str, &'a str)>,
     pub local: LocalId,
     pub ty: &'a TirType,
     pub at: Span,
@@ -54,9 +62,84 @@ fn literal(expr: &HirBodyExpr) -> Result<u32, CompileError> {
     ))
 }
 
+struct Installation<'a> {
+    at: Span,
+    declaration: Span,
+    ports: BTreeMap<&'a str, (&'a HirSignatureParam, &'a HirBodyExpr)>,
+}
+
+fn installations<'a>(
+    tir: &'a TirDesign,
+    owner: DefId,
+    stmts: &'a [HirStmt],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<BTreeMap<&'a str, Installation<'a>>, CompileError> {
+    let mut eval = StaticEval::new(tir, Limits::default(), cancelled);
+    let mut units = BTreeMap::new();
+    for stmt in stmts {
+        let (unit, expr) = match stmt {
+            HirStmt::Let {
+                name,
+                value: Some(expr),
+                ..
+            } => (Some(name.as_str()), expr),
+            HirStmt::Expr(expr) => (None, expr),
+            _ => continue,
+        };
+        let HirExprNode::Place { callee, args, .. } = &expr.node else {
+            continue;
+        };
+        let mut name = callee.as_ref();
+        while let HirExprNode::GenericApp { callee, .. } | HirExprNode::Group(callee) = &name.node {
+            name = callee;
+        }
+        let Some(HirResolution::Def(def)) = tir.hir().expr_resolutions().get(&name.id) else {
+            return Err(invalid(name.span, "expected resolved cell declaration"));
+        };
+        let decl = eval
+            .declaration(*def, expr.span)
+            .map_err(|e| invalid(e.span(), e.to_string()))?;
+        if decl.def() == owner {
+            return Err(CompileError::lowering_with_related(
+                TirError::InvalidAssembly {
+                    reason: "recursive placement".into(),
+                },
+                decl.at(),
+                [(decl.definition(), "assembly root".into())],
+            ));
+        }
+        let Some(unit) = unit else { continue };
+        let mut binder = ActualFormalBinder::new(decl.params());
+        let mut ports = BTreeMap::new();
+        for arg in args {
+            let formal = binder.resolve(unit, arg.name.as_deref(), arg.value.span)?;
+            ports.insert(formal.name.as_str(), (formal, &arg.value));
+        }
+        let installation = Installation {
+            at: decl.at(),
+            declaration: decl.definition(),
+            ports,
+        };
+        if let Some(previous) = units.insert(unit, installation) {
+            return Err(CompileError::lowering_with_related(
+                TirError::InvalidAssembly {
+                    reason: format!("duplicate installation {unit}"),
+                },
+                decl.at(),
+                [(previous.at, "first installation".into())],
+            ));
+        }
+    }
+    Ok(units)
+}
+
 impl TirDesign {
     /// No body traversal or endpoint allocation for an ordinary cell.
-    pub fn assembly(&self, owner: DefId) -> Result<Option<Scope<'_>>, CompileError> {
+    pub fn assembly(
+        &self,
+        owner: DefId,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Scope<'_>>, CompileError> {
         let Some(item) = self
             .hir()
             .callables()
@@ -108,6 +191,7 @@ impl TirDesign {
                 locals.insert(&name[..], (*id, None, *span));
             }
         }
+        let units = installations(self, owner, &item.body.stmts, cancelled)?;
         let mut scope = Scope::default();
         for attr in attrs {
             let args = &attr.args;
@@ -136,8 +220,58 @@ impl TirDesign {
                 }
             };
             let key = ident(&args[0])?;
-            let name = ident(&args[1])?;
             let at = args[1].span;
+            // Use the already type-checked actual from this instance. A
+            // generic port's type is concrete in the caller's own scope.
+            let (name, port, formal_span) =
+                if let HirExprNode::Field { base, field } = &args[1].node {
+                    let unit = ident(base)?;
+                    let Some(inst) = units.get(unit) else {
+                        return Err(CompileError::lowering_with_related(
+                            TirError::InvalidAssembly {
+                                reason: format!("unknown installation {unit}"),
+                            },
+                            at,
+                            [(root.span, "assembly scope".into())],
+                        ));
+                    };
+                    let Some(&(formal, actual)) = inst.ports.get(field.as_str()) else {
+                        return Err(CompileError::lowering_with_related(
+                            TirError::InvalidAssembly {
+                                reason: format!("unknown port {unit}.{field}"),
+                            },
+                            at,
+                            [
+                                (inst.at, "installed here".into()),
+                                (inst.declaration, "cell declaration".into()),
+                            ],
+                        ));
+                    };
+                    let expected = if offer.is_some() {
+                        HirPortDirection::Out
+                    } else {
+                        HirPortDirection::In
+                    };
+                    if formal.direction != expected {
+                        return Err(CompileError::lowering_with_related(
+                            TirError::InvalidAssembly {
+                                reason: format!("wrong direction for {unit}.{field}"),
+                            },
+                            at,
+                            [
+                                (formal.span, "formal port".into()),
+                                (actual.span, "actual connection".into()),
+                            ],
+                        ));
+                    }
+                    (
+                        ident(actual)?,
+                        Some((unit, field.as_str())),
+                        Some(formal.span),
+                    )
+                } else {
+                    (ident(&args[1])?, None, None)
+                };
             let Some(&(Some(local), direction, definition)) = locals.get(name) else {
                 return Err(CompileError::lowering_with_related(
                     TirError::InvalidAssembly {
@@ -152,7 +286,7 @@ impl TirDesign {
             } else {
                 HirPortDirection::Out
             };
-            if direction.is_some_and(|d| d != expected) {
+            if direction.is_some_and(|d| d != expected || port.is_some()) {
                 return Err(CompileError::lowering_with_related(
                     TirError::InvalidAssembly {
                         reason: format!("wrong direction for {name} in @{}", attr.name),
@@ -170,10 +304,11 @@ impl TirDesign {
             scope.endpoints.push(Endpoint {
                 key,
                 name,
+                port,
                 local,
                 ty,
                 at,
-                definition,
+                definition: formal_span.unwrap_or(definition),
                 offer,
             });
         }

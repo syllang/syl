@@ -6,7 +6,7 @@ use crate::{
     tir::TirDesign,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use syl_hir::{DefId, ExprId, HirExprNode, HirResolution, HirStmt, LocalId};
+use syl_hir::{DefId, ExprId, LocalId};
 use syl_sema::{
     ir::const_mir::assembly::{Limits, StaticError, StaticEval},
     tir::assembly::Endpoint,
@@ -30,6 +30,8 @@ struct Edge {
     owner: DefId,
     source: LocalId,
     target: LocalId,
+    source_name: String,
+    target_name: String,
     info: Binding,
 }
 
@@ -113,6 +115,13 @@ fn dependencies<'a>(
     Ok(())
 }
 
+fn display(endpoint: &Endpoint<'_>) -> String {
+    match endpoint.port {
+        Some((unit, port)) => format!("{unit}.{port}"),
+        None => endpoint.name.to_owned(),
+    }
+}
+
 fn allocate<'a>(
     owner: DefId,
     path: &[String],
@@ -181,11 +190,13 @@ fn allocate<'a>(
             owner,
             source: src.local,
             target: dst.local,
+            source_name: src.name.into(),
+            target_name: dst.name.into(),
             info: Binding {
                 owner: path.to_vec(),
                 key: key.into(),
-                src: src.name.into(),
-                dst: dst.name.into(),
+                src: display(src),
+                dst: display(dst),
                 offer: src.at,
                 request: dst.at,
             },
@@ -213,41 +224,10 @@ fn plan(
         if only.is_some_and(|p| p != path) {
             continue;
         }
-        let Some(scope) = tir.assembly(owner)? else {
+        let Some(scope) = tir.assembly(owner, cancelled)? else {
             continue;
         };
         let mut eval = StaticEval::new(tir, Limits::default(), cancelled);
-        // Charge each direct installation independently, including two uses
-        // of the same generic declaration. Ordinary place checks own actuals.
-        for stmt in &cell.body.stmts {
-            let expr = match stmt {
-                HirStmt::Let {
-                    value: Some(expr), ..
-                }
-                | HirStmt::Expr(expr) => expr,
-                _ => continue,
-            };
-            if let HirExprNode::Place { callee, .. } = &expr.node {
-                let mut name = callee.as_ref();
-                while let HirExprNode::GenericApp { callee, .. } | HirExprNode::Group(callee) =
-                    &name.node
-                {
-                    name = callee;
-                }
-                let Some(HirResolution::Def(def)) = tir.hir().expr_resolutions().get(&name.id)
-                else {
-                    return Err(error("expected resolved cell declaration", name.span, []));
-                };
-                let decl = eval.declaration(*def, expr.span).map_err(limit)?;
-                if decl.def() == owner {
-                    return Err(error(
-                        "recursive placement",
-                        decl.at(),
-                        [(decl.definition(), "assembly root".into())],
-                    ));
-                }
-            }
-        }
         let records = eval.records(cell.span, scope.endpoints).map_err(limit)?;
         let groups = eval.group_by(&records, |e| e.key).map_err(limit)?;
         let deps = eval.records(cell.span, scope.dependencies).map_err(limit)?;
@@ -285,6 +265,8 @@ pub(crate) fn install(
         owner,
         source,
         target,
+        source_name,
+        target_name,
         info,
     } in plan(tir, only, cancelled)?
     {
@@ -306,8 +288,8 @@ pub(crate) fn install(
             }
         };
         let drive = ElabStmt::Drive {
-            target: ident(target, &info.dst, info.request),
-            value: ident(source, &info.src, info.offer),
+            target: ident(target, &target_name, info.request),
+            value: ident(source, &source_name, info.offer),
             span: info.request,
         };
         let Some(ElabCallable::Cell(cell)) = program.callables.get_mut(&owner) else {
