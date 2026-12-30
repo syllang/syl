@@ -1,0 +1,35 @@
+use cores.riscv.bindings.extension.Extension
+use cores.riscv.execute.custom_space
+
+// Compare the actual selected Extension instances for arbitrary defined
+// inputs. The second pair changes only operands, isolating decode purity.
+cell LaneTest<X: nat = 32, ADD4: bool = true, DUAL: bool = true>(
+    ins: in UInt<32>, a: in UInt<X>, b: in UInt<X>,
+    u: in UInt<X>, v: in UInt<X>,
+    l0: out Bit, l1: out Bit, x0: out UInt<X>, x1: out UInt<X>,
+    clash: out Bit, unstable: out Bit, bad: out Bit,
+) {
+    signal e0: Bit
+    signal e1: Bit
+    signal f0: Bit
+    signal f1: Bit
+    signal y0: UInt<X>
+    signal y1: UInt<X>
+    signal z0: UInt<X>
+    signal z1: UInt<X>
+    place Extension<X,ADD4,0>(ins: ins, a: a, b: b, legal: e0, value: y0)
+    place Extension<X,ADD4,1>(ins: ins, a: a, b: b, legal: e1, value: y1)
+    place Extension<X,ADD4,0>(ins: ins, a: u, b: v, legal: f0, value: z0)
+    place Extension<X,ADD4,1>(ins: ins, a: u, b: v, legal: f1, value: z1)
+    signal dual: Bit
+    if DUAL { dual := 1 } else { dual := 0 }
+    let disagree = dual and custom_space(ins) and e0 and e1 and (y0 != y1)
+    let dependent = (e0 != f0) or (dual and (e1 != f1))
+    l0 := e0
+    l1 := e1
+    x0 := y0
+    x1 := y1
+    clash := disagree
+    unstable := dependent
+    bad := disagree or dependent
+}

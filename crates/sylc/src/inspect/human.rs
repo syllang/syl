@@ -76,6 +76,22 @@ fn instances(out: &mut String, hierarchy: &[Instance]) -> fmt::Result {
             }
         }
         writeln!(out, "{}", location(&instance.source))?;
+        for edge in &instance.assembly {
+            writeln!(
+                out,
+                "    {}  {}{} -> {}{}  capacity {} priority {}",
+                edge.key,
+                edge.src,
+                location(&edge.offer),
+                edge.dst,
+                location(&edge.request),
+                edge.capacity,
+                edge.priority,
+            )?;
+            for reason in &edge.rejected {
+                writeln!(out, "      rejected {reason}")?;
+            }
+        }
     }
     Ok(())
 }

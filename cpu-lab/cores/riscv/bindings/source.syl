@@ -1,0 +1,25 @@
+// Single word lines, direct mapped. The second read supplies a prospective
+// younger instruction without a second external request.
+cell InstructionSource<X: nat, CACHE: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    lookup: in UInt<X>, following: in UInt<X>, fill: in Bit, word: in UInt<32>, invalidate: in Bit,
+    found: out Bit, data: out UInt<32>, neighbor_ok: out Bit, neighbor: out UInt<32>,
+) {
+    mem lines: [16] UInt<32>
+    mem addresses: [16] UInt<X>
+    reg present: UInt<16> reset(rst, 0)
+    signal cacheable: Bit
+    if CACHE { cacheable := 1 } else { cacheable := 0 }
+    signal slot: UInt<4> := lookup[5:2]
+    signal idx: UInt<4> := following[5:2]
+    found := cacheable and present[slot] and (addresses[slot] eq lookup)
+    data := lines[slot]
+    neighbor_ok := cacheable and present[idx] and (addresses[idx] eq following)
+    neighbor := lines[idx]
+    signal write: Bit := cacheable and fill
+    mem_write(lines, clk, write, slot, word)
+    mem_write(addresses, clk, write, slot, lookup)
+    next present := select priority {
+        invalidate => 0, write => present or (UInt<16>(1) << slot), default => present,
+    }
+}

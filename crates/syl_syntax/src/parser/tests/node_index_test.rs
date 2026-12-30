@@ -192,3 +192,42 @@ fn node_index_ids_stay_stable_when_preceding_identical_sibling_is_inserted() {
     assert_eq!(base_a_ids[0], expanded_a_ids[0]);
     assert_eq!(base_a_ids[1], expanded_a_ids[1]);
 }
+
+#[test]
+fn update_preserves_dotted_labels_and_all_trivia() {
+    let source = "map m(r: Row) -> Row = update(r, flags . valid:1, // keep\n done:0)\n";
+    let (output, tree) = SourceParser::new(source).parse_file_with_lossless();
+    assert_eq!(tree.source_text(), source);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let Item::Map(map) = &output.file.items[0] else {
+        panic!()
+    };
+    let Expr::Call { args, .. } = &map.body else {
+        panic!()
+    };
+    assert_eq!(args[1].name.as_deref(), Some("flags.valid"));
+    let spans = &args[1].label_spans;
+    assert_eq!(
+        spans
+            .iter()
+            .map(|s| &source[s.start..s.end])
+            .collect::<Vec<_>>(),
+        ["flags", "valid"]
+    );
+    assert!(output.node_index().find_by_span(args[1].span).is_some());
+    let formatted = crate::format::format_source(source);
+    assert!(formatted.contains("flags.valid: 1, // keep"), "{formatted}");
+    assert_eq!(crate::format::format_source(&formatted), formatted);
+    SourceParser::new(&formatted).parse_file().unwrap();
+}
+
+#[test]
+fn update_keeps_labels_static_and_next_whole() {
+    for source in [
+        "map m(r: Row) -> Row = update(r, flags[0]: 1)",
+        "map m(r: Row) -> Row = other(r, flags.done: 1)",
+        "cell T(clk: in Clock) { reg r: Row next r.done := 1 }",
+    ] {
+        assert!(SourceParser::new(source).parse_file().is_err(), "{source}");
+    }
+}

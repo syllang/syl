@@ -1,0 +1,72 @@
+use std.mem.CheckRamGeometry
+
+// Scatter a dynamic address into per-row enables. No element is ever read
+// through an out-of-range index, even for non-power-of-two tables.
+cell Scatter<N: nat, A: nat>(
+    en: in Bit, addr: in UInt<A>, hits: out UInt<N>, oob: out Bit,
+) {
+    signal decoded: UInt<N>
+    for i in 0..N {
+        decoded[i] := (addr eq i)
+    }
+    for i in 0..N { hits[i] := en and decoded[i] }
+    oob := en and (decoded eq 0)
+}
+
+// POLICY 0 rejects both writes to the same row. 1 chooses port 0 for
+// that row (even with a zero mask). 2 accepts disjoint masks together,
+// but rejects both requests in full on any overlapping bit.
+cell IndexedUpdate<N: nat, A: nat, W: nat, POLICY: nat>(
+    old_rows: in [N] UInt<W>,
+    en0: in Bit, addr0: in UInt<A>, data0: in UInt<W>, mask0: in UInt<W>,
+    en1: in Bit, addr1: in UInt<A>, data1: in UInt<W>, mask1: in UInt<W>,
+    new_rows: out [N] UInt<W>, conflict: out Bit, oob0: out Bit, oob1: out Bit,
+) {
+    inplace CheckRamGeometry<N, A>()
+    if W < 1 { compile_error("IndexedUpdate requires W >= 1") }
+    if POLICY > 2 { compile_error("IndexedUpdate requires POLICY in 0..2 inclusive") }
+    signal hit0: UInt<N>
+    signal hit1: UInt<N>
+    place Scatter<N, A>(en: en0, addr: addr0, hits: hit0, oob: oob0)
+    place Scatter<N, A>(en: en1, addr: addr1, hits: hit1, oob: oob1)
+    signal reject: Bit
+    if POLICY == 0 {
+        reject := 1
+    } else {
+        if POLICY == 1 {
+            reject := 0
+        } else {
+            reject := not ((mask0 and mask1) eq 0)
+        }
+    }
+    signal blocked: UInt<N>
+    for i in 0..N {
+        blocked[i] := hit0[i] and hit1[i] and reject
+        signal second: Bit
+        if POLICY == 1 {
+            second := hit1[i] and not hit0[i]
+        } else {
+            second := hit1[i]
+        }
+        place UpdateRow<W>(
+            old: old_rows[i], blocked: blocked[i], first: hit0[i], second: second,
+            mask0: mask0, data0: data0, mask1: mask1, data1: data1, result: new_rows[i],
+        )
+    }
+    conflict := not (blocked eq 0)
+}
+
+cell UpdateRow<W: nat>(
+    old: in UInt<W>, blocked: in Bit, first: in Bit, second: in Bit,
+    mask0: in UInt<W>, data0: in UInt<W>, mask1: in UInt<W>, data1: in UInt<W>,
+    result: out UInt<W>,
+) {
+    for b in 0..W {
+        result[b] := select priority {
+            blocked => old[b],
+            first and mask0[b] => data0[b],
+            second and mask1[b] => data1[b],
+            default => old[b],
+        }
+    }
+}

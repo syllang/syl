@@ -1,0 +1,52 @@
+// Zicntr, with mcountinhibit and independent supervisor/user read gates.
+// Writes (including one RV32 half) suppress the entire increment.
+cell Counters<X: nat = 64>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>, mode: in UInt<2>,
+    csr: in UInt<12>, write: in Bit, value: in UInt<64>, ticks: in UInt<64>,
+    retired: in UInt<2>, legal: out Bit, data: out UInt<64>,
+) {
+    reg cycles: UInt<64> reset(rst, 0)
+    reg commits: UInt<64> reset(rst, 0)
+    reg men: UInt<3> reset(rst, 0)
+    reg sen: UInt<3> reset(rst, 0)
+    reg inhibit: UInt<3> reset(rst, 0)
+    signal rv32: Bit
+    if X == 32 { rv32 := 1 } else { rv32 := 0 }
+
+    signal lo_csr: UInt<12> := csr and 0xf7f
+    signal mc: Bit := lo_csr eq 0xb00
+    signal mi: Bit := lo_csr eq 0xb02
+    signal high: Bit := csr[7]
+    signal accessible: UInt<3> := select priority {
+        mode eq 3 => 7, mode eq 1 => men, default => men and sen,
+    }
+    signal user_ok: Bit :=
+        ((lo_csr eq 0xc00) and accessible[0]) or
+        ((lo_csr eq 0xc01) and accessible[1]) or
+        ((lo_csr eq 0xc02) and accessible[2])
+    legal := (csr eq 0x306) or (csr eq 0x106) or (csr eq 0x320) or
+        ((not high or rv32) and (mc or mi or user_ok))
+    signal counter: UInt<64> := select priority {
+        csr[1:0] eq 0 => cycles, csr[1:0] eq 1 => ticks, default => commits,
+    }
+    data := select priority {
+        csr eq 0x306 => zext<64>(men),
+        csr eq 0x106 => zext<64>(sen),
+        csr eq 0x320 => zext<64>(inhibit),
+        high => counter >> 32, default => counter,
+    }
+    signal merged: UInt<64> := select priority {
+        high => (value << 32) or (counter and 0xffffffff),
+        rv32 => value or ((counter >> 32) << 32),
+        default => value,
+    }
+    next men := select priority { write and (csr eq 0x306) => value[2:0], default => men, }
+    next sen := select priority { write and (csr eq 0x106) => value[2:0], default => sen, }
+    next inhibit := select priority { write and (csr eq 0x320) => value[2:0] and 5, default => inhibit, }
+    next cycles := select priority {
+        write and mc => merged, inhibit[0] => cycles, default => cycles + 1,
+    }
+    next commits := select priority {
+        write and mi => merged, inhibit[2] => commits, default => commits + zext<64>(retired),
+    }
+}

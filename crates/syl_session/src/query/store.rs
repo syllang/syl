@@ -2,9 +2,10 @@
 //! place, so declaration memos survive a new snapshot. A snapshot copies the
 //! inputs it published and, once those inputs move, answers from that copy.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use salsa::Setter;
 use syl_sema::OpaqueSummaryTable;
@@ -17,6 +18,9 @@ pub(crate) struct Generation {
     pub(crate) revision: RevisionInput,
     pub(crate) generation_id: u64,
     inputs: BTreeMap<String, SourceFileInput>,
+    // This host still owns every parsed file and its incremental database.
+    // Only initial snapshots can read memos from an identical live peer.
+    peer: Option<(Weak<Publication>, u64)>,
 }
 
 impl fmt::Debug for Generation {
@@ -38,7 +42,38 @@ impl Generation {
             revision,
             generation_id: 0,
             inputs: BTreeMap::new(),
+            peer: None,
         }
+    }
+
+    pub(crate) fn read_peer(&self) -> Option<ReadPeer> {
+        let (source, expected) = self.peer.as_ref()?;
+        let source = source.upgrade()?;
+        if lock(&source.current).generation_id != *expected {
+            return None;
+        }
+        Some(ReadPeer {
+            generation: Arc::clone(&source.current),
+            inflight: Arc::clone(&source.inflight),
+            id: *expected,
+        })
+    }
+
+    // Compare every Salsa input in publication order, never the per-database ids.
+    fn same_inputs(&self, other: &Self) -> bool {
+        let (left, right) = (&self.db, &other.db);
+        let files = self.revision.files(left);
+        let peers = other.revision.files(right);
+        files.len() == peers.len()
+            && self.revision.opaque(left) == other.revision.opaque(right)
+            && files.iter().zip(peers).all(|(a, b)| {
+                a.uri(left) == b.uri(right)
+                    && a.version(left) == b.version(right)
+                    && a.source_id(left) == b.source_id(right)
+                    && a.module_path(left) == b.module_path(right)
+                    && a.scope(left) == b.scope(right)
+                    && a.text(left) == b.text(right)
+            })
     }
 
     pub(crate) fn from_specs(specs: &[FileSpec], opaque: &OpaqueSummaryTable) -> Self {
@@ -74,6 +109,7 @@ impl<'a> PublishStaging<'a> {
 
     fn mark_changed(&mut self) {
         if !self.changed {
+            self.generation.peer = None;
             self.generation.generation_id += 1;
             self.changed = true;
         }
@@ -164,11 +200,28 @@ impl<'a> PublishStaging<'a> {
     }
 }
 
-pub(crate) struct QueryStore {
+// Multiple fresh hosts loading the same workspace can use the same read-only
+// Salsa generation. Each host still discovers its own files and bindings.
+// A weak slot retains no project data after the last host leaves. Only the
+// latest initial publication on this thread is a sharing candidate.
+thread_local! {
+    static LAST_PUBLICATION: RefCell<Weak<Publication>> = const { RefCell::new(Weak::new()) };
+}
+
+pub(crate) struct ReadPeer {
+    pub(crate) generation: Arc<Mutex<Generation>>,
+    pub(crate) inflight: Arc<RwLock<()>>,
+    pub(crate) id: u64,
+}
+
+struct Publication {
     current: Arc<Mutex<Generation>>,
-    /// Held for the whole query. Publish takes the write side, so two queries
-    /// can share one Salsa database and a publish waits until they finish.
+    /// Held for the whole query. Publish takes the write side.
     inflight: Arc<RwLock<()>>,
+}
+
+pub(crate) struct QueryStore {
+    local: Arc<Publication>,
 }
 
 impl fmt::Debug for QueryStore {
@@ -180,17 +233,19 @@ impl fmt::Debug for QueryStore {
 impl QueryStore {
     pub(crate) fn new() -> Self {
         Self {
-            current: Arc::new(Mutex::new(Generation::new())),
-            inflight: Arc::new(RwLock::new(())),
+            local: Arc::new(Publication {
+                current: Arc::new(Mutex::new(Generation::new())),
+                inflight: Arc::new(RwLock::new(())),
+            }),
         }
     }
 
     pub(crate) fn generation(&self) -> Arc<Mutex<Generation>> {
-        Arc::clone(&self.current)
+        Arc::clone(&self.local.current)
     }
 
     pub(crate) fn inflight(&self) -> Arc<RwLock<()>> {
-        Arc::clone(&self.inflight)
+        Arc::clone(&self.local.inflight)
     }
 
     pub(crate) fn resolve_and_publish<R>(
@@ -199,13 +254,31 @@ impl QueryStore {
         build: impl FnOnce(&mut PublishStaging<'_>) -> Result<R, ProjectError>,
     ) -> Result<R, ProjectError> {
         let _inflight = self
+            .local
             .inflight
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut current = lock(&self.current);
+        let mut current = lock(&self.local.current);
+        let first = current.generation_id == 0;
         let mut staging = PublishStaging::new(&mut current);
         let resolved = build(&mut staging)?;
         staging.finish(opaque);
+        if first && current.generation_id != 0 {
+            // Only a new database can acquire a peer, and a borrower never
+            // enters the slot. Locks therefore follow a strict creation order.
+            LAST_PUBLICATION.with(|slot| {
+                if let Some(previous) = slot.borrow().upgrade() {
+                    let prior = lock(&previous.current);
+                    // A newly loaded host must not adopt incremental memos
+                    // from a peer that has already edited its project.
+                    if current.generation_id == prior.generation_id && current.same_inputs(&prior) {
+                        current.peer = Some((Arc::downgrade(&previous), prior.generation_id));
+                        return;
+                    }
+                }
+                *slot.borrow_mut() = Arc::downgrade(&self.local);
+            });
+        }
         Ok(resolved)
     }
 }

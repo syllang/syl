@@ -388,6 +388,14 @@ impl<'a> SnapshotQueryEngine<'a> {
                 }),
             );
         }
+        if let Some(target) = super::assembly::definition(self.snapshot, hir, span) {
+            return Ok(
+                super::ident_span::location(self.snapshot, target).map(|site| DefinitionResult {
+                    uri: site.uri,
+                    range: site.range,
+                }),
+            );
+        }
         if let Some(definition) = hir.definition_at(span) {
             let Some(file) = self.snapshot.source_map().file(definition.span().source) else {
                 return Ok(None);
@@ -485,6 +493,9 @@ impl<'a> SnapshotQueryEngine<'a> {
                 .snapshot
                 .tir_analysis_for_uri_with_token(uri, token)
                 .map_err(map_project_error)?;
+            if let Some(items) = super::assembly::complete(self.snapshot, hir, span) {
+                return Ok(CompletionResult { items });
+            }
             if let Some(items) =
                 super::member_completion::complete(self.snapshot, uri, hir, tir, span)
             {

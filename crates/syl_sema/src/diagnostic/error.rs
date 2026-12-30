@@ -73,6 +73,8 @@ impl HirError {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TirError {
+    #[error("invalid assembly: {reason}")]
+    InvalidAssembly { reason: String },
     #[error("compile_error: {message}")]
     CompileTimeFailure { message: String },
     #[error("integer literal {value} out of range for {ty}")]
@@ -228,6 +230,7 @@ impl TirError {
             Self::FsmIllegalState { .. } => "E_MIDDLE_FSM_ILLEGAL_STATE",
             Self::FsmUnsupportedTransition { .. } => "E_MIDDLE_FSM_UNSUPPORTED_TRANSITION",
             Self::FsmUnreachableState { .. } => "E_MIDDLE_FSM_UNREACHABLE_STATE",
+            Self::InvalidAssembly { .. } => "E_MIDDLE_INVALID_ASSEMBLY",
             Self::InvalidPipeline { .. } => "E_MIDDLE_INVALID_PIPELINE",
             Self::PipelineLatencyMismatch { .. } => "E_MIDDLE_PIPELINE_LATENCY_MISMATCH",
             Self::PipelineFlowMismatch { .. } => "E_MIDDLE_PIPELINE_FLOW_MISMATCH",
@@ -662,7 +665,7 @@ impl CompileError {
         Self::lowering_with_related(kind, span, [])
     }
 
-    pub(crate) fn lowering_with_related(
+    pub fn lowering_with_related(
         kind: impl Into<LoweringError>,
         span: Span,
         related: impl IntoIterator<Item = (Span, String)>,

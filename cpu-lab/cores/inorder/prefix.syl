@@ -1,0 +1,25 @@
+// The second candidate uses the remaining lane only after the first
+// transfer. Supply zero for an unused architectural source/destination.
+cell Prefix<DUAL: bool = true>(
+    valid0: in Bit, ready0: in Bit, rd0: in UInt<5>,
+    valid1: in Bit, ready1: in Bit, rd1: in UInt<5>,
+    rs1: in UInt<5>, rs2: in UInt<5>, stop: in Bit,
+    grant0: out Bit, grant1: out Bit, raw: out Bit, waw: out Bit,
+) {
+    let grant = valid0 and ready0
+    let dep = (rd0 != 0) and ((rd0 eq rs1) or (rd0 eq rs2))
+    let same = (rd0 != 0) and (rd0 eq rd1)
+    raw := grant and valid1 and dep
+    waw := grant and valid1 and same
+    grant0 := grant
+    if DUAL {
+        grant1 := grant and valid1 and ready1 and not (dep or same or stop)
+    } else {
+        grant1 := 0
+    }
+}
+
+// The package validators and both hosts use this RV32 base predicate.
+map simple(i: UInt<32>) -> Bit =
+    ((i and 0x707f) eq 0x13) or
+    ((i and 0xbe00707f) eq 0x33)

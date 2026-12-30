@@ -1,0 +1,351 @@
+use cores.parallax.fetch.LaFetch
+use cores.parallax.isa.LaDecode
+use cores.parallax.isa.LaExecute
+use cores.parallax.rename.LaRename
+use cores.parallax.rename.LaPick
+use cores.parallax.profile.LaProducts
+use cores.lsu.queue.QueueLsu
+use cores.lsu.queue.PipedLsu
+
+// Single-wide rename, issue and retirement. The 16 ROB slots also address
+// the IQ. A sequence number, independent of the circular index, names each
+// operation on the variable-latency paths.
+cell Parallax<LQ: nat = 8, SQ: nat = 8, PIPE: nat = 0>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    i_ready: in Bit, i_rsp_valid: in Bit, i_rsp_data: in UInt<32>, i_rsp_error: in Bit,
+    d_ready: in Bit, d_rsp_valid: in Bit, d_rsp_data: in UInt<32>, d_rsp_error: in Bit,
+    i_valid: out Bit, i_addr: out UInt<32>,
+    d_valid: out Bit, d_addr: out UInt<32>, d_write: out Bit, d_wdata: out UInt<32>,
+    d_mask: out UInt<4>, retire_valid: out Bit, retire_pc: out UInt<32>,
+    retire_insn: out UInt<32>, retire_rd: out UInt<5>, retire_data: out UInt<32>,
+    retire_next: out UInt<32>, retire_fault: out UInt<4>, halted: out Bit,
+) {
+    reg head: UInt<4> reset(rst, 0)
+    reg tail: UInt<4> reset(rst, 0)
+    reg depth: UInt<5> reset(rst, 0)
+    reg serial: UInt<32> reset(rst, 0)
+    reg completed: UInt<16> reset(rst, 0)
+    // Only issued, still-live operations own a response slot. A matching
+    // residual ID in a reclaimed or flushed slot grants no write authority.
+    reg arithmetic_pending: UInt<16> reset(rst, 0)
+    reg memory_pending: UInt<16> reset(rst, 0)
+    reg waiting: UInt<16> reset(rst, 0)
+    reg memory: UInt<16> reset(rst, 0)
+    reg busy: UInt<64> reset(rst, 0)
+    reg recovery: Bit reset(rst, 0)
+    reg resume: UInt<32> reset(rst, 0)
+    reg stop: Bit reset(rst, 0)
+    mem pcs: [16] UInt<32>
+    mem words: [16] UInt<32>
+    mem guesses: [16] UInt<32>
+    mem ids: [16] UInt<32>
+    mem src1: [16] UInt<6>
+    mem src2: [16] UInt<6>
+    mem dst: [16] UInt<6>
+    mem regs: [16] UInt<5>
+    mem flags: [16] UInt<5>
+    mem targets: [16] UInt<32>
+    mem causes: [16] UInt<4>
+    mem prf: [64] UInt<32>
+
+    // Retirement observes the PRF after completion. The committed RAT
+    // incorporates a branch's link before recovery on the following edge.
+    signal flush: Bit := recovery or stop
+    signal active: Bit := not flush and not rst
+    signal retire: Bit := active and (depth != 0) and completed[head]
+    signal pc_h: UInt<32> := pcs[head]
+    signal cause: UInt<4> := causes[head]
+    signal info: UInt<5> := flags[head]
+    signal result_p: UInt<6> := dst[head]
+    signal target: UInt<32> := targets[head]
+    signal trap: Bit := cause != 0
+    signal commit: Bit := retire and not trap
+    signal train: Bit := commit and info[1]
+    signal terminal: Bit := retire and (trap or info[0])
+    signal wrong: Bit := train and (guesses[head] != target)
+    next recovery := wrong
+    next resume := target
+    next stop := stop or terminal
+    retire_valid := retire
+    retire_pc := pc_h
+    retire_insn := words[head]
+    retire_fault := cause
+    retire_next := select priority { trap => pc_h, default => target, }
+    retire_rd := select priority { trap => 0, default => regs[head], }
+    retire_data := select priority { trap or (result_p eq 0) => 0, default => prf[result_p], }
+    signal drained_all: Bit
+    halted := stop and drained_all
+
+    signal space: Bit
+    signal accept: Bit := active and (depth < 16) and space
+    signal valid: Bit
+    signal pc: UInt<32>
+    signal insn: UInt<32>
+    signal prediction: UInt<32>
+    signal fetch_error: Bit
+    signal cache_hit: Bit
+    signal cache_miss: Bit
+    place LaFetch(
+        clk: clk, rst: rst, advance: accept, redirect: recovery, target: resume,
+        stop: stop, train: train, branch_pc: pc_h, taken: target != (pc_h + 4),
+        actual_pc: target, i_ready: i_ready, i_rsp_valid: i_rsp_valid,
+        i_rsp_data: i_rsp_data, i_rsp_error: i_rsp_error, i_valid: i_valid, i_addr: i_addr,
+        valid: valid, pc: pc, insn: insn, predicted_pc: prediction, fetch_error: fetch_error,
+        cache_hit: cache_hit, cache_miss: cache_miss,
+    )
+    signal dispatch: Bit := valid and accept
+    signal legal: Bit
+    signal ra: UInt<5>
+    signal rb: UInt<5>
+    signal rd: UInt<5>
+    signal ctrl: Bit
+    signal mul: Bit
+    signal ld: Bit
+    signal st: Bit
+    signal idle: Bit
+    signal width: UInt<2>
+    signal sign_load: Bit
+    signal immediate: UInt<32>
+    signal extra: Bit
+    signal base_a: UInt<5>
+    signal base_b: UInt<5>
+    signal base_d: UInt<5>
+    place LaDecode(insn: insn, legal: legal, src_a: base_a, src_b: base_b, dest: base_d, is_mul: mul,
+        is_control: ctrl, is_load: ld, is_store: st, is_idle: idle, size: width,
+        signed_load: sign_load, imm: immediate)
+    ra := select priority { extra => insn[9:5], default => base_a, }
+    rb := select priority { extra => insn[14:10], default => base_b, }
+    rd := select priority { extra => insn[4:0], default => base_d, }
+    signal p: UInt<6>
+    signal q: UInt<6>
+    signal dest: UInt<6>
+    place LaRename(clk: clk, rst: rst, flush: flush, dispatch: dispatch, src_a: ra,
+        src_b: rb, dest: rd, src_p: p, src_q: q, dest_p: dest, space: space,
+        commit: commit, rd: regs[head], phys: result_p)
+    signal attributes: UInt<5>
+    attributes[0] := idle
+    attributes[1] := ctrl
+    attributes[2] := mul
+    attributes[3] := fetch_error
+    attributes[4] := extra
+    // Embed the slot in the low bits. No canceled response may cross
+    // recovery, even after a sequence wrap.
+    signal ticket: UInt<32> := (serial << 4) or zext<32>(tail)
+    mem_write(pcs, clk, dispatch, tail, pc)
+    mem_write(words, clk, dispatch, tail, insn)
+    mem_write(ids, clk, dispatch, tail, ticket)
+    mem_write(guesses, clk, dispatch, tail, prediction)
+    mem_write(src1, clk, dispatch, tail, p)
+    mem_write(src2, clk, dispatch, tail, q)
+    mem_write(dst, clk, dispatch, tail, dest)
+    mem_write(regs, clk, dispatch, tail, rd)
+    mem_write(flags, clk, dispatch, tail, attributes)
+    next serial := select priority { dispatch => serial + 1, default => serial, }
+    next tail := select priority { flush => 0, dispatch => tail + 1, default => tail, }
+    next head := select priority { flush => 0, retire => head + 1, default => head, }
+    next depth := select priority {
+        flush => 0, dispatch and not retire => depth + 1,
+        retire and not dispatch => depth - 1, default => depth,
+    }
+
+    // Memory issues in order. A waiting operand blocks only its consumers
+    // and younger memory operations, leaving independent ALU work eligible.
+    signal mv: Bit
+    signal mt: UInt<32>
+    signal md: UInt<32>
+    signal fast_slot: UInt<4> := mt[3:0]
+    signal fast_flags: UInt<5> := flags[fast_slot]
+    signal fast_phys: UInt<6> := dst[fast_slot]
+    signal forward: Bit := active and mv and arithmetic_pending[fast_slot] and fast_flags[4] and (fast_phys != 0) and
+        (ids[fast_slot] eq mt) and not completed[fast_slot]
+    signal blocked: UInt<64> := select priority {
+        forward => busy and not (UInt<64>(1) << fast_phys),
+        default => busy,
+    }
+    signal operands: UInt<16>
+    for lane in 0..16 {
+        operands[lane] := not blocked[src1[UInt<4>(lane)]] and not blocked[src2[UInt<4>(lane)]]
+    }
+    signal first_mem: UInt<16>
+    signal mem_slot: UInt<4>
+    place LaPick(mask: memory, head: head, one: first_mem, slot: mem_slot)
+    signal candidates: UInt<16> := waiting and operands and (not memory or first_mem)
+    // The board profile registers readiness, choice, operand reads and
+    // execution separately. Keep a chosen entry in the IQ until accepted.
+    // The default profile bypasses all four stages.
+    signal deep: Bit := UInt<2>(PIPE) eq 2
+    reg phase: UInt<3> reset(rst, 0)
+    reg ready_set: UInt<16> reset(rst, 0)
+    reg held_slot: UInt<4> reset(rst, 0)
+    signal considered: UInt<16> := select priority {
+        deep => ready_set, default => candidates,
+    }
+    signal pick: UInt<16>
+    signal winner: UInt<4>
+    place LaPick(mask: considered, head: head, one: pick, slot: winner)
+    signal slot: UInt<4> := select priority { deep => held_slot, default => winner, }
+    signal selected: UInt<16> := select priority {
+        deep => UInt<16>(1) << held_slot, default => pick,
+    }
+    next ready_set := candidates
+    next held_slot := select priority { phase eq 1 => winner, default => held_slot, }
+    reg buffered_pc: UInt<32> reset(rst, 0)
+    reg buffered_word: UInt<32> reset(rst, 0)
+    reg buffered_a: UInt<32> reset(rst, 0)
+    reg buffered_b: UInt<32> reset(rst, 0)
+    next buffered_pc := pcs[slot]
+    next buffered_word := words[slot]
+    signal xpc: UInt<32> := select priority { deep => buffered_pc, default => pcs[slot], }
+    signal xword: UInt<32> := select priority { deep => buffered_word, default => words[slot], }
+    signal xflags: UInt<5> := flags[slot]
+    signal x_p: UInt<6> := src1[slot]
+    signal x_q: UInt<6> := src2[slot]
+    signal read_a: UInt<32> := select priority {
+        x_p eq 0 => 0, forward and (x_p eq fast_phys) => md, default => prf[x_p],
+    }
+    signal read_b: UInt<32> := select priority {
+        x_q eq 0 => 0, forward and (x_q eq fast_phys) => md, default => prf[x_q],
+    }
+    next buffered_a := read_a
+    next buffered_b := read_b
+    signal a: UInt<32> := select priority { deep => buffered_a, default => read_a, }
+    signal b: UInt<32> := select priority { deep => buffered_b, default => read_b, }
+    signal exec_data: UInt<32>
+    signal exec_next: UInt<32>
+    signal exec_addr: UInt<32>
+    signal x_taken: Bit
+    signal exec_fault: UInt<4>
+    signal exec_device: Bit
+    place LaExecute(pc: xpc, insn: xword, a: a, b: b, value: exec_data, next_pc: exec_next,
+        taken: x_taken, address: exec_addr, fault: exec_fault, device: exec_device)
+    reg buffered_data: UInt<32> reset(rst, 0)
+    reg buffered_next: UInt<32> reset(rst, 0)
+    reg buffered_addr: UInt<32> reset(rst, 0)
+    reg buffered_fault: UInt<4> reset(rst, 0)
+    reg buffered_device: Bit reset(rst, 0)
+    next buffered_data := exec_data
+    next buffered_next := exec_next
+    next buffered_addr := exec_addr
+    next buffered_fault := exec_fault
+    next buffered_device := exec_device
+    signal x_value: UInt<32> := select priority { deep => buffered_data, default => exec_data, }
+    signal x_next: UInt<32> := select priority { deep => buffered_next, default => exec_next, }
+    signal x_addr: UInt<32> := select priority { deep => buffered_addr, default => exec_addr, }
+    signal x_fault: UInt<4> := select priority { deep => buffered_fault, default => exec_fault, }
+    signal device: Bit := select priority { deep => buffered_device, default => exec_device, }
+    signal exc: UInt<4> := select priority {
+        xflags[3] => 4, xflags[4] and (x_fault eq 1) => 0, default => x_fault,
+    }
+    signal to_mul: Bit := (xflags[2] or xflags[4]) and (exc eq 0)
+    signal to_mem: Bit := memory[slot] and (exc eq 0)
+    signal mr: Bit
+    signal lr: Bit
+    signal lv: Bit
+    signal lt: UInt<32>
+    signal ld_data: UInt<32>
+    signal le: Bit
+    signal eligible: Bit := active and (selected != 0) and (not deep or (phase eq 4))
+    signal alu: Bit := eligible and not to_mul and not to_mem and not mv and not lv
+    signal issue: Bit := alu or (eligible and ((to_mul and mr) or (to_mem and lr)))
+    next phase := select priority {
+        flush or not deep or issue => 0,
+        (phase eq 0) and (candidates eq 0) => 0,
+        phase eq 4 => 4,
+        default => phase + 1,
+    }
+    place LaProducts(
+        clk: clk, rst: rst, flush: flush, decode_word: insn, issue_word: xword, extra: extra, multiply: xflags[2],
+        req_valid: eligible and to_mul, req_ready: mr, lhs: a, rhs: b, req_token: ids[slot],
+        rsp_valid: mv, rsp_value: md, rsp_token: mt,
+    )
+    signal grant: Bit
+    signal rsp_ready: Bit
+    signal drained: Bit
+    signal store_error: Bit
+    if PIPE > 2 { compile_error("PIPE expects 0, 1 or 2") }
+    if PIPE > 0 {
+        place PipedLsu<LQ, SQ>(
+            clk: clk, rst: rst, flush: flush, valid: eligible and to_mem, tag: ids[slot],
+            addr: x_addr, data: b, store: xword[24], size: xword[23:22],
+            unsigned_load: xword[25], device: device, head_valid: active and (depth != 0),
+            head_tag: ids[head], done_ready: not mv, cmd_ready: d_ready,
+            rsp_valid: d_rsp_valid, rsp_data: d_rsp_data, rsp_err: d_rsp_error,
+            ready: lr, done_valid: lv, done_tag: lt, done_data: ld_data, done_err: le,
+            consumed: grant, cmd_valid: d_valid, cmd_write: d_write, cmd_addr: d_addr,
+            cmd_data: d_wdata, cmd_mask: d_mask, rsp_ready: rsp_ready, drained: drained,
+            store_error: store_error, idle: drained_all,
+        )
+    } else {
+        place QueueLsu<LQ, SQ>(
+            clk: clk, rst: rst, flush: flush, valid: eligible and to_mem, tag: ids[slot],
+            addr: x_addr, data: b, store: xword[24], size: xword[23:22],
+            unsigned_load: xword[25], device: device, head_valid: active and (depth != 0),
+            head_tag: ids[head], done_ready: not mv, cmd_ready: d_ready,
+            rsp_valid: d_rsp_valid, rsp_data: d_rsp_data, rsp_err: d_rsp_error,
+            ready: lr, done_valid: lv, done_tag: lt, done_data: ld_data, done_err: le,
+            consumed: grant, cmd_valid: d_valid, cmd_write: d_write, cmd_addr: d_addr,
+            cmd_data: d_wdata, cmd_mask: d_mask, rsp_ready: rsp_ready, drained: drained,
+            store_error: store_error, idle: drained_all,
+        )
+    }
+
+    // Single writeback port. The multiplier never stalls, the LSU retains
+    // a colliding result, and arithmetic reissues from the IQ.
+    signal returned: Bit := active and (mv or lv or alu)
+    signal tag: UInt<32> := select priority { mv => mt, lv => lt, default => ids[slot], }
+    signal w: UInt<4> := tag[3:0]
+    // An obsolete generation can never clear a newer dependency or
+    // update the PRF. Tag checks are hardware gates as well as assertions.
+    signal owner: Bit := select priority {
+        mv => arithmetic_pending[w], lv => memory_pending[w], default => waiting[w],
+    }
+    signal wb: Bit := returned and owner and (ids[w] eq tag) and not completed[w]
+    signal wp: UInt<6> := dst[w]
+    signal data: UInt<32> := select priority { mv => md, lv => ld_data, default => x_value, }
+    signal fault: UInt<4> := select priority {
+        mv => 0, lv and le => 5, lv => 0, default => exc,
+    }
+    signal npc: UInt<32> := select priority { alu => x_next, default => pcs[w] + 4, }
+    mem_write(prf, clk, wb and (wp != 0) and (fault eq 0), wp, data)
+    mem_write(causes, clk, wb, w, fault)
+    mem_write(targets, clk, wb, w, npc)
+    signal enqueue: UInt<16> := select priority {
+        dispatch => UInt<16>(1) << tail, default => 0,
+    }
+    signal issued: UInt<16> := select priority { issue => selected, default => 0, }
+    signal mem_add: UInt<16> := select priority { ld or st => enqueue, default => 0, }
+    signal finished: UInt<16> := select priority { wb => UInt<16>(1) << w, default => 0, }
+    signal remove: UInt<16> := select priority { retire => UInt<16>(1) << head, default => 0, }
+    signal reserve: UInt<64> := select priority {
+        dispatch and (dest != 0) => UInt<64>(1) << dest, default => 0,
+    }
+    signal wake: UInt<64> := select priority {
+        wb and (fault eq 0) => UInt<64>(1) << wp, default => 0,
+    }
+    signal start_arithmetic: UInt<16> := select priority { to_mul => issued, default => 0, }
+    signal start_memory: UInt<16> := select priority { to_mem => issued, default => 0, }
+    next arithmetic_pending := select priority {
+        flush => 0, default => (arithmetic_pending and not finished) or start_arithmetic,
+    }
+    next memory_pending := select priority {
+        flush => 0, default => (memory_pending and not finished) or start_memory,
+    }
+    next busy := select priority { flush => 0, default => (busy and not wake) or reserve, }
+    next waiting := select priority {
+        flush => 0, default => (waiting and not issued) or enqueue,
+    }
+    next memory := select priority {
+        flush => 0, default => (memory and not issued) or mem_add,
+    }
+    next completed := select priority {
+        flush => 0, default => (completed and not remove) or finished,
+    }
+    assert(not dispatch or not (extra and legal), "profile overlaps stock LA32R")
+    assert(depth <= 16, "ROB overflow")
+    assert(not busy[0], "p0 became busy")
+    assert(not returned or owner, "unowned execution response")
+    assert(not returned or (ids[w] eq tag), "stale execution response")
+    assert(not returned or not completed[w], "duplicate completion")
+    assert(not (retire and recovery), "retirement during redirect")
+    assert(not store_error, "posted store failed after retirement")
+}

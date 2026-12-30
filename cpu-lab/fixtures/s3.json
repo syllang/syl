@@ -1,0 +1,120 @@
+{
+  "schema": "syl.cpu.fixture.s3/1",
+  "pc": 0,
+  "cycle_limit": 256,
+  "defaults": {
+    "freeze": 0,
+    "flush": 0,
+    "wb_ready": 1,
+    "cmd_ready0": 1,
+    "respond0": 1,
+    "local_reset0": 0,
+    "cmd_ready1": 1,
+    "respond1": 1,
+    "local_reset1": 0
+  },
+  "profiles": {
+    "single": {
+      "dual": false,
+      "program": [
+        "0ff00093",
+        "00100113",
+        "0020818b",
+        "00218233"
+      ],
+      "schedules": [],
+      "observations": {
+        "max_accepts_per_edge": 1
+      }
+    },
+    "dual": {
+      "dual": true,
+      "program": [
+        "0ff00093",
+        "00100113",
+        "0020818b",
+        "00218233",
+        "002082b3",
+        "002182b3",
+        "02208333",
+        "00200393"
+      ],
+      "schedules": [],
+      "observations": {
+        "min_dual_accept_edges": 1
+      }
+    },
+    "freeze": {
+      "dual": true,
+      "program": [
+        "0ff00093",
+        "00700113",
+        "0020918b",
+        "00118233"
+      ],
+      "schedules": [
+        {
+          "after": {
+            "event": "issue",
+            "pc": 8
+          },
+          "duration": 4,
+          "drive": {
+            "freeze": 1
+          }
+        }
+      ],
+      "observations": {
+        "min_frozen_edges": 4,
+        "same_operation_resumes": true
+      }
+    },
+    "cfu": {
+      "dual": true,
+      "program": [
+        "00300093",
+        "00400113",
+        "0020a18b",
+        "0220a20b",
+        "0020a28b"
+      ],
+      "schedules": [
+        {
+          "after": {
+            "event": "reset",
+            "pc": null
+          },
+          "duration": 12,
+          "drive": {
+            "cmd_ready0": 0,
+            "cmd_ready1": 0
+          }
+        },
+        {
+          "after": {
+            "event": "cfu_command",
+            "pc": 8
+          },
+          "duration": 3,
+          "drive": {
+            "wb_ready": 0
+          }
+        },
+        {
+          "after": {
+            "event": "reset",
+            "pc": null
+          },
+          "duration": 20,
+          "drive": {
+            "respond0": 0
+          }
+        }
+      ],
+      "observations": {
+        "min_cfu_stall_edges": 1,
+        "min_cfu_response_delay_edges": 1
+      }
+    }
+  }
+}

@@ -127,7 +127,11 @@ impl SylDatabase {
                     }
                 })))
             }
-            #[cfg(not(test))]
+            #[cfg(all(not(test), feature = "perf-trace"))]
+            {
+                traced_storage()
+            }
+            #[cfg(all(not(test), not(feature = "perf-trace")))]
             {
                 salsa::Storage::new(None)
             }
@@ -148,6 +152,29 @@ impl SylDatabase {
             .filter(|line| line.contains(needle))
             .count()
     }
+}
+
+/// Opt-in process-wide timestamps let a probe compare generations of the
+/// database. Keep the callback out of normal builds and timing samples.
+#[cfg(all(not(test), feature = "perf-trace"))]
+fn traced_storage() -> salsa::Storage<SylDatabase> {
+    use std::{sync::OnceLock, time::Instant};
+    static START: OnceLock<Instant> = OnceLock::new();
+
+    if std::env::var("SYL_QUERY_TRACE").as_deref() != Ok("1") {
+        return salsa::Storage::new(None);
+    }
+    let start = START.get_or_init(Instant::now);
+    salsa::Storage::new(Some(Box::new(move |event| {
+        if let salsa::EventKind::WillExecute { database_key } = event.kind {
+            let row = serde_json::json!({
+                "event": "will_execute",
+                "elapsed_ns": start.elapsed().as_nanos(),
+                "query": format!("{database_key:?}"),
+            });
+            eprintln!("SYL_QUERY_TRACE {row}");
+        }
+    })))
 }
 
 impl fmt::Debug for SylDatabase {
@@ -508,11 +535,11 @@ fn unit_hir<'db>(
     db: &'db dyn SylDb,
     revision: RevisionInput,
     unit: UnitId<'db>,
-) -> Arc<HirAnalysisOutput> {
+) -> Vec<Diagnostic> {
     observe_cancel(db);
     let files = lower::files_for_uris(db, revision, unit.closure_uris(db));
     let symbols = lower::symbols_in_files(db, &files);
-    aggregate::analysis_for_symbols(db, revision, &symbols)
+    aggregate::hir_diagnostics(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -520,11 +547,11 @@ fn unit_tir<'db>(
     db: &'db dyn SylDb,
     revision: RevisionInput,
     unit: UnitId<'db>,
-) -> Arc<StageOutput<TirAnalysis>> {
+) -> Vec<Diagnostic> {
     observe_cancel(db);
     let files = lower::files_for_uris(db, revision, unit.closure_uris(db));
     let symbols = lower::symbols_in_files(db, &files);
-    aggregate::tir_for_symbols(db, revision, &symbols)
+    aggregate::tir_diagnostics(db, revision, &symbols)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -536,11 +563,11 @@ fn unit_elaboration<'db>(
     observe_cancel(db);
     let files = lower::files_for_uris(db, revision, unit.closure_uris(db));
     let hir = unit_hir(db, revision, unit);
-    if !hir.diagnostics().is_empty() {
+    if !hir.is_empty() {
         return None;
     }
     let tir = unit_tir(db, revision, unit);
-    if !tir.diagnostics().is_empty() {
+    if !tir.is_empty() {
         return None;
     }
     elab::design_output(db, revision, &files)
@@ -599,7 +626,7 @@ fn workspace_diagnostics(db: &dyn SylDb, revision: RevisionInput) -> Vec<syl_spa
     } else {
         None
     };
-    lower::diagnostics_from(hir, tir, elaboration)
+    lower::diagnostics_from(hir.diagnostics(), tir.diagnostics(), elaboration)
 }
 
 #[salsa::tracked(returns(ref), no_eq)]
@@ -611,7 +638,7 @@ fn package_diagnostics<'db>(
     observe_cancel(db);
     let hir = unit_hir(db, revision, unit);
     let tir = unit_tir(db, revision, unit);
-    let elaboration = if hir.diagnostics().is_empty() && tir.diagnostics().is_empty() {
+    let elaboration = if hir.is_empty() && tir.is_empty() {
         unit_elaboration(db, revision, unit)
             .as_ref()
             .map(Arc::as_ref)

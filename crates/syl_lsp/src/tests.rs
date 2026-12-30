@@ -97,7 +97,7 @@ async fn stale_did_change_preserves_generation_lane_tokens_and_cached_snapshot()
 }
 
 #[tokio::test(start_paused = true)]
-async fn stale_v1_during_v2_debounce_preserves_fast_and_background_publication_deadlines() {
+async fn stale_v1_during_v2_debounce_preserves_fast_then_background_publication() {
     let mut client = TestClient::new();
     client.initialize(json!({"capabilities":{}})).await;
     client.settle().await;
@@ -126,12 +126,11 @@ async fn stale_v1_during_v2_debounce_preserves_fast_and_background_publication_d
         fast["params"]["diagnostics"].as_array().unwrap().is_empty(),
         "{fast}"
     );
-    client.settle().await;
-    tokio::time::advance(Duration::from_millis(349)).await;
-    client.settle().await;
-    assert!(client.try_recv().is_none());
-    tokio::time::advance(Duration::from_millis(1)).await;
+    // The accepted edit already paid the 150 ms debounce. A stale edit
+    // cannot start another timer or replace its queued hardware response.
+    let after_fast = tokio::time::Instant::now();
     let background = client.recv().await;
+    assert_eq!(tokio::time::Instant::now(), after_fast);
     assert_eq!(background["params"]["version"], 2);
     assert!(
         background["params"]["diagnostics"]

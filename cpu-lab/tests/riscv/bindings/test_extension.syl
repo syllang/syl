@@ -1,0 +1,12 @@
+// External custom-1 demonstration, selected only on the second lane.
+cell Extension<X: nat, ENABLE: bool, LANE: nat>(
+    ins: in UInt<32>, a: in UInt<X>, b: in UInt<X>,
+    legal: out Bit, value: out UInt<X>,
+) {
+    if LANE == 1 {
+        legal := (ins and 0xfe00707f) eq 0x2b
+    } else {
+        legal := 0
+    }
+    value := a xor b
+}

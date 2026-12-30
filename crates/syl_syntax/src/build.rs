@@ -318,6 +318,7 @@ impl CallArg {
             value,
             span,
             format: None,
+            label_spans: Vec::new(),
         }
     }
 }

@@ -1,0 +1,33 @@
+use extensions.fx.CountCfu
+
+// Example host adapter. The host issues a ticket only for a live operation
+// after resolving older faults and redirects. Hold off tag reuse until idle.
+cell TaggedCfu<T: nat>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    valid: in Bit, tag: in UInt<T>, lhs: in UInt<32>, rhs: in UInt<32>,
+    kill: in Bit, grant: in Bit, grant_tag: in UInt<T>, local_reset: in Bit,
+    cmd_ready: in Bit, respond: in Bit, out_ready: in Bit,
+    ready: out Bit, busy: out Bit, out_valid: out Bit, out_tag: out UInt<T>,
+    result: out UInt<32>, cmd_valid: out Bit, cmd_tag: out UInt<T>,
+    cmd_lhs: out UInt<32>, cmd_rhs: out UInt<32>, count: out UInt<32>,
+    drained: out Bit, consume: out Bit,
+) {
+    signal owner: UInt<T>
+    signal command: Bit
+    reg previous: Bit reset(rst, 0)
+    signal permit: Bit := grant and (grant_tag eq owner)
+
+    place CountCfu<T>(
+        clk: clk, rst: rst, valid: valid, tag: tag, lhs: lhs, rhs: rhs,
+        kill: kill, permit: permit, local_reset: local_reset,
+        cmd_ready: cmd_ready, respond: respond, out_ready: out_ready,
+        ready: ready, busy: busy, out_valid: out_valid, out_tag: out_tag,
+        result: result, cmd_valid: command, cmd_tag: owner,
+        cmd_lhs: cmd_lhs, cmd_rhs: cmd_rhs, count: count, drained: drained,
+    )
+    // No same-edge refill. Each uninterrupted command level is one obligation.
+    next previous := command
+    cmd_valid := command
+    cmd_tag := owner
+    consume := command and not previous
+}

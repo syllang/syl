@@ -10,6 +10,7 @@ use syl_sema::{OpaqueSummaryTable, SummaryCdcCrossing};
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HardwareMetadata {
+    pub(crate) bindings: Vec<crate::assembly::Binding>,
     driver_facts: Vec<HardwareDriveFact>,
     read_facts: Vec<HardwareReadFact>,
     create_facts: Vec<HardwareCreateFact>,
@@ -19,6 +20,11 @@ pub struct HardwareMetadata {
 }
 
 impl HardwareMetadata {
+    /// Frozen endpoint assignments, in canonical root and service order.
+    pub fn bindings(&self) -> &[crate::assembly::Binding] {
+        &self.bindings
+    }
+
     pub(crate) fn new(
         driver_facts: Vec<HardwareDriveFact>,
         read_facts: Vec<HardwareReadFact>,
@@ -27,6 +33,7 @@ impl HardwareMetadata {
         opaque_summaries: OpaqueSummaryTable,
     ) -> Self {
         Self {
+            bindings: Vec::new(),
             driver_facts,
             read_facts,
             create_facts,

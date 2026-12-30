@@ -221,6 +221,7 @@ pub(super) fn collect_sites(
             );
         }
     }
+    super::assembly::collect(snapshot, hir, &mut sites);
     supplemental_sites(snapshot, hir, token, &mut sites)?;
     super::members::collect(snapshot, hir, tir, token, &mut sites)?;
     Ok(sites)

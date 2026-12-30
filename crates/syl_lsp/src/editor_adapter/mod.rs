@@ -41,6 +41,17 @@ pub(super) fn workspace_edit(
         .into_iter()
         .map(|(uri, edits)| {
             let uri = lsp::Url::parse(uri.as_str()).map_err(|_| Error::internal_error())?;
+            // A cross-file rename is atomic. Dropping the edits in an
+            // installed dependency would leave the callers inconsistent.
+            // Untitled buffers and new files may have no disk entry yet.
+            if let Ok(path) = uri.to_file_path()
+                && path.metadata().is_ok_and(|m| m.permissions().readonly())
+            {
+                return Err(Error::invalid_params(format!(
+                    "rename would edit read-only file {}",
+                    path.display()
+                )));
+            }
             let edits = edits
                 .into_iter()
                 .map(|edit| lsp::TextEdit {

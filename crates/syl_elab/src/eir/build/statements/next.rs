@@ -15,11 +15,8 @@ pub(super) struct Branch {
     pub(super) updates: Updates,
 }
 
-pub(super) struct Update {
-    pub(super) value: EirExpr,
-    pub(super) reads: Vec<EirExpr>,
-    pub(super) span: Span,
-}
+mod value;
+pub(super) use value::Update;
 
 // Resolve the target at the statement. A later declaration with the same
 // Syl spelling can shadow it without changing the earlier assignment.
@@ -83,28 +80,14 @@ impl Updates {
     ) -> Result<(), CompileError> {
         let names: BTreeSet<_> = yes.0.keys().chain(no.0.keys()).cloned().collect();
         for target in names {
-            let hold = || Update {
-                value: EirExpr::ident(&target.physical),
-                reads: Vec::new(),
+            let update = Update::select(
+                cond,
+                EirExpr::ident(&target.physical),
+                yes.0.remove(&target),
+                no.0.remove(&target),
                 span,
-            };
-            let mut lhs = yes.0.remove(&target).unwrap_or_else(hold);
-            let rhs = no.0.remove(&target).unwrap_or_else(hold);
-            if lhs.reads != rhs.reads {
-                lhs.reads.extend(rhs.reads);
-            }
-            self.insert(
-                target,
-                Update {
-                    value: if lhs.value == rhs.value {
-                        lhs.value
-                    } else {
-                        EirExpr::mux(cond.clone(), lhs.value, rhs.value)
-                    },
-                    reads: lhs.reads,
-                    span,
-                },
-            )?;
+            );
+            self.insert(target, update)?;
         }
         Ok(())
     }

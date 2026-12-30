@@ -19,6 +19,11 @@ Instantiating the cell in Syl derives that width from the type.
   rising edge with `ready` high.
 - `std.stream.FallThroughBuffer` bypasses an empty slot. `std.skid.SkidBuffer` has two slots
   and registered backpressure.
+- `std.selection.MatchVector<N,W>` returns all enabled lanes matching the key.
+  `MaskedOr4<W>` combines four selected words in two OR levels. One-hot
+  selects a single word and zero-hot returns zero. `SelectGrant<N,RR,D>`
+  holds a stalled grant, using low-index priority or round-robin when RR
+  is true. Hold requests and payloads through acceptance.
 - Combinational `PriorityArbiter` gives lane zero highest priority. Both stream arbiters take
   a clock and synchronous reset, hold a stalled winner and assert `ready` only for the winning
   lane on acceptance. Round-robin priority rotates only on acceptance. Drive `OneHotMux` with
@@ -62,7 +67,10 @@ Related safety checks are available in four subpackages.
 - [`std.contract.fifo`](contract/fifo.syl) provides `QueueOrder`, `SyncFifoContract` and
   `StreamSyncFifoContract` for accepted transfers and queue behavior.
 - [`std.contract.pipeline`](contract/pipeline.syl) checks stage stability, cancellation,
-  dropping and elastic delay.
+  dropping and elastic delay. `FrozenSlotContract<T, D>` checks a clock-enabled slot where
+  freeze blocks transfers in both directions. Include any identity fields in `T`. Cancel
+  still removes the current item while frozen. An unfrozen slot allows replacement on
+  the cancellation edge.
 - [`std.contract.axi`](contract/axi.syl) provides `Axi4LiteContract` for a passive tap and
   `CheckedAxi4Lite` for a zero-cycle connection. `CHECK_MASTER` and `CHECK_SLAVE` select which
   roles to assert.

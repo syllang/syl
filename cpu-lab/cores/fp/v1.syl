@@ -1,0 +1,77 @@
+use cores.riscv.v1.V1
+use cores.privileged.priv.Priv
+use cores.fp.port.FpPort
+
+// Bare machine-mode F/D profile with compressed instructions. Priv owns
+// trap redirection and fcsr. No MMU, PMP enforcement or external interrupts.
+cell FpV1<X: nat = 64, D: bool = true, DUAL: bool = true>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>, boot: in UInt<X>,
+    iv: out Bit, ia: out UInt<X>, ir: in Bit, idata: in UInt<32>, ifault: in Bit,
+    dv: out Bit, da: out UInt<X>, dw: out Bit, ds: out UInt<2>, wd: out UInt<X>,
+    dr: in Bit, rdata: in UInt<X>, dfault: in Bit,
+    retire: out Bit, pc: out UInt<X>, insn: out UInt<32>, rd: out UInt<5>, data: out UInt<X>,
+    retire1: out Bit, pc1: out UInt<X>, insn1: out UInt<32>, rd1: out UInt<5>, data1: out UInt<X>,
+    trap: out Bit, reason: out UInt<X>, badaddr: out UInt<X>,
+    status: out UInt<X>, frm: out UInt<3>, fp_flags: out UInt<5>, fp_dirty: out Bit,
+) {
+    signal first: Bit
+    signal second: Bit
+    signal here: UInt<X>
+    signal raw: UInt<32>
+    signal expanded: UInt<32>
+    signal exception: Bit
+    signal cause: UInt<6>
+    signal tval: UInt<X>
+    signal sys: Bit
+    signal src1: UInt<X>
+    signal src2: UInt<X>
+    signal sys_ok: Bit
+    signal sys_data: UInt<X>
+    signal redirect: Bit
+    signal target: UInt<X>
+    signal boundary: Bit
+    signal state: UInt<X>
+    signal rounding: UInt<3>
+    signal dirty: Bit
+    signal flags: UInt<5>
+    signal fp_ok: Bit
+    signal fp_store: UInt<X>
+    signal fp_write_x: Bit
+    signal fp_result: UInt<X>
+    place V1<X, true, true, true, true, DUAL, false, false, true, D>(
+        clk: clk, rst: rst, boot: boot,
+        iv: iv, ia: ia, ir: ir, idata: idata, ifault: ifault, ipage: zero<Bit>(),
+        dv: dv, da: da, dw: dw, ds: ds, wd: wd, dr: dr, rdata: rdata, dfault: dfault, dpage: zero<Bit>(),
+        retire: first, pc: here, insn: raw, rd: rd, data: data,
+        retire1: second, pc1: pc1, insn1: insn1, rd1: rd1, data1: data1,
+        exception: exception, cause: cause, tval: tval, sys: sys, src1: src1, src2: src2,
+        sys_ok: sys_ok, sys_data: sys_data, redirect: redirect, target: target, invalidate: zero<Bit>(),
+        prediction: _, miss: _, hit: _, boundary: boundary, datomic: _, damo: _, fence_i: _,
+        expanded: expanded, fp_ok: fp_ok, fp_store: fp_store, fp_write_x: fp_write_x, fp_result: fp_result,
+    )
+    place FpPort<X, D>(
+        clk: clk, rst: rst, expanded: expanded, src1: src1, rdata: rdata,
+        status: state, frm: rounding, retire: first,
+        fp_ok: fp_ok, fp_write_x: fp_write_x, fp_store: fp_store, fp_result: fp_result,
+        fp_dirty: dirty, fp_flags: flags,
+    )
+    signal retired: UInt<2> := select priority { second => 2, first => 1, default => 0, }
+    place Priv<X, true, true, D, false, false>(
+        clk: clk, rst: rst, pc: here, insn: raw, src1: src1, src2: src2,
+        sys: sys, exception: exception, cause: cause, tval: tval,
+        retired: retired, boundary: boundary, irq: zero<UInt<12>>(), ticks: zero<UInt<64>>(), hart: zero<UInt<X>>(),
+        fp_flags: flags, fp_dirty: dirty,
+        sys_ok: sys_ok, sys_data: sys_data, redirect: redirect, target: target,
+        trap: trap, interrupt: _, reason: reason, badaddr: badaddr,
+        mode: _, dmode: _, status: state, satp: _,
+        fence: _, fence_va: _, fence_asid: _, pmpcfg: _, pmpaddr: _, frm: rounding, ext_event: _,
+    )
+    retire := first
+    retire1 := second
+    pc := here
+    insn := raw
+    status := state
+    frm := rounding
+    fp_flags := flags
+    fp_dirty := dirty
+}

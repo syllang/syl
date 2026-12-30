@@ -1,0 +1,52 @@
+use cores.lsu.lsu.Lsu
+use extensions.tagged_cfu.TaggedCfu
+
+// Expose the host boundary directly for adversarial ROB head sequences.
+cell TestEffects(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    flush: in Bit, tag: in UInt<32>, a: in UInt<32>, b: in UInt<32>,
+    head_valid: in Bit, head: in UInt<32>, valid_mem: in Bit,
+    wr: in Bit, device: in Bit, cmd_ready: in Bit, reply: in Bit, value: in UInt<32>,
+    ready_mem: out Bit, done: out Bit, done_tag: out UInt<32>, result: out UInt<32>,
+    fault: out Bit, mem_grant: out Bit, cmd_valid: out Bit, cmd_write: out Bit,
+    cmd_addr: out UInt<32>, cmd_data: out UInt<32>, mask: out UInt<4>, rsp_ready: out Bit,
+    drained: out Bit, store_error: out Bit, idle: out Bit,
+    valid0: in Bit, reset0: in Bit, accept0: in Bit, reply0: in Bit,
+    ready0: out Bit, busy0: out Bit, done0: out Bit, done_tag0: out UInt<32>,
+    value0: out UInt<32>, cmd0: out Bit, token0: out UInt<32>, lhs0: out UInt<32>,
+    rhs0: out UInt<32>, count0: out UInt<32>, drained0: out Bit, grant0: out Bit,
+    valid1: in Bit, reset1: in Bit, accept1: in Bit, reply1: in Bit,
+    ready1: out Bit, busy1: out Bit, done1: out Bit, done_tag1: out UInt<32>,
+    value1: out UInt<32>, cmd1: out Bit, token1: out UInt<32>, lhs1: out UInt<32>,
+    rhs1: out UInt<32>, count1: out UInt<32>, drained1: out Bit, grant1: out Bit,
+) {
+    signal high: Bit := 1
+    signal low: Bit := 0
+    signal word: UInt<2> := 2
+    place Lsu<2>(
+        clk: clk, rst: rst, flush: flush, valid: valid_mem, tag: tag,
+        addr: a, data: b, store: wr, size: word, unsigned_load: low, device: device,
+        head_valid: head_valid, head_tag: head, done_ready: high,
+        cmd_ready: cmd_ready, rsp_valid: reply, rsp_data: value, rsp_err: low,
+        ready: ready_mem, done_valid: done, done_tag: done_tag, done_data: result,
+        done_err: fault, consumed: mem_grant, cmd_valid: cmd_valid, cmd_write: cmd_write,
+        cmd_addr: cmd_addr, cmd_data: cmd_data, cmd_mask: mask, rsp_ready: rsp_ready,
+        drained: drained, store_error: store_error, idle: idle,
+    )
+    place TaggedCfu<32>(
+        clk: clk, rst: rst, valid: valid0, tag: tag, lhs: a, rhs: b,
+        kill: flush, grant: head_valid, grant_tag: head, local_reset: reset0,
+        cmd_ready: accept0, respond: reply0, out_ready: high,
+        ready: ready0, busy: busy0, out_valid: done0, out_tag: done_tag0,
+        result: value0, cmd_valid: cmd0, cmd_tag: token0,
+        cmd_lhs: lhs0, cmd_rhs: rhs0, count: count0, drained: drained0, consume: grant0,
+    )
+    place TaggedCfu<32>(
+        clk: clk, rst: rst, valid: valid1, tag: tag, lhs: a, rhs: b,
+        kill: flush, grant: head_valid, grant_tag: head, local_reset: reset1,
+        cmd_ready: accept1, respond: reply1, out_ready: high,
+        ready: ready1, busy: busy1, out_valid: done1, out_tag: done_tag1,
+        result: value1, cmd_valid: cmd1, cmd_tag: token1,
+        cmd_lhs: lhs1, cmd_rhs: rhs1, count: count1, drained: drained1, consume: grant1,
+    )
+}

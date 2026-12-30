@@ -125,3 +125,29 @@ cell ElasticDelayContract<T, LATENCY: nat = 1, D: Domain>(
     signal expected: Bit := not drained and (arrived or not (due eq 0))
     assert(flush or (down_valid eq expected), "Elastic delay output timing mismatch")
 }
+
+// A single clock-enabled slot. Unlike ElasticDelay, freeze also blocks
+// departures. A targeted cancellation can still remove a frozen resident.
+// The upstream and downstream payloads include any token or sideband bits.
+cell FrozenSlotContract<T, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    freeze: in Bit, flush: in Bit, cancel: in Bit,
+    up_valid: in Bit, up_ready: in Bit, up_payload: in T,
+    down_valid: in Bit, down_ready: in Bit, down_payload: in T,
+    occupied: in Bit, advance: in Bit, fire: in Bit, moving: in Bit,
+) {
+    reg live: Bit reset(rst, 0)
+    reg saved: T reset(rst, zero<T>())
+    let incoming = up_valid and up_ready
+    let enabled = not (freeze or flush)
+    let drop = live and cancel and not flush
+    next live := not flush and (incoming or (live and not moving))
+    next saved := select priority { incoming => up_payload, default => saved }
+    assert(occupied eq live, "Frozen slot lost or duplicated an item")
+    assert(not live or (down_payload eq saved), "Frozen slot payload changed")
+    assert(down_valid eq (enabled and live and not cancel), "Frozen slot invalid offer")
+    assert(fire eq (down_valid and down_ready), "Frozen slot transfer mismatch")
+    assert(moving eq (drop or fire), "Frozen slot departure mismatch")
+    assert(up_ready eq (enabled and (not live or moving)), "Frozen slot capacity mismatch")
+    assert(advance eq up_ready, "Frozen slot advance mismatch")
+}

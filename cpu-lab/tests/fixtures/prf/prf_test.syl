@@ -1,0 +1,31 @@
+cell Prf(clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    raddr: in [8] UInt<6>, rdata: out [8] UInt<32>,
+    wen: in [5] Bit, waddr: in [5] UInt<6>, wdata: in [5] UInt<32>,
+) {
+    // Illegal write collisions must be reported even if the two payloads agree.
+    for a in 0..5 {
+        for b in 0..5 {
+            if a < b {
+                assert(not (wen[a] and wen[b] and (waddr[a] eq waddr[b])), "PRF write collision")
+            }
+        }
+    }
+    reg words: [64] UInt<32> reset(rst, zero<[64] UInt<32>>())
+    signal updated: [64] UInt<32>
+    // Word zero is hardwired. A row has a single next value even with five request ports.
+    updated[0] := 0
+    for i in 1..64 {
+        updated[i] := select priority {
+            wen[4] and (waddr[4] eq i) => wdata[4],
+            wen[3] and (waddr[3] eq i) => wdata[3],
+            wen[2] and (waddr[2] eq i) => wdata[2],
+            wen[1] and (waddr[1] eq i) => wdata[1],
+            wen[0] and (waddr[0] eq i) => wdata[0],
+            default => words[i],
+        }
+    }
+    next words := updated
+    for j in 0..8 {
+        rdata[j] := select priority { raddr[j] eq 0 => 0, default => words[raddr[j]], }
+    }
+}

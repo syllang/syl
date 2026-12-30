@@ -217,6 +217,11 @@ impl MapLocalRef {
 
 #[non_exhaustive]
 pub enum MapExpr {
+    /// A single base followed by disjoint, named bundle projections.
+    Update {
+        args: Vec<MapArg>,
+        span: syl_span::Span,
+    },
     Ident(MapLocalRef),
     Int(u128),
     Bool(bool),
@@ -553,6 +558,21 @@ impl<'a> MapIrBuilder<'a> {
                     .into(),
                     generic_args,
                     args: vec![],
+                });
+            }
+            Some(BuiltinIntrinsic::Update) => {
+                let args = args
+                    .iter()
+                    .map(|arg| {
+                        Ok(MapArg::new(
+                            arg.name.clone(),
+                            self.lower_expr(owner, &arg.value)?,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, CompileError>>()?;
+                return Ok(MapExpr::Update {
+                    args,
+                    span: callee.span(),
                 });
             }
             Some(BuiltinIntrinsic::HighZ) => return Ok(MapExpr::BuiltinHighZ),

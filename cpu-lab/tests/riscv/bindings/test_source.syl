@@ -1,0 +1,17 @@
+// External example. One word of storage, no second lookup port.
+cell InstructionSource<X: nat, CACHE: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    lookup: in UInt<X>, following: in UInt<X>, fill: in Bit, word: in UInt<32>, invalidate: in Bit,
+    found: out Bit, data: out UInt<32>, neighbor_ok: out Bit, neighbor: out UInt<32>,
+) {
+    reg known: Bit reset(rst, 0)
+    reg address: UInt<X> reset(rst, 0)
+    reg value: UInt<32> reset(rst, 0)
+    next address := select priority { fill => lookup, default => address, }
+    next value := select priority { fill => word, default => value, }
+    next known := (known or fill) and not invalidate
+    if CACHE { found := known and (lookup eq address) } else { found := 0 }
+    data := value
+    neighbor_ok := 0
+    neighbor := 0
+}

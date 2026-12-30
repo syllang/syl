@@ -26,6 +26,7 @@ pub(super) const METHOD: &str = "syl/inspect";
 pub(super) fn capabilities() -> Value {
     json!({
         "sylInspect": {"method": METHOD, "version": SCHEMA_VERSION},
+        "sylInspectInstance": {"method": METHOD, "version": syl_session::instance::SCHEMA_VERSION},
         "sylInspectFocus": {"method": METHOD, "version": FOCUS_SCHEMA_VERSION, "maxPageSize": MAX_PAGE_SIZE},
     })
 }
@@ -41,6 +42,7 @@ pub(super) struct InspectParams {
     page_size: Option<usize>,
     cursor: Option<String>,
     top: Option<String>,
+    instance: Option<syl_session::instance::Instance>,
     #[serde(default)]
     parameters: BTreeMap<String, Parameter>,
     max_depth: Option<usize>,
@@ -132,7 +134,11 @@ impl SylLanguageServer {
 }
 
 impl InspectParams {
-    fn run(self, published: &EditorSnapshot, token: &CancellationToken) -> Result<InspectReply> {
+    fn run(
+        mut self,
+        published: &EditorSnapshot,
+        token: &CancellationToken,
+    ) -> Result<InspectReply> {
         let snapshot = &published.analysis;
         let uri = DocumentUri::new(self.text_document.uri.as_str());
         let file = snapshot.file_by_uri(&uri).ok_or_else(|| {
@@ -164,6 +170,19 @@ impl InspectParams {
         for (name, value) in self.parameters {
             let binding = value.binding(&name)?;
             parameters.insert(name, binding);
+        }
+        if let Some(saved) = &self.instance {
+            if self.top.is_some() || !parameters.is_empty() {
+                return Err(Error::invalid_params("Cannot override a saved instance"));
+            }
+            let target = syl_query::hardware::inspection_target(snapshot, saved).map_err(
+                |error| match error {
+                    syl_session::instance::InstanceError::Mismatch(_) => Error::content_modified(),
+                    _ => Error::invalid_params(error.to_string()),
+                },
+            )?;
+            self.top = Some(target.top().to_owned());
+            parameters = target.parameters().clone();
         }
         let mut index = published.index_for(&uri, self.top.as_deref(), &parameters, token);
         // After following a link into an imported cell, the selected top may

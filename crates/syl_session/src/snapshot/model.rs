@@ -343,12 +343,19 @@ impl AnalysisSnapshot {
             files.push(file);
         }
         let package_semantics = PackageSemanticIndex::from_workspace(&workspace);
-        let (generation_id, frozen_opaque) = {
+        let (generation_id, frozen_opaque, peer) = {
             let current = Self::lock_generation(&generation);
             (
                 current.generation_id,
                 current.revision.opaque(&current.db).clone(),
+                current.read_peer(),
             )
+        };
+        // The expected id travels with the peer lock. If the peer advances
+        // between here and the first request, with_db uses our frozen files.
+        let (generation, inflight, generation_id) = match peer {
+            Some(peer) => (peer.generation, peer.inflight, peer.id),
+            None => (generation, inflight, generation_id),
         };
         Self {
             generation,

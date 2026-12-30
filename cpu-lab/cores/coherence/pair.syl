@@ -1,0 +1,176 @@
+use cores.coherence.alu.AtomicMerge
+
+bundle Line {
+    live: Bit, dirty: Bit, tag: UInt<61>, bits: UInt<64>,
+}
+
+bundle Reservation {
+    live: Bit, addr: UInt<64>, size: UInt<2>,
+}
+
+// Two snooped, fully associative one-line D caches sharing a blocking port.
+cell CoherentPair(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    v0: in Bit, addr0: in UInt<64>, wr0: in Bit, size0: in UInt<2>, data0: in UInt<64>,
+    atomic0: in Bit, amo0: in UInt<5>, flush0: in Bit, clear0: in Bit,
+    ready0: out Bit, out0: out UInt<64>, fault0: out Bit,
+    v1: in Bit, addr1: in UInt<64>, wr1: in Bit, size1: in UInt<2>, data1: in UInt<64>,
+    atomic1: in Bit, amo1: in UInt<5>, flush1: in Bit, clear1: in Bit,
+    ready1: out Bit, out1: out UInt<64>, fault1: out Bit,
+    cmd_valid: out Bit, cmd_ready: in Bit, cmd_id: out UInt<8>, cmd_addr: out UInt<64>,
+    cmd_write: out Bit, cmd_data: out UInt<64>, cmd_mask: out UInt<8>,
+    rsp_valid: in Bit, rsp_ready: out Bit, rsp_id: in UInt<8>, rsp_data: in UInt<64>, rsp_err: in Bit,
+    invalidated: out Bit, lost: out Bit, writeback: out Bit, contention: out Bit
+) {
+    reg l0: Line reset(rst, zero<Line>())
+    reg l1: Line reset(rst, zero<Line>())
+    reg r0: Reservation reset(rst, zero<Reservation>())
+    reg r1: Reservation reset(rst, zero<Reservation>())
+    reg turn: Bit reset(rst, 0)
+    reg owner: Bit reset(rst, 0)
+    // 0 arbitrate, 1 write response, 2 refill response, 3 locked lookup, 4 held command.
+    reg phase: UInt<3> reset(rst, 0)
+    reg victim: Bit reset(rst, 0)
+    reg seqid: UInt<8> reset(rst, 0)
+    signal h: Bit := select priority {
+        phase != 0 => owner, default => v1 and (turn or not v0),
+    }
+    signal lookup: Bit := ((phase eq 0) or (phase eq 3) or (phase eq 4)) and (v0 or v1) and not rst
+    signal addr: UInt<64> := select priority { h => addr1, default => addr0, }
+    signal tag: UInt<61> := addr[63:3]
+    signal size: UInt<2> := select priority { h => size1, default => size0, }
+    signal operand: UInt<64> := select priority { h => data1, default => data0, }
+    signal wr: Bit := select priority { h => wr1, default => wr0, }
+    signal flush: Bit := select priority { h => flush1, default => flush0, }
+    signal atomic: Bit := select priority { h => atomic1, default => atomic0, }
+    signal fn5: UInt<5> := select priority { h => amo1, default => amo0, }
+    signal local_line: Line := select priority { h => l1, default => l0, }
+    signal peer: Line := select priority { h => l0, default => l1, }
+    signal res: Reservation := select priority { h => r1, default => r0, }
+    signal clear: Bit := select priority { h => clear1, default => clear0, }
+    signal lr: Bit := atomic and (fn5 eq 2)
+    signal sc: Bit := atomic and (fn5 eq 3)
+    signal failed: Bit := sc and (clear or not res.live or (res.addr != addr) or (res.size != size))
+    signal hit: Bit := local_line.live and (local_line.tag eq tag)
+    signal snoop: Bit := peer.live and (peer.tag eq tag)
+    signal source: UInt<64> := select priority { hit => local_line.bits, default => peer.bits, }
+    signal old: UInt<64>
+    signal merged: UInt<64>
+    signal supported: Bit
+    place AtomicMerge(
+        line: source, offset: addr[2:0], size: size, operand: operand, atomic: atomic,
+        fn5: fn5, old: old, merged: merged, supported: supported,
+    )
+    signal aligned: Bit := select priority {
+        size eq 0 => 1,
+        size eq 1 => not addr[0],
+        size eq 2 => addr[1:0] eq 0,
+        default => addr[2:0] eq 0,
+    }
+    signal illegal: Bit := not flush and (not aligned or
+        (atomic and ((size < 2) or not supported or (wr eq lr))))
+    // Dirty read interventions first make memory current. A writer can
+    // acquire M directly by transferring ownership from a dirty peer.
+    signal evict: Bit := local_line.dirty and (flush or not hit)
+    signal intervene: Bit := not flush and snoop and peer.dirty and not wr
+    signal wb: Bit := evict or intervene
+    signal fetch: Bit := not flush and not hit and not snoop
+    signal issue: Bit := lookup and not illegal and (flush or not failed or (phase eq 4)) and (wb or fetch)
+    signal wb_line: Line := select priority { evict => local_line, default => peer, }
+    cmd_valid := issue
+    cmd_write := wb
+    cmd_id := seqid
+    cmd_mask := 255
+    cmd_addr := select priority {
+        wb => zext<64>(wb_line.tag) << 3,
+        default => zext<64>(tag) << 3,
+    }
+    cmd_data := wb_line.bits
+    signal waiting: Bit := ((phase eq 1) or (phase eq 2)) and not rst
+    rsp_ready := waiting
+    signal ack: Bit := waiting and rsp_valid
+    signal error: Bit := ack and (rsp_err or (rsp_id != seqid))
+    signal done: Bit := (lookup and not issue) or error
+    next turn := select priority { done => not h, default => turn, }
+    next owner := h
+    next phase := select priority {
+        done => 0,
+        ack => 3,
+        issue and cmd_ready and wb => 1,
+        issue and cmd_ready => 2,
+        issue => 4,
+        default => phase,
+    }
+    next seqid := select priority { ack => seqid + 1, default => seqid, }
+    next victim := select priority { issue => h xor not evict, default => victim, }
+
+    signal clean: Bit := ack and not error and (phase eq 1)
+    signal fill: Bit := ack and not error and (phase eq 2)
+    signal ok: Bit := done and not error and not illegal
+    signal access: Bit := ok and not flush and not failed
+    signal write: Bit := access and wr
+    signal drop_peer: Bit := write and snoop
+    signal drop_self: Bit := ok and flush
+    signal installed: UInt<64> := select priority { wr => merged, default => source, }
+    signal updated: Line := Line {
+        live: 1, dirty: wr or (hit and local_line.dirty), tag: tag, bits: installed,
+    }
+    signal fetched: Line := Line { live: 1, dirty: 0, tag: tag, bits: rsp_data, }
+    next l0 := select priority {
+        clean and not victim => Line { live: 1, dirty: 0, tag: l0.tag, bits: l0.bits, },
+        fill and not h => fetched,
+        (drop_peer and h) or (drop_self and not h) => zero<Line>(),
+        access and not h => updated,
+        default => l0,
+    }
+    next l1 := select priority {
+        clean and victim => Line { live: 1, dirty: 0, tag: l1.tag, bits: l1.bits, },
+        fill and h => fetched,
+        (drop_peer and not h) or (drop_self and h) => zero<Line>(),
+        access and h => updated,
+        default => l1,
+    }
+
+    // Reservations are independent of replacement. A successful write
+    // kills either reservation in its eight-byte granule. Every SC
+    // consumes the issuer's reservation, including a failed attempt.
+    signal consume: Bit := done and (flush or sc or lr)
+    signal kill0: Bit := clear0 or (write and (tag eq r0.addr[63:3]))
+    signal kill1: Bit := clear1 or (write and (tag eq r1.addr[63:3]))
+    signal fresh: Reservation := Reservation { live: access and lr, addr: addr, size: size, }
+    next r0 := select priority {
+        kill0 => zero<Reservation>(),
+        consume and not h => fresh,
+        default => r0,
+    }
+    next r1 := select priority {
+        kill1 => zero<Reservation>(),
+        consume and h => fresh,
+        default => r1,
+    }
+
+    // Allow plain, naturally aligned peer read hits to retire out of
+    // arbitration order during a refill. Neither copy changes state.
+    signal bypass0: Bit := (phase eq 2) and h and v0 and not rst and not wr0 and
+        not atomic0 and not flush0 and (size0 eq 3) and (addr0[2:0] eq 0) and
+        l0.live and (addr0[63:3] eq l0.tag)
+    signal bypass1: Bit := (phase eq 2) and not h and v1 and not rst and not wr1 and
+        not atomic1 and not flush1 and (size1 eq 3) and (addr1[2:0] eq 0) and
+        l1.live and (addr1[63:3] eq l1.tag)
+    signal result: UInt<64> := select priority { sc and failed => 1, sc => 0, default => old, }
+    ready0 := (done and not h) or bypass0
+    ready1 := (done and h) or bypass1
+    fault0 := done and not h and (error or illegal)
+    fault1 := done and h and (error or illegal)
+    out0 := select priority { bypass0 => l0.bits, default => result, }
+    out1 := select priority { bypass1 => l1.bits, default => result, }
+    invalidated := drop_peer
+    lost := (kill0 and r0.live) or (kill1 and r1.live)
+    writeback := clean
+    contention := v0 and v1 and not rst
+
+    signal copies: Bit := l0.live and l1.live and (l0.tag eq l1.tag)
+    assert(not copies or (not l0.dirty and not l1.dirty and (l0.bits eq l1.bits)),
+        "MSI shared copies disagree or have a modified owner")
+    assert((phase eq 0) or (owner and v1) or (not owner and v0), "request withdrawn")
+}

@@ -1,0 +1,52 @@
+// W0 table workloads with a single legal update per table and edge.
+const ROB: nat = 16
+const LQ: nat = 32
+const IQ: nat = 8
+
+cell Tables(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    rob_en: in Bit, rob_index: in UInt<clog2(ROB)>, rob_value: in UInt<32>,
+    rob_query: in UInt<clog2(ROB)>, rob_result: out UInt<32>,
+    lq_en: in Bit, lq_index: in UInt<clog2(LQ)>, lq_valid: in Bit, lq_tag: in UInt<6>,
+    load_tag: in UInt<6>, load_matches: out [LQ] Bit,
+    iq_en: in Bit, iq_index: in UInt<clog2(IQ)>, iq_valid: in Bit, iq_tag: in UInt<6>,
+    wake_en: in Bit, wake_tag: in UInt<6>, wake_matches: out [IQ] Bit,
+) {
+    reg rob: [ROB] UInt<32> reset(rst, zero<[ROB] UInt<32>>())
+    signal next_rob: [ROB] UInt<32>
+    for i in 0..ROB {
+        next_rob[i] := select priority {
+            rob_en and (rob_index eq i) => rob_value,
+            default => rob[i],
+        }
+    }
+    next rob := next_rob
+    rob_result := rob[rob_query]
+
+    reg lq_tags: [LQ] UInt<6> reset(rst, zero<[LQ] UInt<6>>())
+    reg lq_live: [LQ] Bit reset(rst, zero<[LQ] Bit>())
+    signal next_lq_tags: [LQ] UInt<6>
+    signal next_lq_live: [LQ] Bit
+    for i in 0..LQ {
+        let replace = lq_en and (lq_index eq i)
+        load_matches[i] := lq_live[i] and (lq_tags[i] eq load_tag)
+        next_lq_tags[i] := select priority { replace => lq_tag, default => lq_tags[i], }
+        next_lq_live[i] := select priority { replace => lq_valid, default => lq_live[i], }
+    }
+    next lq_tags := next_lq_tags
+    next lq_live := next_lq_live
+
+    reg iq_tags: [IQ] UInt<6> reset(rst, zero<[IQ] UInt<6>>())
+    reg iq_live: [IQ] Bit reset(rst, zero<[IQ] Bit>())
+    signal next_iq_tags: [IQ] UInt<6>
+    signal next_iq_live: [IQ] Bit
+    for i in 0..IQ {
+        let replace = iq_en and (iq_index eq i)
+        let wake = wake_en and iq_live[i] and (iq_tags[i] eq wake_tag)
+        wake_matches[i] := wake
+        next_iq_tags[i] := select priority { replace => iq_tag, default => iq_tags[i], }
+        next_iq_live[i] := select priority { replace => iq_valid, wake => 0, default => iq_live[i], }
+    }
+    next iq_tags := next_iq_tags
+    next iq_live := next_iq_live
+}

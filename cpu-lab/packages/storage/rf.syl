@@ -1,0 +1,71 @@
+use std.arbiter.OneHotMux
+
+cell RegisterRow<W: nat, K: nat, A: nat, ROW: nat, BYPASS: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    wen: in [K] Bit, waddr: in [K] UInt<A>, wdata: in [K] UInt<W>,
+    data: out UInt<W>,
+) {
+    signal addr: UInt<A> := UInt<A>(ROW)
+    signal hits: UInt<K>
+    for i in 0..K {
+        hits[i] := wen[i] and (waddr[i] eq addr)
+    }
+    let payload = place OneHotMux<UInt<W>, K>(words: wdata, grant: hits)
+    reg word: UInt<W> reset(rst, 0)
+    signal updated: UInt<W> := select priority {
+        addr eq 0 => 0,
+        hits eq 0 => word,
+        default => payload,
+    }
+    next word := updated
+    if BYPASS { data := updated } else { data := word }
+}
+
+cell RegisterRead<N: nat, W: nat>(clk: in Clock, words: in [N] UInt<W>, addr: in UInt<clog2(N)>, data: out UInt<W>) {
+    assert(addr <= UInt<clog2(N)>(N - 1), "RF read out of range")
+    signal hits: UInt<N>
+    for i in 0..N {
+        hits[i] := (addr eq i) and not (addr eq 0)
+    }
+    let value = place OneHotMux<UInt<W>, N>(words: words, grant: hits)
+    data := value
+}
+
+// All writes are independent. Simultaneous enables must name distinct
+// destinations, even for p0. Callers must suppress invalid addresses.
+cell RegisterFile<
+    N: nat = 64, W: nat = 32, R: nat = 8, K: nat = 5,
+    SYNC_READ: bool = false, BYPASS: bool = false,
+>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    raddr: in [R] UInt<clog2(N)>, rdata: out [R] UInt<W>,
+    wen: in [K] Bit, waddr: in [K] UInt<clog2(N)>, wdata: in [K] UInt<W>,
+) {
+    if N < 2 || W < 1 || R < 1 || K < 1 { compile_error("Invalid register file geometry") }
+    for i in 0..K {
+        assert(not wen[i] or (waddr[i] <= UInt<clog2(N)>(N - 1)), "RF write out of range")
+        for j in 0..K {
+            if i < j {
+                assert(not (wen[i] and wen[j] and (waddr[i] eq waddr[j])), "PRF write collision")
+            }
+        }
+    }
+    signal words: [N] UInt<W>
+    let rows = for i in 0..N {
+        place RegisterRow<W, K, clog2(N), i, BYPASS>(
+            clk: clk, rst: rst,
+            wen: wen, waddr: waddr, wdata: wdata, data: words[i],
+        )
+    }
+    signal selected: [R] UInt<W>
+    let reads = for i in 0..R {
+        place RegisterRead<N, W>(clk: clk, words: words, addr: raddr[i], data: selected[i])
+    }
+    if SYNC_READ {
+        reg held: [R] UInt<W> reset(rst, zero<[R] UInt<W>>())
+        next held := selected
+        rdata := held
+    } else {
+        rdata := selected
+    }
+}

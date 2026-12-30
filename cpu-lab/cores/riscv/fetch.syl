@@ -1,0 +1,119 @@
+use cores.riscv.bindings.predictor.Predictor
+use cores.riscv.bindings.source.InstructionSource
+
+// Look up the predicted PC at the interrupt boundary. A miss or redirect
+// falls back to the actual address. No speculative external requests.
+cell Fetch<X: nat = 64, C: bool = true, CACHE: bool = true, PREDICT: bool = true>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>, boot: in UInt<X>,
+    iv: out Bit, ia: out UInt<X>, ir: in Bit, idata: in UInt<32>, ifault: in Bit, ipage: in Bit,
+    advance: in Bit, sequential: in UInt<X>, resolved: in UInt<X>, control: in Bit, taken: in Bit,
+    redirect: in Bit, target: in UInt<X>, invalidate: in Bit,
+    active: out Bit, pc: out UInt<X>, insn: out UInt<32>, short: out Bit,
+    candidate: out Bit, second: out UInt<32>,
+    fault: out Bit, page: out Bit, badpc: out Bit, fault_va: out UInt<X>,
+    prediction: out Bit, miss: out Bit, hit: out Bit, boundary: out Bit,
+) {
+    signal compressed: Bit
+    if C { compressed := 1 } else { compressed := 0 }
+    reg started: Bit reset(rst, 0)
+    reg fetching: Bit reset(rst, 0)
+    reg running: Bit reset(rst, 0)
+    reg saved: UInt<X> reset(rst, 0)
+    reg split: Bit reset(rst, 0)
+    reg lower: UInt<16> reset(rst, 0)
+    signal p: UInt<X> := select priority { started => saved, default => boot, }
+    signal idle: Bit := not (fetching or running) and not rst
+    boundary := idle
+    active := running and not rst
+    pc := p
+    next started := 1
+    next saved := select priority {
+        redirect => target, advance => resolved, default => p,
+    }
+
+    reg expected: UInt<X> reset(rst, 0)
+    signal predict: Bit
+    signal destination: UInt<X>
+    place Predictor<X,PREDICT>(
+        clk: clk, rst: rst, p: p, sequential: sequential, advance: advance,
+        control: control, taken: taken, resolved: resolved, invalidate: invalidate,
+        predict: predict, destination: destination,
+    )
+    signal guess: UInt<X> := select priority { predict => destination, default => sequential, }
+    next expected := select priority {
+        redirect => target, advance => guess, default => expected,
+    }
+    prediction := advance and predict
+    miss := advance and (guess != resolved)
+
+    signal aligned: UInt<X> := p and not UInt<X>(3)
+    signal actual: UInt<X> := select priority { split => aligned + 4, default => aligned, }
+    signal lookup: UInt<X> := select priority {
+        idle and started => expected and not UInt<X>(3), default => actual,
+    }
+    signal following: UInt<X> := aligned + 4
+    signal found: Bit
+    signal cached_word: UInt<32>
+    signal neighbor: UInt<32>
+    signal neighbor_ok: Bit
+    signal plow: UInt<32> := truncate<32>(p)
+    signal misalign: Bit := plow[0] or (not compressed and plow[1])
+    signal cached: Bit := (fetching or idle) and not invalidate and found and (lookup eq actual)
+    signal request: Bit := fetching and not found and not rst
+    iv := request
+    ia := actual
+    signal response: Bit := request and ir
+    signal error: Bit := response and (ifault or ipage)
+    place InstructionSource<X,CACHE>(
+        clk: clk, rst: rst, lookup: lookup, following: following,
+        fill: response and not error, word: idata, invalidate: invalidate,
+        found: found, data: cached_word, neighbor_ok: neighbor_ok, neighbor: neighbor,
+    )
+    hit := cached
+    signal arrived: Bit := cached or response or (idle and misalign)
+    signal word: UInt<32> := select priority { cached => cached_word, default => idata, }
+    signal half: UInt<16> := select priority { plow[1] => word[31:16], default => word[15:0], }
+    signal is_c: Bit := compressed and (half[1:0] != 3) and not split
+    signal more: Bit := plow[1] and not (is_c or split or error or misalign)
+    signal complete: Bit := arrived and not more
+    next split := not redirect and ((split and not arrived) or (arrived and more))
+    next lower := select priority { arrived and more => half, default => lower, }
+    next fetching := not (redirect or complete) and (idle or fetching)
+    next running := not (redirect or advance) and (running or complete)
+
+    reg raw: UInt<32> reset(rst, 0)
+    reg is_short: Bit reset(rst, 0)
+    reg failed: Bit reset(rst, 0)
+    reg page_error: Bit reset(rst, 0)
+    reg va: UInt<X> reset(rst, 0)
+    next raw := select priority {
+        not complete => raw, error or misalign => 0,
+        split => (word << 16) or zext<32>(lower),
+        is_c => zext<32>(half), default => word,
+    }
+    next is_short := select priority { complete => is_c, default => is_short, }
+    next failed := select priority { complete => error, default => failed, }
+    next page_error := select priority { complete => error and ipage, default => page_error, }
+    next va := select priority { not complete => va, split => actual, default => p, }
+    fault := failed
+    page := page_error
+    fault_va := va
+    badpc := misalign
+    insn := raw
+    short := is_short
+
+    // No second bus access. Pair adjacent compressed instructions, or
+    // use the next cached word for an aligned pair of normal instructions.
+    reg younger: UInt<32> reset(rst, 0)
+    reg paired: Bit reset(rst, 0)
+    signal pair_c: Bit := is_c and (word[17:16] != 3)
+    signal pair_i: Bit := not is_c and not invalidate and neighbor_ok and (neighbor[1:0] eq 3)
+    next paired := select priority {
+        complete => not plow[1] and (pair_c or pair_i), default => paired,
+    }
+    next younger := select priority {
+        not complete => younger, pair_c => zext<32>(word[31:16]), default => neighbor,
+    }
+    candidate := paired
+    second := younger
+}

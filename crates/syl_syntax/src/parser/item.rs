@@ -17,7 +17,18 @@ impl Parser {
     pub(super) fn parse_item(&mut self) -> Result<Item, Vec<Diagnostic>> {
         let (attrs, doc) = self.parse_attrs_and_doc()?;
         for attr in &attrs {
-            if matches!(attr.name.as_str(), "fsm" | "pipeline") && !self.check(&TokenKind::KwCell) {
+            if matches!(
+                attr.name.as_str(),
+                "fsm"
+                    | "pipeline"
+                    | "assembly"
+                    | "offer"
+                    | "request"
+                    | "depends"
+                    | "partition"
+                    | "disjoint"
+            ) && !self.check(&TokenKind::KwCell)
+            {
                 self.error(
                     attr.span,
                     format!("@{} requires a cell with a body", attr.name),

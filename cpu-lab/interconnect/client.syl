@@ -1,0 +1,67 @@
+use interconnect.axi.AxiId
+
+// One combined command slot. An accepted request survives host redirects.
+// A response is consumed at the AXI edge where the client takes it.
+cell BusClient<A: nat = 32, W: nat = 32, I: nat = 8, D: Domain, S: nat = W / 8>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    cmd_valid: in Bit, cmd_ready: out Bit, cmd_id: in UInt<I>, cmd_addr: in UInt<A>,
+    cmd_write: in Bit, cmd_data: in UInt<W>, cmd_mask: in UInt<S>,
+    rsp_valid: out Bit, rsp_ready: in Bit, rsp_id: out UInt<I>, rsp_data: out UInt<W>, rsp_err: out Bit,
+) -> axi: AxiId<A, W, I, S>.master {
+    if W != 32 && W != 64 { compile_error("BusClient requires 32 or 64 data bits") }
+    if S != W / 8 { compile_error("one strobe per byte required") }
+    reg busy: Bit reset(rst, 0)
+    reg write: Bit reset(rst, 0)
+    reg addr: UInt<A> reset(rst, 0)
+    reg id: UInt<I> reset(rst, 0)
+    reg data: UInt<W> reset(rst, 0)
+    reg mask: UInt<S> reset(rst, 0)
+    reg address_pending: Bit reset(rst, 0)
+    reg data_pending: Bit reset(rst, 0)
+
+    signal free: Bit := not busy and not rst
+    signal start: Bit := cmd_valid and free
+    cmd_ready := free
+    next write := select priority { start => cmd_write, default => write, }
+    next addr := select priority { start => cmd_addr, default => addr, }
+    next id := select priority { start => cmd_id, default => id, }
+    next data := select priority { start => cmd_data, default => data, }
+    next mask := select priority { start => cmd_mask, default => mask, }
+    signal address_ready: Bit := select priority { write => axi.awready, default => axi.arready, }
+    next address_pending := start or (address_pending and not address_ready)
+    next data_pending := (start and cmd_write) or (data_pending and not axi.wready)
+    axi.awvalid := address_pending and write and not rst
+    axi.arvalid := address_pending and not write and not rst
+    axi.wvalid := data_pending and not rst
+    axi.awaddr := addr
+    axi.araddr := addr
+    axi.awid := id
+    axi.arid := id
+    axi.awlen := 0
+    axi.arlen := 0
+    axi.awburst := 1
+    axi.arburst := 1
+    if W == 32 {
+        axi.awsize := 2
+        axi.arsize := 2
+    } else {
+        axi.awsize := 3
+        axi.arsize := 3
+    }
+    axi.wdata := data
+    axi.wstrb := mask
+    axi.wlast := 1
+
+    signal waiting: Bit := busy and not address_pending and not data_pending and not rst
+    signal reply: Bit := select priority { write => axi.bvalid, default => axi.rvalid, }
+    axi.bready := waiting and write and rsp_ready
+    axi.rready := waiting and not write and rsp_ready
+    next busy := start or (busy and not (waiting and reply and rsp_ready))
+    rsp_valid := waiting and reply
+    rsp_data := select priority { write => 0, default => axi.rdata, }
+    rsp_id := id
+    rsp_err := select priority {
+        write => (axi.bresp != 0) or (axi.bid != id),
+        default => (axi.rresp != 0) or (axi.rid != id) or not axi.rlast,
+    }
+}

@@ -1,0 +1,100 @@
+// Fully frozen slot. A qualified cancel targets the resident, never its
+// replacement. down_valid is an offer in the active clock-enable window.
+// A plain ready/valid consumer without this window needs a separate buffer.
+cell FreezeSlot<K, T, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    flush: in Bit, freeze: in Bit, cancel: in Bit,
+    up_valid: in Bit, up_token: in K, up_data: in T, down_ready: in Bit,
+    up_ready: out Bit, down_valid: out Bit, token: out K, data: out T,
+    advance: out Bit, fire: out Bit, moving: out Bit, occupied: out Bit,
+) {
+    reg full: Bit reset(rst, 0)
+    reg owner: K reset(rst, zero<K>())
+    reg word: T reset(rst, zero<T>())
+    let active = (rst eq zero<Reset<D>>()) and not flush
+    let step = active and not freeze and (not full or down_ready or cancel)
+    let take = step and up_valid
+    let offer = active and full and not (freeze or cancel)
+    let transfer = offer and down_ready
+
+    next full := select priority {
+        flush => 0,
+        step => up_valid,
+        cancel => 0,
+        default => full,
+    }
+    next owner := select priority { take => up_token, default => owner }
+    next word := select priority { take => up_data, default => word }
+    up_ready := step
+    advance := step
+    down_valid := offer
+    token := owner
+    data := word
+    occupied := full
+    fire := transfer
+    moving := transfer or (active and full and cancel)
+}
+
+// One host-owned transaction, including the response and completion buffer.
+// A grant is consumed on the first offer, even if cmd_ready is low. Token
+// reuse requires the old response and any stale grants to have gone away.
+// Only shared reset can abandon a bus obligation. Speculative mode is for
+// effect-free reads whose response may have to be drained after a squash.
+cell EffectPort<K, T, R, D: Domain, SPECULATIVE: bool = false>(
+    clk: in Clock<D>, rst: in Reset<D>, local_reset: in Bit,
+    req_valid: in Bit, req_token: in K, req_data: in T,
+    grant_valid: in Bit, grant_token: in K, cancel: in Bit,
+    cmd_ready: in Bit, rsp_valid: in Bit, rsp_token: in K, rsp_data: in R,
+    done_ready: in Bit,
+    req_ready: out Bit, busy: out Bit, token: out K, consume: out Bit,
+    cmd_valid: out Bit, cmd_data: out T, rsp_ready: out Bit,
+    done_valid: out Bit, done_data: out R, drained: out Bit, committed: out Bit,
+) {
+    // 0 vacant, 1 awaiting permission, 2 holding command, 3 sent, 4 answered
+    reg phase: UInt<3> reset(rst, 0)
+    reg owner: K reset(rst, zero<K>())
+    reg word: T reset(rst, zero<T>())
+    reg result: R reset(rst, zero<R>())
+    reg killed: Bit reset(rst, 0)
+    let active = rst eq zero<Reset<D>>()
+    let squash = cancel or local_reset
+    let available = active and (phase eq 0) and not local_reset
+    let accept = available and req_valid
+    let permit = active and (phase eq 1) and not squash and grant_valid and (grant_token eq owner)
+    let offer = permit or (active and (phase eq 2))
+    let send = offer and cmd_ready
+    let listen = active and ((phase eq 3) or send) and (rsp_token eq owner)
+    let reply = listen and rsp_valid
+    signal discard: Bit
+    if SPECULATIVE {
+        discard := killed or squash
+    } else {
+        discard := 0
+    }
+    next phase := select priority {
+        accept => 1,
+        (phase eq 1) and squash => 0,
+        reply and discard => 0,
+        reply => 4,
+        send => 3,
+        permit => 2,
+        (phase eq 4) and (discard or done_ready) => 0,
+        default => phase,
+    }
+    next killed := discard and ((phase eq 2) or (phase eq 3)) and not reply
+    next owner := select priority { accept => req_token, default => owner }
+    next word := select priority { accept => req_data, default => word }
+    next result := select priority { reply and not discard => rsp_data, default => result }
+
+    req_ready := available
+    busy := not (phase eq 0)
+    token := owner
+    consume := permit
+    cmd_valid := offer
+    cmd_data := word
+    rsp_ready := listen
+    done_valid := active and (phase eq 4) and not discard
+    done_data := result
+    drained := reply and discard
+    committed := (phase eq 2) or (phase eq 3) or (phase eq 4)
+}

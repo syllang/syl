@@ -268,3 +268,51 @@ async fn mutation_invalidates_a_snapshot_cached_before_the_host_lock_was_acquire
         DocumentVersion::new(1)
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn rapid_changes_publish_only_the_last_version_and_still_run_drc() {
+    let mut client = TestClient::new();
+    client.initialize(json!({"capabilities":{}})).await;
+    client.settle().await;
+    let uri = "untitled:syl/burst";
+    client
+        .send(json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {
+                "uri": uri, "languageId": "syl", "version": 1, "text": "cell Top() {}"
+            }}
+        }))
+        .await;
+    assert_eq!(client.recv().await["params"]["version"], 1);
+    for version in 2..=7 {
+        let source = if version == 7 {
+            "cell Top(y: out Bit) {\ny := 1\ny := 0\n}"
+        } else {
+            "cell Top(y: in Missing) {}"
+        };
+        client
+            .send(json!({
+                "jsonrpc": "2.0", "method": "textDocument/didChange",
+                "params": {"textDocument": {"uri": uri, "version": version},
+                           "contentChanges": [{"text": source}]}
+            }))
+            .await;
+        client.settle().await;
+        tokio::time::advance(Duration::from_millis(90)).await;
+        client.settle().await;
+        assert!(client.try_recv().is_none());
+    }
+    tokio::time::advance(Duration::from_millis(60)).await;
+    let fast = client.recv().await;
+    assert_eq!(fast["params"]["version"], 7);
+    assert_eq!(fast["params"]["diagnostics"], json!([]));
+    let background = client.recv().await;
+    assert_eq!(background["params"]["version"], 7);
+    assert_eq!(
+        background["params"]["diagnostics"][0]["code"],
+        "E_MIDDLE_DUPLICATE_HARDWARE_DRIVER"
+    );
+    tokio::time::advance(Duration::from_millis(500)).await;
+    client.settle().await;
+    assert!(client.try_recv().is_none());
+}

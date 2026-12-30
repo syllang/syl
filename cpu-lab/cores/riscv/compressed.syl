@@ -1,0 +1,102 @@
+// Expand 16-bit encodings before integer, floating point and memory decode.
+// Zero is deliberately illegal in the uncompressed decoder.
+map ci(base: UInt<32>, dst: UInt<32>, src: UInt<32>, imm: UInt<32>) -> UInt<32> =
+    base or (dst << 7) or (src << 15) or (imm << 20)
+map cs(base: UInt<32>, val: UInt<32>, src: UInt<32>, imm: UInt<32>) -> UInt<32> =
+    base or (val << 20) or (src << 15) or ((imm and 31) << 7) or ((imm and 0xfe0) << 20)
+
+cell Expand(h: in UInt<16>, wide: in Bit) -> word: UInt<32> {
+    signal q: UInt<2> := h[1:0]
+    signal f: UInt<3> := h[15:13]
+    signal a: UInt<32> := 8 or zext<32>(h[9:7])
+    signal b: UInt<32> := 8 or zext<32>(h[4:2])
+    signal d: UInt<32> := zext<32>(h[11:7])
+    signal s: UInt<32> := zext<32>(h[6:2])
+    signal sh: UInt<32> := s or (zext<32>(h[12:12]) << 5)
+    signal imm: UInt<32> := sext<32>(sh[5:0])
+    signal iw: UInt<32> := (zext<32>(h[10:7]) << 6) or (zext<32>(h[12:11]) << 4) or
+        (zext<32>(h[5:5]) << 3) or (zext<32>(h[6:6]) << 2)
+    signal sp: UInt<32> := (sext<32>(h[12:12]) << 9) or (zext<32>(h[4:3]) << 7) or
+        (zext<32>(h[5:5]) << 6) or (zext<32>(h[2:2]) << 5) or (zext<32>(h[6:6]) << 4)
+    signal woff: UInt<32> := (zext<32>(h[5:5]) << 6) or
+        (zext<32>(h[12:10]) << 3) or (zext<32>(h[6:6]) << 2)
+    signal doff: UInt<32> := (zext<32>(h[6:5]) << 6) or (zext<32>(h[12:10]) << 3)
+    signal lwsp: UInt<32> := (zext<32>(h[3:2]) << 6) or
+        (zext<32>(h[12:12]) << 5) or (zext<32>(h[6:4]) << 2)
+    signal ldsp: UInt<32> := (zext<32>(h[4:2]) << 6) or
+        (zext<32>(h[12:12]) << 5) or (zext<32>(h[6:5]) << 3)
+    signal swsp: UInt<32> := (zext<32>(h[8:7]) << 6) or (zext<32>(h[12:9]) << 2)
+    signal sdsp: UInt<32> := (zext<32>(h[9:7]) << 6) or (zext<32>(h[12:10]) << 3)
+    signal jump: UInt<32> := (sext<32>(h[12:12]) << 11) or (zext<32>(h[8:8]) << 10) or
+        (zext<32>(h[10:9]) << 8) or (zext<32>(h[6:6]) << 7) or (zext<32>(h[7:7]) << 6) or
+        (zext<32>(h[2:2]) << 5) or (zext<32>(h[11:11]) << 4) or (zext<32>(h[5:3]) << 1)
+    signal jal: UInt<32> := 0x6f or ((jump and 0x100000) << 11) or ((jump and 0x7fe) << 20) or
+        ((jump and 0x800) << 9) or (jump and 0xff000)
+    signal off: UInt<32> := (sext<32>(h[12:12]) << 8) or (zext<32>(h[6:5]) << 6) or
+        (zext<32>(h[2:2]) << 5) or (zext<32>(h[11:10]) << 3) or (zext<32>(h[4:3]) << 1)
+    signal branch: UInt<32> := 0x63 or (a << 15) or (zext<32>(h[13:13]) << 12) or
+        ((off and 0x1000) << 19) or ((off and 0x7e0) << 20) or ((off and 0x1e) << 7) or
+        ((off and 0x800) >> 4)
+    signal op: UInt<2> := h[6:5]
+    signal arithmetic: UInt<32> := select priority {
+        h[11:10] eq 2 => ci(0x7013, a, a, imm),
+        (h[11:10] != 3) and h[12] and not wide => 0,
+        h[11:10] eq 0 => ci(0x5013, a, a, sh),
+        h[11:10] eq 1 => ci(0x40005013, a, a, sh),
+        h[12] and not wide => 0,
+        h[12] and (op eq 0) => ci(0x4000003b, a, a, b),
+        h[12] and (op eq 1) => ci(0x3b, a, a, b),
+        h[12] => 0,
+        op eq 0 => ci(0x40000033, a, a, b),
+        op eq 1 => ci(0x4033, a, a, b),
+        op eq 2 => ci(0x6033, a, a, b),
+        default => ci(0x7033, a, a, b),
+    }
+    signal quadrant0: UInt<32> := select priority {
+        (f eq 0) and (iw != 0) => ci(0x13, b, 2, iw),
+        f eq 1 => ci(0x3007, b, a, doff),
+        f eq 2 => ci(0x2003, b, a, woff),
+        (f eq 3) and wide => ci(0x3003, b, a, doff),
+        f eq 3 => ci(0x2007, b, a, woff),
+        f eq 5 => cs(0x3027, b, a, doff),
+        f eq 6 => cs(0x2023, b, a, woff),
+        (f eq 7) and wide => cs(0x3023, b, a, doff),
+        f eq 7 => cs(0x2027, b, a, woff),
+        default => 0,
+    }
+    signal quadrant1: UInt<32> := select priority {
+        f eq 0 => ci(0x13, d, d, imm),
+        (f eq 1) and not wide => jal or 0x80,
+        (f eq 1) and (d != 0) => ci(0x1b, d, d, imm),
+        f eq 2 => ci(0x13, d, 0, imm),
+        (f eq 3) and (imm eq 0) => 0,
+        (f eq 3) and (d eq 2) => ci(0x13, 2, 2, sp),
+        f eq 3 => 0x37 or (d << 7) or (imm << 12),
+        f eq 4 => arithmetic,
+        f eq 5 => jal,
+        f[2:1] eq 3 => branch,
+        default => 0,
+    }
+    signal cr: UInt<32> := select priority {
+        h eq 0x9002 => 0x00100073,
+        (s eq 0) and (d eq 0) => 0,
+        (s eq 0) and h[12] => ci(0x67, 1, d, 0),
+        s eq 0 => ci(0x67, 0, d, 0),
+        h[12] => ci(0x33, d, d, s),
+        default => ci(0x33, d, 0, s),
+    }
+    signal quadrant2: UInt<32> := select priority {
+        (f eq 0) and (wide or not h[12]) => ci(0x1013, d, d, sh),
+        f eq 1 => ci(0x3007, d, 2, ldsp),
+        (f eq 2) and (d != 0) => ci(0x2003, d, 2, lwsp),
+        (f eq 3) and not wide => ci(0x2007, d, 2, lwsp),
+        (f eq 3) and (d != 0) => ci(0x3003, d, 2, ldsp),
+        f eq 4 => cr,
+        f eq 5 => cs(0x3027, s, 2, sdsp),
+        f eq 6 => cs(0x2023, s, 2, swsp),
+        (f eq 7) and wide => cs(0x3023, s, 2, sdsp),
+        f eq 7 => cs(0x2027, s, 2, swsp),
+        default => 0,
+    }
+    word := select priority { q eq 0 => quadrant0, q eq 1 => quadrant1, default => quadrant2, }
+}

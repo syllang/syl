@@ -1,0 +1,104 @@
+use std.mem.ByteMaskedRam
+use std.mem.MergeBytes
+
+// The physical macro shares write decode across two read ports.
+extern cell Sdp16x32x2<D: Domain>(
+    clk: in Clock<D>, we: in Bit, wa: in UInt<4>, wd: in [4] UInt<8>, mask: in UInt<4>,
+    re: in UInt<2>, ra: in [2] UInt<4>, q: out [2] [4] UInt<8>,
+)
+
+// Each physical bank has one reader and one writer. The request arbitration
+// is independent for each direction. A losing lane must hold its payload.
+cell Bank<B: nat, D: Domain>(
+    clk: in Clock<D>, reads: in UInt<2>, writes: in UInt<2>,
+    ra: in [2] UInt<4>, wa: in [2] UInt<4>, wd: in [2] [4] UInt<8>, mask: in [2] UInt<4>,
+    q: out [4] UInt<8>,
+) {
+    signal r0: Bit := reads[0] and (ra[0][0] eq B)
+    signal r1: Bit := reads[1] and (ra[1][0] eq B)
+    signal w0: Bit := writes[0] and (wa[0][0] eq B)
+    signal w1: Bit := writes[1] and (wa[1][0] eq B)
+    signal rd: UInt<3> := select priority { r0 => ra[0][3:1], default => ra[1][3:1], }
+    signal wr: UInt<3> := select priority { w0 => wa[0][3:1], default => wa[1][3:1], }
+    signal data: [4] UInt<8> := select priority { w0 => wd[0], default => wd[1], }
+    signal bytes: UInt<4> := select priority { w0 => mask[0], default => mask[1], }
+    let value = place ByteMaskedRam<4, 8, 3, D>(
+        clk: clk, we: w0 or w1, waddr: wr, wdata: data, wmask: bytes, re: r0 or r1, raddr: rd,
+    )
+    q := value
+}
+
+// MODE 0: two read replicas. 1: two interleaved banks. 2: external macro.
+// Reset cancels requests and response valid bits, without clearing SRAM.
+cell StorageRam<MODE: nat = 0, BYPASS: bool = false, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    ren: in UInt<2>, ra: in [2] UInt<4>, wen: in UInt<2>, wa: in [2] UInt<4>,
+    wd: in [2] [4] UInt<8>, mask: in [2] UInt<4>,
+    rack: out UInt<2>, wack: out UInt<2>, valid: out UInt<2>, data: out [2] [4] UInt<8>,
+) {
+    if MODE > 2 { compile_error("StorageRam MODE must be 0, 1 or 2") }
+    signal active: Bit := rst eq zero<Reset<D>>()
+    signal reads: UInt<2>
+    signal writes: UInt<2>
+    reads[0] := active and ren[0]
+    writes[0] := active and wen[0]
+    if MODE == 1 {
+        reads[1] := active and ren[1] and (not ren[0] or (ra[0][0] != ra[1][0]))
+        writes[1] := active and wen[1] and (not wen[0] or (wa[0][0] != wa[1][0]))
+    } else {
+        reads[1] := active and ren[1]
+        writes[1] := active and wen[1] and not wen[0]
+    }
+    rack := reads
+    wack := writes
+    reg present: UInt<2> reset(rst, 0)
+    next present := reads
+    valid := present
+
+    signal results: [2] [4] UInt<8>
+    if MODE == 1 {
+        signal ports: [2] [4] UInt<8>
+        let banks = for i in 0..2 {
+            place Bank<i, D>(clk: clk, reads: reads, writes: writes, ra: ra, wa: wa,
+                wd: wd, mask: mask, q: ports[i])
+        }
+        for i in 0..2 {
+            reg saved: Bit reset(rst, 0)
+            next saved := ra[i][0]
+            results[i] := select priority { saved => ports[1], default => ports[0], }
+        }
+    } else {
+        signal wr: UInt<4> := select priority { writes[0] => wa[0], default => wa[1], }
+        signal payload: [4] UInt<8> := select priority { writes[0] => wd[0], default => wd[1], }
+        signal bytes: UInt<4> := select priority { writes[0] => mask[0], default => mask[1], }
+        if MODE == 2 {
+            let ip = place Sdp16x32x2<D>(clk: clk, we: writes != 0, wa: wr, wd: payload,
+                mask: bytes, re: reads, ra: ra, q: results)
+        } else {
+            for i in 0..2 {
+                let replica = place ByteMaskedRam<4, 16, 4, D>(
+                    clk: clk, we: writes != 0, waddr: wr, wdata: payload, wmask: bytes,
+                    re: reads[i], raddr: ra[i],
+                )
+                results[i] := replica
+            }
+        }
+    }
+    for i in 0..2 {
+        signal selected: [4] UInt<8>
+        if BYPASS {
+            // Forward only bytes accepted at the read sampling edge.
+            signal first: Bit := writes[0] and (wa[0] eq ra[i])
+            signal second: Bit := writes[1] and (wa[1] eq ra[i])
+            reg bytes: UInt<4> reset(rst, 0)
+            reg payload: [4] UInt<8> reset(rst, zero<[4] UInt<8>>())
+            next bytes := select priority { first => mask[0], second => mask[1], default => 0, }
+            next payload := select priority { first => wd[0], default => wd[1], }
+            let merged = place MergeBytes<4>(wmask: bytes, wdata: payload, prev: results[i])
+            selected := merged
+        } else {
+            selected := results[i]
+        }
+        data[i] := select priority { present[i] => selected, default => zero<[4] UInt<8>>(), }
+    }
+}

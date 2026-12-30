@@ -18,9 +18,9 @@ mod paths;
 pub use focus::{FOCUS_SCHEMA_VERSION, FocusedInspection};
 pub use location::SourceLocation;
 pub use model::{
-    BitRange, CombinationalPath, Crossing, CrossingEvidence, CrossingKind, Dependency, Direction,
-    EdgeKind, Inspection, Instance, InstanceKind, Latency, LatencyReason, PathStop, Reset,
-    ResetMode, ResetPolarity, Role, SCHEMA_VERSION, Signal, SignalKind,
+    AssemblyBinding, BitRange, CombinationalPath, Crossing, CrossingEvidence, CrossingKind,
+    Dependency, Direction, EdgeKind, Inspection, Instance, InstanceKind, Latency, LatencyReason,
+    PathStop, Reset, ResetMode, ResetPolarity, Role, SCHEMA_VERSION, Signal, SignalKind,
 };
 pub use pages::{
     DependencyPage, DocumentPage, DocumentTarget, MAX_PAGE_SIZE, PageInfo, PageRequest,

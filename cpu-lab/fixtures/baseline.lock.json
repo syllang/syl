@@ -1,0 +1,147 @@
+{
+  "schema": "syl.cpu.baseline/1",
+  "syl": {
+    "commit": "0296e999fab1fe3707815d49e243b5d4b457bf2b",
+    "tree": "067357b4eccf772a26bb3b87f1b8f2deb1262f55",
+    "scope_commit": "26725dde68763b8262ee9b1c935b2106957a0f0e",
+    "scope_tree": "fcad6dd05aa29e504d65998207c6883c9055f414",
+    "deps": {
+      "Cargo.lock": "e160f1146f2ea910e6953f12bb378cea8d399ecb903708132b9d3ea5dfde2d5e"
+    },
+    "tops": [
+      "Rv32Core",
+      "Rv32Soc",
+      "SkidBuffer",
+      "DmaEngine"
+    ],
+    "clock": "One rising-edge clock; synchronous active-high reset in the replay",
+    "s0": {
+      "core_seeds": [
+        "0x53594c",
+        "0x12345678",
+        "0xdeadbeef"
+      ],
+      "core_random_length": 1024,
+      "skid_seed": 42,
+      "images_sha256_manifest": "9bb5d2c8fd1bc3d17af5c1e9249c51d0eacfb49662c71ebd438e6ee8af3b6dbd",
+      "image_count": 88,
+      "boot_hex": {
+        "firmware": "8bf2cf24f18cca56324c19cfe34b7822fcab4a03e0124899df202910b2d3c0b7",
+        "rom-fault": "1270d3bceb00d598dd8d46f2f80b5a0350d1a665efa1dd76545b94e1e6a567d3",
+        "host-error": "ca1eaa711854ba143583627ba0d6109a0797f2dc4a592fead745f43d8a7d49b6",
+        "duplicate-exit": "ac5a7056fac2936b88c34074bca33403325e093d1f914492919faa4fba0e348e"
+      }
+    }
+  },
+  "limi": {
+    "remote": "https://github.com/moinfra/limi.git",
+    "commit": "edf477ab351a471cc0e5e1f3272b2551a2f4f9df",
+    "tree": "a45dc481b9bb103147b828d2e679b8b2d3bae1a5",
+    "assets_sha256": {
+      "soc/CoreNSCSCC.v": "0d0fc82969fd85b0fff0b548a91d198ed950130483d9be7ba4bdfd2845c646a3",
+      "soc/CoreNSCSCC.v_toplevel_BpuPipelinePlugin_logic_btb.bin": "475a46044c7d44de8d565aff92c1d4d3c5743439910518c27f707ea93cc7f761",
+      "soc/CoreNSCSCC.v_toplevel_BpuPipelinePlugin_logic_pht.bin": "634a51145a3db633a09f956fc21b05af6e85e5b71d08dc31b6b1d131db354b7d",
+      "soc/CoreNSCSCC.v_toplevel_PhysicalRegFilePlugin_logic_regFile.bin": "67e6f508ec22f1f330f2a0ce4cf9472a05288895cc09188b628b8a2eb98147fa",
+      "supervisor_la/kernel/kernel.bin": "ea7a20d177d3fbfb80f3827fed66d9a852840acff187a537753ec0fe1661fc74"
+    },
+    "p_rtl": {
+      "top": "CoreNSCSCC",
+      "rtl_blob": "0b908177970d4f1a0bf4d9dc9f402b997161da22",
+      "lq": 8,
+      "sq": 8,
+      "nominal_hz": 150000000,
+      "sim_period_ps": 6666,
+      "sim_reset_edges": 8,
+      "prepare": "Use pinned soc/CoreNSCSCC.v and its three initialization files.",
+      "sim_model": "Positive-edge active-high synchronous reset; port models for two 4 MiB byte-write, combinational-read SRAMs; six-stage signed multiplier model; initialize I-cache tag/LRU data to zero in bench.",
+      "observation": "Check SRAM effects and observe acceptance/retirement per cycle under the 8/8 geometry.",
+      "gaps": [
+        "Vendor multiplier IP",
+        "Board clock wizard",
+        "LA32R reference VM FFI",
+        "Board-level checks"
+      ]
+    },
+    "p_scala": {
+      "top": "CoreNSCSCC",
+      "entry": "parallax.CoreNSCSCCGen",
+      "lq": 32,
+      "sq": 16,
+      "nominal_hz": 150000000,
+      "clock": "Rising edge, synchronous active-high reset",
+      "sbt": "1.10.2",
+      "scala": "2.12.18",
+      "dependency": "Upstream build expects ../SpinalHDL source checkout. The reproducible adapted build uses the locked published artifacts.",
+      "generate": "python3 -IB cpu-lab/reference/limi/regenerate.py --limi SOURCE --work NEW --cache JARS",
+      "memory": "EnforceSyncRamPhase, dual external SRAM controller paths. Physical same-address collision guarantees still require matched SRAM/IP.",
+      "observation": "Compare regenerated 32/16 configuration separately from archived 8/8 cycles.",
+      "gaps": [
+        "Exact historical adjacent SpinalHDL source revision",
+        "Vendor IP",
+        "LA32R reference VM FFI",
+        "Board-level checks"
+      ],
+      "spinalhdl": "1.12.0 (1aa7d7b5732f11cca2dd83bacc2a4cb92ca8e5c9), published JARs verified via cpu-lab/reference/limi/jars.lock",
+      "jdk": "17",
+      "upstream_entry": "sbt -batch 'runMain parallax.CoreNSCSCCGen'",
+      "output_assets_sha256": {
+        "soc/CoreNSCSCC.v": "649b62251e9090b2055a6480dffc382433ac0e556c13fee658444c67d612941d",
+        "soc/CoreNSCSCC.v_toplevel_BpuPipelinePlugin_logic_btb.bin": "475a46044c7d44de8d565aff92c1d4d3c5743439910518c27f707ea93cc7f761",
+        "soc/CoreNSCSCC.v_toplevel_BpuPipelinePlugin_logic_pht.bin": "634a51145a3db633a09f956fc21b05af6e85e5b71d08dc31b6b1d131db354b7d",
+        "soc/UartAxiController.v": "b07691966d7d6e78581446082178f472e52c0020e9c8b38c0965caaf9f0a0374"
+      }
+    }
+  },
+  "vexii": {
+    "remote": "https://github.com/SpinalHDL/VexiiRiscv.git",
+    "commit": "ecbe1e1df2bf1a73fbdf2672d9efa640b84dca88",
+    "tree": "248d00657a3fd7ad33b0d8de3537d497d036e851",
+    "submodules": {
+      "ext/SpinalHDL": "d6adb711fdbb1bdb6c8a3db3ee3c836ac42cc40a",
+      "ext/rvls": "2b978b8393fc363a3efabbf686f28b14a8abcbc3"
+    },
+    "top": "VexiiRiscv",
+    "sbt": "1.10.0",
+    "generate": "bash cpu-lab/reference/vexii/generate.sh WORK",
+    "sim": "python3 cpu-lab/tests/reference_v/test_reference.py WORK/out",
+    "oracle_dependency": "unicorn==2.1.4",
+    "configuration": "RV32IM_Zicsr_Zifencei M mode; reset vector 0x80000000; cacheless instruction and data interfaces; fetch 32/64 bits for one/two lanes, LSU 32 bits",
+    "profiles": [
+      "single",
+      "dual",
+      "cfu",
+      "single_add4",
+      "dual_add4_0",
+      "dual_add4_1"
+    ],
+    "memory": "Harvard fetch ROM 0x80000000..0x80000fff (NOP padded) and word-only LSU RAM 0x80001000..0x80001fff (read before write). Both respond in order after one cycle.",
+    "observation": "Compare retired PC, instruction and GPR effects, ordered stores and CFU outputs against the independent oracle.",
+    "clock": "10 ns period, asynchronous active-high reset deasserted at eighth falling edge",
+    "seed": 12345,
+    "reference_outputs_sha256": {
+      "cfu/VexiiRiscv.v": "42b9bc36ebbabdd0029dfccf06275f3574603460b4458652d23b60b6c1e4abb8",
+      "dual/VexiiRiscv.v": "93267a5f12e8ce0ed012fe549881cdfb74bf0bf2082a6ab2c56045b0573f12f3",
+      "dual_add4_0/VexiiRiscv.v": "333b05d6458d941ff5d914d3d912bd3095b45a2755014f61e6058d21a30e0e54",
+      "dual_add4_1/VexiiRiscv.v": "dcc34d1f7908e8d4d828f591b229e23b7cdc818feb78d363df5baf219b9ba8dc",
+      "single/VexiiRiscv.v": "198daeb6cd09ac8b03170a3051c5e967d2a22160ed6bc5bf91567fd8ee3f17b5",
+      "single_add4/VexiiRiscv.v": "cb430f5d85ae686974b36b3fc1f97ade4f0431c17bd770a94794c15d6f2d14ee",
+      "cfu/image.bin": "67334964aba6e73c3ceecaa4825c99c02234d671da79bbfc5106af9805d73c9d",
+      "dual/image.bin": "dc165aee559b658810b27f7b26263c447b7d008e5dff989214a332c5bd262ac2",
+      "dual_add4_0/image.bin": "dc165aee559b658810b27f7b26263c447b7d008e5dff989214a332c5bd262ac2",
+      "dual_add4_1/image.bin": "dc165aee559b658810b27f7b26263c447b7d008e5dff989214a332c5bd262ac2",
+      "single/image.bin": "dc165aee559b658810b27f7b26263c447b7d008e5dff989214a332c5bd262ac2",
+      "single_add4/image.bin": "dc165aee559b658810b27f7b26263c447b7d008e5dff989214a332c5bd262ac2"
+    }
+  },
+  "s3_images_sha256": {
+    "single": "9d54b11e320ba67eef813183427a00739da60fd060dd21926eb9d41ca327896d",
+    "dual": "efdbe0aa4f2a408bc9c68369d469af5595220ae358c9c482975410ee0ae239b7",
+    "freeze": "fae7a874d4023bcc75ee0da2c0471382999dc381a74e5722246493a21ae0492a",
+    "cfu": "05ef32278ecdc1c3e6f6bffb99f8ca0cc6c8a10ff1dab2961cece6ee55b39b39"
+  },
+  "multiclock": {
+    "branch": "verification/multiclock",
+    "commit": "a6b011c54e658cd7c152ed665bc320e31b0f5d2c",
+    "use": "Separate toolchain for multiclock compatibility verification."
+  }
+}

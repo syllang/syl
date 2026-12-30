@@ -1,0 +1,29 @@
+// B is younger than A. Select by age *before* consulting readiness.
+// Outputs are one-hot so the same priority selects the data and the stall.
+cell Producer<BYPASS: bool>(
+    src: in UInt<5>, va: in Bit, vb: in Bit,
+    rd_a: in UInt<5>, rd_b: in UInt<5>,
+    complete_a: in Bit, complete_b: in Bit,
+    hit_a: out Bit, hit_b: out Bit, blocked: out Bit,
+) {
+    let youngest = vb and (src != 0) and (rd_b eq src)
+    let oldest = va and (src != 0) and (rd_a eq src) and not youngest
+    hit_a := oldest
+    hit_b := youngest
+    if BYPASS {
+        blocked := (oldest and not complete_a) or (youngest and not complete_b)
+    } else {
+        blocked := oldest or youngest
+    }
+}
+
+// The write inputs describe the write sampled on the memory read edge.
+cell ReadOld<W: nat>(
+    src: in UInt<5>, wr: in Bit, address: in UInt<5>,
+    value: in UInt<W>, original: in UInt<W>,
+    collision: out Bit, resolved: out UInt<W>,
+) {
+    let same = wr and (address eq src) and (src != 0)
+    collision := same
+    resolved := select priority { same => value, src eq 0 => 0, default => original, }
+}

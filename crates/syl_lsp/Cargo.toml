@@ -10,6 +10,9 @@ repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 
+[features]
+perf-trace = ["syl_session/perf-trace"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

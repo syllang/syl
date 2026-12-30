@@ -1,0 +1,54 @@
+// Single-hart, exclusive memory port. The held front-end request prevents
+// another operation from interleaving between the check and the store.
+map combine<W: nat>(fn5: UInt<5>, lhs: UInt<W>, rhs: UInt<W>) -> UInt<W> =
+    select priority {
+        fn5 eq 0 => lhs + rhs,
+        fn5 eq 4 => lhs xor rhs,
+        fn5 eq 8 => lhs or rhs,
+        fn5 eq 12 => lhs and rhs,
+        (fn5 eq 16) and (as_sint(lhs) < as_sint(rhs)) => lhs,
+        (fn5 eq 20) and (as_sint(lhs) > as_sint(rhs)) => lhs,
+        (fn5 eq 24) and (lhs < rhs) => lhs,
+        (fn5 eq 28) and (lhs > rhs) => lhs,
+        default => rhs,
+    }
+
+cell AtomicPort(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    valid: in Bit, store: in Bit, atomic: in Bit, fn5: in UInt<5>,
+    size: in UInt<2>, wd: in UInt<64>, kill: in Bit,
+    pa: in UInt<64>, response: in Bit, fault: in Bit, fetched: in UInt<64>,
+    operation: out UInt<3>, operand: out UInt<64>, result: out UInt<64>, done: out Bit,
+) {
+    reg reservation: Bit reset(rst, 0)
+    reg address: UInt<64> reset(rst, 0)
+    reg width: UInt<2> reset(rst, 0)
+    reg second: Bit reset(rst, 0)
+    reg old: UInt<64> reset(rst, 0)
+    signal lr: Bit := atomic and (fn5 eq 2)
+    signal sc: Bit := atomic and (fn5 eq 3)
+    signal rmw: Bit := atomic and not (lr or sc)
+    signal paired: Bit := reservation and (pa eq address) and (size eq width)
+    signal repeat: Bit := valid and response and not fault and not second and (rmw or (sc and paired))
+    signal complete: Bit := valid and response and not repeat
+    done := complete
+    next second := repeat or (second and not response)
+    next old := select priority { repeat => fetched, default => old, }
+    next reservation := select priority {
+        kill or (complete and (store or fault)) => 0,
+        complete and lr => 1, default => reservation,
+    }
+    next address := select priority { complete and lr => pa, default => address, }
+    next width := select priority { complete and lr => size, default => width, }
+    operation := select priority {
+        second => 2, sc => 6, rmw => 5, store => 2, default => 1,
+    }
+    operand := select priority {
+        not rmw => wd,
+        size eq 2 => zext<64>(combine<32>(fn5, old[31:0], wd[31:0])),
+        default => combine<64>(fn5, old, wd),
+    }
+    result := select priority {
+        sc and second => 0, sc => 1, rmw => old, default => fetched,
+    }
+}

@@ -1,0 +1,5 @@
+[project]
+name = "copy-dma"
+
+[paths]
+workspace_roots = ["."]

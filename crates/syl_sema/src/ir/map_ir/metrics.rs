@@ -82,7 +82,7 @@ impl MapExpr {
             Self::Ident(_) => 1,
             Self::Unary { expr, .. } => expr.local_ref_count(),
             Self::Binary { left, right, .. } => left.local_ref_count() + right.local_ref_count(),
-            Self::BitCall { args, .. } | Self::Call { args, .. } => {
+            Self::Update { args, .. } | Self::BitCall { args, .. } | Self::Call { args, .. } => {
                 args.iter().map(MapArg::local_ref_count).sum()
             }
             Self::Aggregate { fields, .. } => {
@@ -110,7 +110,7 @@ impl MapExpr {
             Self::Binary { left, right, .. } => {
                 left.resolved_local_ref_count() + right.resolved_local_ref_count()
             }
-            Self::BitCall { args, .. } | Self::Call { args, .. } => {
+            Self::Update { args, .. } | Self::BitCall { args, .. } | Self::Call { args, .. } => {
                 args.iter().map(MapArg::resolved_local_ref_count).sum()
             }
             Self::Aggregate { fields, .. } => fields

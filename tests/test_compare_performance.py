@@ -101,6 +101,21 @@ class PerfWorkloadTests(unittest.TestCase):
         self.inputs = dict.fromkeys(perf.SIDES, self.root)
         self.programs = {side: {"sylc": side} for side in perf.SIDES}
 
+    def test_extra_source_roots_are_pinned_and_conflicting_bindings_fail(self):
+        for name in ("examples/mvp", "examples/std", "main", "extension"):
+            folder = self.root / name
+            folder.mkdir(parents=True)
+            (folder / "test.syl").write_text("cell Example() {}")
+        roots = [(self.root / name, Path("product")) for name in ("main", "extension")]
+        inventory = perf.copy_inputs(self.root, self.root / "out", extra=roots)
+        self.assertEqual(inventory["product/test.syl"], perf.sha(b"cell Example() {}"))
+        self.assertEqual(len(inventory), 3)
+        (self.root / "extension/test.syl").write_text("cell Other() {}")
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            perf.copy_inputs(self.root, self.root / "diff", extra=roots)
+        with self.assertRaisesRegex(ValueError, "invalid input prefix"):
+            perf.copy_inputs(self.root, self.root / "bad", extra=[(self.root, Path(".."))])
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "report includes Linux CPU metadata")
     def test_matched_scope_shares_inputs_and_checkout_is_conditional(self):
         def export(revision, path, harness):

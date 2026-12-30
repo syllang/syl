@@ -7,6 +7,38 @@ use crate::*;
 use syl_span::{Diagnostic, Span};
 
 impl Parser {
+    // Only consume an identifier chain when followed by a colon. In
+    // particular the first argument can itself be a field projection.
+    fn call_label(&mut self, update: bool) -> Option<(String, Vec<Span>)> {
+        let start = self.pos;
+        let mut pos = start;
+        while matches!(self.tokens.get(pos)?.kind, TokenKind::Ident(_)) {
+            match self.tokens.get(pos + 1)?.kind {
+                TokenKind::Dot if update => pos += 2,
+                TokenKind::Colon => {
+                    let mut name = String::new();
+                    let mut spans = Vec::new();
+                    for token in self.tokens[start..=pos].iter().step_by(2) {
+                        let TokenKind::Ident(part) = &token.kind else {
+                            return None;
+                        };
+                        if !name.is_empty() {
+                            name.push('.');
+                        }
+                        name.push_str(part);
+                        if update {
+                            spans.push(token.span);
+                        }
+                    }
+                    self.pos = pos + 2;
+                    return Some((name, spans));
+                }
+                _ => break,
+            }
+        }
+        None
+    }
+
     pub(super) fn looks_like_aggregate(&self) -> bool {
         matches!(
             self.tokens.get(self.pos),
@@ -318,16 +350,13 @@ impl Parser {
                 if !self.check(&TokenKind::RParen) {
                     loop {
                         let arg_start = self.peek().map(|t| t.span).unwrap_or_default();
-                        let arg = if matches!(self.peek_kind(), Some(TokenKind::Ident(_)))
-                            && matches!(
-                                self.tokens.get(self.pos + 1).map(|t| &t.kind),
-                                Some(TokenKind::Colon)
-                            ) {
-                            let name = self.expect_ident()?;
-                            self.expect(TokenKind::Colon)?;
+                        let update = matches!(&lhs, Expr::Ident(name, _) if name == "update");
+                        let arg = if let Some((name, spans)) = self.call_label(update) {
                             let value = self.parse_expr(0)?;
                             let span = arg_start.join(value.span());
-                            CallArg::new(Some(name), value, span)
+                            let mut arg = CallArg::new(Some(name), value, span);
+                            arg.label_spans = spans;
+                            arg
                         } else {
                             let value = self.parse_expr(0)?;
                             let span = value.span();

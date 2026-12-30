@@ -4,13 +4,24 @@ use crate::{CompileError, eir::build::Elaborator, program::ElabProgram, tir::Tir
 #[non_exhaustive]
 pub struct ElabStage {
     program: ElabProgram,
+    bindings: Vec<crate::assembly::Binding>,
 }
 
 impl ElabStage {
-    pub(super) fn from_tir(tir: &TirDesign) -> Self {
-        Self {
-            program: ElabProgram::from_tir(tir),
-        }
+    pub(super) fn from_tir(
+        tir: &TirDesign,
+        only: Option<&[String]>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, CompileError> {
+        let mut program = ElabProgram::from_tir(tir);
+        let bindings = crate::assembly::install(tir, &mut program, only, cancelled)?;
+        Ok(Self { program, bindings })
+    }
+
+    fn build_stage(&self, design: crate::eir::EirRawDesign) -> EirBuildStage {
+        let mut stage = EirBuildStage::new(design);
+        stage.bindings.clone_from(&self.bindings);
+        stage
     }
 
     pub fn build_raw_eir(
@@ -20,7 +31,7 @@ impl ElabStage {
     ) -> Result<EirBuildStage, CompileError> {
         Elaborator::new(&self.program, &const_mir.program, &map_ir.program)
             .build_raw_design()
-            .map(EirBuildStage::new)
+            .map(|design| self.build_stage(design))
     }
 
     pub(super) fn build_raw_eir_for_module(
@@ -31,6 +42,6 @@ impl ElabStage {
     ) -> Result<EirBuildStage, CompileError> {
         Elaborator::new(&self.program, &const_mir.program, &map_ir.program)
             .build_raw_module(canonical_path)
-            .map(EirBuildStage::new)
+            .map(|design| self.build_stage(design))
     }
 }

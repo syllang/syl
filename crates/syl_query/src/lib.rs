@@ -1,5 +1,6 @@
 mod editor;
 mod error;
+pub mod hardware;
 mod navigation;
 mod snapshot;
 

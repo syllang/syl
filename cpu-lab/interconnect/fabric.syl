@@ -1,0 +1,198 @@
+use interconnect.axi.AxiId
+use interconnect.axi.Address
+use interconnect.axi.Beat
+use interconnect.axi.Park
+
+map credits(n: UInt<2>, push: Bit, pop: Bit) -> UInt<2> = select priority {
+    push and not pop => n + 1,
+    pop and not push => n - 1,
+    default => n,
+}
+
+// The grant lasts through the last data transfer AND address acceptance.
+// On AR, tie data_done high. Separate directions have independent grants.
+cell Issue<A: nat, I: nat, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    va: in Bit, ra: out Bit, xa: in Address<A, I>, done_a: in Bit,
+    vb: in Bit, rb: out Bit, xb: in Address<A, I>, done_b: in Bit,
+    ready: in Bit, valid: out Bit, request: out Address<A, I>,
+    data_done: in Bit, owner: out Bit, active: out Bit, release_grant: out Bit,
+) {
+    reg count_a: UInt<2> reset(rst, 0)
+    reg count_b: UInt<2> reset(rst, 0)
+    signal free_a: Bit := count_a != 2
+    signal free_b: Bit := count_b != 2
+    signal pa: Bit
+    signal pb: Bit
+    signal ha: Bit
+    signal hb: Bit
+    signal da: Address<A, I>
+    signal db: Address<A, I>
+    signal pop: Bit
+    signal sel: Bit
+    place Park<Address<A, I>, D>(clk: clk, rst: rst, offer: va, allow: free_a, payload: xa,
+        ready: pa, take: pop and not sel, valid: ha, held: da)
+    place Park<Address<A, I>, D>(clk: clk, rst: rst, offer: vb, allow: free_b, payload: xb,
+        ready: pb, take: pop and sel, valid: hb, held: db)
+    ra := pa
+    rb := pb
+    next count_a := credits(count_a, pa and va, done_a)
+    next count_b := credits(count_b, pb and vb, done_b)
+    reg prefer_b: Bit reset(rst, 0)
+    reg locked: Bit reset(rst, 0)
+    reg previous: Bit reset(rst, 0)
+    reg sent: Bit reset(rst, 0)
+    sel := select priority { locked => previous, default => hb and (not ha or prefer_b), }
+    signal busy: Bit := ha or hb
+    pop := busy and (sent or ready) and data_done
+    next sent := busy and (sent or ready) and not pop
+    next prefer_b := select priority { pop => not sel, default => prefer_b, }
+    next locked := busy and not pop
+    next previous := sel
+    request := select priority { sel => db, default => da, }
+    owner := sel
+    active := busy
+    valid := busy and not sent
+    release_grant := pop
+}
+
+// Registered return channel. Never steer backpressure combinationally
+// across interfaces. Preserve ordering and status supplied by the target.
+cell ReturnPath<W: nat, I: nat, J: nat, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, offer: in Bit, ready: out Bit,
+    id: in UInt<J>, data: in UInt<W>, status: in UInt<2>, last: in Bit,
+    va: out Bit, ra: in Bit, vb: out Bit, rb: in Bit,
+    local_id: out UInt<I>, value: out UInt<W>, resp: out UInt<2>, tail: out Bit,
+    done_a: out Bit, done_b: out Bit,
+) {
+    reg full: Bit reset(rst, 0)
+    reg token: UInt<J> reset(rst, 0)
+    reg saved: UInt<W> reset(rst, 0)
+    reg code: UInt<2> reset(rst, 0)
+    reg final_beat: Bit reset(rst, 0)
+    signal room: Bit := not full and not rst
+    signal get: Bit := room and offer
+    signal left: Bit := full and not ((token >> I) != 0) and not rst
+    signal right: Bit := full and ((token >> I) != 0) and not rst
+    next full := get or (full and not ((left and ra) or (right and rb)))
+    next token := select priority { get => id, default => token, }
+    next saved := select priority { get => data, default => saved, }
+    next code := select priority { get => status, default => code, }
+    next final_beat := select priority { get => last, default => final_beat, }
+    ready := room
+    va := left
+    vb := right
+    local_id := truncate<I>(token)
+    value := saved
+    resp := code
+    tail := final_beat
+    done_a := left and ra and final_beat
+    done_b := right and rb and final_beat
+}
+
+cell AxiPair<A: nat = 32, W: nat = 32, I: nat = 8, D: Domain, S: nat = W / 8, J: nat = I + 1>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    a: in AxiId<A, W, I, S>.slave, b: in AxiId<A, W, I, S>.slave,
+) -> mem: AxiId<A, W, J, S>.master {
+    if A < 12 || I < 1 || J != I + 1 { compile_error("invalid AXI address or ID width") }
+    if W != 32 && W != 64 || S != W / 8 { compile_error("invalid AXI data geometry") }
+    signal high: Bit := 1
+    signal low: UInt<1> := 0
+    signal read_a: Bit
+    signal read_b: Bit
+    signal wrote_a: Bit
+    signal wrote_b: Bit
+    signal ar: Address<A, I>
+    signal aw: Address<A, I>
+    signal reader: Bit
+    signal writer: Bit
+    signal grant: Bit
+    signal finish_write: Bit
+    signal data_done: Bit
+    signal has_read: Bit
+    signal finish_read: Bit
+    place Issue<A, I, D>(clk: clk, rst: rst,
+        va: a.arvalid, ra: a.arready, done_a: read_a,
+        xa: Address<A, I>{addr: a.araddr, id: a.arid, len: a.arlen, size: a.arsize, burst: a.arburst},
+        vb: b.arvalid, rb: b.arready, done_b: read_b,
+        xb: Address<A, I>{addr: b.araddr, id: b.arid, len: b.arlen, size: b.arsize, burst: b.arburst},
+        ready: mem.arready, valid: mem.arvalid, request: ar, data_done: high,
+        owner: reader, active: has_read, release_grant: finish_read)
+    mem.araddr := ar.addr
+    mem.arlen := ar.len
+    mem.arsize := ar.size
+    mem.arburst := ar.burst
+    mem.arid := select priority {
+        reader => zext<J>(ar.id) or (UInt<J>(1) << I),
+        default => zext<J>(ar.id),
+    }
+
+    place Issue<A, I, D>(clk: clk, rst: rst,
+        va: a.awvalid, ra: a.awready, done_a: wrote_a,
+        xa: Address<A, I>{addr: a.awaddr, id: a.awid, len: a.awlen, size: a.awsize, burst: a.awburst},
+        vb: b.awvalid, rb: b.awready, done_b: wrote_b,
+        xb: Address<A, I>{addr: b.awaddr, id: b.awid, len: b.awlen, size: b.awsize, burst: b.awburst},
+        ready: mem.awready, valid: mem.awvalid, request: aw, data_done: data_done,
+        owner: writer, active: grant, release_grant: finish_write)
+    mem.awaddr := aw.addr
+    mem.awlen := aw.len
+    mem.awsize := aw.size
+    mem.awburst := aw.burst
+    mem.awid := select priority {
+        writer => zext<J>(aw.id) or (UInt<J>(1) << I),
+        default => zext<J>(aw.id),
+    }
+
+    // One early W beat per input, even when its AW has not arrived yet.
+    signal wa: Beat<W, S>
+    signal wb: Beat<W, S>
+    signal av: Bit
+    signal bv: Bit
+    signal send: Bit
+    place Park<Beat<W, S>, D>(clk: clk, rst: rst, offer: a.wvalid, allow: high,
+        payload: Beat<W, S>{data: a.wdata, strb: a.wstrb, last: a.wlast},
+        ready: a.wready, take: send and not writer, valid: av, held: wa)
+    place Park<Beat<W, S>, D>(clk: clk, rst: rst, offer: b.wvalid, allow: high,
+        payload: Beat<W, S>{data: b.wdata, strb: b.wstrb, last: b.wlast},
+        ready: b.wready, take: send and writer, valid: bv, held: wb)
+    reg sent_last: Bit reset(rst, 0)
+    signal beat: Beat<W, S> := select priority { writer => wb, default => wa, }
+    signal present: Bit := select priority { writer => bv, default => av, }
+    signal offer: Bit := present and grant and not sent_last
+    send := offer and mem.wready
+    data_done := sent_last or (send and beat.last)
+    next sent_last := data_done and not finish_write
+    mem.wvalid := offer
+    mem.wdata := beat.data
+    mem.wstrb := beat.strb
+    mem.wlast := beat.last
+
+    signal rid: UInt<I>
+    signal bid: UInt<I>
+    signal payload: UInt<W>
+    signal rstatus: UInt<2>
+    signal bstatus: UInt<2>
+    signal last: Bit
+    signal empty: UInt<1>
+    signal single: Bit
+    place ReturnPath<W, I, J, D>(clk: clk, rst: rst, offer: mem.rvalid, ready: mem.rready,
+        id: mem.rid, data: mem.rdata, status: mem.rresp, last: mem.rlast,
+        va: a.rvalid, ra: a.rready, vb: b.rvalid, rb: b.rready,
+        local_id: rid, value: payload, resp: rstatus, tail: last, done_a: read_a, done_b: read_b)
+    place ReturnPath<1, I, J, D>(clk: clk, rst: rst, offer: mem.bvalid, ready: mem.bready,
+        id: mem.bid, data: low, status: mem.bresp, last: high,
+        va: a.bvalid, ra: a.bready, vb: b.bvalid, rb: b.bready,
+        local_id: bid, value: empty, resp: bstatus, tail: single, done_a: wrote_a, done_b: wrote_b)
+    a.rid := rid
+    b.rid := rid
+    a.rdata := payload
+    b.rdata := payload
+    a.rresp := rstatus
+    b.rresp := rstatus
+    a.rlast := last
+    b.rlast := last
+    a.bid := bid
+    b.bid := bid
+    a.bresp := bstatus
+    b.bresp := bstatus
+}

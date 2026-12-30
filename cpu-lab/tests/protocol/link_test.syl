@@ -1,0 +1,59 @@
+use std.stage.Stage
+use std.pipeline.stage_link
+use std.pipeline.ElasticDelay
+use std.contract.pipeline.StageLinkContract
+use std.contract.pipeline.ElasticDelayContract
+
+cell LinkInput(
+    valid: in Bit, payload: in UInt<8>, ready: out Bit, cancel: out Bit,
+) -> port: Stage<UInt<8>>.source {
+    port.valid := valid
+    port.payload := payload
+    ready := port.ready
+    cancel := port.cancel
+}
+
+// Compare raw links. Stall and flush are deliberately absent on stage_link.
+cell CheckedLink<D: Domain, DEPTH: nat = 0, COLLAPSE: bool = true, HOLD: bool = false>(
+    clk: in Clock<D>, rst: in Reset<D>, stall: in Bit, flush: in Bit,
+    valid: in Bit, payload: in UInt<8>, ready: in Bit, cancel: in Bit,
+    up_ready: out Bit, up_cancel: out Bit, down_valid: out Bit, data: out UInt<8>,
+    replaced: out Bit, dropped: out Bit,
+) {
+    signal ack: Bit
+    signal kill: Bit
+    signal offer: Bit
+    signal word: UInt<8>
+    let source = place LinkInput(valid: valid, payload: payload, ready: ack, cancel: kill)
+    if DEPTH > 0 {
+        let elastic = place ElasticDelay<UInt<8>, DEPTH, D>(
+            clk: clk, rst: rst, stall: stall, flush: flush, up: source,
+        )
+        elastic.ready := ready
+        elastic.cancel := cancel
+        offer := elastic.valid
+        word := elastic.payload
+        place ElasticDelayContract<UInt<8>, DEPTH, D>(
+            clk: clk, rst: rst, flush: flush, stall: stall,
+            up_valid: valid, up_payload: payload, up_ready: ack, up_cancel: kill,
+            down_valid: offer, down_payload: word, down_ready: ready, down_cancel: cancel,
+        )
+    } else {
+        let link = place stage_link<UInt<8>, D, HOLD, COLLAPSE>(clk: clk, rst: rst, up: source)
+        link.ready := ready
+        link.cancel := cancel
+        offer := link.valid
+        word := link.payload
+        place StageLinkContract<UInt<8>, D, COLLAPSE>(
+            clk: clk, rst: rst, up_valid: valid, up_payload: payload,
+            up_ready: ack, up_cancel: kill, down_valid: offer, down_payload: word,
+            down_ready: ready, down_cancel: cancel,
+        )
+    }
+    up_ready := ack
+    up_cancel := kill
+    down_valid := offer
+    data := word
+    replaced := offer and cancel and ack and valid and not kill
+    dropped := offer and cancel and not ack
+}

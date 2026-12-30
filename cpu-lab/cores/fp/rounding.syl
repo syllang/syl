@@ -1,0 +1,91 @@
+use cores.fp.format.FpOperand
+use cores.fp.format.jam
+
+map increment(rm: UInt<3>, neg: Bit, odd: Bit, guard_bit: Bit, sticky: Bit) -> Bit =
+    select priority {
+        rm eq 0 => guard_bit and (odd or sticky),
+        rm eq 2 => neg and (guard_bit or sticky),
+        rm eq 3 => not neg and (guard_bit or sticky),
+        rm eq 4 => guard_bit, default => 0,
+    }
+
+cell RoundFp(
+    neg: in Bit, exp: in UInt<13>, mag: in UInt<128>, dbl: in Bit, rm: in UInt<3>,
+    nan: in Bit, invalid: in Bit, infinity: in Bit, dz: in Bit,
+    bits: out UInt<64>, flags: out UInt<5>,
+) {
+    signal emin: UInt<13> := select priority { dbl => 3074, default => 3970, }
+    signal emax: UInt<13> := select priority { dbl => 5119, default => 4223, }
+    signal denormal: Bit := exp < emin
+    signal shifted: UInt<128> := select priority {
+        denormal => jam(mag, emin - exp), default => mag,
+    }
+    signal frac: UInt<53> := select priority { dbl => shifted[127:75], default => zext<53>(shifted[127:104]), }
+    signal guard_bit: Bit := select priority { dbl => shifted[74], default => shifted[103], }
+    signal sticky: Bit := select priority { dbl => shifted[73:0] != 0, default => shifted[102:0] != 0, }
+    signal inexact: Bit := guard_bit or sticky
+    signal up: Bit := increment(rm, neg, frac[0], guard_bit, sticky)
+    signal rounded: UInt<54> := zext<54>(frac) + select priority { up => 1, default => 0, }
+    signal carry: Bit := select priority { dbl => rounded[53], default => rounded[24], }
+    signal overflow: Bit := (exp > emax) or ((exp eq emax) and carry)
+    // Tininess after rounding uses an unbounded exponent, even when
+    // rounding to the target's denormal spacing gives minimum normal.
+    signal last: Bit := select priority {
+        dbl => mag[127:75] eq 0x1fffffffffffff, default => mag[127:104] eq 0xffffff,
+    }
+    signal raw_guard: Bit := select priority { dbl => mag[74], default => mag[103], }
+    signal raw_sticky: Bit := select priority { dbl => mag[73:0] != 0, default => mag[102:0] != 0, }
+    signal promoted: Bit := (exp + 1 eq emin) and last and increment(rm, neg, 1, raw_guard, raw_sticky)
+    signal tiny: Bit := denormal and not promoted
+    signal negative: UInt<64> := select priority {
+        neg and dbl => 0x8000000000000000, neg => 0x80000000, default => 0,
+    }
+    signal bound: UInt<64> := select priority { dbl => 0x7ff0000000000000, default => 0x7f800000, }
+    signal nearest: Bit := (rm eq 0) or (rm eq 4)
+    signal to_inf: Bit := nearest or ((rm eq 2) and neg) or ((rm eq 3) and not neg)
+    signal biased: UInt<64> := select priority {
+        denormal => 0, default => zext<64>(exp - emin),
+    }
+    signal finite: UInt<64> := select priority {
+        dbl => (biased << 52) + zext<64>(rounded),
+        default => (biased << 23) + zext<64>(rounded),
+    }
+    signal magnitude: UInt<64> := select priority {
+        infinity or dz => bound, mag eq 0 => 0,
+        overflow and to_inf => bound, overflow => bound - 1, default => finite,
+    }
+    signal prefix: UInt<64> := select priority { dbl => 0, default => 0xffffffff00000000, }
+    bits := select priority {
+        (nan or invalid) and dbl => 0x7ff8000000000000,
+        nan or invalid => 0xffffffff7fc00000, default => prefix or negative or magnitude,
+    }
+    flags := select priority {
+        invalid => 16, nan => 0, dz => 8, infinity or (mag eq 0) => 0,
+        overflow => 5, tiny and inexact => 3, inexact => 1, default => 0,
+    }
+}
+
+cell ToInteger(
+    a: in FpOperand, rm: in UInt<3>, wide: in Bit, uns: in Bit,
+    data: out UInt<64>, flags: out UInt<5>,
+) {
+    // Bit 64 is the units digit. Higher than 63 unbiased overflows
+    // unconditionally. Keep a 65th carry bit while rounding.
+    signal shifted: UInt<128> := jam(zext<128>(a.mag) << 75, UInt<13>(4159) - a.exp)
+    signal up: Bit := increment(rm, a.neg, shifted[64], shifted[63], shifted[62:0] != 0)
+    signal absval: UInt<65> := zext<65>(shifted[127:64]) + select priority { up => 1, default => 0, }
+    signal negative: Bit := a.neg and not a.nan
+    signal maximum: UInt<64> := select priority {
+        wide and uns => 0xffffffffffffffff, wide => 0x7fffffffffffffff,
+        uns => 0xffffffff, default => 0x7fffffff,
+    }
+    signal minimum_mag: UInt<64> := select priority {
+        uns => 0, wide => 0x8000000000000000, default => 0x80000000,
+    }
+    signal limit: UInt<64> := select priority { negative => minimum_mag, default => maximum, }
+    signal invalid: Bit := (a.exp > 4159) or (absval > zext<65>(limit)) or a.nan or a.inf
+    signal clipped: UInt<64> := select priority { invalid => limit, default => absval[63:0], }
+    signal value: UInt<64> := select priority { negative => UInt<64>(0) - clipped, default => clipped, }
+    data := select priority { wide => value, default => sext<64>(value[31:0]), }
+    flags := select priority { invalid => 16, shifted[63:0] != 0 => 1, default => 0, }
+}

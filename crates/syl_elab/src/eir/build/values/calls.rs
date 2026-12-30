@@ -80,6 +80,22 @@ where
         match EirBuiltinResolver::new(self.program, env.owner).resolve_call_callee(callee) {
             Some(EirBuiltinIntrinsic::HighZ) => return EirExpr::high_z(),
             Some(EirBuiltinIntrinsic::Zero) => return EirExpr::zero(),
+            Some(EirBuiltinIntrinsic::Update) => {
+                let Some((base, changes)) = args.split_first() else {
+                    return EirExpr::unsupported("missing update base");
+                };
+                return self.bundle_update(
+                    callee.span(),
+                    (
+                        self.elab_expr(&base.value, env),
+                        self.operand_type(&base.value, env),
+                    ),
+                    changes
+                        .iter()
+                        .map(|arg| (arg.name.as_deref(), self.elab_expr(&arg.value, env))),
+                    env,
+                );
+            }
             _ => {}
         }
         if self.map_callee_from_elab(callee, env).is_some() {

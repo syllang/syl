@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use syl_sema::{HirAnalysisOutput, StageOutput, SymbolKind, TirAnalysis};
+use syl_span::Diagnostic;
 use syl_syntax::{Expr, Item};
 
 use super::lower::{duplicate_module_diagnostics, file_for_module, key_from_symbol};
@@ -131,3 +132,53 @@ pub(super) fn tir_for_symbols<'db>(
         .collect::<Vec<_>>();
     Arc::new(syl_sema::aggregate_owner_tir(&refs))
 }
+
+// Package diagnostics and elaboration only consume the diagnostics, not
+// the remapped arenas. The aggregate collects existing owner diagnostics
+// (and duplicate modules for HIR). Demand exactly the same owners first.
+// On any problem, use the original aggregation path to preserve ordering,
+// alias fallback, deduplication and source locations.
+pub(super) fn hir_diagnostics<'db>(
+    db: &'db dyn SylDb,
+    revision: RevisionInput,
+    symbols: &[SymbolId<'db>],
+) -> Vec<Diagnostic> {
+    if duplicate_module_diagnostics(db, revision).is_empty()
+        && alias_sources(db, revision, symbols)
+            .into_iter()
+            .all(|source| {
+                anchors::located_hir(db, revision, source)
+                    .diagnostics()
+                    .is_empty()
+            })
+    {
+        return Vec::new();
+    }
+    analysis_for_symbols(db, revision, symbols)
+        .diagnostics()
+        .to_vec()
+}
+
+pub(super) fn tir_diagnostics<'db>(
+    db: &'db dyn SylDb,
+    revision: RevisionInput,
+    symbols: &[SymbolId<'db>],
+) -> Vec<Diagnostic> {
+    if alias_sources(db, revision, symbols)
+        .into_iter()
+        .all(|source| {
+            anchors::located_tir(db, revision, source)
+                .diagnostics()
+                .is_empty()
+        })
+    {
+        return Vec::new();
+    }
+    tir_for_symbols(db, revision, symbols)
+        .diagnostics()
+        .to_vec()
+}
+
+#[cfg(test)]
+#[path = "aggregate_tests.rs"]
+mod aggregate_tests;

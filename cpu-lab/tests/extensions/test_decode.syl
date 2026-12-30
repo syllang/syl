@@ -1,0 +1,13 @@
+use extensions.fx.is_add4
+use extensions.fx.is_freeze
+use extensions.fx.is_cfu
+use extensions.fx.is_cfu1
+
+cell TestDecode(
+    insn: in UInt<32>, add: out Bit, div: out Bit, cfu0: out Bit, cfu1: out Bit,
+) {
+    add := is_add4(insn)
+    div := is_freeze(insn)
+    cfu0 := is_cfu(insn)
+    cfu1 := is_cfu1(insn)
+}
