@@ -18,7 +18,7 @@ python3 -IB cpu-lab/tests/fixtures/lock_test.py \
     --limi "$LIMI" --vexii "$VEXII" --s0 "$work/rv32" --s3 "$work/s3"
 ```
 
-The fixture runner accepts an archived limi source directory and verifies the pinned assets. A Git checkout additionally verifies the commit and tree. VexiiRiscv verification expects both pinned submodules. Pass `--vexii-out PATH` to also verify the six generated reference RTL and firmware inputs. Pass `--limi-scala PATH` to verify the separately regenerated Parallax RTL, UART and predictor assets. The primary reference-specific generation and simulation commands are recorded in the lock.
+The lock checker also supports running from a Syl source archive with `--syl-repo PATH` to supply Git metadata alongside the local archived Cargo.lock. The fixture runner accepts an archived limi source directory and verifies the pinned assets. A Git checkout additionally verifies the commit and tree. VexiiRiscv verification expects both pinned submodules. Pass `--vexii-out PATH` to also verify the six generated reference RTL and firmware inputs. Pass `--limi-scala PATH` to verify the separately regenerated Parallax RTL, UART and predictor assets. The primary reference-specific generation and simulation commands are recorded in the lock.
 
 ## S0
 

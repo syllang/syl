@@ -33,9 +33,11 @@ def assets(root, files):
         compare(relative, sha(value), expected)
 
 
-def syl(root, lock):
-    compare("Syl commit", git(root, lock["commit"]), lock["commit"])
-    compare("Syl tree", git(root, f"{lock['commit']}^{{tree}}"), lock["tree"])
+def syl(root, repo, lock):
+    for prefix in ("", "scope_"):
+        commit = lock[f"{prefix}commit"]
+        compare(f"Syl {prefix}commit", git(repo, commit), commit)
+        compare(f"Syl {prefix}tree", git(repo, f"{commit}^{{tree}}"), lock[f"{prefix}tree"])
     assets(root, lock["deps"])
 
 
@@ -67,6 +69,8 @@ def s0(root, lock):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--syl-repo", type=Path, default=LAB.parent,
+                        help="Git metadata checkout if running from an exported archive")
     parser.add_argument("--limi", type=Path, help="pinned limi checkout or source archive")
     parser.add_argument("--limi-scala", type=Path, help="regenerated Parallax Scala output")
     parser.add_argument("--vexii", type=Path, help="pinned VexiiRiscv checkout with submodules")
@@ -75,7 +79,7 @@ if __name__ == "__main__":
     parser.add_argument("--s3", type=Path, help="S3 output directory")
     args = parser.parse_args()
     locks = json.loads((LAB / "fixtures/baseline.lock.json").read_text(encoding="ascii"))
-    syl(LAB.parent, locks["syl"])
+    syl(LAB.parent, args.syl_repo, locks["syl"])
     if args.limi:
         limi(args.limi, locks["limi"])
     if args.limi_scala:
