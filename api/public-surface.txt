@@ -338,6 +338,7 @@ syl_hir|field|syl_hir::model::body::HirBlock::span|syl_span::Span
 syl_hir|field|syl_hir::model::body::HirBlock::stmts|Vec<HirStmt>
 syl_hir|field|syl_hir::model::body::HirBlock::tail|Option<Box<HirExpr>>
 syl_hir|field|syl_hir::model::body::HirCallArg::format|Option<syl_syntax::parser::FormatTemplate<HirExpr>>
+syl_hir|field|syl_hir::model::body::HirCallArg::label_spans|Vec<syl_span::Span>
 syl_hir|field|syl_hir::model::body::HirCallArg::name|Option<String>
 syl_hir|field|syl_hir::model::body::HirCallArg::value|HirExpr
 syl_hir|field|syl_hir::model::body::HirExpr::id|crate::ExprId
@@ -1963,6 +1964,7 @@ syl_sema|method|syl_sema::tir::design::TirDesign::expr_types|fn(self: &Self) -> 
 syl_sema|method|syl_sema::tir::design::TirDesign::hir|fn(self: &Self) -> &HirDesign
 syl_sema|method|syl_sema::tir::design::TirDesign::known_type_label|fn(self: &Self, id: ExprId) -> Option<String>
 syl_sema|method|syl_sema::tir::design::TirDesign::pipelines|fn(self: &Self) -> Result<Vec<CheckedPipeline>, CompileError>
+syl_sema|method|syl_sema::tir::design::TirDesign::project_field|fn(self: &Self, receiver: &TirType, field: &str) -> Option<TirType>
 syl_sema|method|syl_sema::tir::design::TirDesign::state_machines|fn(self: &Self) -> Result<Vec<StateMachine>, CompileError>
 syl_sema|method|syl_sema::tir::design::TirDesign::type_count|fn(self: &Self) -> usize
 syl_sema|method|syl_sema::tir::design::TirDesign::type_table|fn(self: &Self) -> &TirTypeTable
@@ -2570,6 +2572,7 @@ syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Match|{ value: Box<MapExpr>, arm
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Select|{ mode: MapSelectMode, arms: Vec<MapSelectArm> }
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Str|(String)
 syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Unary|{ op: MapUnaryOp, expr: Box<MapExpr> }
+syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Update|{ args: Vec<MapArg>, span: syl_span::Span }
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::AShr|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Add|unit
 syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::AndAnd|unit
@@ -2705,6 +2708,7 @@ syl_sema|variant|syl_sema::tir::builtin::BuiltinIntrinsic::HighZ|unit
 syl_sema|variant|syl_sema::tir::builtin::BuiltinIntrinsic::Log|unit
 syl_sema|variant|syl_sema::tir::builtin::BuiltinIntrinsic::MemReadSync|unit
 syl_sema|variant|syl_sema::tir::builtin::BuiltinIntrinsic::MemWrite|unit
+syl_sema|variant|syl_sema::tir::builtin::BuiltinIntrinsic::Update|unit
 syl_sema|variant|syl_sema::tir::builtin::BuiltinIntrinsic::Zero|unit
 syl_sema|variant|syl_sema::tir::phase::Phase::Comb|unit
 syl_sema|variant|syl_sema::tir::phase::Phase::Const|unit
@@ -4150,6 +4154,7 @@ syl_syntax|field|syl_syntax::ast::BundleItem::generics|Vec<GenericParam>
 syl_syntax|field|syl_syntax::ast::BundleItem::name|String
 syl_syntax|field|syl_syntax::ast::BundleItem::span|syl_span::Span
 syl_syntax|field|syl_syntax::ast::CallArg::format|Option<crate::parser::FormatTemplate<Expr>>
+syl_syntax|field|syl_syntax::ast::CallArg::label_spans|Vec<syl_span::Span>
 syl_syntax|field|syl_syntax::ast::CallArg::name|Option<String>
 syl_syntax|field|syl_syntax::ast::CallArg::span|syl_span::Span
 syl_syntax|field|syl_syntax::ast::CallArg::value|Expr

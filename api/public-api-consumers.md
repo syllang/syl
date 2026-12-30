@@ -426,6 +426,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_hir|field|syl_hir::model::body::HirBlock::stmts|Vec<HirStmt>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::body::HirBlock::tail|Option<Box<HirExpr>>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::body::HirCallArg::format|Option<syl_syntax::parser::FormatTemplate<HirExpr>>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
+- `syl_hir|field|syl_hir::model::body::HirCallArg::label_spans|Vec<syl_span::Span>` - The query engine uses each label segment to navigate and rename nested bundle updates.
 - `syl_hir|field|syl_hir::model::body::HirCallArg::name|Option<String>` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::body::HirCallArg::value|HirExpr` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
 - `syl_hir|field|syl_hir::model::body::HirExpr::id|crate::ExprId` - Semantic lowering, query, and session internals that consume stable HIR identifiers and typed HIR models.
@@ -2051,6 +2052,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|method|syl_sema::tir::design::TirDesign::hir|fn(self: &Self) -> &HirDesign` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::design::TirDesign::known_type_label|fn(self: &Self, id: ExprId) -> Option<String>` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::design::TirDesign::pipelines|fn(self: &Self) -> Result<Vec<CheckedPipeline>, CompileError>` - Semantic clients and tests inspect aligned payload and validity stages, clock, reset, stall and flush controls.
+- `syl_sema|method|syl_sema::tir::design::TirDesign::project_field|fn(self: &Self, receiver: &TirType, field: &str) -> Option<TirType>` - The query engine instantiates generic fields when completing, navigating and renaming nested bundle updates.
 - `syl_sema|method|syl_sema::tir::design::TirDesign::state_machines|fn(self: &Self) -> Result<Vec<StateMachine>, CompileError>` - TIR clients and compiler tests inspect resolved enum registers, reset and recovery states, and source-located structural transitions.
 - `syl_sema|method|syl_sema::tir::design::TirDesign::type_count|fn(self: &Self) -> usize` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|method|syl_sema::tir::design::TirDesign::type_table|fn(self: &Self) -> &TirTypeTable` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2658,6 +2660,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Select|{ mode: MapSelectMode, arms: Vec<MapSelectArm> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Str|(String)` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Unary|{ op: MapUnaryOp, expr: Box<MapExpr> }` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::ir::map_ir::MapExpr::Update|{ args: Vec<MapArg>, span: syl_span::Span }` - The type checker and elaborator lower bundle field updates through the map and value expression paths.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::AShr|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::Add|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::ir::map_ir::types::MapBinaryOp::AndAnd|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -2793,6 +2796,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_sema|variant|syl_sema::tir::builtin::BuiltinIntrinsic::Log|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::builtin::BuiltinIntrinsic::MemReadSync|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::builtin::BuiltinIntrinsic::MemWrite|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
+- `syl_sema|variant|syl_sema::tir::builtin::BuiltinIntrinsic::Update|unit` - The type checker and elaborator lower bundle field updates through the map and value expression paths.
 - `syl_sema|variant|syl_sema::tir::builtin::BuiltinIntrinsic::Zero|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::phase::Phase::Comb|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
 - `syl_sema|variant|syl_sema::tir::phase::Phase::Const|unit` - Elaboration, session, query, and compiler tests that consume semantic facts, TIR, diagnostics, and opaque summary contracts.
@@ -4238,6 +4242,7 @@ exported; adding or changing a surface line requires updating this section.
 - `syl_syntax|field|syl_syntax::ast::BundleItem::name|String` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::BundleItem::span|syl_span::Span` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::CallArg::format|Option<crate::parser::FormatTemplate<Expr>>` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
+- `syl_syntax|field|syl_syntax::ast::CallArg::label_spans|Vec<syl_span::Span>` - The query engine uses each label segment to navigate and rename nested bundle updates.
 - `syl_syntax|field|syl_syntax::ast::CallArg::name|Option<String>` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::CallArg::span|syl_span::Span` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
 - `syl_syntax|field|syl_syntax::ast::CallArg::value|Expr` - Parser, HIR lowering, session, query, LSP, fuzz, and documentation checks that consume typed AST, lossless syntax, tokens, parser entrypoints, and node indexes.
