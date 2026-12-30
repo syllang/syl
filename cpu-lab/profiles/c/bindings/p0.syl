@@ -1,0 +1,121 @@
+use extensions.fx.add4
+use extensions.fx.FreezeDiv
+use extensions.fx.CountCfu
+use packages.mul.killable_mul_lo.KillableMulLo
+
+struct OperandPolicy { capacity: nat, rank: nat }
+const shared_pair = OperandPolicy { capacity: 1 + 1, rank: 0 }
+
+@assembly()
+@offer(operand_a, lhs, shared_pair)
+@request(operand_a, multiply.req_lhs)
+@request(operand_a, divide.lhs)
+@offer(operand_b, rhs, shared_pair)
+@request(operand_b, multiply.req_rhs)
+@request(operand_b, divide.rhs)
+@offer(completion, finished)
+@request(completion, result_valid)
+@offer(producer, identity)
+@request(producer, result_tag)
+@offer(writeback, bus)
+@request(writeback, result)
+cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    flush: in Bit, advance: in Bit,
+    valid: in Bit, ready: out Bit, tag: in UInt<32>,
+    lhs: in UInt<32>, rhs: in UInt<32>, alu: in UInt<32>,
+    mul: in Bit, add4_en: in Bit, freeze: in Bit, cfu0: in Bit, cfu1: in Bit,
+    cmd_ready0: in Bit, respond0: in Bit, local_reset0: in Bit,
+    cmd_ready1: in Bit, respond1: in Bit, local_reset1: in Bit,
+    cmd_valid0: out Bit, count0: out UInt<32>, cmd_valid1: out Bit, count1: out UInt<32>,
+    result_valid: out Bit, result_tag: out UInt<32>, result: out UInt<32>,
+) {
+    signal mul_a: UInt<32>
+    signal mul_b: UInt<32>
+    signal div_a: UInt<32>
+    signal div_b: UInt<32>
+    signal mr: Bit
+    signal mv: Bit
+    signal mt: UInt<32>
+    signal mx: UInt<32>
+    let multiply = place KillableMulLo<32, LATENCY>(
+        clk: clk, rst: rst, req_valid: valid and mul, req_ready: mr,
+        req_lhs: mul_a, req_rhs: mul_b, req_token: tag, rsp_ready: 1,
+        rsp_valid: mv, rsp_token: mt, rsp_value: mx,
+        kill_valid: 0, kill_token: 0, stall: 0, flush: flush,
+    )
+    signal dr: Bit
+    signal dv: Bit
+    signal dt: UInt<32>
+    signal dx: UInt<32>
+    let divide = place FreezeDiv<32>(
+        clk: clk, rst: rst, valid: valid and freeze, tag: tag, lhs: div_a, rhs: div_b,
+        advance: advance, kill: flush, ready: dr, out_ready: not mv,
+        out_valid: dv, out_tag: dt, result: dx,
+    )
+    signal r0: Bit
+    signal v0: Bit
+    signal t0: UInt<32>
+    signal x0: UInt<32>
+    if CFU0 {
+        let counter0 = place CountCfu<32>(
+            clk: clk, rst: rst, valid: valid and cfu0, tag: tag, lhs: lhs, rhs: rhs,
+            kill: flush, permit: 1, local_reset: local_reset0,
+            cmd_ready: cmd_ready0, respond: respond0, out_ready: not (mv or dv),
+            ready: r0, out_valid: v0, out_tag: t0, result: x0,
+            cmd_valid: cmd_valid0, count: count0,
+        )
+    } else {
+        r0 := 0
+        v0 := 0
+        t0 := 0
+        x0 := 0
+        cmd_valid0 := 0
+        count0 := 0
+    }
+    signal r1: Bit
+    signal v1: Bit
+    signal t1: UInt<32>
+    signal x1: UInt<32>
+    if CFU1 {
+        let counter1 = place CountCfu<32>(
+            clk: clk, rst: rst, valid: valid and cfu1, tag: tag, lhs: lhs, rhs: rhs,
+            kill: flush, permit: 1, local_reset: local_reset1,
+            cmd_ready: cmd_ready1, respond: respond1, out_ready: not (mv or dv or v0),
+            ready: r1, out_valid: v1, out_tag: t1, result: x1,
+            cmd_valid: cmd_valid1, count: count1,
+        )
+    } else {
+        r1 := 0
+        v1 := 0
+        t1 := 0
+        x1 := 0
+        cmd_valid1 := 0
+        count1 := 0
+    }
+
+
+    // A short operation occupies a replaceable slot until all higher
+    // priority producers relinquish the single write port.
+    reg pending: Bit reset(rst, 0)
+    reg saved_tag: UInt<32> reset(rst, 0)
+    reg saved_data: UInt<32> reset(rst, 0)
+    signal blocked: Bit := mv or dv or v0 or v1
+    signal slot: Bit := not pending or not blocked
+    signal accept: Bit := valid and slot and not (mul or freeze or cfu0 or cfu1)
+    next pending := not flush and (accept or (pending and blocked))
+    next saved_tag := select priority { accept => tag, default => saved_tag, }
+    next saved_data := select priority {
+        accept and add4_en => add4(lhs, rhs),
+        accept => alu,
+        default => saved_data,
+    }
+    ready := select priority { mul => mr, freeze => dr, cfu0 => r0, cfu1 => r1, default => slot, }
+    signal finished: Bit := blocked or (pending and not flush)
+    signal identity: UInt<32> := select priority {
+        mv => mt, dv => dt, v0 => t0, v1 => t1, default => saved_tag,
+    }
+    signal bus: UInt<32> := select priority {
+        mv => mx, dv => dx, v0 => x0, v1 => x1, default => saved_data,
+    }
+}

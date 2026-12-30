@@ -1,0 +1,142 @@
+use extensions.fx.add4
+use extensions.fx.is_add4
+use extensions.fx.is_freeze
+use extensions.fx.is_cfu
+use extensions.fx.is_cfu1
+use extensions.fx.FreezeDiv
+use extensions.fx.CountCfu
+use packages.mul.killable_mul_lo.KillableMulLo
+
+// This host admits at most one long operation. The completion bus is
+// therefore exclusive. The two compute lanes have independent ADD4 offers.
+struct OperandPolicy { capacity: nat, rank: nat }
+const shared_pair = OperandPolicy { capacity: 1 + 1, rank: 0 }
+
+@assembly()
+@offer(operand_a, lhs, shared_pair)
+@request(operand_a, multiply.req_lhs)
+@request(operand_a, divide.lhs)
+@offer(operand_b, rhs, shared_pair)
+@request(operand_b, multiply.req_rhs)
+@request(operand_b, divide.rhs)
+@offer(lane0, lane_zero)
+@request(lane0, sum0)
+@offer(lane1, lane_one)
+@request(lane1, sum1)
+@offer(writeback, result_bus)
+@request(writeback, value)
+@offer(completion, tag_bus)
+@request(completion, done_tag)
+@offer(accepted, available)
+@request(accepted, ready)
+@offer(response, completed)
+@request(response, done)
+cell V0Units<LATENCY: nat, ADD0: bool, ADD1: bool, CFU0: bool, CFU1: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    insn0: in UInt<32>, insn1: in UInt<32>,
+    lhs: in UInt<32>, rhs: in UInt<32>, lhs1: in UInt<32>, rhs1: in UInt<32>,
+    tag: in UInt<32>, start: in Bit, freeze: in Bit, flush: in Bit,
+    add0: out Bit, add1: out Bit, sum0: out UInt<32>, sum1: out UInt<32>,
+    mul: out Bit, div: out Bit, cfu0: out Bit, cfu1: out Bit,
+    ready: out Bit, done: out Bit, done_tag: out UInt<32>, value: out UInt<32>,
+    cmd_ready0: in Bit, respond0: in Bit, local_reset0: in Bit,
+    cmd_ready1: in Bit, respond1: in Bit, local_reset1: in Bit,
+    cmd_valid0: out Bit, count0: out UInt<32>, cmd_valid1: out Bit, count1: out UInt<32>,
+) {
+    signal lane_zero: UInt<32>
+    signal lane_one: UInt<32>
+    if ADD0 {
+        add0 := is_add4(insn0)
+        lane_zero := add4(lhs, rhs)
+    } else {
+        add0 := 0
+        lane_zero := 0
+    }
+    if ADD1 {
+        add1 := is_add4(insn1)
+        lane_one := add4(lhs1, rhs1)
+    } else {
+        add1 := 0
+        lane_one := 0
+    }
+
+    signal m: Bit := (insn0 and 0xfe00707f) eq 0x02000033
+    signal d: Bit := is_freeze(insn0)
+    signal c0: Bit
+    signal c1: Bit
+    if CFU0 { c0 := is_cfu(insn0) } else { c0 := 0 }
+    if CFU1 { c1 := is_cfu1(insn0) } else { c1 := 0 }
+    mul := m
+    div := d
+    cfu0 := c0
+    cfu1 := c1
+
+    signal mul_a: UInt<32>
+    signal mul_b: UInt<32>
+    signal div_a: UInt<32>
+    signal div_b: UInt<32>
+    signal mr: Bit
+    signal mv: Bit
+    signal mt: UInt<32>
+    signal mx: UInt<32>
+    let multiply = place KillableMulLo<32, LATENCY>(
+        clk: clk, rst: rst, req_valid: start and m, req_ready: mr,
+        req_lhs: mul_a, req_rhs: mul_b, req_token: tag, rsp_ready: 1,
+        rsp_valid: mv, rsp_token: mt, rsp_value: mx,
+        kill_valid: 0, kill_token: 0, stall: freeze, flush: flush,
+    )
+    signal dr: Bit
+    signal dv: Bit
+    signal dt: UInt<32>
+    signal dx: UInt<32>
+    let divide = place FreezeDiv<32>(
+        clk: clk, rst: rst, valid: start and d, tag: tag, lhs: div_a, rhs: div_b,
+        advance: not freeze, kill: flush, ready: dr, out_ready: 1,
+        out_valid: dv, out_tag: dt, result: dx,
+    )
+    signal r0: Bit
+    signal v0: Bit
+    signal t0: UInt<32>
+    signal x0: UInt<32>
+    if CFU0 {
+        let counter0 = place CountCfu<32>(
+            clk: clk, rst: rst, valid: start and c0, tag: tag, lhs: lhs, rhs: rhs,
+            kill: flush, permit: 1, local_reset: local_reset0,
+            cmd_ready: cmd_ready0, respond: respond0, out_ready: 1,
+            ready: r0, out_valid: v0, out_tag: t0, result: x0,
+            cmd_valid: cmd_valid0, count: count0,
+        )
+    } else {
+        r0 := 0
+        v0 := 0
+        t0 := 0
+        x0 := 0
+        cmd_valid0 := 0
+        count0 := 0
+    }
+    signal r1: Bit
+    signal v1: Bit
+    signal t1: UInt<32>
+    signal x1: UInt<32>
+    if CFU1 {
+        let counter1 = place CountCfu<32>(
+            clk: clk, rst: rst, valid: start and c1, tag: tag, lhs: lhs, rhs: rhs,
+            kill: flush, permit: 1, local_reset: local_reset1,
+            cmd_ready: cmd_ready1, respond: respond1, out_ready: 1,
+            ready: r1, out_valid: v1, out_tag: t1, result: x1,
+            cmd_valid: cmd_valid1, count: count1,
+        )
+    } else {
+        r1 := 0
+        v1 := 0
+        t1 := 0
+        x1 := 0
+        cmd_valid1 := 0
+        count1 := 0
+    }
+
+    signal available: Bit := (m and mr) or (d and dr) or (c0 and r0) or (c1 and r1)
+    signal completed: Bit := mv or dv or v0 or v1
+    signal tag_bus: UInt<32> := select priority { mv => mt, dv => dt, v0 => t0, default => t1, }
+    signal result_bus: UInt<32> := select priority { mv => mx, dv => dx, v0 => x0, default => x1, }
+}
