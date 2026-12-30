@@ -13,6 +13,7 @@ ROLES = {
     "V0": ("cores/inorder/v0.syl", "v0", ("V0Units", "KillableMulLo", "CountCfu", "FreezeDiv")),
     "P0": ("cores/ooo/p0.syl", "p0", ("P0Execute", "KillableMulLo", "CountCfu", "FreezeDiv")),
     "V0Units": ("bindings/v0.syl", "v0", ("KillableMulLo", "CountCfu", "FreezeDiv")),
+    "V11Units": ("bindings/v11.syl", "v11", ("V0Units", "KillableMulLo", "CountCfu", "FreezeDiv")),
     "P0Execute": ("bindings/p0.syl", "p0", ("KillableMulLo", "CountCfu", "FreezeDiv")),
     "DmaTop": ("bindings/d.syl", "d", ("DmaClient", "DmaArbiter")),
 }
@@ -33,6 +34,8 @@ def stage(folder, top, params, fault=None):
     (root / "bindings").mkdir()
     name = f"bindings/{binding}.syl"
     shutil.copyfile(LAB / "manual" / name, root / name)
+    if binding == "v11":
+        shutil.copyfile(LAB / "manual/bindings/v0.syl", root / "bindings/v0.syl")
     if fault:
         old, new, *override = fault
         target = root / (override[0] if override else name)
@@ -50,6 +53,8 @@ def stage(folder, top, params, fault=None):
         assert any(s["kind"] == "module" and s["source"]["end_byte"] > s["source"]["start_byte"]
                    for s in symbols[module]), f"missing module location for {module}"
     mapped = [root / name, root / source]
+    if binding == "v11":
+        mapped.append(root / "bindings/v0.syl")
     if top != "DmaTop":
         mapped += [root / "packages/mul/killable_mul_lo.syl", root / "extensions/fx.syl"]
     for path in mapped:

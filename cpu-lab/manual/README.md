@@ -126,3 +126,21 @@ P0 exposes next PC directly.
   multiplier copy. Both hosts still request latency three. A two-stage
   implementation must fail at issue + 2, and a four-stage implementation
   at issue + 3, before the delayed result can arrive.
+
+## V11 execution binding
+
+Install both `manual/bindings/v11.syl` and `manual/bindings/v0.syl` for V11.
+The V11 entry point forwards every parameter and port to V0Units. V0
+still uses only its original binding. V11 branch and memory encodings
+remain specific to the V11 host.
+
+Run from a complete CPU lab checkout with a fresh output directory.
+The optional last command requires a compiler with C assembly support
+and installed `profiles/c`. It checks the C port names, widths and
+pre-edge and post-edge values against the manual run.
+
+```sh
+sylc check --package-root manual --package-root . --top V11 --param LATENCY=3 cores/inorder/v11.syl
+python3 -IB tests/manual/edges_test.py --out /tmp/manual-edges
+python3 -IB tests/manual/edges_test.py --out /tmp/manual-compare --compare-c
+```

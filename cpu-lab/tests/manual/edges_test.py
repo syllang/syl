@@ -4,7 +4,7 @@ import argparse
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from replay_test import Native, stage
+from replay_test import LAB, Native, stage
 
 
 def check(row, **wanted):
@@ -67,19 +67,40 @@ def v0(sim):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--compare-c", action="store_true",
+                        help="also check installed profiles/c V11Units with a C-capable SYLC")
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError("Checks require Python assertions")
+    units = dict(LATENCY=3, ADD0=True, ADD1=False, CFU0=True, CFU1=True)
     for top, params, run in [
-        ("V0Units", dict(LATENCY=3, ADD0=True, ADD1=False, CFU0=True, CFU1=True), v0),
+        ("V0Units", units, v0),
+        ("V11Units", units, v0),
         ("P0Execute", dict(LATENCY=3), p0),
     ]:
         folder = args.out.resolve() / top
         cmd = stage(folder, top, params)
         with Native(folder, top, cmd) as sim:
             run(sim)
+        if top == "V0Units":
+            reference = (sim.inputs, sim.outputs, sim.steps)
+        elif top == "V11Units":
+            assert (sim.inputs, sim.outputs, sim.steps) == reference
         sim.replay()
         print(top, "passed", len(sim.steps) // 2, "cycles")
+
+    if args.compare_c:
+        folder = args.out.resolve() / "C"
+        folder.mkdir()
+        profile = LAB / "profiles/c"
+        cmd = ["--package-root", str(profile), "--package-root", str(LAB),
+               str(profile / "bindings/v11.syl"), "--top", "V11Units"]
+        for key, value in units.items():
+            cmd.extend(["--param", f"{key}={str(value).lower()}"])
+        with Native(folder, "V11Units", cmd) as sim:
+            v0(sim)
+        assert (sim.inputs, sim.outputs, sim.steps) == reference
+        print("C V11Units matched manual ports and outputs for", len(sim.steps) // 2, "cycles")
 
 
 if __name__ == "__main__":
