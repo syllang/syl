@@ -12,6 +12,8 @@ readme = "README.md"
 
 [features]
 aot = []
+jit-edgecut = []
+jit-edgecut-stats = ["jit-edgecut"]
 
 [dependencies]
 cranelift-codegen = "0.121.2"

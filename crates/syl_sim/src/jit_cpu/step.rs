@@ -1,6 +1,8 @@
 //! Host-driven simulation. Generated settle functions never run edge operations.
 #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
 mod aot;
+#[cfg(feature = "jit-edgecut")]
+mod edgecut;
 mod reuse;
 use super::*;
 use crate::{HwDirection, SignalId, fast_cpu::kernel::FastOp};
@@ -194,6 +196,9 @@ impl JitStepper {
         // wires. If a rising clock changes combinational logic, recompute the
         // edge cone at clock=1 instead. RAM reads/writes address the plane directly.
         let mut edge_inputs = state.clone();
+        #[cfg(feature = "jit-edgecut")]
+        let edge_ops = edgecut::plan(&p, &mut edge_inputs, &mut outputs);
+        #[cfg(not(feature = "jit-edgecut"))]
         let edge_ops = if p.clock_used_in_comb {
             liveness::trace(p.comb.iter().chain(&p.edge), &mut edge_inputs)
         } else {
@@ -615,6 +620,12 @@ fn emit(
     b.seal_all_blocks();
     b.finalize();
     module.define_function(id, &mut ctx).map_err(invalid)?;
+    #[cfg(feature = "jit-edgecut-stats")]
+    eprintln!(
+        "edge={edge} ops={} code_bytes={}",
+        ops.len(),
+        ctx.compiled_code().unwrap().code_buffer().len()
+    );
     *bytes += ctx.compiled_code().unwrap().code_buffer().len();
     Ok(id)
 }
