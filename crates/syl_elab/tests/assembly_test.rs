@@ -275,11 +275,7 @@ const fallback = Two { capacity: 2, rank: 1 }
 cell Top(first:in Bit,second:in Bit,y:out Bit) {}
 "#;
     let err = freeze(analyze(src).design(), None).unwrap_err();
-    assert!(
-        err.diagnostic()
-            .message
-            .contains("non-generic struct type")
-    );
+    assert!(err.diagnostic().message.contains("non-generic struct type"));
     assert_eq!(err.diagnostic().related.len(), 1);
     let other = src.replace("a, second", "b, second");
     assert_eq!(
