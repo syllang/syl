@@ -3,10 +3,34 @@ use extensions.fx.FreezeDiv
 use extensions.fx.CountCfu
 use packages.mul.killable_mul_lo.KillableMulLo
 
+use cores.ooo.base.p_base
+
+map p_add4(w: UInt<32>) -> Bit = (w and 0xffff8000) eq 0xfc000000
+map p_freeze(w: UInt<32>) -> Bit = (w and 0xffff8000) eq 0xfc008000
+map p_count0(w: UInt<32>) -> Bit = (w and 0xffff8000) eq 0xfc010000
+map p_count1(w: UInt<32>) -> Bit = (w and 0xffff8000) eq 0xfc018000
+map p_multiply(w: UInt<32>) -> Bit = (w and 0xffff8000) eq 0x001c0000
+
+map p_extension(w: UInt<32>) -> UInt<3> = select priority {
+    p_add4(w) => 1,
+    p_freeze(w) => 2,
+    p_count0(w) => 3,
+    p_count1(w) => 4,
+    p_multiply(w) => 5,
+    default => 0,
+}
+
 struct OperandPolicy { capacity: nat, rank: nat }
 const shared_pair = OperandPolicy { capacity: 1 + 1, rank: 0 }
 
 @assembly()
+@partition(decode, 6)
+@disjoint(decode, p_base)
+@disjoint(decode, p_add4)
+@disjoint(decode, p_freeze)
+@disjoint(decode, p_count0)
+@disjoint(decode, p_count1)
+@disjoint(decode, p_multiply)
 @offer(operand_a, lhs, shared_pair)
 @request(operand_a, multiply.req_lhs)
 @request(operand_a, divide.lhs)
@@ -19,7 +43,8 @@ const shared_pair = OperandPolicy { capacity: 1 + 1, rank: 0 }
 @request(producer, result_tag)
 @offer(writeback, bus)
 @request(writeback, result)
-cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true>(
+cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true,
+    ADD0: bool = true, ADD1: bool = true>(
     clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
     flush: in Bit, advance: in Bit,
     valid: in Bit, ready: out Bit, tag: in UInt<32>,
@@ -105,8 +130,10 @@ cell P0Execute<LATENCY: nat = 1, CFU0: bool = true, CFU1: bool = true>(
     signal accept: Bit := valid and slot and not (mul or freeze or cfu0 or cfu1)
     next pending := not flush and (accept or (pending and blocked))
     next saved_tag := select priority { accept => tag, default => saved_tag, }
+    signal packed_sum: UInt<32>
+    if ADD0 || ADD1 { packed_sum := add4(lhs, rhs) } else { packed_sum := 0 }
     next saved_data := select priority {
-        accept and add4_en => add4(lhs, rhs),
+        accept and add4_en => packed_sum,
         accept => alu,
         default => saved_data,
     }

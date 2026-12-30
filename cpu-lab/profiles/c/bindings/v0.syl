@@ -7,12 +7,24 @@ use extensions.fx.FreezeDiv
 use extensions.fx.CountCfu
 use packages.mul.killable_mul_lo.KillableMulLo
 
+// Reserve ADDI, ADD and SUB as well as the installed extension predicates.
+map v_base(w: UInt<32>) -> Bit =
+    ((w and 0x707f) eq 0x13) or ((w and 0xbe00707f) eq 0x33)
+map is_mul(w: UInt<32>) -> Bit = (w and 0xfe00707f) eq 0x02000033
+
 // This host admits at most one long operation. The completion bus is
 // therefore exclusive. The two compute lanes have independent ADD4 offers.
 struct OperandPolicy { capacity: nat, rank: nat }
 const shared_pair = OperandPolicy { capacity: 1 + 1, rank: 0 }
 
 @assembly()
+@partition(decode, 6)
+@disjoint(decode, v_base)
+@disjoint(decode, is_mul)
+@disjoint(decode, is_add4)
+@disjoint(decode, is_freeze)
+@disjoint(decode, is_cfu)
+@disjoint(decode, is_cfu1)
 @offer(operand_a, lhs, shared_pair)
 @request(operand_a, multiply.req_lhs)
 @request(operand_a, divide.lhs)
@@ -60,7 +72,7 @@ cell V0Units<LATENCY: nat, ADD0: bool, ADD1: bool, CFU0: bool, CFU1: bool>(
         lane_one := 0
     }
 
-    signal m: Bit := (insn0 and 0xfe00707f) eq 0x02000033
+    signal m: Bit := is_mul(insn0)
     signal d: Bit := is_freeze(insn0)
     signal c0: Bit
     signal c1: Bit

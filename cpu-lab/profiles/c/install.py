@@ -61,6 +61,9 @@ def install(root, lab, profile, override):
     if profile == "V0":
         prefix = Path("cores/inorder/prefix.syl")
         stage(lab / prefix, Path("src") / prefix)
+    if profile == "P0":
+        base = Path("cores/ooo/base.syl")
+        stage(lab / base, Path("src") / base)
     return str(source), top, origins
 
 
