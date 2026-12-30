@@ -47,7 +47,7 @@ empty output dictionaries.
 ## V11 ordered integer pipeline
 
 `V11` reuses V0's slot format, response merge, ALU, prefix arbiter and
-external execution binding. It adds a selectable late layer, a shared 4R1W
+execution protocol. It adds a selectable late layer, a shared 4R1W
 register file and the scalar LSU. It accepts the same instruction stream
 and adds BEQ, BNE, LB, LH, LW, LBU, LHU, SB, SH and SW. The instruction
 source must discard its remaining prefix on a retiring redirect and resume
@@ -64,7 +64,13 @@ sylc synth --package-root manual cores/inorder/v11.syl --top V11 \
 ```
 
 To change the implementation, point `--bindings-root` at an external package
-root supplying `bindings/v0.syl`. No processor edits are needed for a
+root supplying `bindings/v11.syl` and `bindings/v0.syl`. The W3
+`V11Units` wrapper has the same parameters and ports as `V0Units`. It
+allows the C profile to reserve V11 branches and memory instructions on
+both lanes without reserving them on V0. Older manual packages need the
+forwarding wrapper from `manual/bindings/v11.syl`. For C use
+`--bindings-root profiles/c` with the native assembly compiler.
+No processor edits are needed for a
 replacement obeying the same decode, operand, issue and response ports.
 The supplied test runs both ADD4 placements and each placement separately.
 Set `REQUIRE_ADD4=true` to reject configurations without an enabled
@@ -106,7 +112,8 @@ timing test copies the multiplier to a temporary directory and changes its
 physical depth by one in each direction while keeping the V0 host contract
 at three cycles. It reports the first observable violation in each trace.
 
-Run `python3 -B tests/inorder/route_test.py --out /tmp/v-route` to move
+Run `python3 -B tests/inorder/route_test.py --out /tmp/v-route` (add
+`--manual profiles/c --sylc sylc-c` for the C profile) to move
 the secondary ADD4 to custom-1 in an isolated external binding. Both hosts
 route an unmatched head to the secondary map, whether the original primary
 operation is installed or removed. Only the binding interprets its opcode.

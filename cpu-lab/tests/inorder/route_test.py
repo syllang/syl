@@ -41,10 +41,13 @@ def main():
             shutil.copytree(args.lab/path, root/path)
         shutil.copytree(LAB/'cores/inorder', root/'cores/inorder')
         (root/'bindings').mkdir()
+        shutil.copyfile(args.manual/'bindings/v11.syl', root/'bindings/v11.syl')
         binding = (args.manual/'bindings/v0.syl').read_text()
         match = 'is_add4(insn1)'
         assert binding.count(match) == 1
-        (root/'bindings/v0.syl').write_text(binding.replace(match, '(insn1 and 0xfe00707f) eq 0x2b'))
+        (root/'bindings/v0.syl').write_text(
+            binding.replace(match, 'secondary_op(insn1)') +
+            '\nmap secondary_op(w: UInt<32>) -> Bit = (w and 0xfe00707f) eq 0x2b\n')
         args.bindings_root = args.cwd = root
         for top in ('V0', 'V11'):
             args.top = top

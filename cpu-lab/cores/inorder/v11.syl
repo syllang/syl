@@ -1,4 +1,4 @@
-use bindings.v0.V0Units
+use bindings.v11.V11Units
 use cores.inorder.prefix.Prefix
 use cores.inorder.v0.Slot
 use cores.inorder.hazard.ReadOld
@@ -6,6 +6,9 @@ use cores.inorder.hazard.Producer
 use packages.storage.rf.RegisterFile
 use cores.inorder.v0.update_slot
 use cores.inorder.prefix.simple
+use cores.inorder.reserved.v11_branch
+use cores.inorder.reserved.v11_load
+use cores.inorder.reserved.v11_store
 use cores.inorder.v0.alu
 use cores.inorder.v0.src_b
 use cores.lsu.lsu.Lsu
@@ -184,10 +187,10 @@ cell V11<
     let authorized = consumed or (first.cfu0 and offer0) or (first.cfu1 and offer1)
     next promised := not pop and va and (promised or authorized)
 
-    let load = (insn0[6:0] eq 3) and ((insn0[14:12] <= 2) or (insn0[14:13] eq 2))
-    let store = (insn0[6:0] eq 0x23) and (insn0[14:12] <= 2)
+    let load = v11_load(insn0)
+    let store = v11_store(insn0)
     let memory = load or store
-    let branch = (insn0 and 0x607f) eq 0x63
+    let branch = v11_branch(insn0)
     signal dest: UInt<5> := select priority { branch or store => 0, default => insn0[11:7], }
     signal rt: UInt<5> := select priority { load => 0, default => src_b(insn0), }
     signal source: [4] UInt<5>
@@ -248,7 +251,7 @@ cell V11<
     } else {
         steer := 0
     }
-    place V0Units<LATENCY, ADD0, ADD1, CFU0, CFU1>(
+    place V11Units<LATENCY, ADD0, ADD1, CFU0, CFU1>(
         clk: clk, rst: rst, insn0: insn0,
         insn1: select priority { steer => insn0, default => insn1, },
         lhs: x, rhs: y,
