@@ -3739,6 +3739,21 @@ syl_sim|method|syl_sim::jit_cpu::JitCpuSimulator::run_trajectory|fn(self: &mut S
 syl_sim|method|syl_sim::jit_cpu::JitProgram::new|fn(design: &SimDesign) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::JitProgram::run_trajectory|fn(self: &Self, seed: u64, lane: usize, cycles: u64) -> SingleTraceResult
 syl_sim|method|syl_sim::jit_cpu::JitProgram::simulator|fn(self: &Self) -> JitCpuSimulator<'_>
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::backend|fn(self: &Self) -> &str
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::code_bytes|fn(self: &Self) -> usize
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::commit|fn(self: &mut Self) -> Result<(), RuntimeError>
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::cycle|fn(self: &Self) -> u64
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::drive_word|fn(self: &mut Self, id: SignalId, limb: usize, value: u64) -> Result<(), RuntimeError>
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::drive|fn(self: &mut Self, id: SignalId, value: u64) -> Result<(), RuntimeError>
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::failure|fn(self: &Self) -> Option<(u64, AssertId)>
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::new|fn(design: &SimDesign) -> Result<Self, RuntimeError>
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::port|fn(self: &Self, name: &str) -> Result<SignalId, RuntimeError>
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::read_word|fn(self: &Self, id: SignalId, limb: usize) -> Result<u64, RuntimeError>
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::read|fn(self: &Self, id: SignalId) -> Result<u64, RuntimeError>
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::restart|fn(self: &mut Self)
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::settle_requests|fn(self: &mut Self)
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::settle|fn(self: &mut Self)
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::with_requests|fn(design: &SimDesign, outputs: &[SignalId]) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::live::MemoryPaths::new|fn(design: &SimDesign) -> Self
 syl_sim|method|syl_sim::live::MemoryPaths::resolve|fn(self: &Self, path: &str) -> Result<MemId, String>
 syl_sim|method|syl_sim::live::SignalPaths::new|fn(design: &SimDesign) -> Self
@@ -3860,6 +3875,7 @@ syl_sim|struct|syl_sim::gpu_cuda::RunnerOptions|public
 syl_sim|struct|syl_sim::gpu_cuda::RunnerResult|public
 syl_sim|struct|syl_sim::jit_cpu::JitCpuSimulator|public
 syl_sim|struct|syl_sim::jit_cpu::JitProgram|public
+syl_sim|struct|syl_sim::jit_cpu::step::JitStepper|public
 syl_sim|struct|syl_sim::live::MemoryPaths|public
 syl_sim|struct|syl_sim::live::SignalPaths|public
 syl_sim|struct|syl_sim::runtime::AssertionFailure|public
@@ -3915,6 +3931,8 @@ syl_sim|use|InstanceFamily|named|source=design::InstanceFamily
 syl_sim|use|InstanceId|named|source=design::InstanceId
 syl_sim|use|JitCpuSimulator|named|source=jit_cpu::JitCpuSimulator
 syl_sim|use|JitProgram|named|source=jit_cpu::JitProgram
+syl_sim|use|JitStepper|named|source=jit_cpu::JitStepper
+syl_sim|use|JitStepper|named|source=step::JitStepper
 syl_sim|use|LocalBackend|named|source=backend::LocalBackend
 syl_sim|use|Logic|named|source=value::Logic
 syl_sim|use|MemCombReadPort|named|source=design::MemCombReadPort
