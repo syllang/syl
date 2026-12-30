@@ -1,0 +1,49 @@
+use dma.dma.DmaClient
+use packages.storage.select_net.MatchVector
+use packages.storage.select_net.MaskedOr4
+use packages.storage.select_net.SelectGrant
+
+// Two independent ID lookups, one arbiter and four real request producers.
+// No dependency on core types, instruction encodings or register semantics.
+cell DmaSelectionTest<N: nat = 4, RR: bool = true, L: nat = 1, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    start: in Bit, channel: in UInt<8>, src: in UInt<32>, dst: in UInt<32>, words: in UInt<16>,
+    ready: out Bit, busy: out UInt<4>, done: out UInt<4>,
+    req_valid: out Bit, req_ready: in Bit, req_id: out UInt<8>,
+    req_write: out Bit, req_addr: out UInt<32>, req_data: out UInt<32>,
+    rsp_valid: in Bit, rsp_ready: out Bit, rsp_id: in UInt<8>, rsp_data: in UInt<32>,
+) {
+    if N != 4 { compile_error("DmaSelectionTest has four clients") }
+    signal ids: [4] UInt<8>
+    for i in 0..4 { ids[i] := i }
+    let route = place MatchVector<4, 8>(enabled: UInt<4>(15), keys: ids, target: channel)
+    let ret = place MatchVector<4, 8>(enabled: UInt<4>(15), keys: ids, target: rsp_id)
+    signal idle: UInt<4>
+    signal requests: UInt<4>
+    signal grants: UInt<4>
+    signal writes: UInt<4>
+    signal listening: UInt<4>
+    signal addresses: [4] UInt<32>
+    signal payloads: [4] UInt<32>
+    let clients = for i in 0..4 {
+        place DmaClient<L, D>(
+            clk: clk, rst: rst, start: start and route[i], src: src, dst: dst, words: words,
+            ready: idle[i], busy: busy[i], done: done[i], req_valid: requests[i],
+            req_ready: req_ready and grants[i], req_write: writes[i],
+            req_addr: addresses[i], req_data: payloads[i], rsp_ready: listening[i],
+            rsp_valid: rsp_valid and ret[i], rsp_data: rsp_data,
+        )
+    }
+    let chosen = place SelectGrant<4, RR, D>(clk: clk, rst: rst, req: requests, ready: req_ready)
+    grants := chosen
+    let addr = place MaskedOr4<32>(words: addresses, enable: grants)
+    let data = place MaskedOr4<32>(words: payloads, enable: grants)
+    let id = place MaskedOr4<8>(words: ids, enable: grants)
+    ready := (idle and route) != 0
+    rsp_ready := (listening and ret) != 0
+    req_valid := grants != 0
+    req_write := (writes and grants) != 0
+    req_id := id
+    req_addr := addr
+    req_data := data
+}

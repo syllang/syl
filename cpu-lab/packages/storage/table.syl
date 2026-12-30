@@ -1,0 +1,44 @@
+use packages.updates.indexed.IndexedUpdate
+
+// Six rows deliberately leave two encodings invalid. The update is a pure
+// combinational value. Reset and state ownership stay here.
+cell DualTable<POLICY: nat = 0, SYNC_READ: bool = false, BYPASS: bool = false>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    wen: in UInt<2>, waddr: in [2] UInt<3>, wdata: in [2] UInt<16>, mask: in [2] UInt<16>,
+    raddr: in [2] UInt<3>, rdata: out [2] UInt<16>, invalid: out UInt<2>,
+    conflict: out Bit, oob: out UInt<2>,
+) {
+    reg rows: [6] UInt<16> reset(rst, zero<[6] UInt<16>>())
+    signal updated: [6] UInt<16>
+    place IndexedUpdate<6, 3, 16, POLICY>(
+        old_rows: rows,
+        en0: wen[0], addr0: waddr[0], data0: wdata[0], mask0: mask[0],
+        en1: wen[1], addr1: waddr[1], data1: wdata[1], mask1: mask[1],
+        new_rows: updated, conflict: conflict, oob0: oob[0], oob1: oob[1],
+    )
+    next rows := updated
+    signal visible: [6] UInt<16>
+    if BYPASS { visible := updated } else { visible := rows }
+    signal data: [2] UInt<16>
+    signal bad: UInt<2>
+    for i in 0..2 {
+        bad[i] := raddr[i] >= 6
+        data[i] := select priority {
+            raddr[i] eq 0 => visible[0], raddr[i] eq 1 => visible[1],
+            raddr[i] eq 2 => visible[2], raddr[i] eq 3 => visible[3],
+            raddr[i] eq 4 => visible[4], raddr[i] eq 5 => visible[5],
+            default => 0,
+        }
+    }
+    if SYNC_READ {
+        reg saved: [2] UInt<16> reset(rst, zero<[2] UInt<16>>())
+        reg fault: UInt<2> reset(rst, 0)
+        next saved := data
+        next fault := bad
+        rdata := saved
+        invalid := fault
+    } else {
+        rdata := data
+        invalid := bad
+    }
+}
