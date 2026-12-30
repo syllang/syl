@@ -27,6 +27,18 @@ writeback and commit. It checks offer and request spans, capacity and
 priority and rejects a renamed installation. Both tests compare the
 focused CLI and stdio LSP reports.
 Set `CPU_LAB` to use another staged tree for the hardware and profiles.
+With the W3 system sources installed, run the same checks on V11 and P.
+
+```sh
+python3 -IB cpu-lab/tests/debug/cores_test.py --products
+```
+
+This case uses V11's `V11Units_0.units.multiply.rsp_value` and P's
+`P0Execute_0.multiply.rsp_value` and rejects an unrelated package, a
+different placement and a forged manual reason. The fixture copies
+the standalone import closure to exercise editor verification. It
+injects a fault before compilation in that private copy. It does not
+exercise the SDK installer or a memory transaction.
 
 ## Capture
 

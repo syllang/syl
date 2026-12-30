@@ -55,7 +55,7 @@ def run_sim(sim, words, rv):
             rd = out["rd" + lane]
             debug.append(events.debug(int(lane or 0), token, "commit"))
             arch.append(events.commit(0, retired, token, pc, insn,
-                                      pc + 4 if rv else out["next_pc" + lane],
+                                      out.get("next_pc", pc + 4) if rv else out["next_pc" + lane],
                                       gpr=[rd, out["data" + lane]] if rd else None))
             retired += 1
         yield events.frame(cycle, inputs=drive, arch=arch, debug=debug)
@@ -64,27 +64,39 @@ def run_sim(sim, words, rv):
     raise AssertionError("timeout")
 
 
-def run_core(temp, name):
+def run_core(temp, name, products):
     isa, words, owner = CASES[name]
+    if products and name == "v0":
+        owner = "V11Units_0.units"
+    design = {"p0": "p", "v0": "v11"}[name] if products else name
     root = temp / name
     out = temp / (name + "-debug")
     binding = temp / (name + ".json")
-    for file in ("extensions/fx.syl", "packages/mul/killable_mul_lo.syl"):
-        (root / file).parent.mkdir(parents=True)
-        shutil.copy(temp / file, root / file)
     host = "cores/inorder" if isa == "rv32" else "cores/ooo"
-    source = root / host / (name + ".syl")
-    source.parent.mkdir(parents=True)
-    shutil.copy(temp / host / source.name, source)
-    # Copy only the import closure. The editor verifies the complete source set.
+    source = root / host / (design + ".syl")
     reservation = "prefix.syl" if isa == "rv32" else "base.syl"
-    shutil.copy(temp / host / reservation, source.parent)
+    files = ["extensions/fx.syl", "packages/mul/killable_mul_lo.syl",
+             f"{host}/{design}.syl", f"{host}/{reservation}"]
+    bindings = [name]
+    if products:
+        files.append("cores/lsu/lsu.syl")
+        if isa == "rv32":
+            files.extend(["packages/storage/rf.syl", f"{host}/hazard.syl",
+                          f"{host}/reserved.syl", f"{host}/v0.syl"])
+            bindings.append("v11")
+        else:
+            bindings.append("extra")
+    # Match the editor's source set to the compiler's import closure.
+    for file in files:
+        (root / file).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(temp / file, root / file)
     (root / "bindings").mkdir()
-    shutil.copy(temp / "profiles/c/bindings" / source.name, root / "bindings")
+    for unit in bindings:
+        shutil.copy(temp / f"profiles/c/bindings/{unit}.syl", root / "bindings")
     signal = owner + ".multiply.rsp_value"
     probe = dict(slot=0, stage="execute", install="multiply", signal=signal)
     binding.write_text(json.dumps(dict(package="mul@1", probes=[probe])))
-    top = name.upper()
+    top = design.upper()
     options = ["--root", root, "--source", source, "--bindings", binding, "--out", out]
     wrong = temp / (name + "-wrong.json")
     for package, altered, error in (
@@ -114,19 +126,24 @@ def run_core(temp, name):
     assert {edge["dst"] for edge in services} == {"multiply.req_lhs", "multiply.req_rhs"}
     assert all(edge["capacity"] == 2 and edge["priority"] == 0 for edge in services)
     assert hit["key"]["package"] == "mul@1"
-    print("PASS", name, diff["field"], diff["observed"]["gpr"], hit["event"],
+    print("PASS", design, diff["field"], diff["observed"]["gpr"], hit["event"],
           hit["signal"], hit["rtl"]["range"])
-    source = root / "bindings" / source.name
+    source = root / "bindings" / (name + ".syl")
     source.write_text(source.read_text().replace("multiply", "renamed"))
     cli("explain", *options, *prefix, error="instance mismatch")
 
 
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--products", action="store_true", help="exercise V11 and P")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         temp = Path(tmp).resolve()
         src = Path(os.environ.get("CPU_LAB", LAB))
-        for path in ("profiles/c", "cores/inorder", "cores/ooo", "extensions", "packages/mul"):
+        paths = ["profiles/c", "cores/inorder", "cores/ooo", "extensions", "packages/mul"]
+        if args.products:
+            paths.extend(["cores/lsu", "packages/storage"])
+        for path in paths:
             shutil.copytree(src / path, temp / path, copy_function=shutil.copyfile)
         os.environ["CPU_LAB"] = str(temp)
         multiplier = temp / "packages/mul/killable_mul_lo.syl"
@@ -134,7 +151,7 @@ def main():
         assert text.count("req_lhs * req_rhs") == 1
         multiplier.write_text(text.replace("req_lhs * req_rhs", "req_lhs + req_rhs"))
         for name in CASES:
-            run_core(temp, name)
+            run_core(temp, name, args.products)
 
 
 if __name__ == "__main__":
