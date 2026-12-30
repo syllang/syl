@@ -89,7 +89,9 @@ registered when supported; clients may also send static file notifications.
 Text synchronization advertises `INCREMENTAL` and applies every change in order
 using the session's atomic UTF-16 edit API. Diagnostics use two cancellable lanes:
 parse/HIR/TIR runs immediately on open/close or after a 150ms edit debounce, then
-hardware DRC runs after another 350ms and a cooperative yield. Both execute on the
+hardware DRC runs after a cooperative yield. Open/close requests defer DRC by
+350ms to coalesce file batches. Edits use the same quiet period for both passes,
+with the fast result always published first. Both execute on the
 blocking pool over the same immutable snapshot. Navigation reuses that snapshot
 without re-publishing session inputs or waiting on the host during background DRC.
 

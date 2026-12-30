@@ -24,6 +24,7 @@ struct PublishRequest {
     registry: Arc<CancellationRegistry>,
     generation: u64,
     fallback_uri: Option<Url>,
+    background_delay: Duration,
 }
 
 enum Layer {
@@ -55,6 +56,14 @@ impl SylLanguageServer {
             registry: Arc::clone(&self.cancellation_registry),
             generation,
             fallback_uri,
+            // Edits already wait for a quiet period before the fast pass.
+            // Immediate opens and closes still defer hardware work to avoid
+            // repeated elaboration when a client opens a group of files.
+            background_delay: if delay.is_zero() {
+                self.drc_scheduler.drc_debounce_delay()
+            } else {
+                Duration::ZERO
+            },
         };
         tokio::spawn(async move {
             let check_token = token.clone();
@@ -156,7 +165,7 @@ impl PublishRequest {
             return;
         };
         tokio::spawn(async move {
-            let delay = self.scheduler.drc_debounce_delay();
+            let delay = self.background_delay;
             let check_token = drc_token.clone();
             Arc::clone(&self.scheduler)
                 .run_debounced(self.generation, delay, &check_token, || {
