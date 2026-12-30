@@ -51,6 +51,32 @@ class MeterTest(unittest.TestCase):
             self.assertEqual(json.loads(failure)["returncode"], 3)
             self.assertEqual((path / "stimulus").read_text(), "workload")
 
+    def test_resume_preserves_completed_and_interrupted_trials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "stimulus").write_text("workload")
+            output = path / "results"
+            interrupted = output / "001-a"
+            interrupted.mkdir(parents=True)
+            (interrupted / "partial-log").write_text("preserve me")
+            workload = {
+                "kind": "heavy",
+                "timeout_s": 10,
+                "inputs": ["stimulus"],
+                "variants": {"a": {"argv": [sys.executable, "-c", "print('trial')"]}},
+            }
+            row = run_case(path, output, workload, workload["variants"], resume=True)
+            self.assertFalse(row["ok"])
+            self.assertEqual(row["statistics"]["a"]["failed"], 1)
+            self.assertEqual(row["statistics"]["a"]["successful"], 6)
+            completed = digest(output / "002-a/trial.json")
+            self.assertEqual(row, run_case(path, output, workload, workload["variants"], resume=True))
+            self.assertEqual(completed, digest(output / "002-a/trial.json"))
+            self.assertEqual((interrupted / "partial-log").read_text(), "preserve me")
+            (path / "stimulus").write_text("another workload")
+            with self.assertRaisesRegex(ValueError, "inventory changed"):
+                run_case(path, output, workload, workload["variants"], resume=True)
+
     def test_input_snapshot_detects_mutation(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)

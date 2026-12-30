@@ -21,7 +21,9 @@ def digest(path):
 
 
 def write_json(path, value):
-    path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+    pending = path.with_name(path.name + ".tmp")
+    pending.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+    pending.replace(path)
 
 
 def rank(samples, percentile):
@@ -42,12 +44,15 @@ def measure(argv, cwd, folder, timeout, env=None):
         except OSError as error:
             return {"error": str(error), "ok": False, "argv": argv}
 
-        def expire():
-            expired.set()
+        def kill_group():
             try:
                 os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+        def expire():
+            expired.set()
+            kill_group()
 
         timer = threading.Timer(timeout, expire)
         timer.start()
@@ -55,6 +60,11 @@ def measure(argv, cwd, folder, timeout, env=None):
             _, status, usage = os.wait4(child.pid, 0)
             elapsed = time.monotonic_ns() - started
             child.returncode = os.waitstatus_to_exitcode(status)
+        except KeyboardInterrupt:
+            kill_group()
+            _, status, _ = os.wait4(child.pid, 0)
+            child.returncode = os.waitstatus_to_exitcode(status)
+            raise
         finally:
             timer.cancel()
             timer.join()
@@ -93,7 +103,15 @@ def files(root, relative_paths):
 
 def host():
     cpu_info = Path("/proc/cpuinfo").read_text().splitlines()
+    tools = {}
+    for key, default in (("SYLC", "sylc"), ("SYLC_C", "sylc-c"), ("ASSEMBLY", "syl-assembly"),
+                         ("YOSYS", "yosys"), ("IVERILOG", "iverilog"), ("VVP", "vvp")):
+        local = shutil.which(os.getenv(key, default))
+        if local:
+            path = Path(local).resolve()
+            tools[key] = {"path": str(path), "sha256": digest(path)}
     return {
+        "tools": tools,
         "platform": platform.platform(),
         "start_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "start_loadavg": os.getloadavg(),
@@ -204,7 +222,7 @@ def stats(rows, metric_names):
     return result
 
 
-def run_case(root, output, workload, manifest_variants):
+def run_case(root, output, workload, manifest_variants, resume=False):
     variants = workload["variants"]
     if not variants or set(variants) - set(manifest_variants):
         raise ValueError("missing or unregistered case variant")
@@ -213,16 +231,32 @@ def run_case(root, output, workload, manifest_variants):
     if type(count) is not int or count < minimum:
         raise ValueError("too few samples for registered workload")
     inventory = files(root, workload["inputs"])
-    output.mkdir()
-    write_json(output / "inputs.json", inventory)
+    result_exists = output.exists()
+    if result_exists and not resume:
+        raise ValueError(f"workload evidence already exists: {output}")
+    output.mkdir(exist_ok=resume)
+    frozen = output / "inputs.json"
+    if frozen.exists():
+        if json.loads(frozen.read_bytes()) != inventory:
+            raise ValueError(f"input inventory changed since the previous run: {output}")
+    else:
+        write_json(frozen, inventory)
     names = sorted(variants)
     samples = {name: [] for name in names}
     for index in range(count):
         pivot = index % len(names)
         for name in names[pivot:] + names[:pivot]:
-            samples[name].append(
-                trial(root, output / f"{index + 1:03d}-{name}", workload, variants[name], inventory)
-            )
+            folder = output / f"{index + 1:03d}-{name}"
+            record = folder / "trial.json"
+            if resume and folder.exists():
+                if record.exists():
+                    row = json.loads(record.read_bytes())
+                else:
+                    row = {"ok": False, "error": "trial interrupted before it published a result"}
+                    write_json(record, row)
+            else:
+                row = trial(root, folder, workload, variants[name], inventory)
+            samples[name].append(row)
 
     summary = {name: stats(rows, workload.get("required_metrics", [])) for name, rows in samples.items()}
     comparable = True
@@ -271,6 +305,7 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     root = args.root.resolve()
     manifest = json.loads(args.manifest.read_bytes())
@@ -280,12 +315,23 @@ def main():
     if any(not name or not all(c.isascii() and (c.isalnum() or c in "_-") for c in name) for name in names):
         parser.error("case and variant names must be ASCII letters, digits, underscores or hyphens")
     output = args.output.resolve()
-    output.mkdir(parents=True)
-    write_json(output / "manifest.json", manifest)
-    write_json(output / "host.json", host())
+    output.mkdir(parents=True, exist_ok=args.resume)
+    host_now = host()
+    if args.resume:
+        if json.loads((output / "manifest.json").read_bytes()) != manifest:
+            parser.error("cannot resume with a different measurement manifest")
+        prior = json.loads((output / "host.json").read_bytes())
+        identity = ("platform", "cpu", "python", "affinity", "environment", "tools")
+        if any(prior.get(key) != host_now[key] for key in identity):
+            parser.error("cannot resume with a different host or tool environment")
+        number = len(list(output.glob("resume-*.json"))) + 1
+        write_json(output / f"resume-{number:03d}.json", host_now)
+    else:
+        write_json(output / "manifest.json", manifest)
+        write_json(output / "host.json", host_now)
     results = {}
     for name, workload in manifest["workloads"].items():
-        results[name] = run_case(root, output / name, workload, manifest["variants"])
+        results[name] = run_case(root, output / name, workload, manifest["variants"], args.resume)
         write_json(output / "summary.json", results)
     return 0 if results and all(row["ok"] for row in results.values()) else 1
 

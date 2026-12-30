@@ -14,7 +14,7 @@ INPUTS = [
 METRICS = [
     "compile_ms", "synth_ms", "native_cycles_sec", "rtl_cycles_sec_including_build",
     "retired_sec", "event_bytes", "authored_lines", "authored_files", "assembly_commands",
-    "lut", "ff", "bram18_equivalents", "dsp", "total_cells", "rtl_bytes",
+    "lut", "ff", "bram18_equivalents", "dsp", "io_buffers", "total_cells", "rtl_bytes",
 ]
 HOSTS = {"V0": ("base", "sync"), "P0": ("base", "sync"), "D": ("base", "fixed")}
 

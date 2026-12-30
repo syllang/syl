@@ -2,7 +2,9 @@
 """Measure validated definition and versioned diagnostics through Syl LSP."""
 
 import argparse
+from collections import Counter
 import json
+import os
 from pathlib import Path
 from queue import Empty, Queue
 import shutil
@@ -14,10 +16,11 @@ from meter import digest, rank, write_json
 
 
 class Session:
-    def __init__(self, process, transcript, timeout):
+    def __init__(self, process, transcript, timeout, trace_log=None):
         self.process = process
         self.transcript = transcript
         self.timeout_ns = int(timeout * 1e9)
+        self.trace_log = trace_log
         self.received = Queue()
         self.sequence = 0
         Thread(target=self.listen, daemon=True).start()
@@ -38,6 +41,11 @@ class Session:
                 self.received.put((monotonic_ns(), json.loads(body)))
         except (EOFError, KeyError, ValueError) as error:
             self.received.put((monotonic_ns(), error))
+
+    def mark(self, label, operation):
+        if self.trace_log is not None:
+            marker = json.dumps({"label": label, "operation": operation})
+            self.trace_log.write(("SYL_PROBE_WINDOW " + marker + "\n").encode())
 
     def record(self, direction, timestamp, message):
         self.transcript.write(json.dumps({"direction": direction, "timestamp_ns": timestamp,
@@ -124,10 +132,12 @@ def measure(root, source, spec, session):
     )
     session.diagnostic(start, doc, lambda codes: not codes)
 
-    def navigate():
+    def navigate(label):
+        session.mark(label, "begin")
         elapsed, result = session.request(
             "textDocument/definition", {"textDocument": doc, "position": spec["position"]}
         )
+        session.mark(label, "end")
         expected = spec["definition"]
         destination = ((root / expected["path"]).resolve()).as_uri()
         targets = result if isinstance(result, list) else [result] if result else []
@@ -140,20 +150,23 @@ def measure(root, source, spec, session):
             raise ValueError(f"definition resolved outside registered location: {targets}")
         return elapsed
 
-    navigate()
-    raw = {"navigation": [navigate() for _ in range(21)]}
+    navigate("warmup")
+    raw = {"navigation": [navigate(f"navigation/{index + 1}") for index in range(21)]}
     for name, edit in spec.get("edits", {}).items():
         before, after = edit["before"], edit["after"]
         if base.count(before) != 1:
             raise ValueError(f"edit anchor {name} must match exactly once")
         changed = base.replace(before, after)
         duration = []
-        for _ in range(21):
+        for index in range(21):
+            label = f"{name}/{index + 1}"
+            session.mark(label, "begin")
             doc["version"] += 1
             start = session.send(
                 "textDocument/didChange", {"textDocument": doc, "contentChanges": [{"text": changed}]}
             )
             duration.append(session.diagnostic(start, doc, lambda codes: edit["code"] in codes))
+            session.mark(label, "end")
             doc["version"] += 1
             start = session.send(
                 "textDocument/didChange", {"textDocument": doc, "contentChanges": [{"text": base}]}
@@ -163,6 +176,33 @@ def measure(root, source, spec, session):
     return raw
 
 
+
+def trace_counts(log):
+    windows = {}
+    active = None
+    events = 0
+    for line in log.splitlines():
+        if line.startswith("SYL_PROBE_WINDOW "):
+            mark = json.loads(line.partition(" ")[2])
+            if mark["operation"] == "begin" and active is None:
+                active = mark["label"]
+                windows[active] = Counter()
+            elif mark["operation"] == "end" and active == mark["label"]:
+                active = None
+            else:
+                raise ValueError(f"invalid query measurement boundary {mark!r}")
+        elif line.startswith("SYL_QUERY_TRACE "):
+            event = json.loads(line.partition(" ")[2])
+            if event["event"] != "will_execute":
+                continue
+            events += 1
+            if active is not None:
+                query = event["query"].split("(", 1)[0]
+                windows[active][query] += 1
+    if not events or active is not None:
+        raise ValueError("trace build produced no query events or ended during measurement")
+    return {"events": events, "windows": windows}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("spec", type=Path)
@@ -170,6 +210,7 @@ def main():
     parser.add_argument("--lsp", default="syl_lsp")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--timeout", type=float, default=15.0)
+    parser.add_argument("--trace-queries", action="store_true")
     args = parser.parse_args()
     root = args.root.resolve()
     spec = json.loads(args.spec.read_bytes())
@@ -183,15 +224,19 @@ def main():
         "source_sha256": digest(source),
         "lsp_sha256": digest(executable),
         "lsp_path": str(executable),
+        "traced": args.trace_queries,
     })
-    with (args.output / "server.log").open("wb") as log, (args.output / "lsp.jsonl").open("w") as transcript:
-        process = Popen([executable, "--stdio"], cwd=root, stdin=PIPE, stdout=PIPE, stderr=log)
+    server_log = args.output / "server.log"
+    env = dict(os.environ, SYL_QUERY_TRACE="1" if args.trace_queries else "0")
+    with server_log.open("ab", buffering=0) as log, (args.output / "lsp.jsonl").open("w") as transcript:
+        process = Popen([executable, "--stdio"], cwd=root, stdin=PIPE, stdout=PIPE, stderr=log, env=env)
         try:
-            session = Session(process, transcript, args.timeout)
+            session = Session(process, transcript, args.timeout, log if args.trace_queries else None)
             raw = measure(root, source, spec, session)
             session.request("shutdown", None)
             session.send("exit", None)
-            if process.wait(timeout=3):
+            process.stdin.close()
+            if process.wait(timeout=10):
                 raise ValueError("language server exited abnormally")
         finally:
             if process.poll() is None:
@@ -202,6 +247,9 @@ def main():
                     process.kill()
                     process.wait()
     write_json(args.output / "samples_ms.json", raw)
+    if args.trace_queries:
+        write_json(args.output / "query_counts.json", trace_counts(server_log.read_text()))
+        return 0
     summary = {
         name: {f"{name}_p{p}_ms": rank(values, p) for p in (50, 95)}
         for name, values in raw.items()

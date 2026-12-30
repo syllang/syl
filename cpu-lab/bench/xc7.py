@@ -17,6 +17,7 @@ PRIMITIVES = {
     "bram18": re.compile(r"RAMB18E1"),
     "bram36": re.compile(r"RAMB36E1"),
     "dsp": re.compile(r"DSP48E1"),
+    "io_buffers": re.compile(r"(?:IBUF|OBUF|OBUFT|IOBUF)"),
 }
 
 
@@ -29,7 +30,11 @@ def map_rtl(rtl, top, output, yosys):
     script = output / "map.ys"
     script.write_text(
         "read_verilog -sv -defer -DSYNTHESIS dut.sv\n"
-        f"synth_xilinx -family xc7 -top {top} -flatten -noiopad -noclkbuf\n"
+        f"hierarchy -check -simcheck -top {top}\n"
+        "proc\nflatten\ntribuf -logic\nopt\n"
+        "select -assert-none t:$dlatch t:$adlatch t:$dlatchsr\ncheck -assert\n"
+        "tee -o logic_path.txt ltp -noff\n"
+        f"synth_xilinx -flatten -family xc7 -top {top}\n"
         "check -assert\n"
         "tee -o mapped.json stat -json\n"
     )
