@@ -20,11 +20,13 @@ fn feedback_stall_restart_and_assertions_match_full_settle() {
         let outputs = ports(&d, HwDirection::Out);
         let req = outputs[0].id;
         let mut full = JitStepper::new(&d).unwrap();
-        for bits in [false, true] {
+        for (bits, pending) in [(false, false), (true, false), (false, true), (true, true)] {
             full.restart();
             let options = JitStepOptions {
                 sparse: true,
                 bits,
+                pending,
+                count_pending: pending && bits,
                 ..Default::default()
             };
             let mut sparse = JitStepper::with_options(&d, Some(&[req]), options).unwrap();
@@ -32,6 +34,7 @@ fn feedback_stall_restart_and_assertions_match_full_settle() {
                 if cycle == 65 {
                     full.restart();
                     sparse.restart();
+                    assert_eq!(sparse.pending_counts(), [0; 6]);
                 }
                 for &p in &inputs {
                     for word in 0..p.width.div_ceil(64) {
@@ -51,6 +54,17 @@ fn feedback_stall_restart_and_assertions_match_full_settle() {
                 sparse.settle_requests();
                 assert_eq!(full.read(req).unwrap(), sparse.read(req).unwrap());
                 assert!(sparse.commit().is_err());
+                // Consecutive request-only calls must not consume dirty
+                // groups outside the request closure.
+                sparse.settle_requests();
+                assert_eq!(full.read(req).unwrap(), sparse.read(req).unwrap());
+                let [groups, q, reads, request_runs, full_runs, repeated] = sparse.pending_counts();
+                if options.count_pending {
+                    assert!(groups >= q && groups >= reads);
+                    assert!(request_runs >= q && repeated <= full_runs);
+                } else {
+                    assert_eq!(sparse.pending_counts(), [0; 6]);
+                }
                 let response = inputs.iter().find(|p| !p.reset && !p.inject).unwrap().id;
                 for value in [0, !0, 0] {
                     for s in [&mut full, &mut sparse] {
@@ -63,7 +77,7 @@ fn feedback_stall_restart_and_assertions_match_full_settle() {
                             assert_eq!(
                                 full.read_word(p.id, word).unwrap(),
                                 sparse.read_word(p.id, word).unwrap(),
-                                "{case} cycle={cycle} bits={bits} word={word}"
+                                "{case} cycle={cycle} bits={bits} pending={pending} word={word}"
                             );
                         }
                     }
@@ -93,14 +107,23 @@ fn sparse_two_phase_benchmark() {
         let req = outputs[0].id;
         let response = inputs.iter().find(|p| !p.reset).unwrap().id;
         let mut expected = None;
-        for (sparse, bits) in [(false, false), (true, false), (true, true)] {
+        for (sparse, bits, pending) in [
+            (false, false, false),
+            (true, false, false),
+            (true, true, false),
+            (true, false, true),
+            (true, true, true),
+        ] {
             let start = Instant::now();
             let opts = JitStepOptions {
                 sparse,
                 bits,
+                pending,
                 ..Default::default()
             };
-            let mut sim = JitStepper::with_options(&d, None, opts).unwrap();
+            let request_ports = [req];
+            let requests = pending.then_some(request_ports.as_slice());
+            let mut sim = JitStepper::with_options(&d, requests, opts).unwrap();
             let compile_ns = start.elapsed().as_nanos();
             let start = Instant::now();
             let mut checksum = 0u64;
@@ -127,7 +150,7 @@ fn sparse_two_phase_benchmark() {
             let result = (checksum, sim.failure());
             assert_eq!(*expected.get_or_insert(result), result);
             eprintln!(
-                "{case} sparse={sparse} bits={bits} bytes={} compile_ns={compile_ns} hot_ns={hot_ns} checksum={checksum}",
+                "{case} sparse={sparse} bits={bits} pending={pending} bytes={} compile_ns={compile_ns} hot_ns={hot_ns} checksum={checksum}",
                 sim.code_bytes()
             );
         }
