@@ -55,6 +55,44 @@ class PairedTests(unittest.TestCase):
             measure.configs(["T03"])
 
 
+class ScheduleTests(unittest.TestCase):
+    def test_schedule_pairs(self):
+        names = ["T01", "T02", "T03", "T04", "T09"]
+        variants = measure.configs(names, schedules=["reuse", "pending"])
+        self.assertEqual(variants["jit-T01+reuse"]["opt"], ["reuse"])
+        self.assertEqual(variants["jit-T01+T02+pending"]["opt"], ["pending", "sparse"])
+        self.assertEqual(measure.request_plan(variants["jit-T01+T02"]), "sparse-shared")
+        self.assertEqual(measure.request_plan(variants["jit-T01+T02+pending"]), "pending")
+        self.assertNotIn("jit-T01+T02+reuse", variants)
+        groups = measure.schedule_contrasts(names, {"T01", "T04", "T09", "reuse"},
+                                            ["reuse", "pending"])
+        self.assertEqual(groups["pending-conditional"], ["jit-T01+T02", "jit-T01+T02+pending"])
+        self.assertEqual(groups["drop-reuse"], ["jit-T01+T04+T09", "jit-T01+T04+T09+reuse"])
+        for invalid in [{"reuse"}, {"pending", "T01"}, {"T01", "T02", "reuse", "pending"}]:
+            with self.assertRaises(ValueError):
+                measure.config_for(invalid)
+
+    def test_reuse_counts(self):
+        config = measure.configs([], "reuse")["jit-reuse"]
+        summary = dict(cycles=50, request_plan="reuse", reuse_hits=49, reuse_fallbacks=1,
+                       pending_counts=[0]*6)
+        measure.validate_plan(summary, config, False)
+        for change in [dict(request_plan="static"), dict(reuse_hits=50), dict(reuse_hits=-1)]:
+            with self.assertRaises(ValueError):
+                measure.validate_plan({**summary, **change}, config, False)
+
+    def test_pending_profile(self):
+        config = measure.configs([], "pending")["jit-pending"]
+        summary = dict(cycles=50, request_plan="pending", reuse_hits=0, reuse_fallbacks=0,
+                       pending_counts=[10, 5, 1, 200, 250, 100])
+        measure.validate_plan(summary, config, True)
+        with self.assertRaises(ValueError):
+            measure.validate_plan(summary, config, False)
+        for counters in [[0]*6, [10, 20, 1, 1, 1, 0], [10, 5, 1, 1, 2, 2]]:
+            with self.assertRaises(ValueError):
+                measure.validate_plan(dict(summary, pending_counts=counters), config, True)
+
+
 class EvidenceTests(unittest.TestCase):
     def evidence(self, **changes):
         base = dict(engine="cpu-jit", cache=True, cycles=104366159, retired=18658585,

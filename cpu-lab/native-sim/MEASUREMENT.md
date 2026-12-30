@@ -17,3 +17,15 @@ python3 measure.py "$CPU_LAB" "$IMAGES" "$OUT" --cpu 4 --profile --small
 * `--profile` 在主测外开启分阶段计时，采集设备、请求、应答、观测和边沿等累计耗时。perf 可用时额外对两端采集整进程硬件计数器，含启动与编译，见 perf 目录。process.json 记录调频、温度和限频等系统允许读取的字段，缺失表示不可用。计数和剖析时间不得进入主表。
 * 首次正式结果完成后，以新目录运行 `python3 measure.py "$CPU_LAB" "$NEW_IMAGES" "$NEW_OUT" --cpu 4 --selection "$OUT/report.json" --holdout "$CHECKER"`。沿用原始二进制和参数，禁止重新选优。新输入保留六份文件名，并提供独立可信 Python 验收器，支持与 test_accept.py 相同的 check 子命令、detail 双端对齐和 JSON 退出证据。启动内容必须与调参、训练不同。留出集不再重复冷构建。
 * `--small` 独立运行既有 12 设计两种长度的摘要校验，要求 104 条记录，输出 seeded.json。该组、CPU W2、Windows、其他主机和多轨迹均不并入 Linux 主表。
+
+## 请求阶段的独立实验
+
+在支持新计划的集成提交上，增加以下参数即可纳入选优。默认 S0 不增加候选。
+
+```sh
+python3 measure.py "$CPU_LAB" "$IMAGES" "$OUT" --cpu 4 --profile --ablate \
+  --techniques T01 T02 T03 T04 T06 T07 T09 --schedules reuse pending
+```
+
+* 两个计划互斥。reuse 只在 T01 请求切片上复用，要求关闭 T02、T03。pending 必须在 T01 和 T02 上运行。每项各测依赖基线、基线加该项、其余可兼容项全部开启时的开关对照。将这些配置共同纳入调参。正式消融分别报告相对依赖基线的增益和从选定组合移除此项的边际增益，非法移除列入 infeasible。仍按独立 7 至 13 对计算。留出集只取已锁定的两个配置，复用原有 --selection 和 --holdout，不传 --schedules。单配置检查可用 --pilot --phase reuse 或 --pilot --phase pending，均配直接 RAM。
+* 核对实际 request_plan，区分 full、static、sparse-shared、reuse 和 pending。reuse_hits 与 reuse_fallbacks 之和必须等于执行拍数，后者表示应答使请求求值失效，与引擎回退无关。pending 的分区计数只在 --profile 打开，依次记录分区数、请求分区数、索引读分区数、请求阶段执行次数、完整阶段执行次数和重复执行次数。主测禁用这六项计数。profile 还单独保留四类算术动态执行次数。未启用扩展的早期 S0 运行器可省略这些字段。

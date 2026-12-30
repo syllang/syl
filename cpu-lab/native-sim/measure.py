@@ -117,20 +117,93 @@ def validate(summary, kind, cache, mode, restart, profile, config, wall, held=Fa
         require((isinstance(s["profile"], dict) and bool(s["profile"])) if profile
                 else s["profile"] is None, "wrong profiling mode")
         require(sorted(s["opt"]) == config["opt"], "wrong JIT options")
+        validate_plan(s, config, profile)
     return {key: s[key] for key in COUNTERS}
 
 
 FLAGS = {"T02": "sparse", "T03": "bits", "T04": "lazy", "T06": "writeback", "T07": "dedup"}
 
 
-def configs(names, phase=None):
+SCHEDULES = {"reuse": {"T01"}, "pending": {"T01", "T02"}}
+
+
+def request_plan(config):
+    if config["phase"] == "full":
+        return "full"
+    for key in SCHEDULES:
+        if key in config["opt"]:
+            return key
+    return "sparse-shared" if "sparse" in config["opt"] else "static"
+
+
+def validate_plan(summary, config, profile):
+    plan = request_plan(config)
+    # Original S0 runners predate the request_plan and partition counter fields.
+    if "request_plan" not in summary and plan not in SCHEDULES:
+        return
+    require(summary.get("request_plan") == plan, "unexpected request plan")
+    if plan not in SCHEDULES and "pending_counts" not in summary:
+        return
+    hits, misses = summary["reuse_hits"], summary["reuse_fallbacks"]
+    counts = summary["pending_counts"]
+    require(len(counts) == 6 and all(type(x) is int and x >= 0 for x in [hits, misses, *counts]),
+            "invalid schedule counters")
+    cycles = summary["cycles"]
+    require(hits + misses == (cycles if plan == "reuse" else 0), "reuse phase count mismatch")
+    if profile and plan == "pending":
+        total, requested, indexed, req_runs, full_runs, repeat = counts
+        require(0 < requested <= total and indexed <= total and
+                0 < req_runs <= cycles * requested and 0 < full_runs <= cycles * total and
+                repeat <= min(req_runs, full_runs), "invalid pending activity")
+    else:
+        require(not any(counts), "unexpected pending instrumentation")
+
+
+def feasible(names):
+    if "T03" in names and "T02" not in names:
+        return False
+    if "reuse" in names and "T02" in names:
+        return False
+    return all(k not in names or deps <= names for k, deps in SCHEDULES.items())
+
+
+def config_for(names):
+    require(feasible(names), "incompatible schedule or missing dependency")
+    return dict(phase="requests" if "T01" in names else "full",
+                device="direct" if "T09" in names else "byte",
+                opt=sorted([FLAGS[k] for k in names if k in FLAGS] +
+                           [k for k in SCHEDULES if k in names]), active=sorted(names))
+
+
+def configs(names, phase=None, schedules=()):
     if phase:
+        if phase in SCHEDULES:
+            return {"jit-" + phase: config_for(SCHEDULES[phase] | {phase, "T09"})}
         return {"jit-" + phase: dict(phase=phase, device="direct", opt=[], active=[])}
-    require("T03" not in names or "T02" in names, "bits requires sparse")
-    return {label(s): dict(phase="requests" if "T01" in s else "full",
-                           device="direct" if "T09" in s else "byte",
-                           opt=sorted(FLAGS[k] for k in s if k in FLAGS), active=sorted(s))
-            for s in subsets(names) if "T03" not in s or "T02" in s}
+    names = set(names)
+    require(feasible(names), "bits requires sparse")
+    result = {label(s): config_for(s) for s in subsets(names) if feasible(s)}
+    for key in schedules:
+        base = SCHEDULES[key]
+        require(base <= names, f"{key} requires {sorted(base)}")
+        maximal = names - {"T02", "T03"} if key == "reuse" else names
+        for group in [base, maximal]:
+            for active in [group, group | {key}]:
+                result[label(active)] = config_for(active)
+    return result
+
+
+def schedule_contrasts(names, chosen, schedules):
+    groups = contrasts(names, chosen)
+    for key in schedules:
+        base = SCHEDULES[key]
+        groups[key + "-conditional"] = [label(base), label(base | {key})]
+        maximal = set(names) - {"T02", "T03"} if key == "reuse" else set(names)
+        if maximal != base and chosen != maximal | {key}:
+            groups[key + "-maximal"] = [label(maximal), label(maximal | {key})]
+        if key in chosen:
+            groups["drop-" + key] = [label(chosen - {key}), label(chosen)]
+    return groups
 
 
 def build(args, cache, name, folder):
@@ -231,7 +304,10 @@ class Trial:
                       compile_ns=summary["compile_ns"] if config else model["build_ns"])
         if config:
             result.update(code_bytes=summary["code_bytes"], frontend_ns=summary["frontend_ns"],
-                          jit_ns=summary["jit_ns"])
+                          jit_ns=summary["jit_ns"], request_plan=summary.get("request_plan"),
+                          reuse_hits=summary.get("reuse_hits"),
+                          reuse_fallbacks=summary.get("reuse_fallbacks"),
+                          pending_counts=summary.get("pending_counts"))
         if profile:
             result.update(profile=summary["profile"], arithmetic_counts=summary.get("arithmetic_counts"))
         if stage == "cold":
@@ -292,11 +368,16 @@ class Trial:
         report["restart"] = {k: self.sample(k, "restart", restart=True) for k in [v, j]}
         if args.profile:
             report["profile"] = self.sample(j, "profile", profile=True)
+            if args.schedules:
+                report["schedule_profiles"] = {
+                    k: self.sample(k, "profile", profile=True) for k, c in self.jit.items()
+                    if k != j and request_plan(c) in SCHEDULES
+                }
             if args.perf:
                 report["perf"] = {k: self.sample(k, "perf", perf=True) for k in [v, j]}
         if args.ablate:
             chosen = set(self.jit[j]["active"])
-            groups = contrasts(args.techniques, chosen)
+            groups = schedule_contrasts(args.techniques, chosen, args.schedules)
             # T03 cannot run outside T02. Record its conditional effect explicitly.
             if "T03" in args.techniques:
                 groups["T03-given-T02"] = [label(["T02"]), label(["T02", "T03"])]
@@ -304,9 +385,9 @@ class Trial:
             # detail + warmup, without changing the already locked optimum.
             for k in sorted(set().union(*groups.values()) - self.jit.keys()):
                 names = set(k.removeprefix("jit-").split("+"))
-                if "T03" in names and "T02" not in names:
+                if not feasible(names):
                     continue
-                self.jit[k] = configs(names)[k]
+                self.jit[k] = config_for(names)
                 self.sample(k, "detail", mode="detail")
                 self.accept(v, k)
                 self.sample(k, "ablation/warmup")
@@ -315,7 +396,7 @@ class Trial:
             report["ablation"] = {n: self.compare("ablation/" + n, g)
                                   for n, g in groups.items() if n not in missing}
         report["shared_sparse_request_entry"] = [
-            k for k, c in self.jit.items() if "sparse" in c["opt"] and c["phase"] == "requests"
+            k for k, c in self.jit.items() if request_plan(c) == "sparse-shared"
         ]
         return report
 
@@ -404,7 +485,7 @@ def main(args):
         else:
             verilator = {v: build(args, cache, v, args.out / cache / "build" / v)
                          for v in args.variants if args.pilot}
-            jit = configs(args.techniques, args.phase)
+            jit = configs(args.techniques, args.phase, args.schedules)
         result = Trial(args, cache, jit, verilator).execute()
         require(report["images"] == inputs(args.images) and
                 report["rtl"] == check(args.cpu_lab, "rtl.sha256"), "inputs changed")
@@ -441,7 +522,8 @@ def parse():
     parser.add_argument("--train", type=Path, help="independent PGO training images")
     parser.add_argument("--cache", nargs="+", choices=["true", "false"], default=["true", "false"])
     parser.add_argument("--variants", nargs="+", choices=["v2", "o3", "os", "lto", "pgo"])
-    parser.add_argument("--phase", choices=["full", "requests"])
+    parser.add_argument("--phase", choices=["full", "requests", *SCHEDULES])
+    parser.add_argument("--schedules", nargs="+", choices=list(SCHEDULES), default=[])
     parser.add_argument("--techniques", nargs="+", choices=["T01", *FLAGS, "T09"],
                         default=["T01", "T09"])
     args = parser.parse_args()
@@ -451,10 +533,13 @@ def parse():
         args.variants.append("pgo")
     require(("pgo" in args.variants) == bool(args.train), "pgo requires --train")
     require(bool(args.holdout) == bool(args.selection), "supply --holdout and --selection together")
-    require(not args.holdout or not (args.small or args.ablate or args.train or args.phase),
+    require(not args.holdout or not (args.small or args.ablate or args.train or args.phase or args.schedules),
             "holdout uses frozen settings")
     require(not args.ablate or not args.pilot, "ablation requires paired measurements")
-    for values in [args.techniques, args.variants, args.cache]:
+    require(not (args.phase and args.schedules), "choose a pilot phase or a schedule matrix")
+    if not args.holdout:
+        configs(args.techniques, args.phase, args.schedules)
+    for values in [args.techniques, args.variants, args.cache, args.schedules]:
         require(len(values) == len(set(values)), "duplicate configuration")
     if not args.pilot:
         require(set(args.cache) == {"true", "false"} and not args.phase and
