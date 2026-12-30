@@ -33,8 +33,10 @@ cell RegisterRead<N: nat, W: nat>(clk: in Clock, words: in [N] UInt<W>, addr: in
 
 // All writes are independent. Simultaneous enables must name distinct
 // destinations, even for p0. Callers must suppress invalid addresses.
-cell RegisterFile<N: nat = 64, W: nat = 32, R: nat = 8, K: nat = 5,
-    SYNC_READ: bool = false, BYPASS: bool = false>(
+cell RegisterFile<
+    N: nat = 64, W: nat = 32, R: nat = 8, K: nat = 5,
+    SYNC_READ: bool = false, BYPASS: bool = false,
+>(
     clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
     raddr: in [R] UInt<clog2(N)>, rdata: out [R] UInt<W>,
     wen: in [K] Bit, waddr: in [K] UInt<clog2(N)>, wdata: in [K] UInt<W>,

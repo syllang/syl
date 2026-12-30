@@ -73,7 +73,7 @@ cell StorageRam<MODE: nat = 0, BYPASS: bool = false, D: Domain>(
         signal bytes: UInt<4> := select priority { writes[0] => mask[0], default => mask[1], }
         if MODE == 2 {
             let ip = place Sdp16x32x2<D>(clk: clk, we: writes != 0, wa: wr, wd: payload,
-                                     mask: bytes, re: reads, ra: ra, q: results)
+                mask: bytes, re: reads, ra: ra, q: results)
         } else {
             for i in 0..2 {
                 let replica = place ByteMaskedRam<4, 16, 4, D>(
