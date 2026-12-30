@@ -291,3 +291,31 @@ fn a_trailing_place_still_consumes_an_installation() {
     assert!(err.diagnostic().message.contains("recursive placement"));
     assert_eq!(err.diagnostic().related.len(), 1);
 }
+
+#[test]
+fn partition_reads_map_bodies_and_reports_a_witness() {
+    let source = r#"
+map red(x:UInt<8>) -> Bit = (x and 0xf0) eq 0x20
+map blue(x:UInt<8>) -> Bit = (x and 0x3c) eq 0x10
+@assembly
+@partition(color, 2)
+@disjoint(color, red)
+@disjoint(color, blue)
+cell Pair(x:in UInt<8>,y:out Bit) { y:=red(x) or blue(x) }
+"#;
+    assert!(freeze(analyze(source).design(), None).unwrap().is_empty());
+    let bad = source.replace("eq 0x10", "eq 0x24");
+    let err = freeze(analyze(&bad).design(), None).unwrap_err();
+    assert!(
+        err.diagnostic().message.contains("both match 0x24"),
+        "{err}"
+    );
+    assert_eq!(err.diagnostic().related.len(), 3);
+    let incomplete = bad.replace("@disjoint(color, red)", "");
+    assert!(
+        freeze(analyze(&incomplete).design(), None)
+            .unwrap_err()
+            .to_string()
+            .contains("expected 2")
+    );
+}

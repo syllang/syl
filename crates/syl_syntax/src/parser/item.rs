@@ -19,7 +19,14 @@ impl Parser {
         for attr in &attrs {
             if matches!(
                 attr.name.as_str(),
-                "fsm" | "pipeline" | "assembly" | "offer" | "request" | "depends"
+                "fsm"
+                    | "pipeline"
+                    | "assembly"
+                    | "offer"
+                    | "request"
+                    | "depends"
+                    | "partition"
+                    | "disjoint"
             ) && !self.check(&TokenKind::KwCell)
             {
                 self.error(

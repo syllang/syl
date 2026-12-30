@@ -77,7 +77,7 @@ impl StaticError {
 #[non_exhaustive]
 pub struct StaticEval<'tir, 'cancel> {
     pub(crate) tir: &'tir TirDesign,
-    cancelled: &'cancel dyn Fn() -> bool,
+    pub(crate) cancelled: &'cancel dyn Fn() -> bool,
     remaining: Limits,
     program: Option<ConstMirProgram>,
 }

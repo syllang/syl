@@ -1,5 +1,6 @@
 //! Type-checked declarations in an explicit cell scope. The allocator in
 //! elaboration only sees resolved local identities and literal policy values.
+mod disjoint;
 use super::{BindingRef, TirDesign, TirType};
 use crate::{
     ActualFormalBinder, CompileError, TirError,
@@ -152,7 +153,7 @@ impl<'tir> StaticEval<'tir, '_> {
             .filter(|a| {
                 matches!(
                     a.name.as_str(),
-                    "assembly" | "offer" | "request" | "depends"
+                    "assembly" | "offer" | "request" | "depends" | "partition" | "disjoint"
                 )
             })
             .peekable();
@@ -189,13 +190,14 @@ impl<'tir> StaticEval<'tir, '_> {
                 locals.insert(&name[..], (*id, None, *span));
             }
         }
+        disjoint::check(tir, owner, &item.attrs, self.cancelled)?;
         let units = installations(tir, owner, &item.body, self)?;
         let mut policy_kinds = BTreeMap::new();
         let mut scope = Scope::default();
         for attr in attrs {
             let args = &attr.args;
             let offer = match (attr.name.as_str(), args.as_slice()) {
-                ("assembly", _) => continue,
+                ("assembly" | "partition" | "disjoint", _) => continue,
                 ("depends", [key, prerequisite]) => {
                     scope
                         .dependencies
