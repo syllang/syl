@@ -1,5 +1,7 @@
 use bindings.p0.P0Execute
 use bindings.p0.p_extension
+use bindings.extra.p_two_read
+use bindings.extra.p_execute
 use cores.lsu.lsu.Lsu
 use std.arbiter.first_request
 
@@ -46,7 +48,7 @@ map p_index(x: UInt<40>) -> UInt<6> =
     select priority { (x and 0xff00000000) != 0 => UInt<6>(32), default => 0, }
 
 map p_legal(w: UInt<32>, c0: Bit, c1: Bit) -> Bit =
-    p_mem(w) or p_branch(w) or (w[31:22] eq 10) or ((w and 0xffff8000) eq 0x00100000) or
+    p_two_read(w) or p_mem(w) or p_branch(w) or (w[31:22] eq 10) or ((w and 0xffff8000) eq 0x00100000) or
     (p_extension(w) eq 5) or (p_extension(w) eq 1) or (p_extension(w) eq 2) or
     (c0 and (p_extension(w) eq 3)) or (c1 and (p_extension(w) eq 4))
 
@@ -317,10 +319,15 @@ cell P<LATENCY: nat = 3, RF: nat = 0, GEN_BITS: nat = 30, SQ: nat = 2,
     signal op: UInt<3> := p_extension(src.word)
     let multiply = op eq 5
     signal alu: UInt<32> := select priority {
+        p_two_read(src.word) => p_execute(src.word, lhs, rhs),
         p_branch(src.word) => src.pc + 4,
         src.word[31:22] eq 10 => lhs + sext<32>(src.word[21:10]),
         default => lhs + rhs,
     }
+    assert(not present or not p_two_read(src.word) or
+        ((op eq 0) and not p_mem(src.word) and not p_branch(src.word) and
+         (src.word[31:22] != 10) and ((src.word and 0xffff8000) != 0x00100000)),
+        "two-read unit collides with installed instruction")
     let memory = p_mem(src.word)
     let store = p_store(src.word)
     signal addr: UInt<32> := lhs + sext<32>(src.word[21:10])
