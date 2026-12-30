@@ -87,3 +87,54 @@ cell Top<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, x: in UInt<64>, y: in UI
         assert_eq!(cut.read(stored).unwrap(), 0);
     }
 }
+
+#[test]
+fn request_ram_reads_are_refreshed_after_each_edge_and_feed_assertions() {
+    let ir = source::compile(&[(
+        "memory",
+        r#"
+cell Top<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, en: in Bit,
+                    addr: in UInt<2>, reply: in UInt<8>,
+                    req: out UInt<8>, result: out UInt<8>) {
+    mem ram: [4] UInt<8>
+    mem_write(ram, clk, en, addr, reply)
+    signal old: UInt<8> := ram[addr]
+    req := old
+    result := old xor reply
+    assert(not (old eq 12))
+}"#,
+    )]);
+    let d = SimDesign::lower(&ir, "Top", &Default::default()).unwrap();
+    let mut full = JitStepper::new(&d).unwrap();
+    let [en, addr, reply, req, result] =
+        ["en", "addr", "reply", "req", "result"].map(|n| full.port(n).unwrap());
+    let mut cut = JitStepper::with_options(
+        &d,
+        Some(&[req]),
+        JitStepOptions {
+            reuse: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (index, (word, expected)) in [(10, 0), (12, 10), (15, 12), (5, 15)]
+        .into_iter()
+        .enumerate()
+    {
+        for sim in [&mut full, &mut cut] {
+            sim.drive(en, 1).unwrap();
+            sim.drive(addr, 3).unwrap();
+            sim.settle_requests();
+            assert_eq!(sim.read(req).unwrap(), expected);
+            sim.drive(reply, word).unwrap();
+            sim.settle();
+            assert_eq!(sim.read(result).unwrap(), expected ^ word);
+            sim.commit().unwrap();
+            assert_eq!(
+                sim.failure(),
+                (index >= 2).then_some((3, syl_sim::AssertId(0)))
+            );
+        }
+    }
+    assert_eq!(cut.reuse_counts(), (4, 0));
+}
