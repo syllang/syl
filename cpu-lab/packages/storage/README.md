@@ -63,7 +63,7 @@ python3 cpu-lab/tests/storage/run_test.py --synth
 Use `--only registers` or `--only ram` without those dependencies.
 The seed defaults to 20261230. The runner compares a Python transaction
 oracle with both native Syl and Icarus before and after edges and checks
-negative cases. The DMA oracle exercises the selection network with four
+negative cases. The DMA oracle exercises std.selection with four
 independent clients, fixed and rotating priority, held grants and reordered
 responses. Synthesis flattens internal tri-state selection and uses
 `tribuf -logic` before `synth_xilinx -family xc7 -noiopad -noclkbuf`.

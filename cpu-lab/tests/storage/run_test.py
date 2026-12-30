@@ -22,6 +22,8 @@ def invalid():
 
 
 def dma(seed):
+    # Explicit source root also works with the pre-integration compiler.
+    os.environ["SYL_STD_ROOT"] = str(LAB.parent / "examples/std")
     for policy in ('rr', 'fixed'):
         print(run(sys.executable, LAB/'tests/dma/dma_test.py',
                   '--source', HERE/'dma_selection_test.syl', '--top', 'DmaSelectionTest',

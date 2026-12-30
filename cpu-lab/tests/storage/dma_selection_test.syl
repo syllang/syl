@@ -1,7 +1,7 @@
 use dma.dma.DmaClient
-use packages.storage.select_net.MatchVector
-use packages.storage.select_net.MaskedOr4
-use packages.storage.select_net.SelectGrant
+use std.selection.MatchVector
+use std.selection.MaskedOr4
+use std.selection.SelectGrant
 
 // Two independent ID lookups, one arbiter and four real request producers.
 // No dependency on core types, instruction encodings or register semantics.
