@@ -195,6 +195,7 @@ impl MapIrStage {
 /// Output of the EIR build stage — raw elaborated IR before optimization.
 #[non_exhaustive]
 pub struct EirBuildStage {
+    pub(super) bindings: Vec<crate::assembly::Binding>,
     pub(super) design: Arc<EirRawDesign>,
     validated: bool,
 }
@@ -203,6 +204,7 @@ impl EirBuildStage {
     pub(super) fn new(design: EirRawDesign) -> Self {
         Self {
             design: Arc::new(design),
+            bindings: Vec::new(),
             validated: false,
         }
     }

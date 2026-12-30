@@ -296,6 +296,15 @@ where
                     ));
                 }
             };
+            if let Some(root) = item.attrs.iter().find(|a| a.name == "assembly") {
+                return Err(CompileError::lowering_with_related(
+                    crate::TirError::InvalidAssembly {
+                        reason: format!("use place for assembly root {callable_name}"),
+                    },
+                    request.span,
+                    [(root.span, "assembly boundary".into())],
+                ));
+            }
             if !item.cdc_crossings.is_empty() {
                 return Err(CompileError::lowering_at(
                     EirError::InplaceOnCdcSyncCell {
