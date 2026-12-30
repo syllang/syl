@@ -82,7 +82,7 @@ impl Builder<'_> {
     pub(super) fn expr(&mut self, e: &E, context: u32) -> Result<View> {
         self.expr_typed(e, context, signed(e))
     }
-    fn expr_typed(&mut self, e: &E, context: u32, signed_context: bool) -> Result<View> {
+    pub(super) fn expr_typed(&mut self, e: &E, context: u32, signed_context: bool) -> Result<View> {
         match e {
             E::Resize { width, expr } => {
                 let v = self.expr(expr, *width)?;
@@ -198,6 +198,11 @@ impl Builder<'_> {
                 } else {
                     signed_context
                 };
+                if *op == B::Mul && ctx > 64 {
+                    let a = self.product_operand(left, ctx, signed_operands)?;
+                    let b = self.product_operand(right, ctx, signed_operands)?;
+                    return self.binary(*op, a, b, ctx);
+                }
                 let logical = matches!(op, B::AndAnd | B::OrOr);
                 let a = if logical {
                     self.expr(left, 0)?
@@ -245,7 +250,9 @@ impl Builder<'_> {
                         if pred {
                             return self.wide_order(*op, (a, b), ctx, true);
                         }
-                        return Err(invalid("wide signed arithmetic operand"));
+                        return Err(invalid(&format!(
+                            "wide signed arithmetic operand for {op:?} ({ctx} bits)"
+                        )));
                     }
                     return self.signed_word_binary(*op, a, b, ctx);
                 }
