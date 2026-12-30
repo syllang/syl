@@ -24,7 +24,7 @@ PRODUCTS = {
         ["RF=0", "LATENCY=3"],
         ["RF=1", "LATENCY=3"],
     ]),
-    "V11": ("inorder", "v0", "V0Units", [
+    "V11": ("inorder", "v11", "V11Units", [
         ["RF=0", "DUAL=false", "LATENCY=1"],
         ["RF=1", "DUAL=true", "LATE=true", "LATENCY=3"],
     ]),

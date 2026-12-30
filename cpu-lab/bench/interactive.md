@@ -15,7 +15,7 @@ python3 -IB -m unittest discover -s cpu-lab/tests/interactive -p '*test.py'
 
 Preserve the release `sylc` from the joint compiler and LSP build before running Cargo test builds. Cargo can emit another `sylc` while building the integration test with different dependency fingerprints. The MVP runner invokes only the session and emit test executables. It never invokes that companion CLI.
 
-Set `SESSION` and `EMIT` to the two executable paths printed by Cargo. Set `BIN` to the release binary directory. Use the chosen package's installation or generated source tree as `BINDING`. It must contain `bindings/v0.syl` for V0 and V11, or `bindings/p0.syl` plus any P extensions for P0 and P. The manual control uses `cpu-lab/manual`. With generated bindings, generate the matching profile in its own directory first. Run all applicable tops separately, once per source set.
+Set `SESSION` and `EMIT` to the two executable paths printed by Cargo. Set `BIN` to the release binary directory. Use the chosen package's installation or generated source tree as `BINDING`. It must contain `bindings/v0.syl` for V0, both `bindings/v11.syl` and `bindings/v0.syl` for V11, or `bindings/p0.syl` plus any P extensions for P0 and P. The manual control uses `cpu-lab/manual`. With generated bindings, generate the matching profile in its own directory first. Run all applicable tops separately, once per source set.
 
 ```sh
 python3 -IB cpu-lab/bench/mvp.py --session "$SESSION" --emit "$EMIT" --output "$OUT/mvp"

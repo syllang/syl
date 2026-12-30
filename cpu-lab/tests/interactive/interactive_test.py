@@ -82,6 +82,23 @@ class TrialTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "selected instance"):
                 interactive.check_rtl(folder, "V11", {"parameters": {"DUAL": False}})
 
+    def test_v11_resolves_the_direct_execution_binding(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            case = interactive.case_for(folder, "V11")
+            files = {
+                case["target"]: "    place V11Units<LATENCY>(x)\n",
+                "bindings/v11.syl": "cell V11Units<LATENCY: nat>(x) {\n    place V0Units<LATENCY>(x)\n}",
+                "bindings/v0.syl": "cell V0Units<LATENCY: nat>(x) {}",
+            }
+            for name, source in files.items():
+                path = Path(case["root"]) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(source)
+            spec = interactive.stage_navigation(case, files, folder / "closure")
+            self.assertEqual(spec["definition"], {"path": "bindings/v11.syl", "line": 0})
+            self.assertEqual(spec["position"], {"line": 0, "character": 11})
+
     def test_feedback_requires_an_unambiguous_location(self):
         source = "out_tag: out UInt<T>, result: out UInt<32>,\nreg quotient: Bit\nresult := quotient"
         spec, changed, _, lines = feedback.spec_for("fx.syl", source, "signature")
