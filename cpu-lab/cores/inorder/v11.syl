@@ -1,0 +1,72 @@
+use cores.inorder.v0.Slot
+use cores.inorder.hazard.ReadOld
+use cores.inorder.hazard.Producer
+use packages.storage.rf.RegisterFile
+
+// Request both operand pairs every cycle. Each result is reusable only
+// for the same source address. Save the concurrent write for read-old RFs.
+cell ReadPorts<RF: nat, BYPASS: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    src: in [4] UInt<5>, write: in Bit,
+    va: in Bit, a: in Slot, vb: in Bit, b: in Slot,
+    values: out [4] UInt<32>, ready: out [2] Bit,
+    blocked: out [2] Bit, forwarded: out [2] Bit,
+) {
+    signal wen: [1] Bit
+    signal waddr: [1] UInt<5>
+    signal wdata: [1] UInt<32>
+    signal rdata: [4] UInt<32>
+    wen[0] := write
+    waddr[0] := a.rd
+    wdata[0] := a.value
+    const SYNC_READ: bool = RF == 1
+    place RegisterFile<32, 32, 4, 1, SYNC_READ, false>(
+        clk: clk, rst: rst, raddr: src, rdata: rdata,
+        wen: wen, waddr: waddr, wdata: wdata,
+    )
+    reg prev: [4] UInt<5> reset(rst, zero<[4] UInt<5>>())
+    reg sampled: Bit reset(rst, 0)
+    reg wr: Bit reset(rst, 0)
+    reg dest: UInt<5> reset(rst, 0)
+    reg written: UInt<32> reset(rst, 0)
+    next sampled := 1
+    next prev := src
+    next wr := write
+    next dest := a.rd
+    next written := a.value
+
+    signal valid: [4] Bit
+    signal hit_a: [4] Bit
+    signal hit_b: [4] Bit
+    signal hit: [4] Bit
+    signal wait_src: [4] Bit
+    signal collision: [4] Bit
+    signal corrected: [4] UInt<32>
+    for i in 0..4 {
+        if SYNC_READ {
+            valid[i] := sampled and (prev[i] eq src[i])
+            place ReadOld<32>(
+                src: src[i], wr: wr, address: dest, value: written, original: rdata[i],
+                collision: collision[i], resolved: corrected[i],
+            )
+        } else {
+            valid[i] := 1
+            collision[i] := 0
+            corrected[i] := rdata[i]
+        }
+        place Producer<BYPASS>(
+            src: src[i], va: va, vb: vb, rd_a: a.rd, rd_b: b.rd,
+            complete_a: a.complete, complete_b: b.complete,
+            hit_a: hit_a[i], hit_b: hit_b[i], blocked: wait_src[i],
+        )
+        values[i] := select priority {
+            hit_a[i] => a.value, hit_b[i] => b.value, default => corrected[i],
+        }
+        hit[i] := hit_a[i] or hit_b[i] or collision[i]
+    }
+    for i in 0..2 {
+        ready[i] := valid[2 * i] and valid[2 * i + 1]
+        blocked[i] := wait_src[2 * i] or wait_src[2 * i + 1]
+        forwarded[i] := hit[2 * i] or hit[2 * i + 1]
+    }
+}
