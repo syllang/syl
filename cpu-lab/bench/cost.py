@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from resource import RUSAGE_CHILDREN, getrusage
 import shutil
 import subprocess
 import sys
@@ -28,12 +29,12 @@ def read_filelist(folder):
     return b"\n".join(inputs)
 
 
-def authored_paths(lab, candidate, stem):
+def authored_paths(lab, out, candidate, stem):
     if candidate == "A":
         return [lab / "manual/bindings" / (("d" if stem == "dma" else stem) + ".syl")]
     if candidate == "C":
         return [lab / "profiles/c/bindings" / (("d" if stem == "dma" else stem) + ".syl")]
-    profile = lab / f"profiles/b/{stem}.profile"
+    profile = out / f"profiles/{stem}.profile"
     packages = {
         profile.with_name(line.split()[1] + ".pkg")
         for line in profile.read_text().splitlines() if line.startswith("use ")
@@ -52,9 +53,13 @@ def evaluate(lab, out, candidate, host, variant):
     config = variants(host)[variant]
     seed = 2026
     out.mkdir()
+    initial_rss = getrusage(RUSAGE_CHILDREN).ru_maxrss
     t = monotonic_ns()
     compiler, argv, top = prepare(lab, out, candidate, host, config)
     compile_ms = (monotonic_ns() - t) / 1e6
+    compile_rss = getrusage(RUSAGE_CHILDREN).ru_maxrss
+    if initial_rss:
+        raise ValueError("compile peak requires a fresh cost worker")
     plan = bindings(out, candidate, compiler, argv)
     rtl = read_filelist(out / "rtl")
     rtl_path = out / "design.sv"
@@ -90,8 +95,9 @@ def evaluate(lab, out, candidate, host, variant):
     t = monotonic_ns()
     mapped = map_rtl(rtl_path, top, out / "xc7", os.environ.get("YOSYS", "yosys"))
     synth_ms = (monotonic_ns() - t) / 1e6
-    authored = authored_paths(lab, candidate, HOSTS[host][2])
-    lines = {str(path.relative_to(lab)): len(path.read_text().splitlines()) for path in authored}
+    authored = authored_paths(lab, out, candidate, HOSTS[host][2])
+    authored_root = out if candidate == "B" else lab
+    lines = {str(path.relative_to(authored_root)): len(path.read_text().splitlines()) for path in authored}
     assembly_commands = [
         row for line in (out / "commands.jsonl").read_text().splitlines()
         if (row := json.loads(line))[1] == "generate"
@@ -99,6 +105,7 @@ def evaluate(lab, out, candidate, host, variant):
     metrics = {
         **mapped,
         "compile_ms": compile_ms,
+        "compile_peak_rss_kib": compile_rss,
         "synth_ms": synth_ms,
         "native_cycles_sec": len(trace) / native_duration,
         "rtl_cycles_sec_including_build": len(actual) / rtl_duration,

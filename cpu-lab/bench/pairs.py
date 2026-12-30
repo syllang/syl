@@ -7,8 +7,63 @@ import json
 from pathlib import Path
 from statistics import median
 
+from dx import read_events, validate_trial
 from meter import digest, write_json
 
+
+
+def review_trial(folder, meta, result):
+    expected = ("trial.json", "events.jsonl", "implementation.diff", "final.diff")
+    if any(not (folder / name).is_file() for name in expected):
+        return False
+    evidence = {name: digest(folder / name) for name in expected}
+    if evidence != result.get("evidence"):
+        return False
+    events = read_events(folder)
+    stamps = [row["monotonic_ns"] for row in events]
+    if any(type(stamp) is not int or stamp < 0 for stamp in stamps) or stamps != sorted(stamps):
+        return False
+    if not validate_trial(
+        events, evidence["implementation.diff"], evidence["final.diff"], result, meta.get("upstream")
+    ):
+        return False
+    seen = set()
+    for row in events:
+        if row["kind"] != "feedback":
+            continue
+        name = row.get("evidence", "")
+        if not name.startswith("run-") or not name[4:].isascii() or not name[4:].isdigit() or name in seen:
+            return False
+        seen.add(name)
+        capture = folder / name
+        if not (capture / "result.json").is_file():
+            return False
+        stats = json.loads((capture / "result.json").read_bytes())
+        if any(row.get(key) != value for key, value in stats.items()) or stats.get("ok") != row["ok"]:
+            return False
+        for channel in ("stdout", "stderr"):
+            artifact = capture / channel
+            if not artifact.is_file() or digest(artifact) != stats.get(channel + "_sha256"):
+                return False
+        if row["role"] in ("oracle", "fault"):
+            patch = folder / (name + "-before.diff")
+            after = folder / (name + "-after.diff")
+            if not patch.is_file() or not after.is_file():
+                return False
+            if digest(patch) != row.get("diff_sha256") or digest(after) != digest(patch):
+                return False
+    return True
+
+
+def check_identity(meta, freeze):
+    expected = freeze["platforms"][meta["platform"]]
+    return (
+        meta["model"] == freeze["model"]
+        and meta["revision"] == expected["revision"]
+        and meta.get("upstream") == expected["upstream"]
+        and meta["question_sha256"] == freeze["questions"][meta["task"]]
+        and meta["host"]["tools"] == expected["tools"]
+    )
 
 def index(paths):
     grouped = defaultdict(dict)
@@ -23,7 +78,7 @@ def index(paths):
     return grouped
 
 
-def pair_rows(groups, candidate, references, default_reference):
+def pair_rows(groups, candidate, references, default_reference, freeze):
     pairs = defaultdict(list)
     for (task, author), platforms in sorted(groups.items()):
         reference = references.get(task, default_reference)
@@ -48,7 +103,13 @@ def pair_rows(groups, candidate, references, default_reference):
                 "result_sha256": digest(path / "result.json"),
                 "events_sha256": digest(path / "events.jsonl"),
             }
-            if not result["complete"]:
+            if not check_identity(meta, freeze):
+                row["problems"].append(f"trial differs from frozen question, revision, model or tools on {name}")
+            try:
+                valid = review_trial(path, meta, result)
+            except (KeyError, OSError, TypeError, ValueError):
+                valid = False
+            if not valid:
                 row["problems"].append(f"incomplete evidence on {name}")
         if candidate in platforms and reference in platforms:
             left, right = (platforms[name][0] for name in (candidate, reference))
@@ -117,6 +178,7 @@ def main():
     parser.add_argument("--require-task", action="append", required=True)
     parser.add_argument("--gate", choices=("W2", "W4"), required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--freeze", type=Path, required=True)
     parser.add_argument("trials", type=Path, nargs="+")
     args = parser.parse_args()
     references = {}
@@ -127,10 +189,31 @@ def main():
         references[task] = platform
     if args.candidate in {args.reference, *references.values()}:
         parser.error("candidate and reference cannot be the same platform")
+    freeze = json.loads(args.freeze.read_bytes())
+    required_tasks = set(args.require_task)
+    if not required_tasks <= freeze["questions"].keys() or len(required_tasks) < 3:
+        parser.error("supply at least three required tasks from the frozen question set")
+    platforms = freeze["platforms"]
+    selected_references = {references.get(task, args.reference) for task in required_tasks}
+    if args.gate == "W4" and (
+        not {"P2", "V1", "V2"} <= required_tasks
+        or args.candidate in {"A", "B", "C"} or platforms[args.candidate]["upstream"]
+        or any(name in {"A", "B", "C"} or not platforms[name]["upstream"] for name in selected_references)
+        or any(
+            platforms[references.get(task, args.reference)].get("family") != family
+            for task, family in (("P2", "limi"), ("V1", "VexiiRiscv"), ("V2", "VexiiRiscv"))
+        )
+    ):
+        parser.error("W4 requires P2, V1 and V2 paired against their frozen upstream profiles")
+    if args.gate == "W2" and {args.candidate, *selected_references} != {"B", "C"}:
+        parser.error("W2 requires paired B and C trial platforms")
     groups = index(args.trials)
-    pairs = pair_rows(groups, args.candidate, references, args.reference)
+    if any(task not in freeze["questions"] for task, _ in groups):
+        parser.error("unexpected task outside the freeze")
+    pairs = pair_rows(groups, args.candidate, references, args.reference, freeze)
     threshold = 1.25 if args.gate == "W4" else None
-    result = summarize(pairs, args.candidate, references, args.reference, set(args.require_task), threshold)
+    result = summarize(pairs, args.candidate, references, args.reference, required_tasks, threshold)
+    result["freeze_sha256"] = digest(args.freeze)
     write_json(args.output, result)
     return 0 if result["complete"] else 1
 

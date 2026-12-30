@@ -12,7 +12,7 @@ INPUTS = [
     "dma", "packages", "extensions", "tests/oracle", "events",
 ]
 METRICS = [
-    "compile_ms", "synth_ms", "native_cycles_sec", "rtl_cycles_sec_including_build",
+    "compile_ms", "compile_peak_rss_kib", "synth_ms", "native_cycles_sec", "rtl_cycles_sec_including_build",
     "retired_sec", "event_bytes", "authored_lines", "authored_files", "assembly_commands",
     "lut", "ff", "bram18_equivalents", "dsp", "io_buffers", "total_cells", "rtl_bytes",
 ]
@@ -36,7 +36,7 @@ def make(identities, hosts):
                 "required_metrics": METRICS,
                 "metrics_file": "trial/metrics.json",
                 "reference": "A",
-                "regression_p50_metrics": ["compile_ms", "synth_ms"],
+                "regression_p50_metrics": ["compile_ms", "compile_peak_rss_kib", "synth_ms"],
                 "variants": {
                     candidate: {
                         "argv": [

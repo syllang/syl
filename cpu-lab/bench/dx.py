@@ -62,6 +62,7 @@ def start(args):
         "model": args.model,
         "task": args.task,
         "platform": args.platform,
+        "upstream": args.upstream,
         "sequence": args.sequence,
         "host": host(),
     }
@@ -90,8 +91,14 @@ def run(args, root, events, stage):
     if args.role == "oracle" and stage not in ("implement", "repair"):
         raise ValueError("oracle runs belong in implementation or repair")
     folder = args.folder / f"run-{len(events):04d}"
+    before = snapshot(root, args.folder, folder.name + "-before") if args.role in ("oracle", "fault") else None
     append(args.folder, {"kind": "command", "stage": stage, "role": args.role, "argv": argv})
     row = measure(argv, root, folder, args.timeout)
+    if before is not None:
+        after = snapshot(root, args.folder, folder.name + "-after")
+        row["diff_sha256"] = before
+        if before != after:
+            row.update(ok=False, error="oracle modified the measured worktree")
     write_json(folder / "result.json", row)
     append(args.folder, {
         "kind": "feedback", "stage": stage, "role": args.role, **row,
@@ -127,9 +134,9 @@ def advance(args, root, events, stage):
     if index + 1 >= len(STAGES) or args.stage != STAGES[index + 1]:
         raise ValueError("stages must follow the registered order")
     if stage == "implement":
-        if not passes(events, stage):
-            raise ValueError("run the frozen oracle successfully before injecting a defect")
-        save_diff(root, args.folder, "implementation")
+        expected = snapshot(root, args.folder, "implementation")
+        if not latest_pass(events, "implement", expected):
+            raise ValueError("run the frozen oracle successfully on the current edits before injecting a defect")
     append(args.folder, {"kind": "stage", "stage": args.stage})
 
 
@@ -140,8 +147,49 @@ def passes(events, stage):
     ]
 
 
-def close(args, root, events, stage):
-    changed = save_diff(root, args.folder, "final")
+def snapshot(root, folder, stem):
+    save_diff(root, folder, stem)
+    return digest(folder / f"{stem}.diff")
+
+
+def latest_pass(events, stage, expected):
+    attempts = [
+        row for row in events if row["kind"] == "feedback" and row["stage"] == stage
+        and row["role"] == "oracle"
+    ]
+    return bool(
+        expected and attempts and attempts[-1]["ok"]
+        and attempts[-1].get("diff_sha256") == expected
+    )
+
+
+def validate_trial(events, implementation_sha, final_sha, outcome, upstream=False):
+    stages = [row["stage"] for row in events if row["kind"] == "stage"]
+    if stages != list(STAGES) or outcome.get("status") != "pass":
+        return False
+    if not latest_pass(events, "implement", implementation_sha) or not latest_pass(events, "repair", final_sha):
+        return False
+    warm = [row for row in events if row["kind"] == "feedback" and row["role"] == "warm"]
+    if len(warm) < 21 or any(not row["ok"] for row in warm):
+        return False
+    timings = phase_measurements(events)
+    if timings != outcome.get("stage_seconds", {}):
+        return False
+    if not all(type(timings.get(stage)) in (int, float) and timings[stage] >= 0 for stage in STAGES):
+        return False
+    repeats = outcome.get("duplicate_fact_count")
+    if not (type(repeats) is int and repeats >= 0):
+        return False
+    if upstream:
+        return True
+    reads = [row for row in events if row["kind"] == "internal-read"]
+    return (
+        repeats == 0 and set(outcome.get("attested", [])) == set(ATTESTATIONS)
+        and not any(row.get("scheduler", False) for row in reads)
+    )
+
+
+def phase_measurements(events):
     boundaries = {row["stage"]: row["monotonic_ns"] for row in events if row["kind"] == "stage"}
     durations = {}
     for previous, following in zip(STAGES, STAGES[1:]):
@@ -150,25 +198,33 @@ def close(args, root, events, stage):
     succeeded = passes(events, "implement")
     if succeeded:
         durations["implement"] = (succeeded[0]["monotonic_ns"] - boundaries["implement"]) / 1e9
+    faults = [
+        row for row in events if row["kind"] == "feedback" and row["role"] == "fault"
+        and row["stage"] == "repair" and not row["ok"] and not row.get("timed_out")
+        and row.get("returncode", 0) > 0 and row.get("diff_sha256")
+    ]
+    if faults:
+        repair = next((
+            row for row in passes(events, "repair")
+            if row["monotonic_ns"] > faults[0]["monotonic_ns"]
+            and row.get("diff_sha256") != faults[0]["diff_sha256"]
+        ), None)
+        if repair:
+            durations["repair"] = (repair["monotonic_ns"] - faults[0]["monotonic_ns"]) / 1e9
+    return durations
+
+
+def close(args, root, events, stage):
+    changed = save_diff(root, args.folder, "final")
+    final_sha = digest(args.folder / "final.diff")
+    initial = args.folder / "implementation.diff"
+    implementation_sha = digest(initial) if initial.exists() else None
+    trial = load(args.folder)
+    durations = phase_measurements(events)
     feedback = [
         row["elapsed_ns"] for row in events
         if row["kind"] == "feedback" and row["role"] == "warm" and row["ok"]
     ]
-    faults = [
-        row for row in events if row["kind"] == "feedback" and row["role"] == "fault"
-        and row["stage"] == "repair" and not row["ok"] and not row.get("timed_out")
-        and row.get("returncode", 0) > 0
-    ]
-    has_repair = any(
-        pass_row["monotonic_ns"] > fault["monotonic_ns"]
-        for pass_row in passes(events, "repair") for fault in faults
-    )
-    if has_repair:
-        repair = next(
-            row for row in passes(events, "repair")
-            if row["monotonic_ns"] > faults[0]["monotonic_ns"]
-        )
-        durations["repair"] = (repair["monotonic_ns"] - faults[0]["monotonic_ns"]) / 1e9
     internal_reads = [row for row in events if row["kind"] == "internal-read"]
     outcome = {
         "active_stage": stage,
@@ -184,12 +240,14 @@ def close(args, root, events, stage):
         "warm_feedback_samples": len(feedback),
         "warm_feedback_p95_ms": rank(feedback, 95) / 1e6 if feedback else None,
         "command_failures": sum(row["kind"] == "feedback" and not row["ok"] for row in events),
-        "complete": bool(
-            args.status == "pass" and stage == "repair" and passes(events, "implement")
-            and has_repair and len(feedback) >= 21 and args.duplicate_facts == 0
-            and set(args.attest) == set(ATTESTATIONS)
-            and not any(row.get("scheduler", False) for row in internal_reads)
-        ),
+    }
+    outcome["complete"] = validate_trial(
+        events, implementation_sha, final_sha, outcome, trial["upstream"]
+    )
+    outcome["evidence"] = {
+        name: digest(args.folder / name)
+        for name in ("trial.json", "events.jsonl", "implementation.diff", "final.diff")
+        if (args.folder / name).exists()
     }
     write_json(args.folder / "result.json", outcome)
     return 0 if outcome["complete"] else 1
@@ -205,6 +263,7 @@ def main():
     for name in ("author", "model", "task", "platform"):
         begin.add_argument("--" + name, required=True)
     begin.add_argument("--sequence", type=int, choices=(1, 2), required=True)
+    begin.add_argument("--upstream", action="store_true")
     commands.add_parser("stage").add_argument("stage", choices=STAGES)
     perform = commands.add_parser("run")
     perform.add_argument("--timeout", type=float, default=120)
