@@ -18,6 +18,9 @@ pub(crate) struct Generation {
     pub(crate) revision: RevisionInput,
     pub(crate) generation_id: u64,
     inputs: BTreeMap<String, SourceFileInput>,
+    // This host still owns every parsed file and its incremental database.
+    // Only initial snapshots can read memos from an identical live peer.
+    peer: Option<(Weak<Publication>, u64)>,
 }
 
 impl fmt::Debug for Generation {
@@ -39,7 +42,21 @@ impl Generation {
             revision,
             generation_id: 0,
             inputs: BTreeMap::new(),
+            peer: None,
         }
+    }
+
+    pub(crate) fn read_peer(&self) -> Option<ReadPeer> {
+        let (source, expected) = self.peer.as_ref()?;
+        let source = source.upgrade()?;
+        if lock(&source.current).generation_id != *expected {
+            return None;
+        }
+        Some(ReadPeer {
+            generation: Arc::clone(&source.current),
+            inflight: Arc::clone(&source.inflight),
+            id: *expected,
+        })
     }
 
     // Compare every Salsa input in publication order, never the per-database ids.
@@ -92,6 +109,7 @@ impl<'a> PublishStaging<'a> {
 
     fn mark_changed(&mut self) {
         if !self.changed {
+            self.generation.peer = None;
             self.generation.generation_id += 1;
             self.changed = true;
         }
@@ -190,17 +208,20 @@ thread_local! {
     static LAST_PUBLICATION: RefCell<Weak<Publication>> = const { RefCell::new(Weak::new()) };
 }
 
+pub(crate) struct ReadPeer {
+    pub(crate) generation: Arc<Mutex<Generation>>,
+    pub(crate) inflight: Arc<RwLock<()>>,
+    pub(crate) id: u64,
+}
+
 struct Publication {
     current: Arc<Mutex<Generation>>,
+    /// Held for the whole query. Publish takes the write side.
     inflight: Arc<RwLock<()>>,
 }
 
 pub(crate) struct QueryStore {
-    publication: Option<Arc<Publication>>,
-    current: Arc<Mutex<Generation>>,
-    /// Held for the whole query. Publish takes the write side, so two queries
-    /// can share one Salsa database and a publish waits until they finish.
-    inflight: Arc<RwLock<()>>,
+    local: Arc<Publication>,
 }
 
 impl fmt::Debug for QueryStore {
@@ -212,18 +233,19 @@ impl fmt::Debug for QueryStore {
 impl QueryStore {
     pub(crate) fn new() -> Self {
         Self {
-            publication: None,
-            current: Arc::new(Mutex::new(Generation::new())),
-            inflight: Arc::new(RwLock::new(())),
+            local: Arc::new(Publication {
+                current: Arc::new(Mutex::new(Generation::new())),
+                inflight: Arc::new(RwLock::new(())),
+            }),
         }
     }
 
     pub(crate) fn generation(&self) -> Arc<Mutex<Generation>> {
-        Arc::clone(&self.current)
+        Arc::clone(&self.local.current)
     }
 
     pub(crate) fn inflight(&self) -> Arc<RwLock<()>> {
-        Arc::clone(&self.inflight)
+        Arc::clone(&self.local.inflight)
     }
 
     pub(crate) fn resolve_and_publish<R>(
@@ -231,49 +253,31 @@ impl QueryStore {
         opaque: &OpaqueSummaryTable,
         build: impl FnOnce(&mut PublishStaging<'_>) -> Result<R, ProjectError>,
     ) -> Result<R, ProjectError> {
-        // Revoke the weak slot atomically before any mutation, even when a
-        // host moved to another thread. Snapshots keep the generation and
-        // its lock, but only hosts own the publication. A sole writer can
-        // thus keep incremental memos across edits exactly as before.
-        if let Some(publication) = self.publication.take()
-            && Arc::try_unwrap(publication).is_err()
-        {
-            *self = Self::new();
-        }
-        let inflight = self
+        let _inflight = self
+            .local
             .inflight
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut current = lock(&self.current);
+        let mut current = lock(&self.local.current);
         let first = current.generation_id == 0;
         let mut staging = PublishStaging::new(&mut current);
         let resolved = build(&mut staging)?;
         staging.finish(opaque);
-        drop(current);
-        drop(inflight);
-        if first {
-            self.share_initial();
+        if first && current.generation_id != 0 {
+            // Only a new database can acquire a peer, and a borrower never
+            // enters the slot. Locks therefore follow a strict creation order.
+            LAST_PUBLICATION.with(|slot| {
+                if let Some(previous) = slot.borrow().upgrade() {
+                    let prior = lock(&previous.current);
+                    if current.same_inputs(&prior) {
+                        current.peer = Some((Arc::downgrade(&previous), prior.generation_id));
+                        return;
+                    }
+                }
+                *slot.borrow_mut() = Arc::downgrade(&self.local);
+            });
         }
         Ok(resolved)
-    }
-
-    fn share_initial(&mut self) {
-        LAST_PUBLICATION.with(|slot| {
-            if let Some(previous) = slot.borrow().upgrade()
-                && lock(&self.current).same_inputs(&lock(&previous.current))
-            {
-                self.current = Arc::clone(&previous.current);
-                self.inflight = Arc::clone(&previous.inflight);
-                self.publication = Some(previous);
-                return;
-            }
-            let published = Arc::new(Publication {
-                current: Arc::clone(&self.current),
-                inflight: Arc::clone(&self.inflight),
-            });
-            *slot.borrow_mut() = Arc::downgrade(&published);
-            self.publication = Some(published);
-        });
     }
 }
 

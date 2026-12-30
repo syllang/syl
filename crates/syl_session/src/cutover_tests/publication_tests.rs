@@ -68,3 +68,25 @@ fn weak_slot_does_not_keep_a_project_alive_after_hosts_close() {
         fresh.hwir().unwrap()
     ));
 }
+
+#[test]
+fn unchanged_hosts_reuse_parsing_and_hardware_after_other_publications() {
+    let (mut left, first) = load(BASE, 1);
+    let (mut right, second) = load(BASE, 1);
+    let _unrelated = load(BAD, 1);
+    for (host, prior) in [(&mut left, &first), (&mut right, &second)] {
+        let again = host.snapshot().unwrap();
+        assert!(std::ptr::eq(prior.files()[0].ast(), again.files()[0].ast()));
+        assert!(std::ptr::eq(prior.hwir().unwrap(), again.hwir().unwrap()));
+    }
+    left.update_document(&DocumentUri::new(URI), BAD.into())
+        .unwrap();
+    assert!(left.snapshot().unwrap().hwir().is_none());
+    let unchanged = right.snapshot().unwrap();
+    assert!(std::ptr::eq(
+        second.files()[0].ast(),
+        unchanged.files()[0].ast()
+    ));
+    assert!(unchanged.hwir().is_some());
+    assert!(second.hwir().is_some());
+}
