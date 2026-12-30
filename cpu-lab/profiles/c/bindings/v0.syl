@@ -11,6 +11,15 @@ use packages.mul.killable_mul_lo.KillableMulLo
 // Reserve ADDI, ADD and SUB as well as the installed extension predicates.
 map is_mul(w: UInt<32>) -> Bit = (w and 0xfe00707f) eq 0x02000033
 
+// V11 shares the decoder with V0. Reserve its extra instruction space
+// on both lanes, including secondary-only steering. The four load/store
+// masks split by funct3, keeping reserved load widths available.
+map v11_branch(w: UInt<32>) -> Bit = (w and 0x607f) eq 0x63
+map v11_load(w: UInt<32>) -> Bit =
+    ((w and 0x207f) eq 3) or ((w and 0x707f) eq 0x2003)
+map v11_store(w: UInt<32>) -> Bit =
+    ((w and 0x607f) eq 0x23) or ((w and 0x707f) eq 0x2023)
+
 // This host admits at most one long operation. The completion bus is
 // therefore exclusive. The two compute lanes have independent ADD4 offers.
 struct OperandPolicy { capacity: nat, rank: nat }
@@ -19,6 +28,9 @@ const shared_pair = OperandPolicy { capacity: 1 + 1, rank: 0 }
 @assembly()
 @partition(decode, insn0, simple, 5)
 @partition(secondary, insn1, simple, 1)
+@disjoint(decode, v11_branch)
+@disjoint(decode, v11_load)
+@disjoint(decode, v11_store)
 @offer(operand_a, lhs, shared_pair)
 @request(operand_a, multiply.req_lhs)
 @request(operand_a, divide.lhs)

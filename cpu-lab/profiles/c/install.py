@@ -14,6 +14,8 @@ PROFILES = {
     "V0": ("cores/inorder/v0.syl", "V0"),
     "P0": ("cores/ooo/p0.syl", "P0"),
     "D": ("bindings/d.syl", "DmaTop"),
+    "V11": ("cores/inorder/v11.syl", "V11"),
+    "P": ("system/p.syl", "PInstalled"),
 }
 
 
@@ -44,6 +46,8 @@ def install(root, lab, profile, override, extra):
 
     deps = (["dma/dma.syl"] if profile == "D" else
             ["extensions/fx.syl", "packages/mul/killable_mul_lo.syl"])
+    if profile == "V11":
+        deps.append("packages/storage/rf.syl")
     manifest = ['schema_version=1', '[paths]', 'workspace_roots=["src"]', '[dependencies]']
     for source in extra:
         parts = source.split("/")
@@ -61,17 +65,27 @@ def install(root, lab, profile, override, extra):
         pin.write_text(f'schema_version=1\n[project]\nname="{package}"\nversion="1.0.0"\n')
         pin.chmod(0o444)
     (root / "syl.toml").write_text("\n".join(manifest) + "\n")
-    binding = Path("bindings") / (profile.lower() + ".syl")
+    primary = {"V11": "v0", "P": "extra"}.get(profile, profile.lower())
+    binding = Path("bindings") / (primary + ".syl")
     stage(override or HERE / binding, Path("src") / binding, readonly=False)
     source = Path("src") / relative
-    if profile != "D":
-        stage(lab / relative, source)
-    if profile == "V0":
-        prefix = Path("cores/inorder/prefix.syl")
-        stage(lab / prefix, Path("src") / prefix)
-    if profile == "P0":
-        base = Path("cores/ooo/base.syl")
-        stage(lab / base, Path("src") / base)
+    inputs = []
+    if profile == "P":
+        stage(HERE / relative, source)
+        stage(HERE / "bindings/p0.syl", Path("src/bindings/p0.syl"))
+        inputs.append("cores/ooo/p.syl")
+    elif profile != "D":
+        inputs.append(relative)
+    if profile in ("V0", "V11"):
+        inputs.append("cores/inorder/prefix.syl")
+    if profile == "V11":
+        inputs.extend(["cores/inorder/v0.syl", "cores/inorder/hazard.syl"])
+    if profile in ("P0", "P"):
+        inputs.append("cores/ooo/base.syl")
+    if profile in ("V11", "P"):
+        inputs.append("cores/lsu/lsu.syl")
+    for name in inputs:
+        stage(lab / name, Path("src") / name)
     return str(source), top, origins
 
 
