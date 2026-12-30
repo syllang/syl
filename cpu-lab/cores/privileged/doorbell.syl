@@ -1,0 +1,26 @@
+// Optional custom CSR pair. M configures a one-bit grant. An authorized
+// command increments the ticket and pulses the maintenance output even
+// when rd=x0. Reads and suppressed CSRRS/CSRRC writes are passive.
+cell Doorbell<EN: bool = false>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>, mode: in UInt<2>,
+    csr: in UInt<12>, write: in Bit, value: in UInt<64>,
+    legal: out Bit, data: out UInt<64>, pulse: out Bit,
+) {
+    if EN {
+        reg grant: UInt<1> reset(rst, 0)
+        reg ticket: UInt<32> reset(rst, 0)
+        signal command: Bit := (csr eq 0x5c0) and ((mode eq 3) or ((mode eq 1) and grant[0]))
+        legal := (csr eq 0x7c0) or command
+        data := select priority { command => zext<64>(ticket), default => zext<64>(grant), }
+        signal fire: Bit := command and write
+        pulse := fire
+        next grant := select priority {
+            write and (csr eq 0x7c0) => value[0:0], default => grant,
+        }
+        next ticket := select priority { fire => ticket + 1, default => ticket, }
+    } else {
+        pulse := 0
+        data := 0
+        legal := 0
+    }
+}
