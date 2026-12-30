@@ -17,9 +17,10 @@ def stage(root, lab):
                  "packages/mul/killable_mul_lo.syl", "extensions/fx.syl"):
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(lab / path, root / path)
+    profile = lab / "profiles/c" if (lab / "profiles/c").is_dir() else PROFILE
     for path in ("bindings/p0.syl", "bindings/extra.syl", "system/p.syl"):
         (root / path).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(PROFILE / path, root / path)
+        shutil.copyfile(profile / path, root / path)
 
 
 def check_retirement(rows, words):

@@ -24,6 +24,8 @@ and the actual contents are pinned by SHA-256 in `syl.lock`.
 |---|---|---|---|
 | V0 | src/bindings/v0.syl | src/cores/inorder/v0.syl, V0 | LATENCY=3 RF=1 ADD1=false |
 | P0 | src/bindings/p0.syl | src/cores/ooo/p0.syl, P0 | LATENCY=3 ADD1=false |
+| V11 | src/bindings/v0.syl | src/cores/inorder/v11.syl, V11 | DUAL=true ADD0=false RF=1 |
+| P | src/bindings/extra.syl | src/system/p.syl, PInstalled | GEN_BITS=1 SQ=2 CFU0=false |
 | D | src/bindings/d.syl | src/bindings/d.syl, DmaTop | N=3 RR=false L=3 |
 
 Pass each override separately with `--param`. Hosts and dependencies are
@@ -113,3 +115,10 @@ against a real DMA project. For a single profile add `--profile D`, `--profile
 V0` or `--profile P0`. Outputs retain stimuli, traces and event comparisons.
 Default seed is 20261230. This smoke test covers a small public program on
 each host. Independent mutations and author trials are separate checks.
+
+## Production SDK
+
+For the C-only system and product archive, see the [V11, P, P2, V1 and V2
+instructions](system/README.md). The system installer supports V11 and P.
+The product-specific entry points for P2, V1 and V2 take different kinds
+of downstream Syl source.
