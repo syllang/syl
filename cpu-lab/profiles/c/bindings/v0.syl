@@ -1,3 +1,4 @@
+use cores.inorder.prefix.simple
 use extensions.fx.add4
 use extensions.fx.is_add4
 use extensions.fx.is_freeze
@@ -8,8 +9,6 @@ use extensions.fx.CountCfu
 use packages.mul.killable_mul_lo.KillableMulLo
 
 // Reserve ADDI, ADD and SUB as well as the installed extension predicates.
-map v_base(w: UInt<32>) -> Bit =
-    ((w and 0x707f) eq 0x13) or ((w and 0xbe00707f) eq 0x33)
 map is_mul(w: UInt<32>) -> Bit = (w and 0xfe00707f) eq 0x02000033
 
 // This host admits at most one long operation. The completion bus is
@@ -19,7 +18,7 @@ const shared_pair = OperandPolicy { capacity: 1 + 1, rank: 0 }
 
 @assembly()
 @partition(decode, 6)
-@disjoint(decode, v_base)
+@disjoint(decode, simple)
 @disjoint(decode, is_mul)
 @disjoint(decode, is_add4)
 @disjoint(decode, is_freeze)
