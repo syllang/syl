@@ -1357,6 +1357,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "syl-linux-board"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "syl_session",
+ "syl_sim",
+ "syl_span",
+ "tempfile",
+]
+
+[[package]]
 name = "syl_csr"
 version = "0.1.0"
 dependencies = [

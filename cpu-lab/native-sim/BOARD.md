@@ -1,0 +1,19 @@
+# Native SystemCore board
+
+Build with `cargo build --release --locked -p syl-linux-board` from the repository root. Supply the original Syl CPU package root and a directory containing the four board images. Run the input verifier first when reproducing the V2 experiment.
+
+```sh
+python3 cpu-lab/native-sim/verify_inputs.py "$CPU_LAB" "$IMAGES"
+target/release/syl-linux-board "$CPU_LAB" true full "$IMAGES" out/first 65536 detail 0 1024
+target/release/syl-linux-board "$CPU_LAB" false requests "$IMAGES" out/boot 150000000 hot
+```
+
+The boolean selects CACHE. The runner uses syl_session to resolve cores.privileged.system.SystemCore with EXT, F and D disabled. It specializes the HWIR with syl_sim and forces two-state JIT compilation. Any failure is fatal. State starts at zero with explicit design memory contents applied. The first four rising edges reset the core. External 64 MiB physical memory starts at 0x80000000, zero-filled except for firmware.bin, Image, board.dtb and rootfs.cpio at offsets 0, 2, 30 and 32 MiB respectively.
+
+In `full`, the first settle produces all outputs. In `requests`, only five request ports need to be available until the final settle. An idle cycle preserves the response. Each active request receives the board response, then settles again and must remain stable. Only successful stores take effect, once per transaction. MMIO covers mtime, mtimecmp, UART and shutdown. The core handles instruction execution, address translation and traps. Both paths sample before the rising edge. The reported terminal PC includes the last edge, sampled outside hot timing.
+
+Use a dedicated output directory per run. A cycle limit permits a successful prefix. Require `finished=true` and `shutdown=21845` for a normal shutdown. The summary includes actual engine, fallback, phase, JIT body bytes, first retirement per mode, counters, checksum and nanosecond timings. Both modes collect UART bytes in memory and write uart.bin after timing. Detail also streams SHA-256 chunks, trap records, selected V2 events and optional raw records in the supplied half-open cycle range. Compare matching modes and raw ranges. Only hot mode is suitable for timing.
+
+- `SYL_BOARD_DEVICE=byte` uses a byte loop instead of direct little-endian RAM accesses.
+- `SYL_BOARD_RESTART=1` in hot mode runs twice, restoring the initial JIT state and loading a fresh board. It verifies both runs agree and reports the second timing.
+- `SYL_BOARD_PROFILE=1` adds intrusive per-stage clock reads. Response time includes reading the request and driving its reply. Device time includes stability checks and writes. Observation time includes all event checksums. Exclude these runs from speed comparisons.

@@ -1,0 +1,329 @@
+//! Online SystemCore board. All CPU and MMU state transitions belong to syl_sim.
+mod device;
+mod events;
+mod frontend;
+
+use device::{BASE, Board};
+use events::{Counts, Events, First};
+use frontend::Ports;
+use serde::Serialize;
+use serde_json::json;
+use std::{env, fs, ops::Range, path::PathBuf, time::Instant};
+use syl_sim::JitStepper;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+struct Options {
+    lab: PathBuf,
+    cache: bool,
+    phase: String,
+    images: PathBuf,
+    out: PathBuf,
+    limit: u64,
+    mode: String,
+    raw: Range<u64>,
+    bytewise: bool,
+    profile: bool,
+    restart: bool,
+}
+
+impl Options {
+    fn parse() -> Result<Self> {
+        let args: Vec<_> = env::args().collect();
+        if !matches!(args.len(), 8 | 10)
+            || !matches!(args[7].as_str(), "hot" | "detail")
+            || (args.len() == 10 && args[7] != "detail")
+        {
+            return Err("usage: syl-linux-board CPU_LAB true|false full|requests IMAGES OUT LIMIT hot|detail [RAW_START RAW_END]".into());
+        }
+        let limit = args[6].parse()?;
+        let raw = if args.len() == 10 {
+            args[8].parse()?..args[9].parse()?
+        } else {
+            0..0
+        };
+        if limit == 0 || (args.len() == 10 && raw.start >= raw.end) {
+            return Err("invalid cycle bound".into());
+        }
+        let var = |key: &str| -> Result<String> {
+            match env::var(key) {
+                Ok(value) => Ok(value),
+                Err(env::VarError::NotPresent) => Ok(String::new()),
+                Err(e) => Err(e.into()),
+            }
+        };
+        let flag = |key: &str| -> Result<bool> {
+            match var(key)?.as_str() {
+                "" | "0" => Ok(false),
+                "1" => Ok(true),
+                _ => Err(format!("invalid {key}").into()),
+            }
+        };
+        if !var("SYL_BOARD_OPT")?.is_empty() {
+            return Err("this build has no SYL_BOARD_OPT options".into());
+        }
+        let restart = flag("SYL_BOARD_RESTART")?;
+        if restart && args[7] != "hot" {
+            return Err("restart requires hot mode".into());
+        }
+        Ok(Self {
+            lab: PathBuf::from(&args[1]),
+            cache: args[2].parse()?,
+            phase: args[3].clone(),
+            images: PathBuf::from(&args[4]),
+            out: PathBuf::from(&args[5]),
+            limit,
+            mode: args[7].clone(),
+            raw,
+            bytewise: match var("SYL_BOARD_DEVICE")?.as_str() {
+                "" | "direct" => false,
+                "byte" => true,
+                _ => return Err("invalid SYL_BOARD_DEVICE".into()),
+            },
+            profile: flag("SYL_BOARD_PROFILE")?,
+            restart,
+        })
+    }
+}
+
+#[derive(Default, Serialize)]
+struct Profile {
+    drive_ns: u64,
+    requests_ns: u64,
+    response_ns: u64,
+    settle_ns: u64,
+    device_ns: u64,
+    observe_ns: u64,
+    commit_ns: u64,
+}
+
+#[derive(Serialize)]
+struct Run {
+    #[serde(flatten)]
+    counts: Counts,
+    cycles: u64,
+    jit_edges: u64,
+    first_ns: u64,
+    hot_ns: u64,
+    pc: u64,
+    compare: u64,
+    finished: bool,
+    shutdown: u32,
+    profile: Option<Profile>,
+    #[serde(skip)]
+    uart: Vec<u8>,
+}
+
+fn run<const PROFILE: bool>(
+    opts: &Options,
+    s: &mut JitStepper,
+    p: &Ports,
+    mut events: Events,
+) -> Result<Run> {
+    let mut board = Board::load(&opts.images, opts.bytewise)?;
+    s.drive(p.boot, BASE)?;
+    s.drive(p.mem_ready, 1)?;
+    s.drive(p.mem_retry, 0)?;
+    s.drive(p.mem_error, 0)?;
+    s.drive(p.mem_rdata, 0)?;
+    let requests = opts.phase == "requests";
+    let mut last_timer = None;
+    let mut first_ns = 0;
+    let mut profile = Profile::default();
+    let start = Instant::now();
+    let mut mark = start;
+    macro_rules! charge {
+        ($name:ident) => {
+            if PROFILE {
+                let now = Instant::now();
+                profile.$name += (now - mark).as_nanos() as u64;
+                mark = now;
+            }
+        };
+    }
+    let mut cycle = 0;
+    while cycle < opts.limit && board.shutdown.is_none() {
+        let reset = cycle < 4;
+        let ticks = cycle / 10;
+        let irq = if ticks >= board.compare { 128 } else { 0 };
+        s.drive(p.rst, reset.into())?;
+        s.drive(p.ticks, ticks)?;
+        s.drive(p.irq, irq)?;
+        charge!(drive_ns);
+        s.settle_requests();
+        charge!(requests_ns);
+
+        // Idle cycles retain the previous driven response exactly as in V2.
+        let response = if !reset && let Some(a) = p.request(s)? {
+            let (value, error) = board.respond(a, ticks);
+            s.drive(p.mem_error, error.into())?;
+            s.drive(p.mem_rdata, value)?;
+            Some((a, value, error))
+        } else {
+            None
+        };
+        charge!(response_ns);
+        // Full mode already settled all outputs if the bus was idle.
+        if requests || response.is_some() {
+            s.settle();
+        }
+        charge!(settle_ns);
+        if let Some((a, _, error)) = response {
+            let after = p.request(s)?;
+            if after != Some(a) {
+                return Err(format!(
+                    "cycle {cycle}: request changed after response: {a:?} -> {after:?}"
+                )
+                .into());
+            }
+            if !error && a.store {
+                board.commit(a);
+                events.counts.writes += 1;
+            }
+        }
+        charge!(device_ns);
+
+        if last_timer != Some((ticks, irq)) {
+            events.event([cycle, 4, ticks, irq], false)?;
+            last_timer = Some((ticks, irq));
+        }
+        if let Some((a, value, error)) = response {
+            events.counts.bus += 1;
+            events.event(
+                [
+                    cycle,
+                    1,
+                    a.addr,
+                    a.bytes as u64,
+                    a.store.into(),
+                    a.data,
+                    value,
+                    error.into(),
+                ],
+                !a.dram() || error,
+            )?;
+        }
+        if !reset && s.read(p.retire)? != 0 {
+            events.counts.retired += 1;
+            let (pc, mode, insn) = (s.read(p.pc)?, s.read(p.mode)?, s.read(p.insn)?);
+            let first = &mut events.counts.first_retire[mode as usize];
+            let save = first.is_none() || events.counts.retired.is_multiple_of(1_000_000);
+            first.get_or_insert(First { cycle, pc, insn });
+            events.event(
+                [cycle, 2, pc, mode, insn, s.read(p.rd)?, s.read(p.data)?],
+                save,
+            )?;
+        }
+        if !reset && s.read(p.trap)? != 0 {
+            events.counts.traps += 1;
+            events.event(
+                [
+                    cycle,
+                    3,
+                    s.read(p.pc)?,
+                    s.read(p.mode)?,
+                    s.read(p.reason)?,
+                    s.read(p.target)?,
+                    s.read(p.badaddr)?,
+                    s.read(p.satp)?,
+                    s.read(p.status)?,
+                ],
+                true,
+            )?;
+        }
+        charge!(observe_ns);
+        s.commit()?;
+        if cycle == 0 {
+            first_ns = start.elapsed().as_nanos() as u64;
+        }
+        if let Some((edge, id)) = s.failure() {
+            return Err(format!("assertion {id:?} failed on rising edge {edge}").into());
+        }
+        cycle += 1;
+        charge!(commit_ns);
+    }
+    let hot_ns = start.elapsed().as_nanos() as u64;
+    if cycle != s.cycle() {
+        return Err("edge count mismatch".into());
+    }
+    s.settle();
+    Ok(Run {
+        counts: events.finish(cycle)?,
+        cycles: cycle,
+        jit_edges: s.cycle(),
+        first_ns,
+        hot_ns,
+        pc: s.read(p.pc)?,
+        compare: board.compare,
+        finished: board.shutdown.is_some(),
+        shutdown: board.shutdown.unwrap_or(0),
+        profile: PROFILE.then_some(profile),
+        uart: board.uart,
+    })
+}
+
+fn main() -> Result<()> {
+    let opts = Options::parse()?;
+    fs::create_dir_all(&opts.out)?;
+    let summary = opts.out.join("summary.json");
+    if summary.try_exists()? {
+        fs::remove_file(&summary)?;
+    }
+    let start = Instant::now();
+    let design = frontend::load(&opts.lab, opts.cache)?;
+    let ports = Ports::bind(&design)?;
+    let jit = Instant::now();
+    let mut s = ports
+        .compile(&design, &opts.phase)
+        .map_err(|e| format!("forced cpu-jit (no fallback): {e}"))?;
+    let jit_ns = jit.elapsed().as_nanos() as u64;
+    let frontend_ns = (jit - start).as_nanos() as u64;
+    if s.backend() != "cpu-jit" {
+        return Err(format!("unexpected engine {}", s.backend()).into());
+    }
+    let warmup = if opts.restart {
+        let result = run::<false>(&opts, &mut s, &ports, Events::default())?;
+        s.restart();
+        Some(result)
+    } else {
+        None
+    };
+    let events = if opts.mode == "detail" {
+        Events::detail(&opts.out, opts.raw.clone())?
+    } else {
+        Events::default()
+    };
+    let result = if opts.profile {
+        run::<true>(&opts, &mut s, &ports, events)?
+    } else {
+        run::<false>(&opts, &mut s, &ports, events)?
+    };
+    if let Some(w) = &warmup
+        && (w.counts != result.counts
+            || w.cycles != result.cycles
+            || w.pc != result.pc
+            || w.compare != result.compare
+            || w.uart != result.uart
+            || w.finished != result.finished
+            || w.shutdown != result.shutdown)
+    {
+        return Err("restart diverged from initial execution".into());
+    }
+    let mut report = json!({
+        "engine":s.backend(),"fallback":null,"cache":opts.cache,"phase":opts.phase,"opt":[],
+        "code_bytes":s.code_bytes(),"frontend_ns":frontend_ns,"jit_ns":jit_ns,
+        "compile_ns":frontend_ns+jit_ns,"mode":opts.mode,"raw_start":opts.raw.start,"raw_end":opts.raw.end,
+        "threads":1,"init":"zero","assertions":true,"restart":opts.restart,
+        "warmup_ns":warmup.map_or(0,|w|w.hot_ns),"device":if opts.bytewise {"byte"}else{"direct"}
+    });
+    report
+        .as_object_mut()
+        .unwrap()
+        .extend(serde_json::to_value(&result)?.as_object().unwrap().clone());
+    fs::write(opts.out.join("uart.bin"), &result.uart)?;
+    fs::write(summary, serde_json::to_vec_pretty(&report)?)?;
+    if result.finished && result.shutdown != 0x5555 {
+        return Err(format!("unexpected shutdown {:#x}", result.shutdown).into());
+    }
+    Ok(())
+}
