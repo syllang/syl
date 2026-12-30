@@ -100,15 +100,20 @@ def check_change(before, after, old, new):
          and a.replace(old.encode(), new.encode()) == b, "wrong fault mutation")
 
 
-def check_trial(folder, meta, result, events, locked, sha, private, contracts):
-    receipt = json.loads((folder / "preflight.json").read_bytes())
-    platform, task = meta["platform"], meta["task"]
+def check_receipt(receipt, meta, events, locked, sha):
+    platform = meta["platform"]
     need(receipt["freeze"] == sha and receipt["root"] == str(Path(meta["root"]).resolve())
          and receipt["platform"] == platform and receipt["tools"] == locked["tools_extra"]
          and receipt["start"] == locked["platforms"][platform], "wrong preflight")
     need(0 < receipt["checked_ns"] <= events[0]["monotonic_ns"], "late preflight")
     need(all(receipt["machine"][k] == v for k, v in locked["machine"].items())
          and receipt["machine"]["tools"] == meta["host"]["tools"], "preflight environment drift")
+
+
+def check_trial(folder, meta, result, events, locked, sha, private, contracts):
+    receipt = json.loads((folder / "preflight.json").read_bytes())
+    check_receipt(receipt, meta, events, locked, sha)
+    platform, task = meta["platform"], meta["task"]
     feedback = [r for r in events if r["kind"] == "feedback"]
     faults = [r for r in feedback if r["role"] == "fault"]
     need(len(faults) == 1, "expected one fault")

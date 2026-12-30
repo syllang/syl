@@ -39,9 +39,9 @@ def audit(config, trials, out, private, contract, sha):
     locked = json.loads(config.read_bytes())
     require(locked["registration_sha256"] == REGISTERED == digest(HERE.parent / "registration.md"),
             "registration mismatch")
-    for name, sha in locked["protocol"].items():
+    for name, protocol_sha in locked["protocol"].items():
         path = HERE / name if (HERE / name).is_file() else HERE.parent / name
-        require(digest(path) == sha, f"protocol drift: {name}")
+        require(digest(path) == protocol_sha, f"protocol drift: {name}")
     contracts = verify_seal(locked, private, contract)
     expected = roster(locked)
     out.mkdir(parents=True)
