@@ -1480,6 +1480,7 @@ syl_sema|enum|syl_sema::ir::const_mir::ConstKind|public
 syl_sema|enum|syl_sema::ir::const_mir::ConstStmt|public
 syl_sema|enum|syl_sema::ir::const_mir::ConstValue|public
 syl_sema|enum|syl_sema::ir::const_mir::Terminator|public
+syl_sema|enum|syl_sema::ir::const_mir::assembly::StaticError|public
 syl_sema|enum|syl_sema::ir::const_mir::word::ConstConversion|public
 syl_sema|enum|syl_sema::ir::map_ir::MapExpr|public
 syl_sema|enum|syl_sema::ir::map_ir::types::MapBinaryOp|public
@@ -1714,6 +1715,26 @@ syl_sema|method|syl_sema::ir::const_mir::ConstStructValue::field_value|fn(self: 
 syl_sema|method|syl_sema::ir::const_mir::ConstStructValue::fields|fn(self: &Self) -> &[ConstStructFieldValue]
 syl_sema|method|syl_sema::ir::const_mir::ConstStructValue::kind|fn(self: &Self) -> ConstStructKind
 syl_sema|method|syl_sema::ir::const_mir::ConstStructValue::new|fn(kind: ConstStructKind, fields: Vec<ConstStructFieldValue>) -> Self
+syl_sema|method|syl_sema::ir::const_mir::assembly::Limits::new|fn(steps: usize, records: usize, instances: usize) -> Self
+syl_sema|method|syl_sema::ir::const_mir::assembly::StaticError::span|fn(self: &Self) -> Span
+syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::constant|fn(self: &mut Self, owner: DefId, expr: &HirBodyExpr) -> Result<ConstValue, StaticError>
+syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::declaration|fn(self: &mut Self, def: DefId, at: Span) -> Result<DeclarationRef<'tir>, StaticError>
+syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::filter|fn(self: &mut Self, input: &Records<T>, keep: impl Fn(&T) -> bool) -> Result<Records<T>, StaticError>
+syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::fold|fn(self: &mut Self, input: &Records<T>, init: A, reduce: impl Fn(A, &T) -> A) -> Result<A, StaticError>
+syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::group_by|fn(self: &mut Self, input: &Records<T>, key: impl Fn(&T) -> K) -> Result<BTreeMap<K, Records<T>>, StaticError>
+syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::map|fn(self: &mut Self, input: &Records<T>, project: impl Fn(&T) -> U) -> Result<Records<U>, StaticError>
+syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::new|fn(tir: &TirDesign, limits: Limits, cancelled: &dyn Fn() -> bool) -> Self
+syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::records|fn(self: &mut Self, at: Span, values: impl IntoIterator<Item = T>) -> Result<Records<T>, StaticError>
+syl_sema|method|syl_sema::ir::const_mir::assembly::StaticEval::record|fn(self: &mut Self, value: DefId, expected: Option<DefId>, at: Span) -> Result<ConstStructValue, StaticError>
+syl_sema|method|syl_sema::ir::const_mir::assembly::declaration::DeclarationRef::at|fn(self: &Self) -> Span
+syl_sema|method|syl_sema::ir::const_mir::assembly::declaration::DeclarationRef::definition|fn(self: &Self) -> Span
+syl_sema|method|syl_sema::ir::const_mir::assembly::declaration::DeclarationRef::def|fn(self: &Self) -> DefId
+syl_sema|method|syl_sema::ir::const_mir::assembly::declaration::DeclarationRef::generics|fn(self: &Self) -> &[HirSignatureGenericParam]
+syl_sema|method|syl_sema::ir::const_mir::assembly::declaration::DeclarationRef::params|fn(self: &Self) -> &[HirSignatureParam]
+syl_sema|method|syl_sema::ir::const_mir::assembly::declaration::DeclarationRef::path|fn(self: &Self) -> &HirPath
+syl_sema|method|syl_sema::ir::const_mir::assembly::declaration::DeclarationRef::ports|fn(self: &Self) -> &[HirPortDecl]
+syl_sema|method|syl_sema::ir::const_mir::assembly::declaration::DeclarationRef::result|fn(self: &Self) -> Option<&HirSignatureResultBinding>
+syl_sema|method|syl_sema::ir::const_mir::assembly::records::Records::rows|fn(self: &Self) -> &[T]
 syl_sema|method|syl_sema::ir::const_mir::eval::ConstEvalEnv::bind|fn(self: &mut Self, name: impl Into<String>, value: ConstValue)
 syl_sema|method|syl_sema::ir::const_mir::eval::ConstEvalEnv::owner|fn(self: &Self) -> Option<DefId>
 syl_sema|method|syl_sema::ir::const_mir::eval::ConstEvalEnv::value|fn(self: &Self, name: &str) -> Option<ConstValue>
@@ -2016,6 +2037,10 @@ syl_sema|struct|syl_sema::ir::const_mir::ConstStructFieldDef|public
 syl_sema|struct|syl_sema::ir::const_mir::ConstStructFieldValue|public
 syl_sema|struct|syl_sema::ir::const_mir::ConstStructKind|public
 syl_sema|struct|syl_sema::ir::const_mir::ConstStructValue|public
+syl_sema|struct|syl_sema::ir::const_mir::assembly::Limits|public
+syl_sema|struct|syl_sema::ir::const_mir::assembly::StaticEval|public
+syl_sema|struct|syl_sema::ir::const_mir::assembly::declaration::DeclarationRef|public
+syl_sema|struct|syl_sema::ir::const_mir::assembly::records::Records|public
 syl_sema|struct|syl_sema::ir::const_mir::eval::ConstEvalEnv|public
 syl_sema|struct|syl_sema::ir::const_mir::eval::ConstEvaluator|public
 syl_sema|struct|syl_sema::ir::const_mir::word::ConstWord|public
@@ -2120,6 +2145,7 @@ syl_sema|use|ConstFacts|named|source=facts::ConstFacts
 syl_sema|use|ConstWord|named|source=word::ConstWord
 syl_sema|use|ContractProvider|named|source=contract::ContractProvider
 syl_sema|use|DeclarationContract|named|source=contract::DeclarationContract
+syl_sema|use|DeclarationRef|named|source=declaration::DeclarationRef
 syl_sema|use|DefinitionInfo|named|source=analysis::DefinitionInfo
 syl_sema|use|DefinitionInfo|named|source=pipeline::DefinitionInfo
 syl_sema|use|DefinitionKind|named|source=facts::DefinitionKind
@@ -2200,6 +2226,7 @@ syl_sema|use|ProtocolSummary|named|source=facts::ProtocolSummary
 syl_sema|use|ProtocolSummary|named|source=protocol::ProtocolSummary
 syl_sema|use|ProtocolViewSummary|named|source=facts::ProtocolViewSummary
 syl_sema|use|ProtocolViewSummary|named|source=protocol::ProtocolViewSummary
+syl_sema|use|Records|named|source=records::Records
 syl_sema|use|ResolutionGraph|named|source=facts::ResolutionGraph
 syl_sema|use|ResolutionGraph|named|source=resolution::ResolutionGraph
 syl_sema|use|ResolutionTable|named|source=facts::ResolutionTable
@@ -2551,6 +2578,13 @@ syl_sema|variant|syl_sema::ir::const_mir::ConstValue::Word|(ConstWord)
 syl_sema|variant|syl_sema::ir::const_mir::Terminator::Branch|{ cond: ConstExpr, then_block: BlockId, else_block: BlockId }
 syl_sema|variant|syl_sema::ir::const_mir::Terminator::Goto|(BlockId)
 syl_sema|variant|syl_sema::ir::const_mir::Terminator::Return|(Option<ConstExpr>)
+syl_sema|variant|syl_sema::ir::const_mir::assembly::StaticError::Cancelled|(syl_span::Span)
+syl_sema|variant|syl_sema::ir::const_mir::assembly::StaticError::Evaluation|(Box<crate::CompileError>, syl_span::Span)
+syl_sema|variant|syl_sema::ir::const_mir::assembly::StaticError::Exhausted|(&str, syl_span::Span)
+syl_sema|variant|syl_sema::ir::const_mir::assembly::StaticError::InvalidDeclaration|(syl_span::Span)
+syl_sema|variant|syl_sema::ir::const_mir::assembly::StaticError::InvalidRecord|(syl_span::Span)
+syl_sema|variant|syl_sema::ir::const_mir::assembly::StaticError::NotConstant|(syl_span::Span)
+syl_sema|variant|syl_sema::ir::const_mir::assembly::StaticError::Unknown|(syl_span::Span)
 syl_sema|variant|syl_sema::ir::const_mir::word::ConstConversion::Resize|unit
 syl_sema|variant|syl_sema::ir::const_mir::word::ConstConversion::SignExtend|unit
 syl_sema|variant|syl_sema::ir::const_mir::word::ConstConversion::Signed|unit
