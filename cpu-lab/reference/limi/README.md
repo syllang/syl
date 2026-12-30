@@ -58,3 +58,18 @@ python3 -IB cpu-lab/tests/reference_p/run_test.py --limi "$work/limi" \
 `COMMIT` 字段为周期、PC、rd、写值、ROB 指针、误预测、异常。无目的写时 rd 和写值置零。`STORE` 的地址、字节使能、数据逐有效沿记录，连续相同写电平合并为一次 SRAM 事务。`QUEUE` 记录变化时的两分配指针。各份摘要记录源、IP、镜像、VM、轨迹 SHA-256。这个程序的提交时刻相同，队列轨迹不同。
 
 原始 `test/scala/GoldenModel.scala` 需外置 `../la32r-vm/target/debug/libla32r_vm_ffi.so`。固定源码未附该库或其版本，未跑原 FuzzyTest。这里的独立 VM 差分、行为乘法模型和仿真周期均不构成原厂 IP、板级时序或实板认证。
+
+## 独立外部 LA32R 交叉检查
+
+另外锁定 [LA32R-NEMU](https://gitee.com/wwt_panache/la32r-nemu/blob/993f212e0fda029c9b587fac47b5626cfe5cd9e4/README.md) 的 difftest 共享库，见[龙架构教学资料](https://loongsonlab.github.io/loongarch-learning/docs-la/others-la64-insn.html)。依赖 Git、GNU Make、GCC、flex 和 bison。对已生成的默认两份轨迹运行。
+
+```bash
+git init -q "$work/la-nemu"
+git -C "$work/la-nemu" fetch --depth=1 https://gitee.com/wwt_panache/la32r-nemu.git \
+    993f212e0fda029c9b587fac47b5626cfe5cd9e4
+cpu-lab/tests/reference_p/nemu_test.sh "$work/la-nemu" "$work/run" "$work/cross"
+```
+
+脚本核对 Git 树，在独立归档里编译 `la32-reduced-ref_defconfig`，禁用教学工程的自动 Git 记录钩子。每个进程单独装载镜像，复位后将 NEMU 的 CPU 初始 PC 调整到核的 `0x80000000`。使用该版本导出的 CPU_state 读取真实 PC 和全部 32 个通用寄存器，执行一条指令再与退休后的完整寄存器镜像比较。实际 SRAM 整字写入顺序与 NEMU 存储队列比对。此检查针对默认无异常、无设备程序，与主测试的退出和事件覆盖检查配合使用。
+
+原工程的 JNA 库是另一个接口。若要运行原测试，需提供与 limi 同级的 `la32r-vm` 源码、固定版本和构建方式，或可校验的 Linux 动态库 `../la32r-vm/target/debug/libla32r_vm_ffi.so` 及依赖。ABI 以 `test/scala/GoldenModel.scala` 的 La32rFfi 为准，包含 vm_create、vm_destroy、vm_load_binary、vm_step、vm_get_pc、vm_get_gpr、vm_get_all_gprs、vm_get_cycle_count、vm_read_memory、vm_get_status。FuzzyTest.scala 还引用同目录下的 LoongArch32R objdump 工具链。
