@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run from reset, save provenance, replay the earliest differing chunk."""
+"""Run the V2 archive from reset, save provenance, replay the earliest differing chunk."""
 import argparse
 import itertools
 import json
@@ -105,7 +105,7 @@ def main():
     a.output.mkdir(parents=True)
     check_images(a.images)
     with (a.output / 'inputs.json').open('wb') as log:
-        subprocess.run(['python3', HERE / 'verify_inputs.py', a.cpu_lab, a.images],
+        subprocess.run(['python3', HERE / 'verify_inputs.py', a.cpu_lab, a.images, '--rtl-profile', 'v2'],
                        check=True, stdout=log)
     for cache, exe in [(True, a.verilator_true), (False, a.verilator_false)]:
         key = str(cache).lower()

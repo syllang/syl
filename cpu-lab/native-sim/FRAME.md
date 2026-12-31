@@ -14,7 +14,21 @@ containing the revisions in `restore_v2.sh` with the original LLVM toolchain
 and kernel build prerequisites. That script requires a local Linux 6.6.30
 tarball, checked by the pinned build script. It creates a fresh directory.
 The six image hashes include the kernel configuration and init binary.
-The RTL manifest pins the V2 source package including disabled extensions.
+The default `rtl.sha256` pins the W4 SystemCore import closure in this
+checkout. All reachable files must be listed, including imports for disabled
+extensions. For a deliberate update, follow each simple `use module.symbol`
+from `cores/privileged/system.syl` recursively to `module.syl`, replacing
+dots in the module name with slashes. Sort the unique paths relative to
+`cpu-lab` and record SHA-256, two spaces, path and newline for each.
+Review both new imports and removed paths. Keep `rtl-v2.sha256` unchanged.
+It pins the historical package, including six files outside its import graph.
+
+Use the same clean revision for the CPU sources, SYLC, board and runners.
+For V2 reproduction, set `lab=$V2/archive/cpu-lab` and `profile=v2` instead
+of the W4 assignments below. Both inputs use the same frozen images.
+`--rtl-profile` selects the source lock. The positional build variant
+`v2` selects compiler flags independently. Check `rtl_profile` and the full
+`rtl` mapping in the model manifest before comparing runs.
 
 Run the following from this directory with an absolute path to the release
 `sylc` in `SYLC`, Verilator on PATH, GNU Make, a C++17 compiler, Python 3.9+
@@ -24,16 +38,18 @@ output directories should be fresh. Avoid whitespace in build paths for Make.
 ```bash
 # Optional reconstruction
 bash restore_v2.sh "$REPO" "$KERNEL_TARBALL" "$V2"
-lab=$V2/archive/cpu-lab
+lab=$(cd .. && pwd)
+profile=w4
 images=$V2/work
-python3 verify_inputs.py "$lab" "$images"
+python3 verify_inputs.py "$lab" "$images" --rtl-profile "$profile"
 for cache in true false; do
-    bash build_verilator.sh "$lab" "$BUILD-$cache" "$cache" o3
+    bash build_verilator.sh "$lab" "$BUILD-$cache" "$cache" o3 --rtl-profile "$profile"
     model="$BUILD-$cache/rtl/obj_dir/VSystemCore"
     "$model" "$images" "$BUILD-$cache/detail" 150000000 detail
     "$model" "$images" "$BUILD-$cache/hot" 150000000 hot
 done
 python3 -B tests/test_frame.py
+python3 -B tests/test_rtl_profiles.py
 ```
 
 The model sets CACHE as requested and disables EXT, F and D. All builds use
@@ -112,5 +128,7 @@ Run `python3 compare.py LEFT_OUT RIGHT_OUT` with matching modes. On a chunk
 mismatch append the two numbers in differences.replay to each detailed
 command and rerun from reset in new output directories. Compare again for
 the first differing raw cycle, field and values. Preserve both raw files.
-Prefix equality alone does not establish Linux boot. Use test_accept.py for
-terminal and historical checks.
+Prefix equality alone does not establish Linux boot. The historical
+`test_accept.py`, `test_replay.py` and `measure.py` use V2 terminal counts
+and event hashes. For W4 use independent W4 terminal and event references
+alongside both CACHE settings. Never substitute a V2 acceptance record.

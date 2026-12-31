@@ -23,4 +23,4 @@ REVISIONS
 cd "$out/work"
 cp "$tarball" linux-6.6.30.tar.xz
 bash ../archive/cpu-lab/soc/linux/build.sh
-python3 -B "$here/verify_inputs.py" ../archive/cpu-lab .
+python3 -B "$here/verify_inputs.py" ../archive/cpu-lab . --rtl-profile v2

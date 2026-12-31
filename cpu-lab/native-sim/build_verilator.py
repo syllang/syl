@@ -9,7 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from verify_inputs import HERE, check, digest
+from verify_inputs import HERE, RTL_LOCKS, check_rtl, digest
 
 OPT = {'v2': None, 'os': '-Os', 'o3': '-O3', 'lto': '-O3 -flto', 'pgo': '-O3'}
 
@@ -35,7 +35,7 @@ def build(args):
     obj = rtl / 'obj_dir'
     exe = obj / 'VSystemCore'
     runner = HERE / 'verilator.cpp'
-    hashes = check(lab, 'rtl.sha256')
+    hashes = check_rtl(lab, args.rtl_profile)
     sylc = Path(shutil.which(os.environ.get('SYLC', 'sylc')) or 'sylc').resolve(strict=True)
     root.mkdir(parents=True)
     log = root / 'build.log'
@@ -120,7 +120,8 @@ def build(args):
         'unoptflat': build_log.count('%Warning-UNOPTFLAT'),
         'assertions': True, 'trace': False, 'threads': 1, 'init': 'zero',
         'clock_hz': 100000000, 'commands': commands, 'build_ns': build_ns,
-        'frontend_ns': frontend_ns, 'rtl': hashes, 'runner_sha256': digest(runner),
+        'rtl_profile': args.rtl_profile, 'rtl': hashes,
+        'frontend_ns': frontend_ns, 'runner_sha256': digest(runner),
         'sylc_sha256': digest(sylc), 'executable_sha256': digest(exe),
         'executable_bytes': exe.stat().st_size,
         'generated_sv': {p.name: digest(p) for p in sorted(rtl.glob('*.sv'))},
@@ -135,4 +136,5 @@ if __name__ == '__main__':
     parser.add_argument('build', type=Path)
     parser.add_argument('cache', choices=['true', 'false'])
     parser.add_argument('variant', nargs='?', choices=OPT, default='v2')
+    parser.add_argument('--rtl-profile', choices=RTL_LOCKS, default='w4')
     build(parser.parse_args())

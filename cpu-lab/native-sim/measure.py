@@ -1,4 +1,4 @@
-"""Linux single-core SystemCore comparison. See MEASUREMENT.md."""
+"""V2 Linux single-core SystemCore comparison. See MEASUREMENT.md."""
 import argparse
 import hashlib
 import json
@@ -207,11 +207,14 @@ def schedule_contrasts(names, chosen, schedules):
 
 
 def build(args, cache, name, folder):
+    from verify_inputs import check_rtl
+
     build_dir = folder / "model"
     record = run(folder, ["bash", HERE / "build_verilator.sh", args.cpu_lab,
-                          build_dir, cache, name], os.environ, args.core)
+                          build_dir, cache, name, "--rtl-profile", "v2"], os.environ, args.core)
     manifest = read(build_dir / "manifest.json")
     require(manifest["variant"] == name and manifest["assertions"] is True
+            and manifest["rtl_profile"] == "v2" and manifest["rtl"] == check_rtl(args.cpu_lab, "v2")
             and manifest["trace"] is False and manifest["threads"] == 1
             and manifest["cache"] is (cache == "true") and manifest["init"] == "zero"
             and manifest["sylc_sha256"] == digest(Path(os.environ["SYLC"])), "wrong model")
@@ -402,11 +405,13 @@ class Trial:
 
 
 def prepare(args):
-    from verify_inputs import check
+    from verify_inputs import check, check_rtl
 
+    rtl = check_rtl(args.cpu_lab, "v2")
     if args.holdout:
         prior = read(args.selection)
         require(prior["kind"] == "V2" and not prior["pilot"], "need completed V2 report")
+        require(prior["rtl_profile"] == "v2" and prior["rtl"] == rtl, "different V2 sources")
         require(any(prior["images"][k] != digest(args.images / k) for k in BOOT), "holdout equals tuning image")
     else:
         prior = None
@@ -444,7 +449,7 @@ def prepare(args):
     if prior:
         require(prior["git"] == git, "different simulator revision")
     report = dict(kind="holdout" if prior else "V2", pilot=args.pilot, git=git, dirty=dirty,
-                  argv=sys.argv, images=inputs(args.images), rtl=check(args.cpu_lab, "rtl.sha256"),
+                  argv=sys.argv, images=inputs(args.images), rtl_profile="v2", rtl=rtl,
                   train=inputs(args.train, BOOT) if args.train else None,
                   host=platform.platform(), hostname=platform.node(), cpu=args.cpu,
                   topology={name: (args.core / "topology" / name).read_text().strip()
@@ -473,7 +478,7 @@ def prepare(args):
 
 
 def main(args):
-    from verify_inputs import check
+    from verify_inputs import check_rtl
 
     prior, report = prepare(args)
     for cache in args.cache:
@@ -488,7 +493,7 @@ def main(args):
             jit = configs(args.techniques, args.phase, args.schedules)
         result = Trial(args, cache, jit, verilator).execute()
         require(report["images"] == inputs(args.images) and
-                report["rtl"] == check(args.cpu_lab, "rtl.sha256"), "inputs changed")
+                report["rtl"] == check_rtl(args.cpu_lab, "v2"), "inputs changed")
         require(report["git"] == output("git", "rev-parse", "HEAD"), "revision changed")
         if args.train:
             require(report["train"] == inputs(args.train, BOOT), "training images changed")

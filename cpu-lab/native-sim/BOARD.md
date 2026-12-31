@@ -1,6 +1,6 @@
 # Native SystemCore board
 
-Build with `cargo build --release --locked -p syl-linux-board` from the repository root. Supply the original Syl CPU package root and a directory containing the four board images. Run the input verifier first when reproducing the V2 experiment.
+Build with `cargo build --release --locked -p syl-linux-board` from the repository root. Supply the matching CPU package root and the frozen images directory. Verify the W4 sources and all six input files first. For a historical V2 archive add `--rtl-profile v2` to the verifier as described in FRAME.md.
 
 ```sh
 python3 cpu-lab/native-sim/verify_inputs.py "$CPU_LAB" "$IMAGES"
