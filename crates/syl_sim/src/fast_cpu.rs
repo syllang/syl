@@ -15,6 +15,9 @@ fn mask(width: u32) -> u64 {
 
 /// A compiled program can be shared by any number of independent batches.
 pub struct FastProgram {
+    /// Immutable literal allocated after signals and RAM, before reusable temporaries.
+    #[cfg(feature = "jit-const-zero")]
+    pub(crate) zero_slot: usize,
     pub(crate) initial: Vec<(usize, u64)>,
     comb_ends: Vec<usize>,
     pub(crate) comb: Vec<FastOp>,

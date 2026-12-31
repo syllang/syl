@@ -1,5 +1,7 @@
 mod expr;
 mod order;
+#[cfg(feature = "fast-part-select")]
+mod part_select;
 mod product;
 use super::{FastOp as Op, FastProgram, mask};
 use crate::runtime::signed;
@@ -454,6 +456,8 @@ pub(super) fn compile_scope(
         return Err(invalid("requires an external top clock"));
     }
     Ok(FastProgram {
+        #[cfg(feature = "jit-const-zero")]
+        zero_slot: b.zero.slot,
         initial,
         comb_ends,
         clock_used_in_comb: clock.is_some_and(|clk| comb.iter().any(|op| op.reads(clk))),

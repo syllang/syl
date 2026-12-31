@@ -14,6 +14,9 @@ readme = "README.md"
 aot = []
 jit-edgecut = []
 jit-edgecut-stats = ["jit-edgecut"]
+jit-const-zero = []
+fast-part-select = []
+fast-truncated-shr = ["fast-part-select"]
 
 [dependencies]
 cranelift-codegen = "0.121.2"

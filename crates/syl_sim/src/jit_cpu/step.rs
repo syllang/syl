@@ -208,6 +208,13 @@ impl JitStepper {
             }
             ops
         };
+        // emit initializes unrequested live-ins to zero. The dedicated zero
+        // slot is never an input, a RAM word, or a destination. Keeping it in
+        // SSA as a literal also lets Cranelift fold generated index arithmetic.
+        #[cfg(feature = "jit-const-zero")]
+        {
+            edge_inputs[p.zero_slot] = 0;
+        }
         #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
         if let Some(cache) = _cache {
             validate_plane(&p)?;
@@ -279,6 +286,10 @@ impl JitStepper {
                 let mut settle = |published: &[u64]| {
                     let mut inputs = published.to_vec();
                     let ops = liveness::trace(p.comb.iter(), &mut inputs);
+                    #[cfg(feature = "jit-const-zero")]
+                    {
+                        inputs[p.zero_slot] = 0;
+                    }
                     emit(
                         &mut module,
                         &mut bytes,

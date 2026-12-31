@@ -89,6 +89,12 @@ pub(super) fn compile(
     let mut settle = |name, published: &[u64]| {
         let mut inputs = published.to_vec();
         let ops = liveness::trace(p.comb.iter(), &mut inputs);
+        // The dedicated FastProgram constant is outside all RAM and signal slots.
+        // As in the JIT, an omitted live-in reads the literal zero (v0).
+        #[cfg(feature = "jit-const-zero")]
+        {
+            inputs[p.zero_slot] = 0;
+        }
         emit::phase(&mut source, name, &ops, &inputs, published);
     };
     if let Some(words) = requests {
@@ -177,9 +183,12 @@ fn load(dir: &Path, source: &str) -> Result<(Library, usize), RuntimeError> {
     }
     let library = Library(handle);
     eprintln!(
-        "cpu-aot cache_hit={hit} path={path:?} sha256={digest} object_bytes={} text_bytes={bytes} edgecut={} command={CC} {}",
+        "cpu-aot cache_hit={hit} path={path:?} sha256={digest} object_bytes={} text_bytes={bytes} edgecut={} zero={} part_select={} truncated_shr={} command={CC} {}",
         object.len(),
         cfg!(feature = "jit-edgecut"),
+        cfg!(feature = "jit-const-zero"),
+        cfg!(feature = "fast-part-select"),
+        cfg!(feature = "fast-truncated-shr"),
         FLAGS.join(" ")
     );
     Ok((library, bytes))
