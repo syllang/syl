@@ -14,7 +14,7 @@ python3 "$T/run.py" "$RUN/ring-pilot" --cpus "$CPUS" --tiles 11 --depth 7 --cycl
 python3 "$T/run.py" "$RUN/ring" --cpus "$CPUS" --tiles "$M" --depth "$D" --cycles "$K"
 ```
 
-默认只测分区与错误定位。设置 T10_EXAMPLE 为已锁定构建的 release 示例绝对路径时，额外运行 1/2/4/8 分区的逐拍整数参考和坏字节定位，可用 taskset 绑定单核做功能回归。T10_CPUS 单独启用八核测试。小规模集成测试在临时目录用 11 个节点验证非均匀切分、首末拍、跨环反馈及 Python 独立整数模型。另跑 pilot 留档。运行器默认每次重新构建隔离目标，功能 pilot 可显式传入 --pilot-target 指向独占的同版本预热 Cargo 目标目录，仍执行 locked offline release 构建。运行器按 1/2/4/8 顺序串行执行。每项先核对 detail 全量序列，再独立做 JIT profile 和双方 warmup。pilot 在此结束。正式模式另跑新进程 AB/BA 七对，经 measure_stats.paired 判定是否增至十三对。仅取每对热区间的 Verilator/JIT 比。无自动配置选优。
+默认只测分区与错误定位。设置 T10_EXAMPLE 为已锁定构建的 release 示例绝对路径时，额外运行 1/2/4/8 分区的逐拍整数参考和坏字节定位，可用 taskset 绑定单核做功能回归。T10_CPUS 单独启用八核测试。小规模集成测试在临时目录用 11 个节点验证非均匀切分、首末拍、跨环反馈及 Python 独立整数模型。另跑 pilot 留档。运行器默认每次重新构建隔离目标，功能 pilot 可显式传入 --pilot-target 指向同源、同工具链、同编译参数的独占 Cargo 缓存。此时只将 release 下的 .fingerprint、build 和 deps 用 GNU cp 的 --reflink=always 克隆至新目标，要求文件系统支持同卷 reflink。来源和目标路径、当前提交、锁文件和示例源码散列见 meta.json。外部 examples、模型和轨迹均不复制。仍执行 locked offline release 构建。运行器按 1/2/4/8 顺序串行执行。每项先核对 detail 全量序列，再独立做 JIT profile 和双方 warmup。pilot 在此结束。正式模式另跑新进程 AB/BA 七对，经 measure_stats.paired 判定是否增至十三对。仅取每对热区间的 Verilator/JIT 比。无自动配置选优。
 
 ## 可切边界
 

@@ -22,6 +22,26 @@ def sha(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def seed_dependencies(cache, out, pilot, run):
+    """Only clone Cargo dependency state. All examples and models start absent."""
+    if cache is None:
+        return
+    if not pilot:
+        raise ValueError("cache seeding requires --pilot")
+    cache = cache.resolve(strict=True)
+    if out.resolve().is_relative_to(cache):
+        raise ValueError("output must be separate from dependency cache")
+    release = cache / "release"
+    sources = [release / name for name in (".fingerprint", "build", "deps")]
+    if release.is_symlink() or any(p.is_symlink() or not p.is_dir() for p in sources):
+        raise ValueError("expected a private Cargo release cache")
+    target = out / "target"
+    target.mkdir()
+    dest = target / "release"
+    dest.mkdir()
+    run("seed-dependencies", ["cp", "-a", "--reflink=always", "--", *sources, dest])
+
+
 def core_ids(ids):
     if len(ids) != 8 or not set(ids) <= os.sched_getaffinity(0):
         raise ValueError("provide eight available CPUs")
@@ -41,7 +61,7 @@ def main():
     parser.add_argument("--cycles", type=int, required=True)
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--pilot-target", type=Path,
-                        help="reuse a private Cargo target for a functional pilot only")
+                        help="reflink private Cargo dependencies for a functional pilot only")
     a = parser.parse_args()
     if a.pilot_target and (not a.pilot or not a.pilot_target.is_dir()):
         parser.error("--pilot-target requires --pilot and an existing private target")
@@ -51,7 +71,7 @@ def main():
         parser.error("need little endian, positive depth, >=8 tiles and one full ring after reset")
     out = a.output.resolve()
     out.mkdir()
-    target = a.pilot_target.resolve() if a.pilot_target else out / "target"
+    target = out / "target"
     jit = target / "release/examples/t10_threads"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_INCREMENTAL="0")
 
@@ -70,7 +90,10 @@ def main():
 
     meta = dict(platform=platform.platform(), cpus=ids, siblings=topology,
                 cycles=a.cycles, tiles=a.tiles, depth=a.depth, pilot=a.pilot,
-                cargo_target=str(target), rustflags=env.get("RUSTFLAGS"))
+                cargo_target=str(target), rustflags=env.get("RUSTFLAGS"),
+                dependency_cache=str(a.pilot_target.resolve()) if a.pilot_target else None,
+                lock_sha256=sha(ROOT / "Cargo.lock"),
+                example_sha256=sha(ROOT / "crates/syl_sim/examples/t10_threads.rs"))
     for key, cmd in [("sha", ["git", "rev-parse", "HEAD"]),
                      ("status", ["git", "status", "--porcelain"]),
                      ("rust", ["rustc", "-Vv"]), ("verilator", ["verilator", "--version"]),
@@ -79,6 +102,7 @@ def main():
     if meta["status"]:
         raise ValueError("use a clean integration checkout and external output")
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
+    seed_dependencies(a.pilot_target, out, a.pilot, run)
     run("build", ["cargo", "build", "--locked", "--offline", "--release", "-vv",
                   "-p", "syl_sim", "--example", "t10_threads"], ROOT)
     dut = out / "ring.syl"
