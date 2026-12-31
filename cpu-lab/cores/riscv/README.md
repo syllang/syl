@@ -105,10 +105,24 @@ includes F/D encodings at expansion time, before extension availability checks.
 ## Installing external fetch bindings
 
 Provide `predictor.syl`, `source.syl`, `extension.syl`, or a combination in your own directory.
+Run compiler commands outside directories containing a competing `cores/`
+tree, since local imports can shadow the installed package.
 The installer copies the host and selected bindings into a new package
 root. Omitted roles use the defaults in `cores/riscv/bindings`. No core
 source is edited. Each replacement must implement the cell signature
-shown in the corresponding default file and be self-contained.
+shown in the corresponding default file.
+
+To share a decision, put a regular file named `policy.syl` beside at least
+one replacement. For example, define `const RETAIN: bool = true` there
+and add `use cores.riscv.bindings.policy.RETAIN` to both replacement files.
+Use `if RETAIN` in each cell to select whether to keep history. This is an
+ordinary Syl module, so it can also export a shared map. The installer
+copies it verbatim, with no implicit policy from the host. Other unknown
+`.syl` filenames are rejected. Reinstall into a fresh output after changes.
+To remove the policy, remove its imports and file or omit those roles on
+the next install. The integer lane check below does not validate front-end
+imports. Emit V1 to check them. Run `python3 -B cpu-lab/tests/riscv/test_policy.py`
+with the above tools and Yosys to exercise both installation paths.
 
 ```sh
 work=$(mktemp -d)
