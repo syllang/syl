@@ -12,6 +12,11 @@ mod tests;
 const MAX_DEPTH: usize = 3;
 const MIN_WORK: usize = 64;
 
+// Bind the policy to the source-based cache key even if no gates are emitted.
+pub(super) fn write_header(c: &mut String) {
+    writeln!(c, "/* aot-cone depth={MAX_DEPTH} min-work={MIN_WORK} */").unwrap();
+}
+
 struct Gate {
     predicate: usize,
     result: usize,
@@ -171,15 +176,18 @@ impl Plan {
         self.expressions.push(rhs);
     }
 
-    pub(super) fn write(&self, c: &mut String) {
-        self.block(c, 0);
+    // Count emitted guards, not proposed scopes or runtime branch executions.
+    pub(super) fn write(&self, c: &mut String) -> usize {
+        self.block(c, 0)
     }
 
-    fn block(&self, c: &mut String, id: usize) {
+    fn block(&self, c: &mut String, id: usize) -> usize {
+        let mut guards = 0;
         let scope = &self.scopes[id];
         // A scope has one outgoing use, the selected operand of its gate.
         // Zero on the other path is masked by the original gate expression.
         if let Some(gate) = &scope.gate {
+            guards += 1;
             let test = if gate.when_true { "!=" } else { "==" };
             let mask = if gate.bit { " & 1ULL" } else { "" };
             writeln!(
@@ -192,7 +200,7 @@ impl Plan {
         for &i in &scope.definitions {
             for child in self.arms[i] {
                 if child != 0 && self.scopes[child].work >= MIN_WORK {
-                    self.block(c, child);
+                    guards += self.block(c, child);
                 }
             }
             let value = self.first + i;
@@ -206,5 +214,6 @@ impl Plan {
         if scope.gate.is_some() {
             c.push_str("}\n");
         }
+        guards
     }
 }

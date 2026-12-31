@@ -90,4 +90,24 @@ fn aot_matches_jit_across_feedback_restart_and_failure() {
             }
         }
     }
+    for entry in fs::read_dir(cache.path()).unwrap() {
+        let source = fs::read_to_string(entry.unwrap().path().join("model.c")).unwrap();
+        if cfg!(feature = "aot-cone") {
+            assert_eq!(
+                source.matches("/* aot-cone depth=3 min-work=64 */").count(),
+                1
+            );
+            for name in ["syl_requests", "syl_full", "syl_edge"] {
+                let phase = format!("U {name}(U *p)");
+                let marker = format!("/* aot-cone phase={name} guards=");
+                assert_eq!(
+                    source.matches(&phase).count(),
+                    source.matches(&marker).count()
+                );
+            }
+            assert!(source.contains("/* aot-cone phase=syl_edge guards=0 */"));
+        } else {
+            assert!(!source.contains("/* aot-cone"));
+        }
+    }
 }

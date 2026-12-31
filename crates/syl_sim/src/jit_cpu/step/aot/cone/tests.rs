@@ -24,8 +24,11 @@ fn evaluate(ops: &[Op], published: &[usize], gates: usize) {
         outputs[slot] = u64::MAX;
     }
     let mut c = emit::HEADER.to_owned();
+    super::write_header(&mut c);
     emit::phase(&mut c, "syl_full", ops, &inputs, &outputs);
     assert_eq!(c.matches("=0; if (").count(), gates);
+    assert!(c.contains("/* aot-cone depth=3 min-work=64 */\n"));
+    assert!(c.ends_with(&format!("/* aot-cone phase=syl_full guards={gates} */\n")));
     let cache = tempfile::tempdir().unwrap();
     fs::set_permissions(cache.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let (library, _) = load(cache.path(), &c).unwrap();

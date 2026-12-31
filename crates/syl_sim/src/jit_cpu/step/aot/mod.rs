@@ -88,6 +88,8 @@ pub(super) fn compile(
     // same operations. The full source, including this marker, keys the cache.
     #[cfg(feature = "jit-edgecut")]
     source.push_str("/* jit-edgecut */\n");
+    #[cfg(feature = "aot-cone")]
+    cone::write_header(&mut source);
     let mut settle = |name, published: &[u64]| {
         let mut inputs = published.to_vec();
         let ops = liveness::trace(p.comb.iter(), &mut inputs);

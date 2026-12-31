@@ -150,13 +150,13 @@ pub(super) fn phase(c: &mut String, name: &str, ops: &[Op], inputs: &[u64], outp
         writeln!(c, "const U v{id}={rhs};").unwrap();
     }
     #[cfg(feature = "aot-cone")]
-    if let Some(plan) = plan {
-        plan.write(c);
-    }
+    let guards = plan.map_or(0, |p| p.write(c));
     for (slot, &id) in ids.iter().enumerate() {
         if outputs[slot] != 0 && id > inputs.len() {
             writeln!(c, "p[{slot}]=v{id};").unwrap();
         }
     }
     c.push_str("return f;\n}\n");
+    #[cfg(feature = "aot-cone")]
+    writeln!(c, "/* aot-cone phase={name} guards={guards} */").unwrap();
 }
