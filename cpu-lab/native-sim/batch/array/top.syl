@@ -1,0 +1,20 @@
+cell LaneArrayStudy<D: Domain>(
+    clk: in Clock<D>,
+    rst: in Reset<D>,
+    lane_ids: in [16] UInt<8>,
+    in_streams: in [16] Stream<LaneWord<32>>.sink,
+    out_streams: out [16] Stream<LaneWord<32>>.source,
+    marker_key: in UInt<48>,
+    marker: out Bit,
+) {
+    place LaneArray<32, 16, D>(
+        clk: clk,
+        rst: rst,
+        lane_ids: lane_ids,
+        in_streams: in_streams,
+        out_streams: out_streams,
+    )
+    reg flag: Bit reset(rst, 0)
+    next flag := 0
+    marker := flag
+}

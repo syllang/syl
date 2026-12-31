@@ -44,6 +44,10 @@ pub fn cache_pair(
 }
 
 impl Cuda {
+    pub(super) fn executable(&self) -> &Path {
+        &self.path
+    }
+
     pub fn build(design: &SimDesign, path: &Path) -> Result<(Self, Value)> {
         let timer = Instant::now();
         let generated = try_generate_cuda(design, CodegenOptions::default())?;
