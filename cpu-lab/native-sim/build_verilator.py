@@ -41,13 +41,16 @@ def build(args):
     log = root / 'build.log'
     start = time.monotonic_ns()
     commands = []
+    command_ns = []
 
     def run(command, cwd=root):
         command = list(map(str, command))
         commands.append({'argv': command, 'cwd': str(cwd)})
         with log.open('a') as output:
             print('$', shlex.join(command), file=output, flush=True)
+            launched = time.monotonic_ns()
             result = subprocess.run(command, cwd=cwd, stdout=output, stderr=subprocess.STDOUT)
+            command_ns.append(time.monotonic_ns() - launched)
         if result.returncode:
             raise SystemExit(f'{command[0]} failed, see {log}')
 
@@ -103,7 +106,12 @@ def build(args):
                     'profiles': {p.name: digest(p) for p in sorted(profile.glob('*.gcda'))}}
         if not training['profiles']:
             raise ValueError('GCC did not emit training profiles')
-        for pattern in ('*.o', '*.a', exe.name):
+        # GCC needs the final binary rebuilt at the same path. Retain the
+        # actual instrumented executable for independent provenance checks.
+        trained = exe.rename(root / 'instrumented-VSystemCore')
+        if digest(trained) != train_exe_hash:
+            raise ValueError('instrumented binary changed during training')
+        for pattern in ('*.o', '*.a'):
             for artifact in obj.glob(pattern):
                 artifact.unlink()
         use = f'-fprofile-use={profile} -Werror=missing-profile -Werror=coverage-mismatch'
@@ -119,7 +127,8 @@ def build(args):
         'optimization_flags': optimization_flags(build_log),
         'unoptflat': build_log.count('%Warning-UNOPTFLAT'),
         'assertions': True, 'trace': False, 'threads': 1, 'init': 'zero',
-        'clock_hz': 100000000, 'commands': commands, 'build_ns': build_ns,
+        'clock_hz': 100000000, 'build_ns': build_ns,
+        'commands': commands, 'command_ns': command_ns,
         'rtl_profile': args.rtl_profile, 'rtl': hashes,
         'frontend_ns': frontend_ns, 'runner_sha256': digest(runner),
         'sylc_sha256': digest(sylc), 'executable_sha256': digest(exe),

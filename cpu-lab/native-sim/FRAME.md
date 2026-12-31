@@ -132,3 +132,16 @@ Prefix equality alone does not establish Linux boot. The historical
 `test_accept.py`, `test_replay.py` and `measure.py` use V2 terminal counts
 and event hashes. For W4 use independent W4 terminal and event references
 alongside both CACHE settings. Never substitute a V2 acceptance record.
+
+## Build provenance
+
+The manifest's `command_ns` entries correspond one-to-one with `commands`.
+Each is a monotonic nanosecond interval around that subprocess. They exclude
+other work such as compiler version queries. Measure continuous end-to-end
+latency separately.
+
+Only PGO retains `instrumented-VSystemCore` in the build root. Verify its
+hash against `training.executable_sha256` and the final executable against
+`executable_sha256`. Check the training command, all four image hashes,
+completion, collected profile hashes and profile-use flags. Use independent
+training inputs and a new build directory for each cache setting.
