@@ -1,0 +1,29 @@
+cell Policy(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    mode: in UInt<2>, status: in UInt<64>, satp: in UInt<64>,
+    pc: in UInt<64>, insn: in UInt<32>, csr: in UInt<12>,
+    request: in Bit, reading: in Bit, writing: in Bit, source: in UInt<64>,
+    commit: in Bit, value: in UInt<64>,
+    allow: out Bit, data: out UInt<64>, flush: out Bit, effect: out Bit,
+    valid: in Bit, op: in UInt<3>, va: in UInt<64>, effective: in UInt<2>,
+    pa: in UInt<64>, ptw: in Bit, tlb_hit: in Bit, done: in Bit, failed: in Bit,
+    deny: out Bit, page_fault: out Bit,
+) {
+    // The CSR address sets the minimum privilege (M). The host checks
+    // privilege and computes value from the old data and the operation.
+    reg message: UInt<64> reset(rst, 0)
+    signal selected: Bit := csr eq 0x7c1
+    signal send: Bit := selected and writing
+    allow := selected
+    data := message
+
+    // A CSRRW writing zero or targeting rd=x0 still sends.
+    // CSRRS and CSRRC with rs1=x0 (or uimm=0) only read.
+    // Only commit authorizes local state changes.
+    next message := select priority { commit and send => value, default => message, }
+    effect := send  // InstalledCore qualifies the output with commit.
+
+    flush := 0
+    page_fault := 0
+    deny := 0
+}
