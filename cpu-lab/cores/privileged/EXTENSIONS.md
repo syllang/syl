@@ -103,13 +103,20 @@ state through rst. Mode codes are U=0, S=1, M=3.
 ## Memory service
 
 When both vetoes target the same access class, define that class once
-inside Policy. For example, the sample's last two assignments can share
-a request predicate. Keep physical addresses out of the virtual decision.
+inside Policy. To try this in the sample, replace its last two assignments
+with the three lines inside the following cell. Keep physical addresses
+out of the virtual decision.
 
 ```syl
-signal s_load: Bit := (effective eq 1) and (op eq 1)
-page_fault := s_load and ((va >> 12) eq 6)
-deny := s_load and not ptw and (pa eq 0x80007000)
+cell LoadVeto(
+    effective: in UInt<2>, op: in UInt<3>, ptw: in Bit,
+    va: in UInt<64>, pa: in UInt<64>,
+    page_fault: out Bit, deny: out Bit,
+) {
+    signal s_load: Bit := (effective eq 1) and (op eq 1)
+    page_fault := s_load and ((va >> 12) eq 6)
+    deny := s_load and not ptw and (pa eq 0x80007000)
+}
 ```
 
 * valid is a level throughout a memory operation. op codes are fetch 0,
