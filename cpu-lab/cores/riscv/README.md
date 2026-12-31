@@ -170,7 +170,9 @@ Use the repository root or the parent of the `cpu-lab` tree in a
 ```sh
 work=$(mktemp -d)
 mkdir "$work/custom"
-install -m 0644 cpu-lab/cores/riscv/examples/geometry/*.syl "$work/custom/"
+for role in predictor source policy; do
+    install -m 0644 "cpu-lab/tests/riscv/example/test_$role.syl" "$work/custom/$role.syl"
+done
 python3 -B cpu-lab/cores/riscv/install.py --bindings "$work/custom" --out "$work/pkg"
 (cd "$work" && "$SYLC" emit --package-root pkg pkg/cores/riscv/v1.syl --top V1 --param X=64 --out v1.sv)
 ```

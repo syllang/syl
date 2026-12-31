@@ -5,15 +5,18 @@ import shutil
 import subprocess
 import tempfile
 
-from test_lane_check import invoke, KIT, LAB
+from test_lane_check import invoke, LAB
 
 HERE = Path(__file__).resolve().parent
-EXAMPLE = KIT/"cores/riscv/examples/geometry"
+EXAMPLE = HERE/"example"
 
 
 def exercise(work, width, shared, pred=None, source=None, error=None):
     custom = work/"inputs"
-    shutil.copytree(EXAMPLE, custom)
+    # Keep the working copy editable even when the SDK is read-only.
+    custom.mkdir()
+    for role in ("predictor", "source", "policy"):
+        shutil.copyfile(EXAMPLE/f"test_{role}.syl", custom/f"{role}.syl")
     policy = custom/"policy.syl"
     text = policy.read_text().replace("SHARED_BITS: nat = 4", f"SHARED_BITS: nat = {shared}")
     for role, bits in (("PREDICTOR", pred), ("SOURCE", source)):
