@@ -16,7 +16,7 @@ use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 use syl_session::{
     AnalysisHost, ProjectConfig,
-    instance::{Instance, InstanceMode},
+    instance::{Instance, InstanceMode, parse_parameters},
 };
 use syl_sim::{
     BatchCpuSimulator, FastBatchCpuSimulator, FastProgram, HwDirection, SignalId, SimDesign,
@@ -28,6 +28,7 @@ use super::{DEFAULT_SEED, Result, cuda, ns, record};
 
 const STREAM: &str = include_str!("../../../../examples/std/stream.syl");
 const ARRAY: &str = include_str!("../../../../examples/mvp/lane_array.syl");
+#[cfg(test)]
 const WRAPPER: &str = include_str!("top.syl");
 const CHANNELS: usize = 16;
 const PACKED: usize = 11;
@@ -202,14 +203,42 @@ impl Ports {
     }
 }
 
-fn source(out: &Path, wrapper: &str) -> Result<(SimDesign, Json)> {
+fn with_marker(condition: &str) -> Result<String> {
+    const PORT: &str = "    out_streams: out [N] Stream<LaneWord<W>>.source,";
+    let (body, end) = ARRAY
+        .rsplit_once('}')
+        .ok_or("missing LaneArray closing brace")?;
+    if !end.trim().is_empty() || body.matches(PORT).count() != 1 {
+        return Err("LaneArray declarations changed; inspect marker instrumentation".into());
+    }
+    let ports = format!("{PORT}\n    marker_key: in UInt<48>,\n    marker: out Bit,");
+    let body = body.replacen(PORT, &ports, 1);
+    Ok(format!(
+        "{body}\n    reg flag: Bit reset(rst, 0)\n    next flag := {condition}\n    marker := flag\n}}\n"
+    ))
+}
+
+fn source(out: &Path, condition: &str) -> Result<(SimDesign, Json)> {
+    load_source(
+        out,
+        &with_marker(condition)?,
+        "LaneArray",
+        &["W=32", "N=16"],
+    )
+}
+
+fn load_source(
+    out: &Path,
+    contents: &str,
+    top: &str,
+    params: &[&str],
+) -> Result<(SimDesign, Json)> {
     let std = out.join("std");
     fs::create_dir_all(&std)?;
     let library = std.join("stream.syl");
     fs::write(&library, STREAM)?;
     let file = out.join("lane_array.syl");
-    let contents = format!("{ARRAY}\n{wrapper}");
-    fs::write(&file, &contents)?;
+    fs::write(&file, contents)?;
     let timer = Instant::now();
     let config = ProjectConfig::new()
         .with_workspace_root(out.into())
@@ -228,8 +257,8 @@ fn source(out: &Path, wrapper: &str) -> Result<(SimDesign, Json)> {
     let instance = Instance::resolve(
         &snapshot,
         None,
-        "LaneArrayStudy",
-        &Default::default(),
+        top,
+        &parse_parameters(&params.iter().map(|p| (*p).to_string()).collect::<Vec<_>>())?,
         InstanceMode::Concrete,
     )?;
     let design = SimDesign::from_hwir(
@@ -240,7 +269,7 @@ fn source(out: &Path, wrapper: &str) -> Result<(SimDesign, Json)> {
     Ok((
         design,
         json!({
-            "kind": "source", "load_lower_ns": ns(timer),
+            "kind": "source", "load_lower_ns": ns(timer), "top": top, "parameters": params,
             "source_sha256": format!("{:x}", Sha256::digest(contents)),
             "stream_sha256": format!("{:x}", Sha256::digest(STREAM))
         }),
@@ -641,7 +670,7 @@ fn study(
     if mode == "cuda" && gpu_missing {
         return Ok(true);
     }
-    let (control, control_report) = source(&out.join("control"), WRAPPER)?;
+    let (control, control_report) = source(&out.join("control"), "0")?;
     let baseline = Ports::bind(&control)?;
     let schedule: Vec<_> = batches
         .iter()
@@ -657,7 +686,6 @@ fn study(
         .map(|key| format!("(marker_key eq {key})"))
         .collect::<Vec<_>>()
         .join(" or ");
-    let mutant_source = WRAPPER.replace("next flag := 0", &format!("next flag := {condition}"));
     record(
         log,
         &json!({
@@ -667,7 +695,7 @@ fn study(
             "input_names": INPUT_NAMES, "output_names": OUTPUT_NAMES,
         }),
     )?;
-    let (mutant, mutant_report) = source(&out.join("mutant"), &mutant_source)?;
+    let (mutant, mutant_report) = source(&out.join("mutant"), &condition)?;
     for (mutated, design, source) in [
         (false, control, control_report),
         (true, mutant, mutant_report),

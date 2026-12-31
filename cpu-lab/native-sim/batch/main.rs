@@ -415,7 +415,9 @@ fn run(log: &mut impl Write, out: &Path, mode: &str, cycles: usize, seed: u64, l
 
 fn execute() -> Result<bool> {
     let args: Vec<_> = env::args().skip(1).collect();
-    if args.first().is_some_and(|arg| arg == "lane-array") {
+    if args.first().is_some_and(|arg| arg == "lane-array")
+        && args.get(2).is_some_and(|mode| matches!(mode.as_str(), "cpu" | "cuda" | "both"))
+    {
         return array::execute(&args[1..]);
     }
     if !(2..=5).contains(&args.len()) || !matches!(args[1].as_str(), "cpu" | "cuda" | "both") {

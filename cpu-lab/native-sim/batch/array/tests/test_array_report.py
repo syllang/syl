@@ -103,6 +103,8 @@ def verify(path):
         for mutated in (False, True):
             variant = "mutant" if mutated else "control"
             source = one("variant_source", mutated=mutated)["source"]
+            need(source["top"] == "LaneArray" and source["parameters"] == ["W=32", "N=16"],
+                 "expected direct LaneArray top with fixed dimensions")
             for file, key in (("lane_array.syl", "source_sha256"), ("std/stream.syl", "stream_sha256")):
                 need(hashlib.sha256((path / variant / file).read_bytes()).hexdigest() == source[key],
                      f"{variant}/{file}: source hash mismatch")

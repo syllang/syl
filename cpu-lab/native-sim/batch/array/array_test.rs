@@ -41,7 +41,7 @@ fn reference_models_reset_bypass_stall_refill_and_drain() {
 #[test]
 fn sliced_engine_ports_match_reference_ports() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let (design, _) = source(dir.path(), WRAPPER)?;
+    let (design, _) = source(dir.path(), "0")?;
     let ports = Ports::bind(&design)?;
     let program = FastProgram::new(&design)?;
     let work = Work {
@@ -64,7 +64,7 @@ fn sliced_engine_ports_match_reference_ports() -> Result<()> {
 #[test]
 fn checker_reports_last_partial_payload_limb_before_later_marker() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let (design, _) = source(dir.path(), WRAPPER)?;
+    let (design, _) = source(dir.path(), "0")?;
     let ports = Ports::bind(&design)?;
     let program = FastProgram::new(&design)?;
     let work = Work {
@@ -92,5 +92,59 @@ fn checker_reports_last_partial_payload_limb_before_later_marker() -> Result<()>
         1 << 15
     );
     assert_eq!(row["first_marker"]["edge"], 4);
+    Ok(())
+}
+
+#[test]
+fn direct_top_preserves_wrapper_cpu_results_and_rejects_wide_wrapper_in_cuda() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (direct, _) = source(&dir.path().join("direct"), "0")?;
+    let (wrapper, _) = load_source(
+        &dir.path().join("wrapper"),
+        &format!("{ARRAY}\n{WRAPPER}"),
+        "LaneArrayStudy",
+        &[],
+    )?;
+    let direct_ports = Ports::bind(&direct)?;
+    let wrapper_ports = Ports::bind(&wrapper)?;
+    assert_eq!(
+        direct_ports.inputs.map(|p| p.base),
+        wrapper_ports.inputs.map(|p| p.base)
+    );
+    assert_eq!(
+        direct_ports.outputs.map(|(base, _)| base),
+        wrapper_ports.outputs.map(|(base, _)| base)
+    );
+    let direct_program = FastProgram::new(&direct)?;
+    let wrapper_program = FastProgram::new(&wrapper)?;
+    for engine in ["scalar", "batch_cpu", "fast_batch_cpu"] {
+        let direct_run = Work {
+            ports: &direct_ports,
+            batch: 3,
+            cycles: 8,
+            seed: DEFAULT_SEED,
+        };
+        let wrapper_run = Work {
+            ports: &wrapper_ports,
+            batch: 3,
+            cycles: 8,
+            seed: DEFAULT_SEED,
+        };
+        let (direct_trace, _, _, _) = direct_run.cpu(&direct, &direct_program, engine, true)?;
+        let (wrapper_trace, _, _, _) = wrapper_run.cpu(&wrapper, &wrapper_program, engine, true)?;
+        for (index, (left, right)) in direct_trace
+            .samples
+            .iter()
+            .zip(&wrapper_trace.samples)
+            .enumerate()
+        {
+            assert_eq!(left.words, right.words, "{engine}: sample {index}");
+        }
+    }
+    let rejection = syl_sim::gpu_cuda::try_generate_cuda(&wrapper, Default::default()).unwrap_err();
+    assert!(
+        rejection.contains("wide unsliced expression"),
+        "{rejection}"
+    );
     Ok(())
 }
