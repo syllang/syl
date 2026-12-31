@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 PYTHON = [sys.executable, "-IB"]
@@ -88,6 +89,22 @@ def execute(args):
     lock = prefix / "lock.json"
     baseline = digest(lock)
     if args.products:
+        # Work only on a disposable copy of the shipped sources.
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "cpu-lab"
+            shutil.copytree(prefix / "cpu-lab", source, copy_function=shutil.copyfile)
+            partial = Path(tmp) / "partial.tar.gz"
+            for path in ("tests/riscv/example/test_policy.syl",
+                         "tests/privileged/test_install.py",
+                         "tests/privileged/example/test_effect.S"):
+                missing = source / path
+                missing.parent.chmod(0o755)
+                missing.unlink()
+                run(f"missing-{missing.name}", [*installer, "pack", "--lab", source,
+                    *tools, "--products", "--out", partial], f"missing product dependency {path}")
+                if partial.exists():
+                    raise AssertionError("incomplete product archive published")
+                shutil.copyfile(prefix / "cpu-lab" / path, missing)
         run("products", ["bash", HERE / "products_test.sh", prefix, args.only, out / "products"])
     run("verify", [*PYTHON, prefix / "install.py", "verify", prefix])
     if baseline != digest(lock):

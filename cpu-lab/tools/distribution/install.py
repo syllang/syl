@@ -17,6 +17,26 @@ DEBUG = ("tools/debug", "events")
 VALIDATION = ("tools/matrix", "tests/matrix", "tests/dma",
               "tests/oracle", "events", "tests/native", "tests/cbind")
 PRODUCTS = ("tests/parallax", "tests/riscv", "tests/privileged")
+# Require complete workflows when building a new product archive. Older
+# installations remain verifiable against their own file lists.
+PRODUCT_FILES = (
+    "tests/parallax/package/profile_test.toml", "tests/parallax/tag_test.sv",
+    "cores/riscv/install.py", "cores/riscv/lane_check.py", "cores/riscv/checks/lanes.syl",
+    "cores/riscv/bindings/extension.syl", "cores/riscv/bindings/predictor.syl",
+    "cores/riscv/bindings/source.syl", "cores/riscv/README.md",
+    *(f"tests/riscv/example/test_{role}.syl" for role in ("policy", "predictor", "source")),
+    "tests/riscv/test_v1.py", "tests/riscv/test_install.py", "tests/riscv/test_policy.py",
+    "tests/riscv/test_geometry.py", "tests/riscv/test_geometry.sv",
+    "tests/riscv/test_lane_check.py", "tests/riscv/test_program.S", "tests/riscv/test_device.sv",
+    "tests/riscv/bindings/test_predictor.syl", "tests/riscv/bindings/test_source.syl",
+    "cores/privileged/install_policy.py", "cores/privileged/installed.syl.in",
+    "cores/privileged/EXTENSIONS.md", "tests/privileged/example/test_policy.syl",
+    "tests/privileged/test_install.py", "tests/privileged/test_stream.py",
+    "tests/privileged/test_doorbell.py", "tests/privileged/test_doorbell.S",
+    "tests/privileged/test_system.sv", "tests/privileged/test_policy_run.py",
+    "tests/privileged/example/test_effect.syl", "tests/privileged/example/test_effect.S",
+    "tests/privileged/test_effect.py",
+)
 SYSTEM = ("interconnect", "soc/system", "events", "tests/oracle", "tests/system")
 REQUIRED = ("cores/inorder/v0.syl", "cores/inorder/prefix.syl", "cores/ooo/p0.syl",
             "extensions/fx.syl", "packages/mul/killable_mul_lo.syl", "dma/dma.syl",
@@ -57,10 +77,6 @@ def pack(args):
     if args.products:
         trees.extend(PRODUCTS)
         require((lab / "profiles/c/bindings/extra.syl").is_file(), "missing native P extension")
-        for name in ("cores/privileged/installed.syl.in", "tests/privileged/example/test_policy.syl",
-                     "cores/riscv/bindings/extension.syl", "tests/parallax/package/profile_test.toml",
-                     "tests/parallax/tag_test.sv"):
-            require((lab / name).is_file(), f"missing product dependency {name}")
         for name in PRODUCTS:
             require((lab / "cores" / Path(name).name).is_dir(), f"missing core for {name}")
     if args.debug:
@@ -89,6 +105,10 @@ def pack(args):
                               ".sv", ".vim", ".rs", ".S", ".c", ".h", ".ld", ".json", ".in"}:
                 require(src.is_file() and not src.is_symlink(), f"bad source {src}")
                 files[f"cpu-lab/{src.relative_to(lab)}"] = src
+
+    if args.products:
+        for name in PRODUCT_FILES:
+            require(f"cpu-lab/{name}" in files, f"missing product dependency {name}")
 
     lock = {}
     with args.out.open("xb") as dest, gzip.GzipFile(

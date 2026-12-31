@@ -6,6 +6,7 @@ if [[ $# != 3 || $2 != C ]]; then
     printf '%s\n' "usage: bash products_test.sh SDK C NEW_PROJECT" >&2
     exit 2
 fi
+here=$(dirname "$(realpath "$0")")
 sdk=$(realpath "$1")
 work=$(realpath -m "$3")
 python3 -IB "$sdk/install.py" init C "$work"
@@ -18,4 +19,9 @@ python3 -IB "$CPU_LAB/tests/parallax/install_test.py" --work "$work/p2" \
 test -s "$work/p2/conflict.log"
 python3 -B "$CPU_LAB/tests/riscv/test_extension.py"
 python3 -B "$CPU_LAB/tests/privileged/test_install.py"
+python3 -B "$CPU_LAB/tests/riscv/test_policy.py"
+python3 -B "$CPU_LAB/tests/riscv/test_geometry.py"
+python3 -IB "$CPU_LAB/tests/privileged/test_policy_run.py"
+python3 -IB "$CPU_LAB/tests/privileged/test_effect.py"
+python3 -IB "$here/project_test.py" "$work"
 python3 -IB "$sdk/install.py" verify "$sdk"
