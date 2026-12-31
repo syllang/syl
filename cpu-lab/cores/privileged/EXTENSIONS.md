@@ -6,44 +6,77 @@ packages. The fixed wrapper combines it with PolicySystem, the same RV64
 implementation used by SystemCore. Existing SystemCore builds keep their
 original ports and parameters and have no dependency on a policy file.
 
-## Install, build, remove
+## Run the policy you are editing
 
-Start in the editable CPU lab project created by the SDK. The cores and
-packages directories may be read-only links. Use the SDK's sylc on PATH
-or set SYLC to its absolute path. The commands use fresh output directories.
+Start at the editable project root created with `init C` from a
+`--products` SDK. Set `SDK` to the absolute installation directory.
+You need Python 3, Clang with RISC-V support, LLD, Icarus and vvp on PATH.
+The SDK already copies [the full example](../../tests/privileged/example/test_policy.syl)
+to `extensions/policy.syl`. Edit this file directly. If it is missing,
+create it with the example’s port list or copy the example into that
+location. Keep the shared cores and packages read-only.
 
 ```sh
-cp -n tests/privileged/example/test_policy.syl extensions/policy.syl
-python3 -B cores/privileged/install_policy.py --lab . --out build/user
-iverilog -g2012 -DPOLICY -s test_system -o build/user/run \
-    build/user/core.sv tests/privileged/test_system.sv
-python3 -B cores/privileged/install_policy.py --lab . --out build/base --disabled
-python3 -B tests/privileged/test_install.py
+export SYLC="$SDK/bin/sylc-c"
+work=$(mktemp -d)
+python3 -IB tests/privileged/test_install.py --lab . --out "$work/first" \
+    --firmware tests/privileged/test_doorbell.S
 ```
 
-Use --cache for physical I/D caching and --fp for F/D. --disabled builds
-SystemCore with both custom policies off, even if the downstream file is
-absent. Re-enable by using the normal build in another fresh directory.
-The build saves core.sv, sources.json with source URIs and spans, and
-install.json with top, parameters and SHA-256 digests. Edit only your
-downstream source. The wrapper is copied from installed.syl.in for each
-build. An invalid port or combinational feedback path stops compilation.
-The executable never loads external plugin code.
+Replace the firmware path with your own `.S` file and choose a fresh
+output directory on each run. All relative paths start at your shell's
+working directory. `--lab` selects the project even when CPU_LAB points
+elsewhere. Add `--cache` for physical I/D caching. With `--disabled`,
+the runner builds SystemCore without either policy and can run after you
+remove your policy file. The runner defines POLICY in the assembly and
+testbench only for enabled runs.
 
-The installation test creates a separate scratch project with the shipped
-example, runs real RV64 code against both cache settings, deletes that
-project's extension and checks the illegal instruction fallback. It leaves
-your own extensions/policy.syl untouched. To run your own firmware, compile
-a flat image linked at 0x80000000 and write its bytes to
-build/user/test_image.hex as space-separated hex, padded to 65536 bytes.
-Run `(cd build/user && vvp run)`. The testbench injects waits and retries.
-End by writing word 0x5555 at physical address 0x100000. Example assembly
-is tests/privileged/test_doorbell.S with -DPOLICY. For other peripherals
-supply a bench with the physical port described in README.md.
+The runner links RV64IMA_Zicsr code at 0x80000000, pads the flat image
+to 65536 bytes and simulates with waits and retries. End within 5000
+cycles by writing word 0x5555 to physical address 0x100000. The full
+trace goes to `test.log` in the output directory and to stdout on
+success. A successful run confirms completion. Check your own expected
+values against the policy and event rows described below.
+
+For example, the shipped policy blocks an S load from virtual page 6.
+In a scratch project, change the page number in `page_fault` from 6 to
+8 and rerun with `--out "$work/second"`. The event with reason 13 and
+badaddr 0x6000 disappears. The physical veto still raises reason 5 at
+virtual address 0x7000. To check which source was compiled, compare
+the policy digest in `install.json` with your file.
+
+With **no arguments**, `python3 -IB tests/privileged/test_install.py`
+runs the shipped example in a separate scratch project with both cache
+settings and checks the illegal instruction fallback after removal.
+This check never reads your policy. Run `python3 -IB tests/privileged/test_policy_run.py`
+to exercise the runner with a modified scratch policy and failure cases.
+
+## Build RTL separately
+
+For RTL alone, use the same installer as the runner. A project without
+the product tests can use this path with its own `extensions/policy.syl`.
+If your SDK omits the tests and you need a starter file, initialize
+a fresh project from a `--products` SDK and copy its `extensions/policy.syl`.
+For a source checkout set SYLC to the absolute compiler path.
+
+```sh
+work=$(mktemp -d)
+python3 -IB cores/privileged/install_policy.py --lab . --out "$work/user"
+python3 -IB cores/privileged/install_policy.py --lab . --out "$work/base" --disabled
+```
+
+The installer also accepts `--cache` and `--fp` (F/D). Each build saves
+core.sv, sources.json with source URIs and spans, and install.json with
+top, parameters and SHA-256 digests. Enabled builds copy the wrapper
+from installed.syl.in. Invalid ports or combinational feedback stop
+compilation. For other peripherals supply a bench with the physical
+port described in [README.md](README.md).
 
 ## CSR service
 
-Copy the port list in the example. Signals are synchronous, sampled before
+For a CSR-only starting point see [test_effect.syl](../../tests/privileged/example/test_effect.syl)
+and its [firmware](../../tests/privileged/example/test_effect.S).
+Signals are synchronous, sampled before
 each rising edge. State belongs to the downstream cell. Reset all local
 state through rst. Mode codes are U=0, S=1, M=3.
 
@@ -69,6 +102,23 @@ state through rst. Mode codes are U=0, S=1, M=3.
 
 ## Memory service
 
+When both vetoes target the same access class, define that class once
+inside Policy. To try this in the sample, replace its last two assignments
+with the three lines inside the following cell. Keep physical addresses
+out of the virtual decision.
+
+```syl
+cell LoadVeto(
+    effective: in UInt<2>, op: in UInt<3>, ptw: in Bit,
+    va: in UInt<64>, pa: in UInt<64>,
+    page_fault: out Bit, deny: out Bit,
+) {
+    signal s_load: Bit := (effective eq 1) and (op eq 1)
+    page_fault := s_load and ((va >> 12) eq 6)
+    deny := s_load and not ptw and (pa eq 0x80007000)
+}
+```
+
 * valid is a level throughout a memory operation. op codes are fetch 0,
   load 1, store 2, AMO read 5 and SC check 6. AMOs can have more than one
   MMU operation. va is the virtual byte address. effective includes MPRV.
@@ -86,7 +136,8 @@ state through rst. Mode codes are U=0, S=1, M=3.
 * InstalledCore exports all SystemCore ports plus accepted (custom CSR
   committed), event_valid, event_data (computed CSR value), flushed
   (invalidation scheduled) and policy_fault (a failed operation with an
-  asserted policy veto). Inspect the ordinary trap, reason, badaddr and
+  asserted policy veto). A base fault can coincide with the veto.
+  Inspect the ordinary trap, reason, badaddr and
   target for architectural results. The testbench prints policy rows as
   PC, instruction, accepted, event_valid, qualified data, flushed and
   policy_fault. Each event row carries PC, mode, status, instruction, rd,

@@ -105,10 +105,24 @@ includes F/D encodings at expansion time, before extension availability checks.
 ## Installing external fetch bindings
 
 Provide `predictor.syl`, `source.syl`, `extension.syl`, or a combination in your own directory.
+Run compiler commands outside directories containing a competing `cores/`
+tree, since local imports can shadow the installed package.
 The installer copies the host and selected bindings into a new package
 root. Omitted roles use the defaults in `cores/riscv/bindings`. No core
 source is edited. Each replacement must implement the cell signature
-shown in the corresponding default file and be self-contained.
+shown in the corresponding default file.
+
+To share a decision, put a regular file named `policy.syl` beside at least
+one replacement. For example, define `const RETAIN: bool = true` there
+and add `use cores.riscv.bindings.policy.RETAIN` to both replacement files.
+Use `if RETAIN` in each cell to select whether to keep history. This is an
+ordinary Syl module, so it can also export a shared map. The installer
+copies it verbatim, with no implicit policy from the host. Other unknown
+`.syl` filenames are rejected. Reinstall into a fresh output after changes.
+To remove the policy, remove its imports and file or omit those roles on
+the next install. The integer lane check below does not validate front-end
+imports. Emit V1 to check them. Run `python3 -B cpu-lab/tests/riscv/test_policy.py`
+with the above tools and Yosys to exercise both installation paths.
 
 ```sh
 work=$(mktemp -d)
@@ -146,6 +160,38 @@ It verifies unchanged host bytes, the full architectural differential, and
 changed prediction and external fetch counts. The architecture-only option
 retains ISA, trap and bus assertions while omitting expectations specific
 to the default predictor, cache and pairing policy.
+
+### Resize either table or both together
+
+Use the repository root or the parent of the `cpu-lab` tree in a
+`--products` SDK. Set `SYLC` to the absolute path to `sylc` or the installed
+`bin/sylc-c`. This creates an editable copy outside the SDK.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/custom"
+for role in predictor source policy; do
+    install -m 0644 "cpu-lab/tests/riscv/example/test_$role.syl" "$work/custom/$role.syl"
+done
+python3 -B cpu-lab/cores/riscv/install.py --bindings "$work/custom" --out "$work/pkg"
+(cd "$work" && "$SYLC" emit --package-root pkg pkg/cores/riscv/v1.syl --top V1 --param X=64 --out v1.sv)
+```
+
+Edit `$work/custom/policy.syl`. The two imports
+`use cores.riscv.bindings.policy.PREDICTOR_BITS` and
+`use cores.riscv.bindings.policy.SOURCE_BITS` read values derived from
+one `SHARED_BITS` declaration. Change 4 to 5 to grow both tables from
+16 to 32 entries. To keep only the source at 16, set
+`const SOURCE_BITS: nat = 4` in that same file. Reinstall and emit using
+a new output directory for the package. Omitting either role restores
+the corresponding built-in table, independent of the policy.
+
+Each direct-mapped table has 2^bits entries. Index bits must be positive
+and fit above the halfword (predictor) or word (source) offset. Storage
+grows exponentially. The example tests 1 through 5 bits. Both source
+ports use the same bounds. Run
+`python3 -B cpu-lab/tests/riscv/test_geometry.py` with SYLC, Icarus and
+vvp to check aliasing, invalidation and invalid settings on both widths.
 
 ## Installing a two-source integer operation
 

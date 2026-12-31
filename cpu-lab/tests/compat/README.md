@@ -64,9 +64,11 @@ products, MMU and FP. This also runs the product gate. To rerun just
 the latter on a package containing these tests, use
 `bash cpu-lab/tests/compat/products_test.sh "$SDK" C "$NEW_PROJECT"`.
 Supply Python 3.11+, Unicorn 2.1.4, Clang and LLD with RISC-V support,
-Icarus and vvp. It installs the native Parallax operation from an editable
+Icarus, vvp and Yosys. It installs the native Parallax operation from an editable
 project, checks its decode conflict and runs the front-end and privilege
-extension tests. The build directory must be separate from package imports.
+extension tests. The test edits the fresh project’s front-end bindings and
+privileged policy, emits V1 and checks translation faults and CSR events.
+The build directory must be separate from package imports.
 
 ## Direct imports from an initialized project
 

@@ -23,6 +23,12 @@ def install(lab, bindings, out):
     files = {path: lab/path for path in SOURCES}
     choices = {"predictor.syl", "source.syl", "extension.syl"}
     selected = {p.name for p in bindings.glob("*.syl")}
+    if "policy.syl" in selected:
+        policy = bindings/"policy.syl"
+        if policy.is_symlink() or not policy.is_file():
+            raise ValueError(f"expected a regular policy.syl file in {bindings}")
+        files[CORE/"bindings"/policy.name] = policy
+        selected.remove(policy.name)
     if not selected or selected-choices:
         raise ValueError(f"expected predictor.syl, source.syl or extension.syl, got {sorted(selected)}")
     for name in sorted(choices):
