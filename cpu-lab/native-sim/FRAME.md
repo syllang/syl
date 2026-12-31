@@ -30,26 +30,53 @@ of the W4 assignments below. Both inputs use the same frozen images.
 `v2` selects compiler flags independently. Check `rtl_profile` and the full
 `rtl` mapping in the model manifest before comparing runs.
 
-Run the following from this directory with an absolute path to the release
-`sylc` in `SYLC`, Verilator on PATH, GNU Make, a C++17 compiler, Python 3.9+
-and OpenSSL development libraries. Use a little-endian host. BUILD and the
-output directories should be fresh. Avoid whitespace in build paths for Make.
+## Reproduce a W4 boot
+
+Run from this directory in a clean checkout with Verilator, GNU Make, a
+C++17 compiler, Python 3.10+, GNU nm and OpenSSL development libraries on
+a little-endian Linux host. Set `IMAGES` to the absolute path of the six
+verified images (for example `$V2/work`). If needed, first run
+`bash restore_v2.sh "$REPO" "$KERNEL_TARBALL" "$V2"`.
+Set `OUT` to a new absolute directory outside the checkout without spaces.
+Use default Cargo features and an unstripped release build.
 
 ```bash
-# Optional reconstruction
-bash restore_v2.sh "$REPO" "$KERNEL_TARBALL" "$V2"
+set -euo pipefail
+test -z "$(git status --porcelain)"
+mkdir "${OUT:?}"
+git rev-parse HEAD > "$OUT/revision"
 lab=$(cd .. && pwd)
 profile=w4
-images=$V2/work
-python3 verify_inputs.py "$lab" "$images" --rtl-profile "$profile"
+python3 -B verify_inputs.py "$lab" "${IMAGES:?}" --rtl-profile "$profile"
+export CARGO_TARGET_DIR="$OUT/target"
+cargo build --release --locked -p sylc -p syl-linux-board
+export SYLC="$CARGO_TARGET_DIR/release/sylc"
+board="$CARGO_TARGET_DIR/release/syl-linux-board"
+sha256sum "$SYLC" "$board" > "$OUT/tools.sha256"
 for cache in true false; do
-    bash build_verilator.sh "$lab" "$BUILD-$cache" "$cache" o3 --rtl-profile "$profile"
-    model="$BUILD-$cache/rtl/obj_dir/VSystemCore"
-    "$model" "$images" "$BUILD-$cache/detail" 150000000 detail
-    "$model" "$images" "$BUILD-$cache/hot" 150000000 hot
+    bash build_verilator.sh "$lab" "$OUT/build-$cache" "$cache" v2 --rtl-profile "$profile"
 done
-python3 -B tests/test_frame.py
-python3 -B tests/test_rtl_profiles.py
+env -i HOME="$HOME" PATH="$PATH" python3 -B test_replay.py "$lab" "$IMAGES" "$board" \
+    "$OUT/build-true/rtl/obj_dir/VSystemCore" "$OUT/build-false/rtl/obj_dir/VSystemCore" \
+    "$OUT/boot" --phase full --rtl-profile "$profile"
+sha256sum -c "$OUT/tools.sha256"
+test "$(cat "$OUT/revision")" = "$(git rev-parse HEAD)"
+test -z "$(git status --porcelain)"
+```
+
+The verifier and builder default to W4. The replay and acceptance commands
+retain the V2 default for existing scripts. Always pass the profile when
+using both. W4 replay checks each generated model against its build manifest,
+the selected sources, the runner and the `sylc` next to the board. It runs
+both CACHE settings with Verilator and the default native JIT, checks the
+ordered cycle-block digests, events, traps, UART and terminal state, and
+writes `boot/{true,false}/accept.json`. To recheck saved outputs without
+running a model, repeat this command with each cache setting.
+
+```bash
+cache=true
+python3 -B test_accept.py check "$IMAGES" "$cache" "$OUT/boot/$cache/verilator" \
+    "$OUT/boot/$cache/native" --rtl-profile w4
 ```
 
 The model sets CACHE as requested and disables EXT, F and D. All builds use
@@ -129,9 +156,8 @@ mismatch append the two numbers in differences.replay to each detailed
 command and rerun from reset in new output directories. Compare again for
 the first differing raw cycle, field and values. Preserve both raw files.
 Prefix equality alone does not establish Linux boot. The historical
-`test_accept.py`, `test_replay.py` and `measure.py` use V2 terminal counts
-and event hashes. For W4 use independent W4 terminal and event references
-alongside both CACHE settings. Never substitute a V2 acceptance record.
+`measure.py` remains specific to the V2 archive. Its acceptance records
+cannot establish W4 provenance.
 
 ## Build provenance
 
