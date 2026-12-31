@@ -1,6 +1,6 @@
 //! Opt-in Linux experiment. The cache is an executable trust boundary, like
 //! Cargo's target directory. Only use a process-owner-private local directory.
-#[cfg(feature = "aot-cone")]
+#[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
 mod cone;
 mod emit;
 #[cfg(test)]
@@ -72,6 +72,7 @@ pub(super) struct Program {
     pub full: Phase,
     pub edge: Phase,
     pub bytes: usize,
+    pub memo_words: usize,
 }
 
 pub(super) fn compile(
@@ -99,14 +100,16 @@ pub(super) fn compile(
         {
             inputs[p.zero_slot] = 0;
         }
-        emit::phase(&mut source, name, &ops, &inputs, published);
+        emit::phase(&mut source, name, &ops, &inputs, published)
     };
     if let Some(words) = requests {
         settle("syl_requests", words);
     }
-    settle("syl_full", outputs);
+    let memo_words = settle("syl_full", outputs);
     emit::phase(&mut source, "syl_edge", edge_ops, edge_inputs, state);
     let (library, bytes) = load(dir, &source)?;
+    #[cfg(feature = "aot-prefix")]
+    eprintln!("cpu-aot prefix=true memo_words={memo_words}");
     Ok(Program {
         requests: requests
             .map(|_| library.phase(c"syl_requests"))
@@ -114,6 +117,7 @@ pub(super) fn compile(
         full: library.phase(c"syl_full")?,
         edge: library.phase(c"syl_edge")?,
         library,
+        memo_words,
         bytes,
     })
 }

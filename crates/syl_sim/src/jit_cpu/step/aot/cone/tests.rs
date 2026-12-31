@@ -25,7 +25,7 @@ fn evaluate(ops: &[Op], published: &[usize], gates: usize) {
     }
     let mut c = emit::HEADER.to_owned();
     super::write_header(&mut c);
-    emit::phase(&mut c, "syl_full", ops, &inputs, &outputs);
+    let words = emit::phase(&mut c, "syl_full", ops, &inputs, &outputs);
     assert_eq!(c.matches("=0; if (").count(), gates);
     assert!(c.contains("/* aot-cone depth=3 min-work=64 */\n"));
     assert!(c.ends_with(&format!("/* aot-cone phase=syl_full guards={gates} */\n")));
@@ -43,8 +43,10 @@ fn evaluate(ops: &[Op], published: &[usize], gates: usize) {
         actual[3] = seed >> 6;
         actual[5] |= 1;
         let mut expected = actual;
+        let mut actual = actual.to_vec();
+        actual.resize(N + words, 0);
         assert_eq!(execute_scalar(ops, &mut expected, false), None);
-        // SAFETY: every address lies within the N-word plane and library is live.
+        // SAFETY: every address lies within the plane and its emitted suffix and library is live.
         assert_eq!(unsafe { phase(actual.as_mut_ptr()) }, u64::MAX);
         for &slot in published {
             assert_eq!(actual[slot], expected[slot], "seed={seed} slot={slot}");

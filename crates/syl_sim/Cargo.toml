@@ -13,6 +13,7 @@ readme = "README.md"
 [features]
 aot = []
 aot-cone = ["aot"]
+aot-prefix = ["aot"]
 jit-edgecut = []
 jit-edgecut-stats = ["jit-edgecut"]
 jit-const-zero = []

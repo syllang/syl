@@ -44,7 +44,13 @@ fn binary(op: B, x: &str, y: &str, signed: bool) -> String {
     format!("{x} {token} {y}")
 }
 
-pub(super) fn phase(c: &mut String, name: &str, ops: &[Op], inputs: &[u64], outputs: &[u64]) {
+pub(super) fn phase(
+    c: &mut String,
+    name: &str,
+    ops: &[Op],
+    inputs: &[u64],
+    outputs: &[u64],
+) -> usize {
     writeln!(c, "U {name}(U *p) {{\nU f=UINT64_MAX;\nconst U v0=0;").unwrap();
     let mut ids = vec![0; inputs.len()];
     for (slot, &live) in inputs.iter().enumerate() {
@@ -53,8 +59,16 @@ pub(super) fn phase(c: &mut String, name: &str, ops: &[Op], inputs: &[u64], outp
             writeln!(c, "const U v{}=p[{slot}];", slot + 1).unwrap();
         }
     }
-    #[cfg(feature = "aot-cone")]
+    #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
     let mut plan = super::cone::Plan::new(ops, &ids, outputs);
+    #[cfg(feature = "aot-prefix")]
+    let memo_words = if name == "syl_full" {
+        super::cone::plan_prefix(c, &mut plan, ops, &ids, outputs)
+    } else {
+        0
+    };
+    #[cfg(not(feature = "aot-prefix"))]
+    let memo_words = 0;
     for (index, &op) in ops.iter().enumerate() {
         let v = |slot: usize| format!("v{}", ids[slot]);
         let rhs = match op {
@@ -142,15 +156,15 @@ pub(super) fn phase(c: &mut String, name: &str, ops: &[Op], inputs: &[u64], outp
         };
         let id = inputs.len() + index + 1;
         ids[op.dst().unwrap()] = id;
-        #[cfg(feature = "aot-cone")]
+        #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
         if let Some(plan) = &mut plan {
             plan.push(rhs);
             continue;
         }
         writeln!(c, "const U v{id}={rhs};").unwrap();
     }
-    #[cfg(feature = "aot-cone")]
-    let guards = plan.map_or(0, |p| p.write(c));
+    #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
+    let _guards = plan.map_or(0, |p| p.write(c));
     for (slot, &id) in ids.iter().enumerate() {
         if outputs[slot] != 0 && id > inputs.len() {
             writeln!(c, "p[{slot}]=v{id};").unwrap();
@@ -158,5 +172,6 @@ pub(super) fn phase(c: &mut String, name: &str, ops: &[Op], inputs: &[u64], outp
     }
     c.push_str("return f;\n}\n");
     #[cfg(feature = "aot-cone")]
-    writeln!(c, "/* aot-cone phase={name} guards={guards} */").unwrap();
+    writeln!(c, "/* aot-cone phase={name} guards={_guards} */").unwrap();
+    memo_words
 }

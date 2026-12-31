@@ -5,7 +5,12 @@ use super::FastOp as Op;
 use crate::HwBinaryOp as B;
 use std::fmt::Write;
 
-#[cfg(test)]
+#[cfg(feature = "aot-prefix")]
+mod prefix;
+#[cfg(feature = "aot-prefix")]
+pub(super) use prefix::plan_prefix;
+
+#[cfg(all(test, feature = "aot-cone"))]
 mod tests;
 
 // Bound generated nesting and avoid adding a branch for every tiny select.
@@ -13,6 +18,7 @@ const MAX_DEPTH: usize = 3;
 const MIN_WORK: usize = 64;
 
 // Bind the policy to the source-based cache key even if no gates are emitted.
+#[cfg(feature = "aot-cone")]
 pub(super) fn write_header(c: &mut String) {
     writeln!(c, "/* aot-cone depth={MAX_DEPTH} min-work={MIN_WORK} */").unwrap();
 }
@@ -81,12 +87,17 @@ pub(super) struct Plan {
     scopes: Vec<Scope>,
     arms: Vec<[usize; 2]>,
     expressions: Vec<String>,
+    #[cfg(feature = "aot-prefix")]
+    memo: Option<prefix::Memo>,
 }
 
 impl Plan {
     pub(super) fn new(ops: &[Op], inputs: &[usize], outputs: &[u64]) -> Option<Self> {
         // A phase with a store, check or stop retains its original order.
-        if ops.len() < MIN_WORK || ops.iter().any(|op| op.dst().is_none()) {
+        if !cfg!(feature = "aot-cone")
+            || ops.len() < MIN_WORK
+            || ops.iter().any(|op| op.dst().is_none())
+        {
             return None;
         }
         let first = inputs.len() + 1;
@@ -169,6 +180,8 @@ impl Plan {
             scopes,
             arms,
             expressions: Vec::with_capacity(ops.len()),
+            #[cfg(feature = "aot-prefix")]
+            memo: None,
         })
     }
 
@@ -197,7 +210,17 @@ impl Plan {
             )
             .unwrap();
         }
+        #[cfg(feature = "aot-prefix")]
+        if let Some(memo) = &self.memo
+            && memo.home == id
+        {
+            memo.write(c, self.first, &self.expressions);
+        }
         for &i in &scope.definitions {
+            #[cfg(feature = "aot-prefix")]
+            if self.memo.as_ref().is_some_and(|m| m.body[i]) {
+                continue;
+            }
             for child in self.arms[i] {
                 if child != 0 && self.scopes[child].work >= MIN_WORK {
                     guards += self.block(c, child);

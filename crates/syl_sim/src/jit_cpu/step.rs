@@ -239,7 +239,9 @@ impl JitStepper {
                 ports,
                 clock: p.clock,
                 initial: p.initial,
-                plane: vec![0; p.slots],
+                // Only syl_full can access the instance-private suffix.
+                // Restart zeros the entire allocation before applying initializers.
+                plane: vec![0; p.slots + program.memo_words],
                 prefix: 0,
                 count_pending: false,
                 status: Status::Dirty,
