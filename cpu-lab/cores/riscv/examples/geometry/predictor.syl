@@ -1,0 +1,26 @@
+use cores.riscv.bindings.policy.PREDICTOR_BITS
+
+cell Predictor<X: nat, PREDICT: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    p: in UInt<X>, sequential: in UInt<X>, advance: in Bit, control: in Bit, taken: in Bit,
+    resolved: in UInt<X>, invalidate: in Bit,
+    predict: out Bit, destination: out UInt<X>,
+) {
+    const ENTRIES: nat = 1 << PREDICTOR_BITS
+    mem tags: [ENTRIES] UInt<X>
+    mem destinations: [ENTRIES] UInt<X>
+    reg known: UInt<ENTRIES> reset(rst, 0)
+    signal index: UInt<PREDICTOR_BITS> := p[PREDICTOR_BITS:1]
+    signal enabled: Bit
+    if PREDICT { enabled := 1 } else { enabled := 0 }
+    predict := enabled and known[index] and (tags[index] eq p)
+    destination := destinations[index]
+    signal train: Bit := advance and control and enabled
+    signal mask: UInt<ENTRIES> := UInt<ENTRIES>(1) << index
+    mem_write(tags, clk, train, index, p)
+    mem_write(destinations, clk, train, index, resolved)
+    next known := select priority {
+        invalidate => 0, train and taken => known or mask,
+        train => known and not mask, default => known,
+    }
+}

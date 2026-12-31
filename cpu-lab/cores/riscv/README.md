@@ -161,6 +161,36 @@ changed prediction and external fetch counts. The architecture-only option
 retains ISA, trap and bus assertions while omitting expectations specific
 to the default predictor, cache and pairing policy.
 
+### Resize either table or both together
+
+Use the repository root or the parent of the `cpu-lab` tree in a
+`--products` SDK. Set `SYLC` to the absolute path to `sylc` or the installed
+`bin/sylc-c`. This creates an editable copy outside the SDK.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/custom"
+install -m 0644 cpu-lab/cores/riscv/examples/geometry/*.syl "$work/custom/"
+python3 -B cpu-lab/cores/riscv/install.py --bindings "$work/custom" --out "$work/pkg"
+(cd "$work" && "$SYLC" emit --package-root pkg pkg/cores/riscv/v1.syl --top V1 --param X=64 --out v1.sv)
+```
+
+Edit `$work/custom/policy.syl`. The two imports
+`use cores.riscv.bindings.policy.PREDICTOR_BITS` and
+`use cores.riscv.bindings.policy.SOURCE_BITS` read values derived from
+one `SHARED_BITS` declaration. Change 4 to 5 to grow both tables from
+16 to 32 entries. To keep only the source at 16, set
+`const SOURCE_BITS: nat = 4` in that same file. Reinstall and emit using
+a new output directory for the package. Omitting either role restores
+the corresponding built-in table, independent of the policy.
+
+Each direct-mapped table has 2^bits entries. Index bits must be positive
+and fit above the halfword (predictor) or word (source) offset. Storage
+grows exponentially. The example tests 1 through 5 bits. Both source
+ports use the same bounds. Run
+`python3 -B cpu-lab/tests/riscv/test_geometry.py` with SYLC, Icarus and
+vvp to check aliasing, invalidation and invalid settings on both widths.
+
 ## Installing a two-source integer operation
 
 An optional third binding, `extension.syl`, replaces

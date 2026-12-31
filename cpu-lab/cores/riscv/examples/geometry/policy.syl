@@ -1,0 +1,4 @@
+// Depth is 2^bits. Give either role its own bit count to size it separately.
+const SHARED_BITS: nat = 4
+const PREDICTOR_BITS: nat = SHARED_BITS
+const SOURCE_BITS: nat = SHARED_BITS
