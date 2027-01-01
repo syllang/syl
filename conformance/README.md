@@ -1,78 +1,75 @@
 # Syl Conformance Suite
 
-The conformance suite is intentionally file-based so external contributors can add cases without
-editing harness logic.
+The Syl conformance suite locks down language parsing, static semantics, hardware elaboration, and SystemVerilog emission through standalone file fixtures. Because [`conformance_test.rs`](../crates/sylc/tests/conformance_test.rs) discovers fixtures automatically from the directory tree, contributors can add positive and negative compiler regression cases without modifying Rust test harness code.
 
-Run all partitions from the repository root:
+Run the entire conformance matrix from the repository root:
 
 ```sh
 cargo test -p sylc --test conformance_test
 ```
 
-[`conformance_test.rs`](../crates/sylc/tests/conformance_test.rs) discovers and sorts
-fixtures in each directory. Every Syl file is a standalone compilation unit; it
-does not implicitly import adjacent fixtures. Positive cases must complete the
-named stage without diagnostics. Negative cases must reach that stage before
-failing, so a semantic error cannot accidentally satisfy an elaboration test.
+## Stage partitions & isolation rules
+
+Every `.syl` fixture is compiled as an isolated unit—adjacent files in the same directory never share scope or implicit imports. Fixtures are partitioned by compiler pipeline stage and expected outcome (`positive` vs. `negative`):
+
+- **Positive cases** must complete their target stage cleanly with zero diagnostics.
+- **Negative cases** must pass every *earlier* stage cleanly and fail specifically inside the named stage. A syntax or type error never accidentally satisfies an `elab` test.
 
 | Partition | Positive coverage | Negative coverage |
 | --- | --- | --- |
-| `parse` | Constants/functions, packed bundles, interface views, enum matches, generics, place/inplace, registers/select | Missing expressions, generic kinds, match arrows and view fields; unclosed declarations |
-| `sema` | Bundle maps, directional views, enum flags, generic defaults, const function widths | Unknown types/arguments, duplicate discriminants, missing aggregate fields, input writes, impure maps, hardware conditions in static `if` |
-| `elab` | Disjoint bit/array drivers, guarded drivers, const evaluation and replication, place/inplace, clocked registers | Duplicate drivers, whole/bit and array/bit overlap, partial outputs, undriven reads/signals, conflicting instances and next-state drivers |
-| `backend` | Exact SV snapshots for hierarchy, generics/inlining, enum maps, bundle layout, views, registers, replication | Invalid HWIR module/binding/reference/instance names, multiple diagnostics, unsupported SV function calls |
+| `parse` | Constants and `map` functions, packed bundles, directional interface views, enum `match` arms, generics, `place`/`inplace`, clocked registers, and `select` | Missing expressions, malformed generic kinds, missing match arrows or view fields, and unclosed declarations |
+| `sema` | Pure bundle maps, directional view permissions, enum discriminants, generic defaults, and compile-time `const` width calculations | Unknown types or arguments, duplicate discriminants, missing aggregate fields, writes to `in` ports, impure maps, and runtime hardware signals inside static `if` |
+| `elab` | Disjoint bit and array-element drivers, guarded drivers, `const` evaluation and replication, `place`/`inplace` expansion, and clocked register updates | Duplicate hardware drivers, whole/slice and array/bit driver overlaps, partially driven outputs, undriven reads, conflicting cell instances, and duplicate `next` drivers |
+| `backend` | Byte-exact SystemVerilog snapshots for module hierarchy, generic specialization/inlining, enum maps, packed bundle layout, views, registers, and replication | Malformed HWIR module/binding/reference/instance identifiers, multi-error aggregation, and unsupported SystemVerilog function calls |
 
-The suite also checks example/std-user compatibility and lossless parser
-round-tripping. Functional simulation is a separate integration test:
+Alongside the four stage partitions, `conformance_test` verifies compatibility across `examples/std` and `examples/std_user`, and runs differential lossless CST round-trip checks across parser fixtures.
+
+End-to-end functional equivalence of emitted SystemVerilog runs as a companion integration test:
 
 ```sh
 cargo test -p sylc --test verilator_sim_test -- --nocapture
 ```
 
-It invokes the actual `sylc` binary on the MVP ALU and counter examples, builds
-C++ testbenches with `verilator --cc --exe --build`, and runs them. The counter
-uses a four-bit parameter override to exercise wraparound. Missing Verilator or
-C++ compilers produce an explicit `SKIP` message; compilation or simulation
-failures fail the test. These tests also run in `scripts/quality_gate.sh`.
+`verilator_sim_test` invokes the compiled `sylc` binary on the MVP ALU and counter designs (including a 4-bit parameter override exercising counter wraparound), compiles C++ testbenches via `verilator --cc --exe --build`, and executes them. Hosts without Verilator or a C++ compiler emit an explicit `SKIP` notice, while any RTL compilation or simulation mismatch fails the suite. Both `conformance_test` and `verilator_sim_test` run automatically inside `scripts/quality_gate.sh`.
 
-## Adding cases
+## Adding new conformance fixtures
 
-Add a descriptive `name.syl` under the appropriate stage and polarity. For a
-negative case, add `name.codes` with one diagnostic code per line, in reporting
-order. The harness compares the entire sequence, including repeated codes, and
-rejects empty expectations. Diagnostic display text is deliberately not matched.
-Use the smallest program that isolates the intended rule, and include a positive
-counterpart when checking boundaries such as disjoint versus overlapping bits.
+Choose a descriptive snake_case filename `name.syl` inside `conformance/<stage>/<positive|negative>/` using the smallest self-contained program that exercises the target rule. When testing boundary conditions—such as adjacent disjoint bit slices versus overlapping slices—add paired positive and negative fixtures together.
 
-Backend positive cases additionally require `name.sv`. Produce an initial
-snapshot with the CLI, then inspect its ports, widths, assignments and clocked
-behavior before accepting it:
+### Negative diagnostic expectations (`.codes`)
+
+Every negative fixture requires a sibling `name.codes` file listing the expected diagnostic codes, one per line, in exact reporting order:
+
+- The harness compares the complete diagnostic code sequence, including repeated codes, and rejects empty `.codes` files.
+- Matching against stable diagnostic codes rather than prose messages allows error wording and hints to improve without breaking conformance tests.
+
+### Positive backend snapshots (`.sv`)
+
+Every positive fixture under `conformance/backend/positive/` requires a sibling `name.sv` golden snapshot. Generate the initial SystemVerilog output with `sylc`, then review its module ports, packed widths, continuous assignments, and `always_ff` blocks carefully before committing:
 
 ```sh
 cargo run -p sylc -- --out conformance/backend/positive/name.sv conformance/backend/positive/name.syl
 ```
 
-Snapshots are compared byte for byte and never rewritten by the test runner.
+The conformance runner compares `name.sv` byte-for-byte against fresh `sylc` output and never overwrites golden files automatically.
 
-## Backend negative fixtures
+## Negative backend HWIR fixtures (`.hwir`)
 
-The frontend rejects malformed hardware before emission. To test the backend's
-own validation boundary, negative cases use a small `.hwir` fixture format
-instead of Syl source. Each fixture constructs HWIR directly and passes it to
-`SystemVerilogBackend::emit`; it has a sibling `.codes` expectation as above.
+Because `syl_sema` and `syl_elab` reject malformed hardware designs before code generation, negative backend tests cannot be expressed in valid Syl source. Instead, `conformance/backend/negative/` uses a compact `.hwir` line-oriented DSL that builds `ParametricHwDesign` nodes directly and feeds them straight to `SystemVerilogBackend::emit` to test `syl_hw` and `syl_emit` validation boundaries.
 
-The format supports these whitespace-separated directives, one per line:
+Each `.hwir` file pairs with a sibling `.codes` file and uses one whitespace-separated directive per line:
 
-| Directive | Meaning |
+| Directive | Action |
 | --- | --- |
-| `module NAME` / `end` | Begin/end a module, including an empty one |
-| `input WIDTH NAME` / `output WIDTH NAME` | Add a port; width is a single token |
-| `drive LHS RHS` | Continuous assignment between identifiers |
-| `call LHS FUNCTION` | Drive an identifier from a zero-argument function call |
-| `instance TARGET NAME` | Instantiate a target module without connections |
+| `module NAME` / `end` | Open and close a hardware module definition (empty modules are permitted) |
+| `input WIDTH NAME` / `output WIDTH NAME` | Declare an input or output port with a single-token width |
+| `drive LHS RHS` | Emit a continuous assignment between two signal identifiers |
+| `call LHS FUNCTION` | Drive `LHS` from a zero-argument HWIR function call `FUNCTION()` |
+| `instance TARGET NAME` | Instantiate module `TARGET` as `NAME` with no port bindings |
 
-Blank lines and lines starting with `#` are ignored. Unknown directives, missing
-module boundaries, and empty designs are fixture errors. For example:
+Blank lines and comment lines beginning with `#` are ignored; unknown directives, unclosed modules, items outside a `module ... end` block, or empty files fail the harness immediately.
+
+For example, driving an output from an undeclared identifier:
 
 ```text
 module Top
@@ -81,10 +78,4 @@ drive y missing
 end
 ```
 
-This expects `E_HW_UNKNOWN_REFERENCE`. HWIR and SV errors expose structured enum
-variants rather than frontend `Diagnostic` codes. The fixture adapter in
-[`conformance_backend_test.rs`](../crates/sylc/tests/support/conformance_backend_test.rs)
-maps those variants to suite-owned `E_HW_*` / `E_SV_*` identifiers; an unmapped
-variant fails the test. These identifiers are fixture contracts, not new public
-compiler diagnostic APIs. New cases using existing directives and variants need
-no Rust edits.
+produces the `.codes` expectation `E_HW_UNKNOWN_REFERENCE`. The fixture adapter in [`conformance_backend_test.rs`](../crates/sylc/tests/support/conformance_backend_test.rs) maps `HwValidationDiagnostic` and `VerilogError` enum variants deterministically onto `E_HW_*` and `E_SV_*` suite codes (failing if any variant is unmapped), so adding new `.hwir` cases with existing directives and error variants requires zero Rust changes.
