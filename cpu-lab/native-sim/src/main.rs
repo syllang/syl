@@ -121,20 +121,26 @@ struct Run {
     uart: Vec<u8>,
 }
 
-fn run<const PROFILE: bool>(
+fn run<const PROFILE: bool, const DETAIL: bool>(
     opts: &Options,
     s: &mut JitStepper,
     p: &Ports,
     mut events: Events,
 ) -> Result<Run> {
     let mut board = Board::load(&opts.images, opts.bytewise)?;
+    let is_aot = s.backend() == "cpu-aot";
     s.drive(p.boot, BASE)?;
     s.drive(p.mem_ready, 1)?;
     s.drive(p.mem_retry, 0)?;
     s.drive(p.mem_error, 0)?;
     s.drive(p.mem_rdata, 0)?;
+    let mut cur_mem_error = false;
+    let mut cur_mem_rdata = 0u64;
     let requests = opts.phase == "requests";
-    let mut last_timer = None;
+    let mut cur_ticks = 0u64;
+    let mut cur_irq = 0u64;
+    let mut tick_count = 0u64;
+    let mut subtick = 0u8;
     let mut first_ns = 0;
     let mut profile = Profile::default();
     let start = Instant::now();
@@ -148,40 +154,73 @@ fn run<const PROFILE: bool>(
             }
         };
     }
-    let mut cycle = 0;
+    let mut cycle = 0u64;
     while cycle < opts.limit && board.shutdown.is_none() {
         let reset = cycle < 4;
-        let ticks = cycle / 10;
+        let ticks = tick_count;
         let irq = if ticks >= board.compare { 128 } else { 0 };
-        s.drive(p.rst, reset.into())?;
-        s.drive(p.ticks, ticks)?;
-        s.drive(p.irq, irq)?;
+        let timer_changed = if cycle == 0 {
+            s.drive(p.rst, 1)?;
+            s.drive(p.ticks, ticks)?;
+            s.drive(p.irq, irq)?;
+            cur_ticks = ticks;
+            cur_irq = irq;
+            true
+        } else {
+            if cycle == 4 {
+                s.drive(p.rst, 0)?;
+            }
+            let ticks_changed = ticks != cur_ticks;
+            let irq_changed = irq != cur_irq;
+            if ticks_changed {
+                s.drive(p.ticks, ticks)?;
+                cur_ticks = ticks;
+            }
+            if irq_changed {
+                s.drive(p.irq, irq)?;
+                cur_irq = irq;
+            }
+            ticks_changed || irq_changed
+        };
         charge!(drive_ns);
         s.settle_requests();
         charge!(requests_ns);
 
         // Idle cycles retain the previous driven response exactly as in V2.
+        let mut resp_changed = false;
         let response = if !reset && let Some(a) = p.request(s)? {
             let (value, error) = board.respond(a, ticks);
-            s.drive(p.mem_error, error.into())?;
-            s.drive(p.mem_rdata, value)?;
+            if error != cur_mem_error {
+                s.drive(p.mem_error, error.into())?;
+                cur_mem_error = error;
+                resp_changed = true;
+            }
+            if value != cur_mem_rdata {
+                s.drive(p.mem_rdata, value)?;
+                cur_mem_rdata = value;
+                resp_changed = true;
+            }
             Some((a, value, error))
         } else {
             None
         };
         charge!(response_ns);
-        // Full mode already settled all outputs if the bus was idle.
-        if requests || response.is_some() {
+        // Full mode already settled all outputs when idle, and in cpu-aot also
+        // when the response matches the already-settled plane inputs.
+        let need_settle = requests || (response.is_some() && (resp_changed || !is_aot));
+        if need_settle {
             s.settle();
         }
         charge!(settle_ns);
         if let Some((a, _, error)) = response {
-            let after = p.request(s)?;
-            if after != Some(a) {
-                return Err(format!(
-                    "cycle {cycle}: request changed after response: {a:?} -> {after:?}"
-                )
-                .into());
+            if need_settle {
+                let after = p.request(s)?;
+                if after != Some(a) {
+                    return Err(format!(
+                        "cycle {cycle}: request changed after response: {a:?} -> {after:?}"
+                    )
+                    .into());
+                }
             }
             if !error && a.store {
                 board.commit(a);
@@ -190,13 +229,12 @@ fn run<const PROFILE: bool>(
         }
         charge!(device_ns);
 
-        if last_timer != Some((ticks, irq)) {
-            events.event([cycle, 4, ticks, irq], false)?;
-            last_timer = Some((ticks, irq));
+        if timer_changed {
+            events.event_mode::<DETAIL, 4>([cycle, 4, ticks, irq], false)?;
         }
         if let Some((a, value, error)) = response {
             events.counts.bus += 1;
-            events.event(
+            events.event_mode::<DETAIL, 8>(
                 [
                     cycle,
                     1,
@@ -207,23 +245,24 @@ fn run<const PROFILE: bool>(
                     value,
                     error.into(),
                 ],
-                !a.dram() || error,
+                DETAIL && (!a.dram() || error),
             )?;
         }
         if !reset && s.read(p.retire)? != 0 {
             events.counts.retired += 1;
             let (pc, mode, insn) = (s.read(p.pc)?, s.read(p.mode)?, s.read(p.insn)?);
             let first = &mut events.counts.first_retire[mode as usize];
-            let save = first.is_none() || events.counts.retired.is_multiple_of(1_000_000);
+            let save =
+                DETAIL && (first.is_none() || events.counts.retired.is_multiple_of(1_000_000));
             first.get_or_insert(First { cycle, pc, insn });
-            events.event(
+            events.event_mode::<DETAIL, 7>(
                 [cycle, 2, pc, mode, insn, s.read(p.rd)?, s.read(p.data)?],
                 save,
             )?;
         }
         if !reset && s.read(p.trap)? != 0 {
             events.counts.traps += 1;
-            events.event(
+            events.event_mode::<DETAIL, 9>(
                 [
                     cycle,
                     3,
@@ -247,6 +286,11 @@ fn run<const PROFILE: bool>(
             return Err(format!("assertion {id:?} failed on rising edge {edge}").into());
         }
         cycle += 1;
+        subtick += 1;
+        if subtick == 10 {
+            subtick = 0;
+            tick_count += 1;
+        }
         charge!(commit_ns);
     }
     let hot_ns = start.elapsed().as_nanos() as u64;
@@ -306,21 +350,23 @@ fn main() -> Result<()> {
         return Err(format!("unexpected engine {}", s.backend()).into());
     }
     let warmup = if opts.restart {
-        let result = run::<false>(&opts, &mut s, &ports, Events::default())?;
+        let result = run::<false, false>(&opts, &mut s, &ports, Events::default())?;
         s.restart();
         Some(result)
     } else {
         None
     };
-    let events = if opts.mode == "detail" {
+    let detail = opts.mode == "detail";
+    let events = if detail {
         Events::detail(&opts.out, opts.raw.clone())?
     } else {
         Events::default()
     };
-    let result = if opts.profile {
-        run::<true>(&opts, &mut s, &ports, events)?
-    } else {
-        run::<false>(&opts, &mut s, &ports, events)?
+    let result = match (opts.profile, detail) {
+        (true, true) => run::<true, true>(&opts, &mut s, &ports, events)?,
+        (true, false) => run::<true, false>(&opts, &mut s, &ports, events)?,
+        (false, true) => run::<false, true>(&opts, &mut s, &ports, events)?,
+        (false, false) => run::<false, false>(&opts, &mut s, &ports, events)?,
     };
     if let Some(w) = &warmup
         && (w.counts != result.counts

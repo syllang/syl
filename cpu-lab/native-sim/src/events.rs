@@ -63,17 +63,27 @@ impl Events {
         })
     }
 
-    #[inline]
-    pub fn event<const N: usize>(&mut self, words: [u64; N], save: bool) -> std::io::Result<()> {
+    #[inline(always)]
+    pub fn event_mode<const DETAIL: bool, const N: usize>(
+        &mut self,
+        words: [u64; N],
+        save: bool,
+    ) -> std::io::Result<()> {
         let mut h = self.counts.checksum;
         for word in words {
             h = h.rotate_left(7) ^ word;
         }
         self.counts.checksum = h.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        if let Some(d) = self.detail.as_mut() {
+        if DETAIL && let Some(d) = self.detail.as_mut() {
             d.record(words, save)?;
         }
         Ok(())
+    }
+
+    #[allow(dead_code)]
+    #[inline]
+    pub fn event<const N: usize>(&mut self, words: [u64; N], save: bool) -> std::io::Result<()> {
+        self.event_mode::<true, N>(words, save)
     }
 
     pub fn finish(self, cycles: u64) -> Result<Counts> {

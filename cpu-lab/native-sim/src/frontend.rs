@@ -97,7 +97,7 @@ impl Ports {
         Ok(JitStepper::with_options(design, requests, plan.options)?)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn request(&self, s: &JitStepper) -> Result<Option<Access>> {
         if s.read(self.mem_valid)? == 0 {
             return Ok(None);

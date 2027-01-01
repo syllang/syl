@@ -8,7 +8,15 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-aot = ["syl_sim/aot"]
+aot = [
+    "syl_sim/aot",
+    "syl_sim/aot-cone",
+    "syl_sim/aot-prefix",
+    "syl_sim/jit-edgecut",
+    "syl_sim/jit-const-zero",
+    "syl_sim/fast-part-select",
+    "syl_sim/fast-truncated-shr",
+]
 
 [dependencies]
 serde.workspace = true

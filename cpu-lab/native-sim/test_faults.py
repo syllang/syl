@@ -23,8 +23,8 @@ def fault_build(root):
     board = src / 'cpu-lab/native-sim/src/main.rs'
     text = board.read_text()
     replacements = {
-        'let ticks = cycle / 10;': '''let fault = std::env::var("TEST_FAULT").unwrap_or_default();
-        let ticks = cycle / 10 + u64::from(fault == "timer" && cycle >= 65539);''',
+        'let ticks = tick_count;': '''let fault = std::env::var("TEST_FAULT").unwrap_or_default();
+        let ticks = tick_count + u64::from(fault == "timer" && cycle >= 65539);''',
         'let (value, error) = board.respond(a, ticks);': '''let (value, error) = board.respond(a, ticks);
             let value = value ^ u64::from(fault == "read" && !a.store && a.addr == BASE);''',
         'board.commit(a);': '''board.commit(a);

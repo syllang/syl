@@ -92,3 +92,36 @@ fn side_effects_only_on_commit() {
     b.commit(write(SHUTDOWN, 4));
     assert_eq!(b.shutdown, Some(0x4433_2211));
 }
+
+#[test]
+fn direct_and_bytewise_ram_match_across_offsets_and_sizes() {
+    let mut direct = board(false);
+    let mut bytewise = board(true);
+    let patterns = [
+        (BASE, 1, 0xab),
+        (BASE + 2, 2, 0xcdef),
+        (BASE + 4, 4, 0x0123_4567),
+        (BASE + 8, 8, 0xfedc_ba98_7654_3210),
+        (BASE + (SIZE as u64) - 8, 8, 0x1122_3344_5566_7788),
+        (BASE + (SIZE as u64) - 1, 1, 0x99),
+    ];
+    for (addr, bytes, data) in patterns {
+        let store = Access {
+            addr,
+            bytes,
+            store: true,
+            data,
+        };
+        assert_eq!(direct.respond(store, 0), bytewise.respond(store, 0));
+        direct.commit(store);
+        bytewise.commit(store);
+        let load = Access {
+            addr,
+            bytes,
+            store: false,
+            data: 0,
+        };
+        assert_eq!(direct.respond(load, 0), bytewise.respond(load, 0));
+    }
+    assert_eq!(direct.ram, bytewise.ram);
+}

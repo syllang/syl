@@ -21,6 +21,7 @@ pub struct Access {
 }
 
 impl Access {
+    #[inline(always)]
     pub fn dram(self) -> bool {
         self.addr.wrapping_sub(BASE) <= (SIZE - self.bytes) as u64
     }
@@ -61,6 +62,7 @@ impl Board {
 
     /// Return (rdata, mem_error). In particular, a write to mtimecmp
     /// responds with its old value, affecting subsequent idle cycles.
+    #[inline(always)]
     pub fn respond(&self, a: Access, ticks: u64) -> (u64, bool) {
         if a.addr & (a.bytes as u64 - 1) != 0 {
             return (0, true);
@@ -79,12 +81,16 @@ impl Board {
             }
             value
         } else {
-            let data = &self.ram[i..i + a.bytes];
+            debug_assert!(self.ram.len() == SIZE);
+            debug_assert!(i + a.bytes <= self.ram.len());
+            // SAFETY: `self.ram` has length `SIZE`, `a.dram()` proved
+            // `i + a.bytes <= SIZE`, and `[u8; N]` has alignment 1.
+            let ptr = unsafe { self.ram.as_ptr().add(i) };
             match a.bytes {
-                1 => data[0].into(),
-                2 => u16::from_le_bytes(data.try_into().unwrap()).into(),
-                4 => u32::from_le_bytes(data.try_into().unwrap()).into(),
-                8 => u64::from_le_bytes(data.try_into().unwrap()),
+                1 => u64::from(unsafe { *ptr }),
+                2 => u64::from(u16::from_le_bytes(unsafe { *ptr.cast::<[u8; 2]>() })),
+                4 => u64::from(u32::from_le_bytes(unsafe { *ptr.cast::<[u8; 4]>() })),
+                8 => u64::from_le_bytes(unsafe { *ptr.cast::<[u8; 8]>() }),
                 _ => unreachable!(),
             }
         };
@@ -103,6 +109,7 @@ impl Board {
     }
 
     /// Called once for each acknowledged store after request stability.
+    #[inline(always)]
     pub fn commit(&mut self, a: Access) {
         debug_assert!(a.store && !self.respond(a, 0).1);
         if a.dram() {
@@ -112,15 +119,31 @@ impl Board {
                     self.ram[i + n] = (a.data >> (8 * n)) as u8;
                 }
             } else {
-                self.ram[i..i + a.bytes].copy_from_slice(&a.data.to_le_bytes()[..a.bytes]);
+                debug_assert!(self.ram.len() == SIZE);
+                debug_assert!(i + a.bytes <= self.ram.len());
+                // SAFETY: `self.ram` has length `SIZE`, `a.dram()` proved
+                // `i + a.bytes <= SIZE`, and `[u8; N]` has alignment 1.
+                let ptr = unsafe { self.ram.as_mut_ptr().add(i) };
+                match a.bytes {
+                    1 => unsafe { *ptr = a.data as u8 },
+                    2 => unsafe { *ptr.cast::<[u8; 2]>() = (a.data as u16).to_le_bytes() },
+                    4 => unsafe { *ptr.cast::<[u8; 4]>() = (a.data as u32).to_le_bytes() },
+                    8 => unsafe { *ptr.cast::<[u8; 8]>() = a.data.to_le_bytes() },
+                    _ => unreachable!(),
+                }
             }
         } else {
-            match a.addr {
-                MTIMECMP => self.compare = a.data,
-                TX => self.uart.push(a.data as u8),
-                SHUTDOWN => self.shutdown = Some(a.data as u32),
-                _ => unreachable!(),
-            }
+            self.commit_mmio(a);
+        }
+    }
+
+    #[cold]
+    fn commit_mmio(&mut self, a: Access) {
+        match a.addr {
+            MTIMECMP => self.compare = a.data,
+            TX => self.uart.push(a.data as u8),
+            SHUTDOWN => self.shutdown = Some(a.data as u32),
+            _ => unreachable!(),
         }
     }
 }
