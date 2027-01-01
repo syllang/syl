@@ -16,6 +16,10 @@ enum Status {
     Dirty,
     #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
     InputDirty,
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    SettledSame,
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    RequestsSame,
     Requests,
     Settled,
 }
@@ -505,13 +509,22 @@ impl JitStepper {
         #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
         if self.library.is_some() {
             let word = &mut self.plane[slot];
+            self.readable_mask = 0;
             if *word == value {
+                self.status = match self.status {
+                    Status::Settled | Status::SettledSame | Status::RequestsSame => {
+                        Status::SettledSame
+                    }
+                    Status::Requests | Status::Dirty => Status::Dirty,
+                    Status::InputDirty => Status::InputDirty,
+                };
                 return Ok(());
             }
             *word = value;
-            self.readable_mask = 0;
-            self.status = if (self.status == Status::Settled || self.status == Status::InputDirty)
-                && port.kind & PORT_ICO != 0
+            self.status = if matches!(
+                self.status,
+                Status::Settled | Status::SettledSame | Status::RequestsSame | Status::InputDirty
+            ) && port.kind & PORT_ICO != 0
             {
                 Status::InputDirty
             } else {
@@ -544,6 +557,17 @@ impl JitStepper {
     /// Evaluate the selected request cone, or all outputs with the default plan.
     pub fn settle_requests(&mut self) {
         if let Some(phase) = self.requests {
+            #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+            if self.library.is_some()
+                && matches!(
+                    self.status,
+                    Status::Settled | Status::SettledSame | Status::RequestsSame
+                )
+            {
+                self.status = Status::RequestsSame;
+                self.readable_mask = PORT_REQ;
+                return;
+            }
             self.run(phase);
             if let Some(cache) = &mut self.reuse {
                 cache.pending = Some(true);
@@ -560,7 +584,11 @@ impl JitStepper {
         #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
         if self.library.is_some() {
             match self.status {
-                Status::Settled => return,
+                Status::Settled | Status::SettledSame | Status::RequestsSame => {
+                    self.status = Status::Settled;
+                    self.readable_mask = PORT_OUT;
+                    return;
+                }
                 Status::InputDirty => {
                     self.run(self.ico.unwrap());
                     self.status = Status::Settled;

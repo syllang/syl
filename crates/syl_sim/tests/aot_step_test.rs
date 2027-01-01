@@ -178,20 +178,17 @@ fn aot_ico_feedback_slice_and_unchanged_input_skip_match_jit() {
         );
 
         // Exercise unchanged-input skip (same value), changed feedback (syl_ico),
-        // read/commit rejection while InputDirty, and back-to-back syl_ico!
+        // read/commit rejection after every drive, and back-to-back syl_ico.
         for step in [0u64, 0, cycle * 17 + 5, cycle * 17 + 5, cycle * 31 + 9] {
-            let prev = reference.read(out_fb).unwrap();
             let fb_val = step & 0xffff_ffff;
-            let changed = candidate.drive(fb, fb_val).is_ok();
-            assert!(changed);
+            candidate.drive(fb, fb_val).unwrap();
             reference.drive(fb, fb_val).unwrap();
+            assert!(reference.read(out_fb).is_err());
+            assert!(reference.commit().is_err());
+            assert!(candidate.read(out_fb).is_err());
+            assert!(candidate.commit().is_err());
             reference.settle();
             let expected_fb = reference.read(out_fb).unwrap();
-            if expected_fb != prev {
-                // While InputDirty, read and commit must fail before settle().
-                assert!(candidate.read(out_fb).is_err());
-                assert!(candidate.commit().is_err());
-            }
             candidate.settle();
             assert_eq!(
                 candidate.read(out_heavy).unwrap(),
@@ -202,5 +199,175 @@ fn aot_ico_feedback_slice_and_unchanged_input_skip_match_jit() {
 
         reference.commit().unwrap();
         candidate.commit().unwrap();
+    }
+}
+
+#[test]
+fn aot_same_value_drive_preserves_jit_state_machine_contract() {
+    let mut source = String::from(
+        "cell StateParity<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, i: in Bit, fb: in UInt<32>, y: out Bit, out_heavy: out UInt<32>, out_fb: out UInt<32>) {\n",
+    );
+    source.push_str("    reg q: Bit reset(rst, 0)\n");
+    source.push_str("    reg acc: UInt<32> reset(rst, 1)\n");
+    source.push_str("    signal s0: UInt<32>\n");
+    source.push_str("    s0 := acc + 3\n");
+    for idx in 1..40 {
+        source.push_str(&format!(
+            "    signal s{idx}: UInt<32>\n    s{idx} := (s{} xor (s{} >> 3)) + {}\n",
+            idx - 1,
+            idx - 1,
+            idx * 7 + 1
+        ));
+    }
+    source.push_str("    signal fb_val: UInt<32>\n");
+    source.push_str("    fb_val := (s39 xor fb) + 1\n");
+    source.push_str("    next q := i\n");
+    source.push_str("    next acc := fb_val\n");
+    source.push_str("    y := q\n");
+    source.push_str("    out_heavy := s39\n");
+    source.push_str("    out_fb := fb_val\n");
+    source.push_str("}\n");
+
+    let ir = workload::compile(&[("state_parity", &source)]);
+    let design = SimDesign::lower(&ir, "StateParity", &Default::default()).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    fs::set_permissions(cache.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+    let probe = JitStepper::new(&design).unwrap();
+    let i = probe.port("i").unwrap();
+    let fb = probe.port("fb").unwrap();
+    let y = probe.port("y").unwrap();
+    let out_heavy = probe.port("out_heavy").unwrap();
+    let out_fb = probe.port("out_fb").unwrap();
+
+    // Case 1: settle() -> drive(same_val) (including drive(2) masked to 0 on 1-bit input)
+    // must reject read() and commit() with cycle() == 0 until settle() is called again.
+    {
+        let mut jit = JitStepper::new(&design).unwrap();
+        // SAFETY: test-owned private temporary directory, trusted local compiler.
+        let mut aot = unsafe { JitStepper::with_aot(&design, None, cache.path()) }.unwrap();
+        for val in [0u64, 2] {
+            jit.restart();
+            aot.restart();
+            jit.settle();
+            aot.settle();
+            jit.drive(i, val).unwrap();
+            aot.drive(i, val).unwrap();
+            assert!(jit.read(y).is_err());
+            assert!(aot.read(y).is_err());
+            assert!(jit.commit().is_err());
+            assert!(aot.commit().is_err());
+            assert_eq!(jit.cycle(), 0);
+            assert_eq!(aot.cycle(), 0);
+
+            jit.settle();
+            aot.settle();
+            assert_eq!(aot.read(y).unwrap(), jit.read(y).unwrap());
+            assert_eq!(aot.read(out_heavy).unwrap(), jit.read(out_heavy).unwrap());
+            assert_eq!(aot.read(out_fb).unwrap(), jit.read(out_fb).unwrap());
+            jit.commit().unwrap();
+            aot.commit().unwrap();
+            assert_eq!(jit.cycle(), 1);
+            assert_eq!(aot.cycle(), 1);
+        }
+    }
+
+    // Case 2: with_requests -> settle_requests() -> drive(same_val) must reject
+    // read(req_port) and commit(); then settle_requests() allows read(req_port) only
+    // and still rejects read(non_req_port) and commit(); then settle() allows all reads
+    // and commit(), matching JIT across both Requests and RequestsSame transitions.
+    {
+        let req_ports = [y];
+        let mut jit = JitStepper::with_requests(&design, &req_ports).unwrap();
+        // SAFETY: test-owned private temporary directory, trusted local compiler.
+        let mut aot =
+            unsafe { JitStepper::with_aot(&design, Some(&req_ports), cache.path()) }.unwrap();
+        for pre_full_settle in [false, true] {
+            for val in [0u64, 2] {
+                jit.restart();
+                aot.restart();
+                if pre_full_settle {
+                    jit.settle();
+                    aot.settle();
+                }
+                jit.settle_requests();
+                aot.settle_requests();
+                jit.drive(i, val).unwrap();
+                aot.drive(i, val).unwrap();
+                assert!(jit.read(y).is_err());
+                assert!(aot.read(y).is_err());
+                assert!(jit.commit().is_err());
+                assert!(aot.commit().is_err());
+                assert_eq!(jit.cycle(), 0);
+                assert_eq!(aot.cycle(), 0);
+
+                jit.settle_requests();
+                aot.settle_requests();
+                assert_eq!(aot.read(y).unwrap(), jit.read(y).unwrap());
+                assert!(jit.read(out_fb).is_err());
+                assert!(aot.read(out_fb).is_err());
+                assert!(jit.commit().is_err());
+                assert!(aot.commit().is_err());
+                assert_eq!(jit.cycle(), 0);
+                assert_eq!(aot.cycle(), 0);
+
+                jit.settle();
+                aot.settle();
+                assert_eq!(aot.read(y).unwrap(), jit.read(y).unwrap());
+                assert_eq!(aot.read(out_heavy).unwrap(), jit.read(out_heavy).unwrap());
+                assert_eq!(aot.read(out_fb).unwrap(), jit.read(out_fb).unwrap());
+                jit.commit().unwrap();
+                aot.commit().unwrap();
+                assert_eq!(jit.cycle(), 1);
+                assert_eq!(aot.cycle(), 1);
+            }
+        }
+    }
+
+    // Case 3: settle() -> drive(same_val) -> drive(different_ico_val) must reject
+    // read()/commit() before settle(), then settle() via syl_ico and match JIT.
+    {
+        let ico_cache = tempfile::tempdir().unwrap();
+        fs::set_permissions(ico_cache.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let mut jit = JitStepper::new(&design).unwrap();
+        // SAFETY: test-owned private temporary directory, trusted local compiler.
+        let mut aot = unsafe { JitStepper::with_aot(&design, None, ico_cache.path()) }.unwrap();
+
+        let entries: Vec<_> = fs::read_dir(ico_cache.path())
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        let model_c = fs::read_to_string(entries[0].path().join("model.c")).unwrap();
+        assert!(
+            model_c.contains("U syl_ico(U * __restrict p)"),
+            "expected syl_ico to be emitted for StateParity"
+        );
+
+        jit.settle();
+        aot.settle();
+        jit.drive(i, 2).unwrap();
+        aot.drive(i, 2).unwrap();
+        assert!(jit.read(out_fb).is_err());
+        assert!(aot.read(out_fb).is_err());
+        assert!(jit.commit().is_err());
+        assert!(aot.commit().is_err());
+
+        jit.drive(fb, 0x1234_5678).unwrap();
+        aot.drive(fb, 0x1234_5678).unwrap();
+        assert!(jit.read(out_fb).is_err());
+        assert!(aot.read(out_fb).is_err());
+        assert!(jit.commit().is_err());
+        assert!(aot.commit().is_err());
+        assert_eq!(aot.cycle(), 0);
+
+        jit.settle();
+        aot.settle();
+        assert_eq!(aot.read(y).unwrap(), jit.read(y).unwrap());
+        assert_eq!(aot.read(out_heavy).unwrap(), jit.read(out_heavy).unwrap());
+        assert_eq!(aot.read(out_fb).unwrap(), jit.read(out_fb).unwrap());
+        jit.commit().unwrap();
+        aot.commit().unwrap();
+        assert_eq!(aot.cycle(), jit.cycle());
     }
 }

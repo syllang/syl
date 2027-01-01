@@ -1,5 +1,9 @@
 //! Match jit_cpu/lower.rs. Only emit static identifiers and decimal numbers.
-//! Inputs are snapshotted before any RAM operation. Non-RAM stores occur last.
+//! Phases containing `Scatter` snapshot live inputs upfront before any RAM
+//! operation; `Scatter`-free phases emit late input loads at dominating use
+//! sites. Unconditional non-RAM outputs whose canonical alias roots are safe
+//! to publish early write back at the root definition; remaining outputs store
+//! at phase exit.
 use super::super::FastOp as Op;
 use crate::HwBinaryOp as B;
 use std::fmt::Write;

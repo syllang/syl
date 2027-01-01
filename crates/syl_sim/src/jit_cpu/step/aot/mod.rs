@@ -71,7 +71,8 @@ impl Library {
         if p.is_null() {
             return Err(invalid(format!("missing {symbol:?}")));
         }
-        // SAFETY: only the three uint64_t(uint64_t*) entry points are requested.
+        // SAFETY: only the phase uint64_t(uint64_t*) entry points
+        // (syl_requests, syl_full, syl_ico, syl_edge) are requested.
         Ok(unsafe { std::mem::transmute::<*mut libc::c_void, Phase>(p) })
     }
 }
@@ -160,7 +161,7 @@ fn try_ico_subset(
         let mut changes = false;
         for src in op.operands().into_iter().flatten() {
             changes |= dependent[src];
-            if Some(src) != dst && !defined[src] {
+            if !defined[src] {
                 stable[src] = false;
             }
         }
@@ -288,16 +289,21 @@ fn plan_ico(p: &FastProgram, outputs: &[u64], full_probe_len: usize) -> Option<I
     // When all inputs combined exceed the size budget (typically due to reset/boot
     // ports or disjoint input clusters), find the densest input cluster sharing a
     // compact combinational cone (< full_probe_len / 5) to keep total .text in L1I.
-    let taints: Vec<Vec<u64>> = all_inputs.iter().map(|&sig| taint_ops(p, sig)).collect();
+    const MAX_ICO_SEEDS: usize = 32;
     let max_ops = full_probe_len / 5;
     if max_ops == 0 {
         return None;
     }
+    let taints: Vec<Vec<u64>> = all_inputs.iter().map(|&sig| taint_ops(p, sig)).collect();
+    let mut seeds: Vec<usize> = (0..all_inputs.len())
+        .filter(|&i| bitset_count(&taints[i]) < max_ops)
+        .collect();
+    if seeds.len() > MAX_ICO_SEEDS {
+        seeds.sort_by_key(|&i| bitset_count(&taints[i]));
+        seeds.truncate(MAX_ICO_SEEDS);
+    }
     let mut best: Option<((usize, u32, std::cmp::Reverse<usize>), IcoPlan)> = None;
-    for seed in 0..all_inputs.len() {
-        if bitset_count(&taints[seed]) >= max_ops {
-            continue;
-        }
+    for &seed in &seeds {
         let mut union = taints[seed].clone();
         let mut picked = vec![false; all_inputs.len()];
         picked[seed] = true;
@@ -305,7 +311,7 @@ fn plan_ico(p: &FastProgram, outputs: &[u64], full_probe_len: usize) -> Option<I
         loop {
             let mut next_idx = None;
             let mut next_cnt = usize::MAX;
-            for j in 0..all_inputs.len() {
+            for &j in &seeds {
                 if picked[j] {
                     continue;
                 }
