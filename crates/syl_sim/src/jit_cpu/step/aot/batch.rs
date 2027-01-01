@@ -348,7 +348,6 @@ struct MemoPlan {
     offset: usize,
     total_words: usize,
     mode: MemoMode,
-    uses_resp: bool,
     keys: Vec<usize>,
     outputs: Vec<usize>,
     driven_keys: BTreeSet<usize>,
@@ -507,14 +506,6 @@ pub(super) fn plan_and_emit(
             })
             .collect();
         arms = plan.arms.clone();
-        #[cfg(feature = "aot-prefix")]
-        for (m_idx, memo) in plan.memos.iter().enumerate() {
-            for (i, &member) in memo.body.iter().enumerate() {
-                if member {
-                    in_memo_of[i] = Some(m_idx);
-                }
-            }
-        }
     } else {
         scopes = vec![BatchScope {
             active: true,
@@ -604,13 +595,39 @@ pub(super) fn plan_and_emit(
     }
 
     // Classify multi-region memos (direct pure-state vs staged pending_k).
+    // Only keep a memo when it has no response-dependent key and every key is
+    // already available at the top of `memo.home` where `emit_memo_check` runs.
+    // Any other memo (including every response-keyed memo) is dissolved back
+    // into inline FastOp emission so pre-probe / pre-check reads cannot see
+    // stale memo slots from the previous cycle.
     let driven_slots = b.driven_input_slots();
     #[cfg(feature = "aot-prefix")]
     let mut memo_plans: Vec<MemoPlan> = Vec::new();
     #[cfg(feature = "aot-prefix")]
     if let Some(plan) = full_plan {
-        for (m_idx, memo) in plan.memos.iter().enumerate() {
+        for (orig_m_idx, memo) in plan.memos.iter().enumerate() {
             let uses_resp = memo.keys.iter().any(|&k| resp_dep[k]);
+            if uses_resp {
+                continue;
+            }
+            let all_keys_available_at_home_top = memo.keys.iter().all(|&k| {
+                if k < first {
+                    return true;
+                }
+                let def_op = k - first;
+                if let Some(prev_plan_idx) = in_memo_of[def_op] {
+                    let prev = &memo_plans[prev_plan_idx];
+                    prev.outputs.contains(&k)
+                        && prev.home != memo.home
+                        && common_scope(&scopes, memo.home, prev.home) == prev.home
+                } else {
+                    let sc = final_scope[def_op];
+                    sc != memo.home && common_scope(&scopes, memo.home, sc) == sc
+                }
+            });
+            if !all_keys_available_at_home_top {
+                continue;
+            }
             let all_keys_pure_state = memo.keys.iter().all(|&k| {
                 k != 0
                     && k < first
@@ -631,13 +648,18 @@ pub(super) fn plan_and_emit(
             } else {
                 MemoMode::StagedInline
             };
+            let plan_idx = memo_plans.len();
+            for (i, &member) in memo.body.iter().enumerate() {
+                if member {
+                    in_memo_of[i] = Some(plan_idx);
+                }
+            }
             memo_plans.push(MemoPlan {
-                memo_idx: m_idx,
+                memo_idx: orig_m_idx,
                 home: memo.home,
                 offset: memo.offset,
                 total_words: memo.total_words(),
                 mode,
-                uses_resp,
                 keys: memo.keys.iter().copied().collect(),
                 outputs: memo.outputs.iter().copied().collect(),
                 driven_keys,
@@ -653,16 +675,6 @@ pub(super) fn plan_and_emit(
         }
         if resp_dep[first + i] {
             let mut sc = final_scope[i];
-            while sc != 0 {
-                scope_has_resp[sc] = true;
-                sc = scopes[sc].parent;
-            }
-        }
-    }
-    #[cfg(feature = "aot-prefix")]
-    for mp in &memo_plans {
-        if mp.uses_resp && mp.home != 0 {
-            let mut sc = mp.home;
             while sc != 0 {
                 scope_has_resp[sc] = true;
                 sc = scopes[sc].parent;
@@ -876,16 +888,12 @@ pub(super) fn plan_and_emit(
         sc.exit_loads.clear();
     }
     let mut pre_probe_loads: Vec<(usize, String)> = Vec::new();
-    #[allow(unused_mut)]
-    let mut post_probe_memo_loads: Vec<(usize, String)> = Vec::new();
 
     // 1) Raw non-driven live-ins (1..first excluding driven_slots).
     let mut input_home = vec![None::<usize>; first];
     let mut input_min_pos = vec![usize::MAX; first];
     #[allow(unused_mut)]
     let mut input_pre_memo = vec![false; first];
-    #[allow(unused_mut)]
-    let mut input_post_probe_memo = vec![false; first];
     let mut input_at_probe = vec![false; first];
     let mut input_at_exit = vec![false; first];
 
@@ -971,11 +979,7 @@ pub(super) fn plan_and_emit(
                 && let Some(home) = input_home[id]
             {
                 if mp.home == home {
-                    if home == 0 && mp.uses_resp {
-                        input_post_probe_memo[id] = true;
-                    } else {
-                        input_pre_memo[id] = true;
-                    }
+                    input_pre_memo[id] = true;
                 } else {
                     let mut cur_scope = mp.home;
                     let mut cur_pos = 0;
@@ -998,8 +1002,6 @@ pub(super) fn plan_and_emit(
             scopes[home].pre_memo_loads.push((id, load_expr));
         } else if home == 0 && input_at_probe[id] && input_min_pos[id] >= probe_insert_at {
             pre_probe_loads.push((id, load_expr));
-        } else if home == 0 && input_post_probe_memo[id] && input_min_pos[id] >= probe_insert_at {
-            post_probe_memo_loads.push((id, load_expr));
         } else if input_min_pos[id] < scopes[home].loads_at.len() {
             scopes[home].loads_at[input_min_pos[id]].push((id, load_expr));
         } else if home == 0 && input_at_exit[id] {
@@ -1039,8 +1041,9 @@ pub(super) fn plan_and_emit(
             }
         }
 
-        for m_idx in 0..memo_plans.len() {
-            let mp = &memo_plans[m_idx];
+        for plan_idx in 0..memo_plans.len() {
+            let mp = &memo_plans[plan_idx];
+            let orig_idx = mp.memo_idx;
             let key_len = mp.keys.len();
             let offset = mp.offset;
             let mode = mp.mode;
@@ -1050,7 +1053,7 @@ pub(super) fn plan_and_emit(
                 let load_expr = match mode {
                     MemoMode::Direct => format!("p[{}]", offset + rel),
                     MemoMode::StagedInline | MemoMode::StagedOutline => {
-                        format!("view_{m_idx}[{rel}]")
+                        format!("view_{orig_idx}[{rel}]")
                     }
                 };
                 let mut out_home: Option<usize> = None;
@@ -1059,7 +1062,7 @@ pub(super) fn plan_and_emit(
                     out_home = Some(out_home.map_or(s, |old| common_scope(&scopes, old, s)));
                 }
                 for (k, m2) in memo_plans.iter().enumerate() {
-                    if k != m_idx && m2.keys.contains(&out_id) {
+                    if k != plan_idx && m2.keys.contains(&out_id) {
                         out_home = Some(
                             out_home.map_or(m2.home, |old| common_scope(&scopes, old, m2.home)),
                         );
@@ -1074,7 +1077,6 @@ pub(super) fn plan_and_emit(
                     continue;
                 };
                 let mut needs_pre_memo = false;
-                let mut needs_post_probe_memo = false;
                 let mut out_min_pos = usize::MAX;
                 for &consumer in &op_consumers[out_id - first] {
                     let mut cur_scope = final_scope[consumer];
@@ -1086,13 +1088,9 @@ pub(super) fn plan_and_emit(
                     out_min_pos = out_min_pos.min(cur_pos);
                 }
                 for (k, m2) in memo_plans.iter().enumerate() {
-                    if k != m_idx && m2.keys.contains(&out_id) {
+                    if k != plan_idx && m2.keys.contains(&out_id) {
                         if m2.home == out_home {
-                            if out_home == 0 && m2.uses_resp {
-                                needs_post_probe_memo = true;
-                            } else {
-                                needs_pre_memo = true;
-                            }
+                            needs_pre_memo = true;
                         } else {
                             let mut cur_scope = m2.home;
                             let mut cur_pos = 0;
@@ -1108,12 +1106,10 @@ pub(super) fn plan_and_emit(
                     scopes[out_home].pre_memo_loads.push((out_id, load_expr));
                 } else if out_home == 0 && at_probe && out_min_pos >= probe_insert_at {
                     pre_probe_loads.push((out_id, load_expr));
-                } else if out_home == 0 && needs_post_probe_memo && out_min_pos >= probe_insert_at {
-                    post_probe_memo_loads.push((out_id, load_expr));
                 } else if out_min_pos < scopes[out_home].loads_at.len() {
                     scopes[out_home].loads_at[out_min_pos].push((out_id, load_expr));
                 } else {
-                    scopes[0].exit_loads.push((out_id, load_expr));
+                    scopes[out_home].exit_loads.push((out_id, load_expr));
                 }
             }
         }
@@ -1232,7 +1228,7 @@ static inline U syl_fold(U h, const U *w, unsigned n) {
     for (unsigned i=0;i<n;i++) h=((h<<7)|(h>>57)) ^ w[i];
     return h*0x9e3779b97f4a7c15ULL;
 }
-static inline U syl_ram_get(const uint8_t *ram, U off, U len, U n) {
+static __attribute__((section(".text.hot"))) inline U syl_ram_get(const uint8_t *ram, U off, U len, U n) {
     U v=0;
     if (__builtin_expect(off <= len - 8, 1)) {
         __builtin_memcpy(&v, ram + off, 8);
@@ -1307,7 +1303,16 @@ static inline __attribute__((always_inline)) uint32_t syl_run_core(
     )
     .unwrap();
     if b.ticks_div > 1 {
-        writeln!(out, "    U tick_r=start%{}ULL;", b.ticks_div).unwrap();
+        if b.ticks_div <= u32::MAX as u64 {
+            writeln!(
+                out,
+                "    unsigned tick_r=(unsigned)(start%{}ULL);",
+                b.ticks_div
+            )
+            .unwrap();
+        } else {
+            writeln!(out, "    U tick_r=start%{}ULL;", b.ticks_div).unwrap();
+        }
     }
     writeln!(
         out,
@@ -1371,9 +1376,39 @@ static inline __attribute__((always_inline)) uint32_t syl_run_core(
         writeln!(out, "        const U v{}=irq;", b.irq + 1).unwrap();
     }
 
-    // Helper to emit a memo hit/miss check block.
+    // Emission-time dominance tracking: every read of a kept memo output must
+    // be dominated by that memo's key-check & miss-update emission.
     #[cfg(feature = "aot-prefix")]
-    let emit_memo_check = |out: &mut String, mp: &MemoPlan| {
+    let mut out_owner: Vec<Option<usize>> = vec![None; first + n];
+    #[cfg(feature = "aot-prefix")]
+    for (plan_idx, mp) in memo_plans.iter().enumerate() {
+        for &out_id in &mp.outputs {
+            out_owner[out_id] = Some(plan_idx);
+        }
+    }
+    #[cfg(feature = "aot-prefix")]
+    let mut memo_checked: Vec<bool> = vec![false; memo_plans.len()];
+
+    #[cfg(feature = "aot-prefix")]
+    let check_id_dom = |id: usize, memo_checked: &[bool]| -> Result<(), RuntimeError> {
+        if let Some(p_idx) = out_owner[id]
+            && !memo_checked[p_idx]
+        {
+            return Err(reject("memo output read before memo check"));
+        }
+        Ok(())
+    };
+
+    // Helper to emit a memo hit/miss check block and verify key dominance.
+    #[cfg(feature = "aot-prefix")]
+    let emit_memo_check = |out: &mut String,
+                           plan_idx: usize,
+                           mp: &MemoPlan,
+                           memo_checked: &mut [bool]|
+     -> Result<(), RuntimeError> {
+        for &kid in &mp.keys {
+            check_id_dom(kid, memo_checked)?;
+        }
         match mp.mode {
             MemoMode::Direct => {
                 writeln!(out, "{{\nU *memo=p+{};", mp.offset).unwrap();
@@ -1413,6 +1448,8 @@ static inline __attribute__((always_inline)) uint32_t syl_run_core(
                 writeln!(out, "view_{}=pending_{};\n}}\n}}", mp.memo_idx, mp.memo_idx).unwrap();
             }
         }
+        memo_checked[plan_idx] = true;
+        Ok(())
     };
 
     // Recursive emitter for non-root cone guard scopes.
@@ -1426,8 +1463,17 @@ static inline __attribute__((always_inline)) uint32_t syl_run_core(
         expressions: &[String],
         in_memo_of: &[Option<usize>],
         #[cfg(feature = "aot-prefix")] memo_plans: &[MemoPlan],
-        #[cfg(feature = "aot-prefix")] emit_memo_check: &dyn Fn(&mut String, &MemoPlan),
-    ) {
+        #[cfg(feature = "aot-prefix")] out_owner: &[Option<usize>],
+        #[cfg(feature = "aot-prefix")] memo_checked: &mut [bool],
+        #[cfg(feature = "aot-prefix")] emit_memo_check: &dyn Fn(
+            &mut String,
+            usize,
+            &MemoPlan,
+            &mut [bool],
+        ) -> Result<(), RuntimeError>,
+    ) -> Result<(), RuntimeError> {
+        #[cfg(feature = "aot-prefix")]
+        let saved_checked = memo_checked.to_vec();
         let sc = &scopes[sid];
         if let Some(g) = &sc.gate {
             let test = if g.when_true { "!=" } else { "==" };
@@ -1440,17 +1486,29 @@ static inline __attribute__((always_inline)) uint32_t syl_run_core(
             .unwrap();
         }
         for (load_id, expr) in &sc.pre_memo_loads {
+            #[cfg(feature = "aot-prefix")]
+            if let Some(p_idx) = out_owner[*load_id]
+                && !memo_checked[p_idx]
+            {
+                return Err(reject("memo output read before memo check"));
+            }
             writeln!(out, "const U v{load_id}={expr};").unwrap();
         }
         #[cfg(feature = "aot-prefix")]
-        for mp in memo_plans {
+        for (plan_idx, mp) in memo_plans.iter().enumerate() {
             if mp.home == sid {
-                emit_memo_check(out, mp);
+                emit_memo_check(out, plan_idx, mp, memo_checked)?;
             }
         }
         for (pos, &op_idx) in sc.definitions.iter().enumerate() {
             if let Some(loads) = sc.loads_at.get(pos) {
                 for (load_id, expr) in loads {
+                    #[cfg(feature = "aot-prefix")]
+                    if let Some(p_idx) = out_owner[*load_id]
+                        && !memo_checked[p_idx]
+                    {
+                        return Err(reject("memo output read before memo check"));
+                    }
                     writeln!(out, "const U v{load_id}={expr};").unwrap();
                 }
             }
@@ -1470,8 +1528,12 @@ static inline __attribute__((always_inline)) uint32_t syl_run_core(
                         #[cfg(feature = "aot-prefix")]
                         memo_plans,
                         #[cfg(feature = "aot-prefix")]
+                        out_owner,
+                        #[cfg(feature = "aot-prefix")]
+                        memo_checked,
+                        #[cfg(feature = "aot-prefix")]
                         emit_memo_check,
-                    );
+                    )?;
                 }
             }
             let value = first + op_idx;
@@ -1483,29 +1545,45 @@ static inline __attribute__((always_inline)) uint32_t syl_run_core(
             writeln!(out, "{ty}v{value}={};", expressions[op_idx]).unwrap();
         }
         for (load_id, expr) in &sc.exit_loads {
+            #[cfg(feature = "aot-prefix")]
+            if let Some(p_idx) = out_owner[*load_id]
+                && !memo_checked[p_idx]
+            {
+                return Err(reject("memo output read before memo check"));
+            }
             writeln!(out, "const U v{load_id}={expr};").unwrap();
         }
         if sc.gate.is_some() {
             out.push_str("}\n");
         }
+        #[cfg(feature = "aot-prefix")]
+        memo_checked.copy_from_slice(&saved_checked);
+        Ok(())
     }
 
-    // Emit root scope 0 pre-memo loads and pre-probe root memos.
+    // Emit root scope 0 pre-memo loads and root memos.
     for (load_id, expr) in &scopes[0].pre_memo_loads {
+        #[cfg(feature = "aot-prefix")]
+        check_id_dom(*load_id, &memo_checked)?;
         writeln!(out, "const U v{load_id}={expr};").unwrap();
     }
     #[cfg(feature = "aot-prefix")]
-    for mp in &memo_plans {
-        if mp.home == 0 && !mp.uses_resp {
-            emit_memo_check(&mut out, mp);
+    for (plan_idx, mp) in memo_plans.iter().enumerate() {
+        if mp.home == 0 {
+            emit_memo_check(&mut out, plan_idx, mp, &mut memo_checked)?;
         }
     }
 
-    let emit_root_range = |out: &mut String, range: std::ops::Range<usize>| {
+    let emit_root_range = |out: &mut String,
+                           range: std::ops::Range<usize>,
+                           #[cfg(feature = "aot-prefix")] memo_checked: &mut [bool]|
+     -> Result<(), RuntimeError> {
         for pos in range {
             let op_idx = scopes[0].definitions[pos];
             if let Some(loads) = scopes[0].loads_at.get(pos) {
                 for (load_id, expr) in loads {
+                    #[cfg(feature = "aot-prefix")]
+                    check_id_dom(*load_id, memo_checked)?;
                     writeln!(out, "const U v{load_id}={expr};").unwrap();
                 }
             }
@@ -1525,19 +1603,35 @@ static inline __attribute__((always_inline)) uint32_t syl_run_core(
                         #[cfg(feature = "aot-prefix")]
                         &memo_plans,
                         #[cfg(feature = "aot-prefix")]
+                        &out_owner,
+                        #[cfg(feature = "aot-prefix")]
+                        memo_checked,
+                        #[cfg(feature = "aot-prefix")]
                         &emit_memo_check,
-                    );
+                    )?;
                 }
             }
             let value = first + op_idx;
             writeln!(out, "const U v{value}={};", expressions[op_idx]).unwrap();
         }
+        Ok(())
     };
 
     // Emit pre-probe root units `0..probe_insert_at`.
-    emit_root_range(&mut out, 0..probe_insert_at);
+    emit_root_range(
+        &mut out,
+        0..probe_insert_at,
+        #[cfg(feature = "aot-prefix")]
+        &mut memo_checked,
+    )?;
     for (load_id, expr) in &pre_probe_loads {
+        #[cfg(feature = "aot-prefix")]
+        check_id_dom(*load_id, &memo_checked)?;
         writeln!(out, "const U v{load_id}={expr};").unwrap();
+    }
+    #[cfg(feature = "aot-prefix")]
+    for &s in &b.request_slots() {
+        check_id_dom(final_ver[s], &memo_checked)?;
     }
 
     // Inline DRAM probe right after root unit `lo`.
@@ -1561,7 +1655,7 @@ static inline __attribute__((always_inline)) uint32_t syl_run_core(
     writeln!(out, "        const U off=addr - {}ULL;", b.dram_base).unwrap();
     writeln!(
         out,
-        "        if (__builtin_expect(valid && ((addr & (n - 1)) || off > len - n), 0)) {{ rc=1; break; }}"
+        "        if (valid && __builtin_expect(((addr & (n - 1)) || off > len - n), 0)) {{ rc=1; break; }}"
     )
     .unwrap();
     writeln!(
@@ -1578,21 +1672,27 @@ static inline __attribute__((always_inline)) uint32_t syl_run_core(
         writeln!(out, "        const U v{}=error;", b.mem_error + 1).unwrap();
     }
 
-    // Emit any post-probe root memos (response-keyed, always staged).
-    for (load_id, expr) in &post_probe_memo_loads {
+    // Emit post-probe root units `probe_insert_at..end` and root exit loads.
+    emit_root_range(
+        &mut out,
+        probe_insert_at..scopes[0].definitions.len(),
+        #[cfg(feature = "aot-prefix")]
+        &mut memo_checked,
+    )?;
+    for (load_id, expr) in &scopes[0].exit_loads {
+        #[cfg(feature = "aot-prefix")]
+        check_id_dom(*load_id, &memo_checked)?;
         writeln!(out, "const U v{load_id}={expr};").unwrap();
     }
     #[cfg(feature = "aot-prefix")]
-    for mp in &memo_plans {
-        if mp.home == 0 && mp.uses_resp {
-            emit_memo_check(&mut out, mp);
-        }
+    for &s in &b.observe_slots() {
+        check_id_dom(final_ver[s], &memo_checked)?;
     }
-
-    // Emit post-probe root units `probe_insert_at..end` and root exit loads.
-    emit_root_range(&mut out, probe_insert_at..scopes[0].definitions.len());
-    for (load_id, expr) in &scopes[0].exit_loads {
-        writeln!(out, "const U v{load_id}={expr};").unwrap();
+    #[cfg(feature = "aot-prefix")]
+    for (slot, &needed) in edge_inputs.iter().enumerate() {
+        if needed != 0 && low_published[slot] {
+            check_id_dom(final_ver[slot], &memo_checked)?;
+        }
     }
 
     // Acceptance gate: trap exits SlowBefore with zero side effects.
@@ -1658,6 +1758,13 @@ static inline __attribute__((always_inline)) uint32_t syl_run_core(
     writeln!(out, "        ++done;").unwrap();
     if b.ticks_div == 1 {
         writeln!(out, "        ++tick_q;").unwrap();
+    } else if b.ticks_div <= u32::MAX as u64 {
+        writeln!(
+            out,
+            "        if (++tick_r == {}U) {{ tick_r=0; ++tick_q; }}",
+            b.ticks_div
+        )
+        .unwrap();
     } else {
         writeln!(
             out,
@@ -1692,12 +1799,12 @@ static inline __attribute__((always_inline)) uint32_t syl_run_core(
     .unwrap();
     writeln!(out, "    return rc;\n}}\n#undef SYL_EVT").unwrap();
     out.push_str(
-        r#"static __attribute__((noinline, cold)) uint32_t syl_run_trace(
+        r#"static __attribute__((noinline, cold, section(".text.cold"))) uint32_t syl_run_trace(
  U * __restrict p, uint8_t * __restrict ram, U len, U * __restrict io,
  U budget, SylEventFn sink, void *ctx) {
     return syl_run_core(p, ram, len, io, budget, sink, ctx, 1);
 }
-__attribute__((visibility("default"))) uint32_t syl_run_v1(
+__attribute__((visibility("default"), aligned(64), section(".text.hot"))) uint32_t syl_run_v1(
  U * __restrict p, uint8_t * __restrict ram, U len, U * __restrict io,
  U budget, SylEventFn sink, void *ctx) {
     if (__builtin_expect(sink != 0, 0)) return syl_run_trace(p, ram, len, io, budget, sink, ctx);

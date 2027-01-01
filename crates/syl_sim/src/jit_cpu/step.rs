@@ -753,6 +753,18 @@ impl JitStepper {
     ///
     /// Leaves the stepper in `Dirty` state with `clock = 0` and last-driven inputs
     /// materialized in the plane whenever `progress.done > 0`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the stepper is poisoned or not in a clean `Dirty` AOT
+    /// batch state, if `budget` or `ram.len()` violates protocol preconditions,
+    /// or if `observer` returns `Err` (or panics).
+    ///
+    /// If `observer` fails on a cycle, DRAM writes for that cycle may already
+    /// have occurred. On observer failure the stepper is marked poisoned and
+    /// rejects all subsequent operations until [`Self::restart`] is called;
+    /// callers must also discard or reset their external `ram` buffer and
+    /// `totals`.
     pub fn run_batch_v1(
         &mut self,
         ram: &mut [u8],

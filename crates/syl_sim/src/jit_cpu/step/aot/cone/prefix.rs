@@ -861,20 +861,23 @@ impl Memo {
         1 + self.keys.len() + self.outputs.len()
     }
 
-    /// Emit a standalone `noinline, cold` helper function for large raw-keyed
-    /// memo regions so miss recomputation never bloats `syl_full`'s hot L1I
-    /// footprint or register allocation. Returns the number of cone guards emitted.
+    /// Emit a standalone `noinline` helper function for large raw-keyed memo
+    /// regions so miss recomputation never bloats `syl_full`'s hot L1I
+    /// footprint or register allocation. Narrow-key (`<= 4` keys) memos stay in
+    /// `.text.hot`; wide-key memos are placed in `.text.cold`. Returns the
+    /// number of cone guards emitted.
     pub(super) fn write_cold_helper(
         &self,
         c: &mut String,
         memo_idx: usize,
         plan: &Plan,
     ) -> usize {
-        writeln!(
-            c,
-            "static __attribute__((noinline, cold)) void syl_full_memo_{memo_idx}(U * __restrict p) {{"
-        )
-        .unwrap();
+        let attrs = if self.keys.len() <= 4 {
+            "static __attribute__((noinline, section(\".text.hot\")))"
+        } else {
+            "static __attribute__((noinline, cold, section(\".text.cold\")))"
+        };
+        writeln!(c, "{attrs} void syl_full_memo_{memo_idx}(U * __restrict p) {{").unwrap();
         c.push_str("const U v0=0;\n");
         for &id in &self.keys {
             writeln!(c, "const U v{id}=p[{}];", id - 1).unwrap();
@@ -884,8 +887,8 @@ impl Memo {
         guards
     }
 
-    /// Emit a standalone `noinline, cold` staged miss helper for batch mode
-    /// when a large raw-keyed memo region depends on driven inputs.
+    /// Emit a standalone `noinline` staged miss helper for batch mode when a
+    /// large raw-keyed memo region depends on driven inputs.
     pub(in super::super) fn write_staged_cold_helper(
         &self,
         c: &mut String,
@@ -893,9 +896,14 @@ impl Memo {
         plan: &Plan,
         driven_keys: &BTreeSet<usize>,
     ) -> usize {
+        let attrs = if self.keys.len() <= 4 {
+            "static __attribute__((noinline, section(\".text.hot\")))"
+        } else {
+            "static __attribute__((noinline, cold, section(\".text.cold\")))"
+        };
         write!(
             c,
-            "static __attribute__((noinline, cold)) void syl_batch_memo_{memo_idx}(const U * __restrict p, U * __restrict memo_out"
+            "{attrs} void syl_batch_memo_{memo_idx}(const U * __restrict p, U * __restrict memo_out"
         )
         .unwrap();
         for &id in &self.keys {

@@ -320,7 +320,7 @@ fn reset_fast_path_and_self_hold_gating_match_scalar() {
     let words = emit::phase_with_masks(&mut c, "syl_edge", &ops, &inputs, &outputs, &slot_masks);
     assert_eq!(words, 0);
     assert!(
-        c.contains("static __attribute__((noinline, cold)) U syl_edge_cold("),
+        c.contains("static __attribute__((noinline, cold, section(\".text.cold\"))) U syl_edge_cold("),
         "expected cold reset helper:\n{c}"
     );
     assert!(

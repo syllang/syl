@@ -264,8 +264,8 @@ fn multi_region_single_and_multi_key_memos_and_partial_invalidation() {
         "expected __builtin_expect on memo hit check:\n{source}"
     );
     assert!(
-        source.contains("static __attribute__((noinline, cold)) void syl_full_memo_"),
-        "expected outlined cold helper for 220-op region:\n{source}"
+        source.contains("static __attribute__((noinline, section(\".text.hot\"))) void syl_full_memo_"),
+        "expected outlined hot helper for narrow-key 220-op region:\n{source}"
     );
     // 1-key(3 words) + 2-key(4 words) + 4-key(6 words) = 13 words
     assert_eq!(words, 13, "unexpected memo words:\n{source}");

@@ -1357,12 +1357,13 @@ fn format_guard_expr_with(
 /// Returns `true` if emitted, or `false` to fall back to the generic emitter.
 pub(super) fn try_emit(
     c: &mut String,
+    attrs: &str,
     ops: &[Op],
     inputs: &[u64],
     outputs: &[u64],
     slot_masks: &[u64],
 ) -> bool {
-    emit_edge_core(c, ops, inputs, outputs, slot_masks, None, None)
+    emit_edge_core(c, attrs, ops, inputs, outputs, slot_masks, None, None)
 }
 
 /// Emit the inlined non-reset rising-edge body inside `syl_run_core`, directly
@@ -1379,6 +1380,7 @@ pub(super) fn emit_batch_edge(
 ) -> bool {
     emit_edge_core(
         c,
+        "",
         ops,
         inputs,
         outputs,
@@ -1388,8 +1390,10 @@ pub(super) fn emit_batch_edge(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_edge_core(
     c: &mut String,
+    attrs: &str,
     ops: &[Op],
     inputs: &[u64],
     outputs: &[u64],
@@ -1623,11 +1627,7 @@ fn emit_edge_core(
             emit::phase_helper(c, "syl_edge_cold", ops, inputs, outputs, slot_masks);
         }
 
-        writeln!(
-            c,
-            "__attribute__((visibility(\"default\"))) U syl_edge(U * __restrict p) {{"
-        )
-        .unwrap();
+        writeln!(c, "{attrs} U syl_edge(U * __restrict p) {{").unwrap();
         if let Some(rst) = rst_slot {
             writeln!(
                 c,

@@ -169,6 +169,10 @@ pub(super) fn format_comb_rhs(
     Some(res)
 }
 
+pub(super) const DEFAULT_PHASE_ATTRS: &str = "__attribute__((visibility(\"default\")))";
+pub(super) const COLD_PHASE_ATTRS: &str =
+    "__attribute__((visibility(\"default\"), section(\".text.cold\")))";
+
 #[cfg(test)]
 pub(super) fn phase(
     c: &mut String,
@@ -180,6 +184,7 @@ pub(super) fn phase(
     phase_with_masks(c, name, ops, inputs, outputs, &[])
 }
 
+#[cfg(test)]
 pub(super) fn phase_with_masks(
     c: &mut String,
     name: &str,
@@ -188,13 +193,35 @@ pub(super) fn phase_with_masks(
     outputs: &[u64],
     slot_masks: &[u64],
 ) -> usize {
-    if name == "syl_edge" && super::edge_opt::try_emit(c, ops, inputs, outputs, slot_masks) {
+    phase_with_masks_attrs(
+        c,
+        name,
+        DEFAULT_PHASE_ATTRS,
+        ops,
+        inputs,
+        outputs,
+        slot_masks,
+    )
+}
+
+pub(super) fn phase_with_masks_attrs(
+    c: &mut String,
+    name: &str,
+    attrs: &str,
+    ops: &[Op],
+    inputs: &[u64],
+    outputs: &[u64],
+    slot_masks: &[u64],
+) -> usize {
+    if name == "syl_edge"
+        && super::edge_opt::try_emit(c, attrs, ops, inputs, outputs, slot_masks)
+    {
         return 0;
     }
     emit_phase_inner(
         c,
         name,
-        "__attribute__((visibility(\"default\")))",
+        attrs,
         true,
         ops,
         inputs,
@@ -204,10 +231,31 @@ pub(super) fn phase_with_masks(
     )
 }
 
-#[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
+#[cfg(all(test, any(feature = "aot-cone", feature = "aot-prefix")))]
 pub(super) fn phase_with_masks_and_plan(
     c: &mut String,
     name: &str,
+    ops: &[Op],
+    inputs: &[u64],
+    outputs: &[u64],
+    slot_masks: &[u64],
+) -> (usize, Option<super::cone::Plan>) {
+    phase_with_masks_and_plan_attrs(
+        c,
+        name,
+        DEFAULT_PHASE_ATTRS,
+        ops,
+        inputs,
+        outputs,
+        slot_masks,
+    )
+}
+
+#[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
+pub(super) fn phase_with_masks_and_plan_attrs(
+    c: &mut String,
+    name: &str,
+    attrs: &str,
     ops: &[Op],
     inputs: &[u64],
     outputs: &[u64],
@@ -217,7 +265,7 @@ pub(super) fn phase_with_masks_and_plan(
     let memo_words = emit_phase_inner(
         c,
         name,
-        "__attribute__((visibility(\"default\")))",
+        attrs,
         true,
         ops,
         inputs,
@@ -239,7 +287,7 @@ pub(super) fn phase_helper(
     let _ = emit_phase_inner(
         c,
         name,
-        "static __attribute__((noinline, cold))",
+        "static __attribute__((noinline, cold, section(\".text.cold\")))",
         false,
         ops,
         inputs,

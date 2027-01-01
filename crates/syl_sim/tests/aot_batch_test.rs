@@ -539,3 +539,212 @@ fn batch_v1_handles_assertions_observer_error_and_rejects_bad_designs() {
     fused.restart();
     assert!(fused.drive(b.boot, DRAM_BASE).is_ok());
 }
+
+#[test]
+fn request_value_shared_with_response_memo_must_be_fresh() {
+    for depth in [40, 116] {
+        let source = mini_batch_cpu_source(None, false);
+        let mut source = source.split("    mem sram:").next().unwrap().to_owned();
+        source.push_str("    reg step: UInt<64> reset(rst, 0)\n    next step := step + 1\n");
+        source.push_str("    signal x: UInt<64>\n    x := (step xor 0x55) + 3\n");
+        source.push_str("    signal t0: UInt<64>\n    t0 := x xor mem_rdata\n");
+        for i in 1..depth {
+            source.push_str(&format!(
+                "    signal t{i}: UInt<64>\n    t{i} := (t{} + (t{} >> 2)) xor {}\n",
+                i - 1,
+                i - 1,
+                i * 11 + 5
+            ));
+        }
+        source.push_str(
+            "    mem_valid := 1\n    mem_store := 1\n    mem_addr := boot\n    mem_size := 3\n    mem_wdata := x\n",
+        );
+        source.push_str(&format!(
+            "    retire := 1\n    pc := step\n    insn := 3\n    rd := 0\n    data := t{}\n    mode := 0\n    trap := 0\n}}\n",
+            depth - 1
+        ));
+        let ir = workload::compile(&[("mini_batch", &source)]);
+        let design = SimDesign::lower(&ir, "MiniBatchCpu", &Default::default()).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        fs::set_permissions(cache.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+        let mut jit = JitStepper::new(&design).unwrap();
+        let b = binding_for(&jit);
+        // SAFETY: trusted compiler and private directory owned by the test.
+        let mut scalar_aot = unsafe { JitStepper::with_aot(&design, None, cache.path()) }.unwrap();
+        // SAFETY: trusted compiler and private directory owned by the test.
+        let mut fused = unsafe { JitStepper::with_aot_batch(&design, cache.path(), b) }.unwrap();
+        assert!(fused.has_aot_batch());
+
+        let mut ref_jit = ScalarState::new(3);
+        ref_jit.init_stepper(&mut jit, &b);
+        let mut ref_aot = ScalarState::new(3);
+        ref_aot.init_stepper(&mut scalar_aot, &b);
+        for c in 0..6 {
+            ref_jit.step_one(&mut jit, &b, c);
+            ref_aot.step_one(&mut scalar_aot, &b, c);
+        }
+        assert_eq!(dram_read(&ref_jit.ram, 0, 8), 87);
+        assert_eq!(dram_read(&ref_aot.ram, 0, 8), 87);
+        assert_eq!(ref_jit.totals, ref_aot.totals);
+
+        for trace in [false, true] {
+            for cap in [1u64, 2] {
+                fused.restart();
+                let mut st = ScalarState::new(3);
+                st.init_stepper(&mut fused, &b);
+                for c in 0..4 {
+                    st.step_one(&mut fused, &b, c);
+                }
+                let mut total_done = 0u64;
+                let mut sink = |w: &[u64], save: bool| -> io::Result<()> {
+                    st.events.push((w.to_vec(), save));
+                    Ok(())
+                };
+                for _ in 0..(2 / cap) {
+                    let progress = fused
+                        .run_batch_v1(
+                            &mut st.ram,
+                            &mut st.totals,
+                            3,
+                            cap,
+                            if trace { Some(&mut sink) } else { None },
+                        )
+                        .unwrap();
+                    assert_eq!(progress.done, cap);
+                    total_done += progress.done;
+                }
+                assert!(total_done >= 1);
+                assert_eq!(
+                    dram_read(&st.ram, 0, 8),
+                    87,
+                    "depth={depth}, cap={cap}, trace={trace}"
+                );
+                assert_eq!(st.ram, ref_jit.ram, "depth={depth}, cap={cap}, trace={trace}");
+                assert_eq!(
+                    st.totals, ref_jit.totals,
+                    "depth={depth}, cap={cap}, trace={trace}"
+                );
+                if trace {
+                    assert_eq!(
+                        st.events, ref_jit.events,
+                        "depth={depth}, cap={cap}, trace={trace}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn non_request_early_consumer_of_response_memo_intermediate_must_be_fresh() {
+    for depth in [40, 116] {
+        let source = mini_batch_cpu_source(None, false);
+        let mut source = source.split("    mem sram:").next().unwrap().to_owned();
+        source.push_str("    reg step: UInt<64> reset(rst, 0)\n");
+        source.push_str("    reg side_reg: UInt<64> reset(rst, 17)\n");
+        source.push_str("    next step := step + 1\n");
+        // Shared intermediate `x` is consumed by BOTH:
+        // 1) a response-keyed heavy cone (`t0..t{depth-1}` with keys `{step, mem_rdata}`)
+        // 2) a non-request root arithmetic/mux tree (`mid`) that feeds BOTH an edge
+        //    register (`side_reg`) and `mem_wdata` (not a direct Copy to mem_wdata).
+        source.push_str("    signal x: UInt<64>\n    x := (step xor 0x55) + 3\n");
+        source.push_str(
+            "    signal mid: UInt<64>\n\
+             mid := select priority {\n\
+               step[0] == 1 => ((x + 17) xor 0x33) + side_reg,\n\
+               default => ((x * 3) + 5) xor side_reg,\n\
+             }\n",
+        );
+        source.push_str("    next side_reg := (mid xor (step << 2)) + 1\n");
+        source.push_str("    signal t0: UInt<64>\n    t0 := x xor mem_rdata\n");
+        for i in 1..depth {
+            source.push_str(&format!(
+                "    signal t{i}: UInt<64>\n    t{i} := (t{} + (t{} >> 2)) xor {}\n",
+                i - 1,
+                i - 1,
+                i * 11 + 5
+            ));
+        }
+        source.push_str(
+            "    mem_valid := 1\n    mem_store := 1\n    mem_addr := boot + ((step and 7) << 3)\n    mem_size := 3\n    mem_wdata := mid + 1\n",
+        );
+        source.push_str(&format!(
+            "    retire := 1\n    pc := side_reg\n    insn := mid[31:0]\n    rd := 0\n    data := t{} xor mid\n    mode := 0\n    trap := 0\n}}\n",
+            depth - 1
+        ));
+
+        let ir = workload::compile(&[("mini_batch", &source)]);
+        let design = SimDesign::lower(&ir, "MiniBatchCpu", &Default::default()).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        fs::set_permissions(cache.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+        let mut jit = JitStepper::new(&design).unwrap();
+        let b = binding_for(&jit);
+        // SAFETY: trusted compiler and private directory owned by the test.
+        let mut scalar_aot = unsafe { JitStepper::with_aot(&design, None, cache.path()) }.unwrap();
+        // SAFETY: trusted compiler and private directory owned by the test.
+        let mut fused = unsafe { JitStepper::with_aot_batch(&design, cache.path(), b) }.unwrap();
+        assert!(fused.has_aot_batch());
+
+        let limit = 12u64;
+        let mut ref_jit = ScalarState::new(3);
+        ref_jit.init_stepper(&mut jit, &b);
+        let mut ref_aot = ScalarState::new(3);
+        ref_aot.init_stepper(&mut scalar_aot, &b);
+        for c in 0..limit {
+            ref_jit.step_one(&mut jit, &b, c);
+            ref_aot.step_one(&mut scalar_aot, &b, c);
+        }
+        assert_eq!(ref_jit.ram, ref_aot.ram);
+        assert_eq!(ref_jit.totals, ref_aot.totals);
+        jit.settle();
+        let expected_pc = jit.read(b.pc).unwrap();
+        let expected_data = jit.read(b.data).unwrap();
+
+        for trace in [false, true] {
+            for cap in [1u64, 2, 8] {
+                fused.restart();
+                let mut st = ScalarState::new(3);
+                st.init_stepper(&mut fused, &b);
+                for c in 0..4 {
+                    st.step_one(&mut fused, &b, c);
+                }
+                let mut c = 4u64;
+                while c < limit {
+                    let budget = (limit - c).min(cap);
+                    let progress = if trace {
+                        let events = &mut st.events;
+                        let mut sink = |w: &[u64], save: bool| -> io::Result<()> {
+                            events.push((w.to_vec(), save));
+                            Ok(())
+                        };
+                        fused
+                            .run_batch_v1(&mut st.ram, &mut st.totals, 3, budget, Some(&mut sink))
+                            .unwrap()
+                    } else {
+                        fused
+                            .run_batch_v1(&mut st.ram, &mut st.totals, 3, budget, None)
+                            .unwrap()
+                    };
+                    assert_eq!(progress.done, budget);
+                    c += progress.done;
+                }
+                assert_eq!(st.ram, ref_jit.ram, "depth={depth}, cap={cap}, trace={trace}");
+                assert_eq!(
+                    st.totals, ref_jit.totals,
+                    "depth={depth}, cap={cap}, trace={trace}"
+                );
+                if trace {
+                    assert_eq!(
+                        st.events, ref_jit.events,
+                        "depth={depth}, cap={cap}, trace={trace}"
+                    );
+                }
+                fused.settle();
+                assert_eq!(fused.read(b.pc).unwrap(), expected_pc);
+                assert_eq!(fused.read(b.data).unwrap(), expected_data);
+            }
+        }
+    }
+}

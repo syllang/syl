@@ -62,30 +62,35 @@ const THP_SLAB_SIZE: usize = 2 << 20;
 
 struct ThpSlab {
     ptr: *mut c_void,
-    base_vaddr: usize,
     max_end: usize,
     dli_fbase: usize,
+    exec_ranges: Vec<(usize, usize)>,
 }
 
 fn read_u16_le(bytes: &[u8], off: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(bytes.get(off..off + 2)?.try_into().ok()?))
+    let end = off.checked_add(2)?;
+    Some(u16::from_le_bytes(bytes.get(off..end)?.try_into().ok()?))
 }
 
 fn read_u32_le(bytes: &[u8], off: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(off..off + 4)?.try_into().ok()?))
+    let end = off.checked_add(4)?;
+    Some(u32::from_le_bytes(bytes.get(off..end)?.try_into().ok()?))
 }
 
 fn read_u64_le(bytes: &[u8], off: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(bytes.get(off..off + 8)?.try_into().ok()?))
+    let end = off.checked_add(8)?;
+    Some(u64::from_le_bytes(bytes.get(off..end)?.try_into().ok()?))
 }
 
 fn read_i64_le(bytes: &[u8], off: usize) -> Option<i64> {
-    Some(i64::from_le_bytes(bytes.get(off..off + 8)?.try_into().ok()?))
+    let end = off.checked_add(8)?;
+    Some(i64::from_le_bytes(bytes.get(off..end)?.try_into().ok()?))
 }
 
-/// Attempt to copy a relocation-free shared object into a single 2 MiB-aligned
-/// anonymous THP executable slab so physical hugepages eliminate 4KB L1I UTAG
-/// aliasing and ITLB misses. Returns `None` to fall back cleanly to `dlopen`.
+/// Attempt to copy a relocation-free, zero-based shared object into a single
+/// 2 MiB-aligned anonymous THP executable slab so physical hugepages eliminate
+/// 4KB L1I UTAG aliasing and ITLB misses. Returns `None` to fall back cleanly
+/// to `dlopen`.
 fn try_map_thp_slab(handle: *mut c_void, object: &[u8]) -> Option<ThpSlab> {
     if object.len() < 64 || &object[0..4] != b"\x7fELF" || object[4] != 2 || object[5] != 1 {
         return None;
@@ -107,8 +112,8 @@ fn try_map_thp_slab(handle: *mut c_void, object: &[u8]) -> Option<ThpSlab> {
         }
         for idx in 0..e_shnum {
             let off = e_shoff.checked_add(idx.checked_mul(e_shentsize)?)?;
-            let sh_type = read_u32_le(object, off + 4)?;
-            let sh_size = read_u64_le(object, off + 32)?;
+            let sh_type = read_u32_le(object, off.checked_add(4)?)?;
+            let sh_size = read_u64_le(object, off.checked_add(32)?)?;
             // SHT_RELA=4, SHT_REL=9, SHT_RELR=19
             if matches!(sh_type, 4 | 9 | 19) && sh_size > 0 {
                 return None;
@@ -117,13 +122,15 @@ fn try_map_thp_slab(handle: *mut c_void, object: &[u8]) -> Option<ThpSlab> {
     }
 
     let mut loads = Vec::new();
+    let mut exec_ranges = Vec::new();
     for idx in 0..e_phnum {
         let off = e_phoff.checked_add(idx.checked_mul(e_phentsize)?)?;
         let p_type = read_u32_le(object, off)?;
-        let p_offset = read_u64_le(object, off + 8)? as usize;
-        let p_vaddr = read_u64_le(object, off + 16)? as usize;
-        let p_filesz = read_u64_le(object, off + 32)? as usize;
-        let p_memsz = read_u64_le(object, off + 40)? as usize;
+        let p_flags = read_u32_le(object, off.checked_add(4)?)?;
+        let p_offset = read_u64_le(object, off.checked_add(8)?)? as usize;
+        let p_vaddr = read_u64_le(object, off.checked_add(16)?)? as usize;
+        let p_filesz = read_u64_le(object, off.checked_add(32)?)? as usize;
+        let p_memsz = read_u64_le(object, off.checked_add(40)?)? as usize;
         match p_type {
             // PT_LOAD
             1 => {
@@ -134,7 +141,11 @@ fn try_map_thp_slab(handle: *mut c_void, object: &[u8]) -> Option<ThpSlab> {
                 if file_end > object.len() {
                     return None;
                 }
+                let vaddr_file_end = p_vaddr.checked_add(p_filesz)?;
                 let vaddr_end = p_vaddr.checked_add(p_memsz)?;
+                if p_flags & 1 != 0 && p_filesz > 0 {
+                    exec_ranges.push((p_vaddr, vaddr_file_end));
+                }
                 loads.push((p_offset, p_vaddr, p_filesz, vaddr_end));
             }
             // PT_DYNAMIC
@@ -154,19 +165,22 @@ fn try_map_thp_slab(handle: *mut c_void, object: &[u8]) -> Option<ThpSlab> {
                     if matches!(d_tag, 7 | 12 | 17 | 23 | 25 | 36) {
                         return None;
                     }
-                    cur += 16;
+                    cur = cur.checked_add(16)?;
                 }
             }
             _ => {}
         }
     }
-    if loads.is_empty() {
+    if loads.is_empty() || exec_ranges.is_empty() {
         return None;
     }
 
     let base_vaddr = loads.iter().map(|&(_, v, _, _)| v).min()? & !4095usize;
+    if base_vaddr != 0 {
+        return None;
+    }
     let max_end = loads.iter().map(|&(_, _, _, e)| e).max()?;
-    if max_end.checked_sub(base_vaddr)? > THP_SLAB_SIZE {
+    if max_end > THP_SLAB_SIZE {
         return None;
     }
 
@@ -183,7 +197,11 @@ fn try_map_thp_slab(handle: *mut c_void, object: &[u8]) -> Option<ThpSlab> {
     }
     let dli_fbase = info.dli_fbase as usize;
     let probe_vaddr = (probe_sym as usize).checked_sub(dli_fbase)?;
-    if probe_vaddr < base_vaddr || probe_vaddr >= max_end {
+    if probe_vaddr >= max_end
+        || !exec_ranges
+            .iter()
+            .any(|&(lo, hi)| probe_vaddr >= lo && probe_vaddr < hi)
+    {
         return None;
     }
 
@@ -224,12 +242,12 @@ fn try_map_thp_slab(handle: *mut c_void, object: &[u8]) -> Option<ThpSlab> {
         if p_filesz == 0 {
             continue;
         }
-        let dst_off = p_vaddr - base_vaddr;
-        // SAFETY: `dst_off + p_filesz <= THP_SLAB_SIZE` and `p_offset + p_filesz <= object.len()`.
+        // SAFETY: `base_vaddr == 0`, `p_vaddr + p_filesz <= max_end <= THP_SLAB_SIZE`,
+        // and `p_offset + p_filesz <= object.len()`.
         unsafe {
             std::ptr::copy_nonoverlapping(
                 object.as_ptr().add(p_offset),
-                (slab as *mut u8).add(dst_off),
+                (slab as *mut u8).add(p_vaddr),
                 p_filesz,
             );
         }
@@ -243,9 +261,9 @@ fn try_map_thp_slab(handle: *mut c_void, object: &[u8]) -> Option<ThpSlab> {
     }
     Some(ThpSlab {
         ptr: slab,
-        base_vaddr,
         max_end,
         dli_fbase,
+        exec_ranges,
     })
 }
 
@@ -275,10 +293,13 @@ impl Library {
         }
         if let Some(slab) = &self.slab
             && let Some(vaddr) = (p as usize).checked_sub(slab.dli_fbase)
-            && vaddr >= slab.base_vaddr
             && vaddr < slab.max_end
+            && slab
+                .exec_ranges
+                .iter()
+                .any(|&(lo, hi)| vaddr >= lo && vaddr < hi)
         {
-            return Ok((slab.ptr as usize + (vaddr - slab.base_vaddr)) as *mut c_void);
+            return Ok((slab.ptr as usize + vaddr) as *mut c_void);
         }
         Ok(p)
     }
@@ -617,9 +638,22 @@ pub(super) fn compile(
         }
         (ops, inputs)
     };
+    let phase_attrs = if batch_binding.is_some() {
+        emit::COLD_PHASE_ATTRS
+    } else {
+        emit::DEFAULT_PHASE_ATTRS
+    };
     if let Some(words) = requests {
         let (ops, inputs) = trace_comb(words);
-        emit::phase_with_masks(&mut source, "syl_requests", &ops, &inputs, words, &slot_masks);
+        emit::phase_with_masks_attrs(
+            &mut source,
+            "syl_requests",
+            phase_attrs,
+            &ops,
+            &inputs,
+            words,
+            &slot_masks,
+        );
     }
     let full_probe_len = liveness::trace(p.comb.iter(), &mut outputs.to_vec()).len();
     let ico_plan = plan_ico(p, outputs, full_probe_len);
@@ -628,36 +662,40 @@ pub(super) fn compile(
         .map_or(outputs, |plan| plan.full_outputs.as_slice());
     let (full_ops, full_inputs) = trace_comb(full_outputs);
     #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
-    let (memo_words, full_plan) = emit::phase_with_masks_and_plan(
+    let (memo_words, full_plan) = emit::phase_with_masks_and_plan_attrs(
         &mut source,
         "syl_full",
+        phase_attrs,
         &full_ops,
         &full_inputs,
         full_outputs,
         &slot_masks,
     );
     #[cfg(not(any(feature = "aot-cone", feature = "aot-prefix")))]
-    let memo_words = emit::phase_with_masks(
+    let memo_words = emit::phase_with_masks_attrs(
         &mut source,
         "syl_full",
+        phase_attrs,
         &full_ops,
         &full_inputs,
         full_outputs,
         &slot_masks,
     );
     if let Some(ref plan) = ico_plan {
-        emit::phase_with_masks(
+        emit::phase_with_masks_attrs(
             &mut source,
             "syl_ico",
+            phase_attrs,
             &plan.ops,
             &plan.inputs,
             &plan.tainted_outputs,
             &slot_masks,
         );
     }
-    emit::phase_with_masks(
+    emit::phase_with_masks_attrs(
         &mut source,
         "syl_edge",
+        phase_attrs,
         edge_ops,
         edge_inputs,
         state,
@@ -753,17 +791,20 @@ fn load(dir: &Path, source: &str) -> Result<(Library, usize), RuntimeError> {
         return Err(invalid("AOT artifact mismatch"));
     }
     let sections = output(Command::new("/usr/bin/size").arg("-A").arg(&so))?;
-    let bytes = sections
+    let bytes: usize = sections
         .lines()
-        .find_map(|line| {
+        .filter_map(|line| {
             let mut f = line.split_whitespace();
-            if f.next()? != ".text" {
+            let name = f.next()?;
+            if name != ".text" && !name.starts_with(".text.") {
                 return None;
             }
             f.next()?.parse::<usize>().ok()
         })
-        .filter(|&n| n > 0)
-        .ok_or_else(|| invalid("missing .text"))?;
+        .sum();
+    if bytes == 0 {
+        return Err(invalid("missing .text"));
+    }
     let name = CString::new(so.as_os_str().as_encoded_bytes()).map_err(invalid)?;
     // SAFETY: generated artifact in a trusted cache with local compiler and source.
     let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_LOCAL | libc::RTLD_NOW) };
