@@ -1,0 +1,993 @@
+{
+  "schema_version": 1,
+  "commit": "ef576a1dbe03a3420f0b86cf5ef4e91bd53b78cb",
+  "design": {
+    "top": "cores.privileged.system.SystemCore",
+    "isa": "RV64GC",
+    "params": {
+      "EXT": false,
+      "F": false,
+      "D": false
+    },
+    "subsystems": [
+      "Sv39 MMU",
+      "PMP",
+      "CLINT",
+      "UART",
+      "SimpleBus"
+    ],
+    "dram_mib": 64,
+    "dram_base": "0x80000000",
+    "rtl_profile": "w4",
+    "two_state_init": "zero",
+    "assertions": true
+  },
+  "host": {
+    "cpu": "AMD Ryzen 9 7950X 16-Core Processor",
+    "microarchitecture": "Zen 4 (znver4)",
+    "l1i_kib": 32,
+    "l1d_kib": 32,
+    "l2_kib": 1024,
+    "os": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+    "pinned_cpu": 11,
+    "idle_smt_sibling": 27,
+    "harness_cpu": 13,
+    "pmu_multiplexing_run_pct": 100.0
+  },
+  "toolchains": {
+    "syl": {
+      "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+      "rustflags": "-C target-cpu=native",
+      "aot_cc": "clang version 22.1.8",
+      "aot_cflags": "-std=gnu11 -O3 -march=native -fPIC -shared -fno-plt -fno-semantic-interposition -fno-stack-protector -nostdlib -fvisibility=hidden",
+      "engine": "cpu-aot",
+      "phase": "full",
+      "batch_kernel": "syl_run_v1",
+      "rx_slab": "2 MiB anonymous MADV_HUGEPAGE"
+    },
+    "verilator": {
+      "version": "Verilator 5.052 2026-09-05 rev v5.052",
+      "flags": "--threads 1 --assert -O3 --x-initial 0 --x-assign 0",
+      "cxx": "g++ (GCC) 16.2.1 20260810",
+      "cxxflags": "-O3 -march=native -std=c++17",
+      "pgo": "two-stage (-fprofile-generate / -fprofile-use) trained on independent Linux boot"
+    }
+  },
+  "primary": {
+    "true": {
+      "workload": {
+        "cache": true,
+        "cycles": 104366159,
+        "retired": 18658585,
+        "traps": 5412,
+        "bus_ops": 15747769,
+        "bus_writes": 1931214,
+        "compare_events": 10470598,
+        "checksum": 17591242805629453572,
+        "terminal_pc": "0x80000144",
+        "shutdown_code": "0x5555",
+        "uart_bytes": 620
+      },
+      "detail_verification": {
+        "passed": true,
+        "byte_identical_files": [
+          "events.bin",
+          "traps.bin",
+          "chunks.txt",
+          "raw.bin",
+          "uart.bin"
+        ],
+        "nonempty_raw_window_cross_check_cycles": 65568
+      },
+      "compilation_and_footprint": {
+        "syl_aot_cold_ms": 886.504,
+        "syl_compile_cold_total_ms": 1607.525,
+        "syl_aot_warm_cache_hit_ms": 135.186,
+        "syl_text_bytes": 80322,
+        "syl_text_hot_bytes": 24245,
+        "syl_text_hot_span_bytes": 24305,
+        "syl_text_hot_kib": 23.68,
+        "syl_run_v1_bytes": 19852,
+        "syl_full_memo_0_bytes": 4296,
+        "syl_ram_get_bytes": 97,
+        "verilator_pgo_build_ms": 92010.432,
+        "verilator_o3_build_ms": 12403.857,
+        "verilator_text_bytes": 281771
+      },
+      "summary": {
+        "pairs": 7,
+        "verilator_median_s": 35.679145,
+        "syl_median_s": 14.213374,
+        "verilator_median_mcycles_s": 2.9251,
+        "syl_median_mcycles_s": 7.3428,
+        "speedup_median": 2.507532,
+        "speedup_min": 2.483164,
+        "speedup_max": 2.535625
+      },
+      "pmu_calibrated_summary": {
+        "verilator": {
+          "representative_core_pair": 1,
+          "mem_pair": 6,
+          "instructions_per_cycle": 6514.1377,
+          "cpu_cycles_per_cycle": 1812.7554,
+          "ipc": 3.5935,
+          "branch_instructions_per_cycle": 532.083,
+          "branch_misses_per_cycle": 1.2246,
+          "branch_misses_per_cycle_core_median": 1.2266,
+          "l2_references_per_cycle_core_median": 18.3173,
+          "l1i_misses_per_cycle": 0.2658,
+          "l1d_misses_per_cycle": 0.1384,
+          "l1i_accesses_per_cycle": 686.7674,
+          "l1d_accesses_per_cycle": 1952.441
+        },
+        "syl": {
+          "representative_core_pair": 1,
+          "mem_pair": 6,
+          "instructions_per_cycle": 3082.7422,
+          "cpu_cycles_per_cycle": 716.5456,
+          "ipc": 4.3022,
+          "branch_instructions_per_cycle": 84.0708,
+          "branch_misses_per_cycle": 0.2984,
+          "branch_misses_per_cycle_core_median": 0.2989,
+          "l2_references_per_cycle_core_median": 1.1895,
+          "l1i_misses_per_cycle": 0.0056,
+          "l1d_misses_per_cycle": 0.5502,
+          "l1i_accesses_per_cycle": 54.7933,
+          "l1d_accesses_per_cycle": 1155.1259
+        }
+      },
+      "pairs": [
+        {
+          "pair": 0,
+          "order": [
+            "verilator",
+            "syl"
+          ],
+          "pmu_mode": "core",
+          "verilator": {
+            "hot_ns": 35881471705,
+            "wall_ns": 35907196818,
+            "mcycles_s": 2.9086,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6514.1377,
+              "cpu_cycles_per_cycle": 1814.0614,
+              "ipc": 3.5909,
+              "branch_instructions_per_cycle": 532.083,
+              "branch_misses_per_cycle": 1.2307,
+              "l2_references_per_cycle": 18.3284
+            }
+          },
+          "syl": {
+            "hot_ns": 14213373857,
+            "wall_ns": 15088810762,
+            "mcycles_s": 7.3428,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3082.739,
+              "cpu_cycles_per_cycle": 715.9044,
+              "ipc": 4.3061,
+              "branch_instructions_per_cycle": 84.0697,
+              "branch_misses_per_cycle": 0.3009,
+              "l2_references_per_cycle": 0.8625
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.524487
+        },
+        {
+          "pair": 1,
+          "order": [
+            "syl",
+            "verilator"
+          ],
+          "pmu_mode": "core",
+          "verilator": {
+            "hot_ns": 35805217101,
+            "wall_ns": 35827329262,
+            "mcycles_s": 2.9148,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6514.1377,
+              "cpu_cycles_per_cycle": 1812.7554,
+              "ipc": 3.5935,
+              "branch_instructions_per_cycle": 532.083,
+              "branch_misses_per_cycle": 1.2246,
+              "l2_references_per_cycle": 18.2532
+            }
+          },
+          "syl": {
+            "hot_ns": 14226347884,
+            "wall_ns": 15090878469,
+            "mcycles_s": 7.3361,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3082.7422,
+              "cpu_cycles_per_cycle": 716.5456,
+              "ipc": 4.3022,
+              "branch_instructions_per_cycle": 84.0708,
+              "branch_misses_per_cycle": 0.2984,
+              "l2_references_per_cycle": 2.02
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.516824
+        },
+        {
+          "pair": 2,
+          "order": [
+            "verilator",
+            "syl"
+          ],
+          "pmu_mode": "core",
+          "verilator": {
+            "hot_ns": 35579168587,
+            "wall_ns": 35601435300,
+            "mcycles_s": 2.9334,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6514.1377,
+              "cpu_cycles_per_cycle": 1799.0183,
+              "ipc": 3.6209,
+              "branch_instructions_per_cycle": 532.083,
+              "branch_misses_per_cycle": 1.227,
+              "l2_references_per_cycle": 18.5991
+            }
+          },
+          "syl": {
+            "hot_ns": 14328157287,
+            "wall_ns": 15192318916,
+            "mcycles_s": 7.284,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3082.7354,
+              "cpu_cycles_per_cycle": 722.0768,
+              "ipc": 4.2693,
+              "branch_instructions_per_cycle": 84.0678,
+              "branch_misses_per_cycle": 0.3024,
+              "l2_references_per_cycle": 1.7349
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.483164
+        },
+        {
+          "pair": 3,
+          "order": [
+            "syl",
+            "verilator"
+          ],
+          "pmu_mode": "core",
+          "verilator": {
+            "hot_ns": 35821431271,
+            "wall_ns": 35842074415,
+            "mcycles_s": 2.9135,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6514.1377,
+              "cpu_cycles_per_cycle": 1814.0011,
+              "ipc": 3.591,
+              "branch_instructions_per_cycle": 532.083,
+              "branch_misses_per_cycle": 1.2262,
+              "l2_references_per_cycle": 18.3314
+            }
+          },
+          "syl": {
+            "hot_ns": 14127256639,
+            "wall_ns": 14990366241,
+            "mcycles_s": 7.3876,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3082.7522,
+              "cpu_cycles_per_cycle": 712.2936,
+              "ipc": 4.3279,
+              "branch_instructions_per_cycle": 84.0726,
+              "branch_misses_per_cycle": 0.2967,
+              "l2_references_per_cycle": 1.1103
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.535625
+        },
+        {
+          "pair": 4,
+          "order": [
+            "verilator",
+            "syl"
+          ],
+          "pmu_mode": "core",
+          "verilator": {
+            "hot_ns": 35414431758,
+            "wall_ns": 35435228833,
+            "mcycles_s": 2.947,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6514.1377,
+              "cpu_cycles_per_cycle": 1793.4276,
+              "ipc": 3.6322,
+              "branch_instructions_per_cycle": 532.0829,
+              "branch_misses_per_cycle": 1.223,
+              "l2_references_per_cycle": 18.2245
+            }
+          },
+          "syl": {
+            "hot_ns": 14194419388,
+            "wall_ns": 15051864659,
+            "mcycles_s": 7.3526,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3082.7321,
+              "cpu_cycles_per_cycle": 715.3445,
+              "ipc": 4.3094,
+              "branch_instructions_per_cycle": 84.0681,
+              "branch_misses_per_cycle": 0.2994,
+              "l2_references_per_cycle": 1.2687
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.494955
+        },
+        {
+          "pair": 5,
+          "order": [
+            "syl",
+            "verilator"
+          ],
+          "pmu_mode": "core",
+          "verilator": {
+            "hot_ns": 35679144911,
+            "wall_ns": 35705991931,
+            "mcycles_s": 2.9251,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6514.1377,
+              "cpu_cycles_per_cycle": 1807.1078,
+              "ipc": 3.6047,
+              "branch_instructions_per_cycle": 532.083,
+              "branch_misses_per_cycle": 1.2278,
+              "l2_references_per_cycle": 18.3062
+            }
+          },
+          "syl": {
+            "hot_ns": 14257729131,
+            "wall_ns": 15119945386,
+            "mcycles_s": 7.32,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3082.7344,
+              "cpu_cycles_per_cycle": 718.9028,
+              "ipc": 4.2881,
+              "branch_instructions_per_cycle": 84.068,
+              "branch_misses_per_cycle": 0.298,
+              "l2_references_per_cycle": 0.8637
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.502442
+        },
+        {
+          "pair": 6,
+          "order": [
+            "verilator",
+            "syl"
+          ],
+          "pmu_mode": "mem",
+          "verilator": {
+            "hot_ns": 35548513803,
+            "wall_ns": 35573008553,
+            "mcycles_s": 2.9359,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6514.1377,
+              "cpu_cycles_per_cycle": 1800.2103,
+              "ipc": 3.6185,
+              "l1i_misses_per_cycle": 0.2658,
+              "l1d_misses_per_cycle": 0.1384,
+              "l1i_accesses_per_cycle": 686.7674,
+              "l1d_accesses_per_cycle": 1952.441
+            }
+          },
+          "syl": {
+            "hot_ns": 14176694893,
+            "wall_ns": 15036583938,
+            "mcycles_s": 7.3618,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3082.7317,
+              "cpu_cycles_per_cycle": 713.8155,
+              "ipc": 4.3187,
+              "l1i_misses_per_cycle": 0.0056,
+              "l1d_misses_per_cycle": 0.5502,
+              "l1i_accesses_per_cycle": 54.7933,
+              "l1d_accesses_per_cycle": 1155.1259
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.507532
+        }
+      ]
+    },
+    "false": {
+      "workload": {
+        "cache": false,
+        "cycles": 85931043,
+        "retired": 19152409,
+        "traps": 5283,
+        "bus_ops": 28432430,
+        "bus_writes": 2692456,
+        "compare_events": 8599196,
+        "checksum": 15696954772455535471,
+        "terminal_pc": "0x80000144",
+        "shutdown_code": "0x5555",
+        "uart_bytes": 620
+      },
+      "detail_verification": {
+        "passed": true,
+        "byte_identical_files": [
+          "events.bin",
+          "traps.bin",
+          "chunks.txt",
+          "raw.bin",
+          "uart.bin"
+        ],
+        "nonempty_raw_window_cross_check_cycles": 65568
+      },
+      "compilation_and_footprint": {
+        "syl_aot_cold_ms": 879.815,
+        "syl_compile_cold_total_ms": 1600.463,
+        "syl_aot_warm_cache_hit_ms": 124.277,
+        "syl_text_bytes": 78648,
+        "syl_text_hot_bytes": 23836,
+        "syl_text_hot_span_bytes": 23905,
+        "syl_text_hot_kib": 23.28,
+        "syl_run_v1_bytes": 19443,
+        "syl_full_memo_0_bytes": 4296,
+        "syl_ram_get_bytes": 97,
+        "verilator_pgo_build_ms": 84759.694,
+        "verilator_o3_build_ms": 12427.112,
+        "verilator_text_bytes": 280691
+      },
+      "summary": {
+        "pairs": 7,
+        "verilator_median_s": 29.280321,
+        "syl_median_s": 11.480629,
+        "verilator_median_mcycles_s": 2.9348,
+        "syl_median_mcycles_s": 7.4849,
+        "speedup_median": 2.558716,
+        "speedup_min": 2.541158,
+        "speedup_max": 2.570295
+      },
+      "pmu_calibrated_summary": {
+        "verilator": {
+          "representative_core_pair": 0,
+          "mem_pair": 6,
+          "instructions_per_cycle": 6628.6559,
+          "cpu_cycles_per_cycle": 1797.0555,
+          "ipc": 3.6886,
+          "branch_instructions_per_cycle": 552.1428,
+          "branch_misses_per_cycle": 1.0213,
+          "branch_misses_per_cycle_core_median": 1.0246,
+          "l2_references_per_cycle_core_median": 33.0207,
+          "l1i_misses_per_cycle": 0.5016,
+          "l1d_misses_per_cycle": 0.1177,
+          "l1i_accesses_per_cycle": 660.7339,
+          "l1d_accesses_per_cycle": 2004.5485
+        },
+        "syl": {
+          "representative_core_pair": 0,
+          "mem_pair": 6,
+          "instructions_per_cycle": 3016.6682,
+          "cpu_cycles_per_cycle": 702.7065,
+          "ipc": 4.2929,
+          "branch_instructions_per_cycle": 84.0553,
+          "branch_misses_per_cycle": 0.2533,
+          "branch_misses_per_cycle_core_median": 0.2528,
+          "l2_references_per_cycle_core_median": 1.115,
+          "l1i_misses_per_cycle": 0.0058,
+          "l1d_misses_per_cycle": 5.4981,
+          "l1i_accesses_per_cycle": 70.0028,
+          "l1d_accesses_per_cycle": 1114.582
+        }
+      },
+      "pairs": [
+        {
+          "pair": 0,
+          "order": [
+            "verilator",
+            "syl"
+          ],
+          "pmu_mode": "core",
+          "verilator": {
+            "hot_ns": 29235386766,
+            "wall_ns": 29260550148,
+            "mcycles_s": 2.9393,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6628.6559,
+              "cpu_cycles_per_cycle": 1797.0555,
+              "ipc": 3.6886,
+              "branch_instructions_per_cycle": 552.1428,
+              "branch_misses_per_cycle": 1.0213,
+              "l2_references_per_cycle": 32.9984
+            }
+          },
+          "syl": {
+            "hot_ns": 11480628656,
+            "wall_ns": 12347641730,
+            "mcycles_s": 7.4849,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3016.6682,
+              "cpu_cycles_per_cycle": 702.7065,
+              "ipc": 4.2929,
+              "branch_instructions_per_cycle": 84.0553,
+              "branch_misses_per_cycle": 0.2533,
+              "l2_references_per_cycle": 0.9724
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.546497
+        },
+        {
+          "pair": 1,
+          "order": [
+            "syl",
+            "verilator"
+          ],
+          "pmu_mode": "core",
+          "verilator": {
+            "hot_ns": 29170137227,
+            "wall_ns": 29193372197,
+            "mcycles_s": 2.9459,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6628.6559,
+              "cpu_cycles_per_cycle": 1793.6806,
+              "ipc": 3.6956,
+              "branch_instructions_per_cycle": 552.1428,
+              "branch_misses_per_cycle": 1.0172,
+              "l2_references_per_cycle": 32.9913
+            }
+          },
+          "syl": {
+            "hot_ns": 11436714858,
+            "wall_ns": 12306487911,
+            "mcycles_s": 7.5136,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3016.667,
+              "cpu_cycles_per_cycle": 700.4022,
+              "ipc": 4.307,
+              "branch_instructions_per_cycle": 84.0551,
+              "branch_misses_per_cycle": 0.253,
+              "l2_references_per_cycle": 1.1525
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.55057
+        },
+        {
+          "pair": 2,
+          "order": [
+            "verilator",
+            "syl"
+          ],
+          "pmu_mode": "core",
+          "verilator": {
+            "hot_ns": 29451756967,
+            "wall_ns": 29476866096,
+            "mcycles_s": 2.9177,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6628.656,
+              "cpu_cycles_per_cycle": 1810.2995,
+              "ipc": 3.6616,
+              "branch_instructions_per_cycle": 552.1428,
+              "branch_misses_per_cycle": 1.0285,
+              "l2_references_per_cycle": 33.0673
+            }
+          },
+          "syl": {
+            "hot_ns": 11510367745,
+            "wall_ns": 12352663391,
+            "mcycles_s": 7.4655,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3016.6536,
+              "cpu_cycles_per_cycle": 703.6488,
+              "ipc": 4.2872,
+              "branch_instructions_per_cycle": 84.0515,
+              "branch_misses_per_cycle": 0.2533,
+              "l2_references_per_cycle": 1.4536
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.558716
+        },
+        {
+          "pair": 3,
+          "order": [
+            "syl",
+            "verilator"
+          ],
+          "pmu_mode": "core",
+          "verilator": {
+            "hot_ns": 29516142067,
+            "wall_ns": 29547091956,
+            "mcycles_s": 2.9113,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6628.656,
+              "cpu_cycles_per_cycle": 1815.0738,
+              "ipc": 3.652,
+              "branch_instructions_per_cycle": 552.1429,
+              "branch_misses_per_cycle": 1.0245,
+              "l2_references_per_cycle": 33.094
+            }
+          },
+          "syl": {
+            "hot_ns": 11483562416,
+            "wall_ns": 12348613563,
+            "mcycles_s": 7.483,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3016.6845,
+              "cpu_cycles_per_cycle": 703.0065,
+              "ipc": 4.2911,
+              "branch_instructions_per_cycle": 84.0586,
+              "branch_misses_per_cycle": 0.2526,
+              "l2_references_per_cycle": 1.0403
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.570295
+        },
+        {
+          "pair": 4,
+          "order": [
+            "verilator",
+            "syl"
+          ],
+          "pmu_mode": "core",
+          "verilator": {
+            "hot_ns": 29323929310,
+            "wall_ns": 29356410591,
+            "mcycles_s": 2.9304,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6628.656,
+              "cpu_cycles_per_cycle": 1802.8705,
+              "ipc": 3.6767,
+              "branch_instructions_per_cycle": 552.1429,
+              "branch_misses_per_cycle": 1.0249,
+              "l2_references_per_cycle": 33.0431
+            }
+          },
+          "syl": {
+            "hot_ns": 11437787730,
+            "wall_ns": 12294093498,
+            "mcycles_s": 7.5129,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3016.662,
+              "cpu_cycles_per_cycle": 699.808,
+              "ipc": 4.3107,
+              "branch_instructions_per_cycle": 84.0531,
+              "branch_misses_per_cycle": 0.2521,
+              "l2_references_per_cycle": 1.0775
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.563776
+        },
+        {
+          "pair": 5,
+          "order": [
+            "syl",
+            "verilator"
+          ],
+          "pmu_mode": "core",
+          "verilator": {
+            "hot_ns": 29280320634,
+            "wall_ns": 29303145392,
+            "mcycles_s": 2.9348,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6628.6559,
+              "cpu_cycles_per_cycle": 1800.6432,
+              "ipc": 3.6813,
+              "branch_instructions_per_cycle": 552.1428,
+              "branch_misses_per_cycle": 1.0248,
+              "l2_references_per_cycle": 32.9286
+            }
+          },
+          "syl": {
+            "hot_ns": 11419070700,
+            "wall_ns": 12280557063,
+            "mcycles_s": 7.5252,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3016.658,
+              "cpu_cycles_per_cycle": 699.3653,
+              "ipc": 4.3134,
+              "branch_instructions_per_cycle": 84.0518,
+              "branch_misses_per_cycle": 0.2513,
+              "l2_references_per_cycle": 1.4267
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.56416
+        },
+        {
+          "pair": 6,
+          "order": [
+            "verilator",
+            "syl"
+          ],
+          "pmu_mode": "mem",
+          "verilator": {
+            "hot_ns": 29181441589,
+            "wall_ns": 29203943889,
+            "mcycles_s": 2.9447,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 6628.656,
+              "cpu_cycles_per_cycle": 1793.5062,
+              "ipc": 3.6959,
+              "l1i_misses_per_cycle": 0.5016,
+              "l1d_misses_per_cycle": 0.1177,
+              "l1i_accesses_per_cycle": 660.7339,
+              "l1d_accesses_per_cycle": 2004.5485
+            }
+          },
+          "syl": {
+            "hot_ns": 11483521549,
+            "wall_ns": 12336676385,
+            "mcycles_s": 7.483,
+            "pmu_calibrated": {
+              "instructions_per_cycle": 3016.6596,
+              "cpu_cycles_per_cycle": 702.9726,
+              "ipc": 4.2913,
+              "l1i_misses_per_cycle": 0.0058,
+              "l1d_misses_per_cycle": 5.4981,
+              "l1i_accesses_per_cycle": 70.0028,
+              "l1d_accesses_per_cycle": 1114.582
+            }
+          },
+          "speedup_vs_verilator_pgo": 2.541158
+        }
+      ]
+    }
+  },
+  "holdout": {
+    "true": {
+      "workload": {
+        "cache": true,
+        "cycles": 101966327,
+        "retired": 18187523,
+        "traps": 5321,
+        "bus_ops": 15461536,
+        "bus_writes": 1915178,
+        "compare_events": 10230597,
+        "checksum": 14028576751579220435,
+        "terminal_pc": "0x80000144",
+        "shutdown_code": "0x5555",
+        "uart_bytes": 554
+      },
+      "detail_verification": {
+        "passed": true,
+        "byte_identical_files": [
+          "events.bin",
+          "traps.bin",
+          "chunks.txt",
+          "raw.bin",
+          "uart.bin"
+        ]
+      },
+      "summary": {
+        "pairs": 3,
+        "verilator_median_s": 34.755217,
+        "syl_median_s": 13.968861,
+        "verilator_median_mcycles_s": 2.9338,
+        "syl_median_mcycles_s": 7.2995,
+        "speedup_median": 2.488049,
+        "speedup_min": 1.825491,
+        "speedup_max": 2.492871
+      },
+      "pairs": [
+        {
+          "pair": 0,
+          "order": [
+            "verilator",
+            "syl"
+          ],
+          "verilator": {
+            "hot_ns": 34849794204,
+            "mcycles_s": 2.9259
+          },
+          "syl": {
+            "hot_ns": 19090640439,
+            "mcycles_s": 5.3412
+          },
+          "speedup_vs_verilator_pgo": 1.825491
+        },
+        {
+          "pair": 1,
+          "order": [
+            "syl",
+            "verilator"
+          ],
+          "verilator": {
+            "hot_ns": 34738045097,
+            "mcycles_s": 2.9353
+          },
+          "syl": {
+            "hot_ns": 13934952700,
+            "mcycles_s": 7.3173
+          },
+          "speedup_vs_verilator_pgo": 2.492871
+        },
+        {
+          "pair": 2,
+          "order": [
+            "verilator",
+            "syl"
+          ],
+          "verilator": {
+            "hot_ns": 34755217245,
+            "mcycles_s": 2.9338
+          },
+          "syl": {
+            "hot_ns": 13968860912,
+            "mcycles_s": 7.2995
+          },
+          "speedup_vs_verilator_pgo": 2.488049
+        }
+      ]
+    },
+    "false": {
+      "workload": {
+        "cache": false,
+        "cycles": 83531093,
+        "retired": 18615521,
+        "traps": 5192,
+        "bus_ops": 27643501,
+        "bus_writes": 2655157,
+        "compare_events": 8359196,
+        "checksum": 961591762286322233,
+        "terminal_pc": "0x80000144",
+        "shutdown_code": "0x5555",
+        "uart_bytes": 554
+      },
+      "detail_verification": {
+        "passed": true,
+        "byte_identical_files": [
+          "events.bin",
+          "traps.bin",
+          "chunks.txt",
+          "raw.bin",
+          "uart.bin"
+        ]
+      },
+      "summary": {
+        "pairs": 3,
+        "verilator_median_s": 28.516084,
+        "syl_median_s": 11.158531,
+        "verilator_median_mcycles_s": 2.9293,
+        "syl_median_mcycles_s": 7.4859,
+        "speedup_median": 2.559237,
+        "speedup_min": 2.554,
+        "speedup_max": 2.559262
+      },
+      "pairs": [
+        {
+          "pair": 0,
+          "order": [
+            "verilator",
+            "syl"
+          ],
+          "verilator": {
+            "hot_ns": 28498884946,
+            "mcycles_s": 2.931
+          },
+          "syl": {
+            "hot_ns": 11158531202,
+            "mcycles_s": 7.4859
+          },
+          "speedup_vs_verilator_pgo": 2.554
+        },
+        {
+          "pair": 1,
+          "order": [
+            "syl",
+            "verilator"
+          ],
+          "verilator": {
+            "hot_ns": 28606014373,
+            "mcycles_s": 2.9201
+          },
+          "syl": {
+            "hot_ns": 11177447739,
+            "mcycles_s": 7.4732
+          },
+          "speedup_vs_verilator_pgo": 2.559262
+        },
+        {
+          "pair": 2,
+          "order": [
+            "verilator",
+            "syl"
+          ],
+          "verilator": {
+            "hot_ns": 28516083723,
+            "mcycles_s": 2.9293
+          },
+          "syl": {
+            "hot_ns": 11142417643,
+            "mcycles_s": 7.4967
+          },
+          "speedup_vs_verilator_pgo": 2.559237
+        }
+      ]
+    }
+  },
+  "progressive_trajectory": [
+    {
+      "layer": "reference",
+      "label": "Verilator 5.052 (-O3 + GCC PGO)",
+      "cache_true_s": 35.679,
+      "cache_true_speedup": 1.0,
+      "cache_false_s": 29.28,
+      "cache_false_speedup": 1.0,
+      "key_pmu": {
+        "cache_true_insn_per_cycle": 6514.1,
+        "cache_false_insn_per_cycle": 6628.7,
+        "cache_true_ipc": 3.594,
+        "cache_false_ipc": 3.689,
+        "cache_true_l1i_misses_per_cycle": 0.2658,
+        "cache_false_l1i_misses_per_cycle": 0.5016
+      }
+    },
+    {
+      "layer": "layer_0",
+      "label": "W4 GCC 16 baseline (unoptimized C AOT)",
+      "cache_true_s": 45.517,
+      "cache_true_speedup": 0.791,
+      "cache_false_s": 40.954,
+      "cache_false_speedup": 0.712,
+      "key_pmu": {
+        "cache_true_insn_per_cycle": 7219.7,
+        "cache_false_insn_per_cycle": 8141.1,
+        "cache_true_ipc": 3.137,
+        "cache_false_ipc": 3.237,
+        "cache_true_l1i_misses_per_cycle": 3.6483,
+        "cache_false_l1i_misses_per_cycle": 5.5553
+      }
+    },
+    {
+      "layer": "layer_2",
+      "label": "Milestone 1 (FastOp bit-level DFG + syl_ico feedback slice + Clang 22)",
+      "cache_true_s": 22.918,
+      "cache_true_speedup": 1.5558,
+      "cache_false_s": 20.697,
+      "cache_false_speedup": 1.4325,
+      "key_pmu": {
+        "cache_true_insn_per_cycle": 4586.3,
+        "cache_false_insn_per_cycle": 4727.2,
+        "cache_true_ipc": 3.972,
+        "cache_false_ipc": 3.739,
+        "cache_true_l1i_misses_per_cycle": 0.1647,
+        "cache_false_l1i_misses_per_cycle": 0.3784
+      }
+    },
+    {
+      "layer": "layer_3_1",
+      "label": "Layer 3.1 (Multi-Region Closed-Cone Memo + [BitOrigin; 64] Edge Self-Hold Gating)",
+      "cache_true_s": 19.437,
+      "cache_true_speedup": 1.8504,
+      "cache_false_s": 18.271,
+      "cache_false_speedup": 1.6134,
+      "key_pmu": {
+        "cache_true_insn_per_cycle": 3951.6,
+        "cache_false_insn_per_cycle": 4139.6,
+        "cache_true_ipc": 4.052,
+        "cache_false_ipc": 3.718,
+        "cache_true_l1i_misses_per_cycle": 0.1159,
+        "cache_false_l1i_misses_per_cycle": 0.2137
+      }
+    },
+    {
+      "layer": "layer_3_2",
+      "label": "Layer 3.2 (Fused Single-Pass Cut syl_run_v1 + comb->edge SSA Fusion + .text.hot + 2 MiB THP Slab)",
+      "cache_true_s": 14.213,
+      "cache_true_speedup": 2.5075,
+      "cache_false_s": 11.481,
+      "cache_false_speedup": 2.5587,
+      "key_pmu": {
+        "cache_true_insn_per_cycle": 3082.7,
+        "cache_false_insn_per_cycle": 3016.7,
+        "cache_true_ipc": 4.302,
+        "cache_false_ipc": 4.293,
+        "cache_true_l1i_misses_per_cycle": 0.0056,
+        "cache_false_l1i_misses_per_cycle": 0.0058
+      }
+    }
+  ],
+  "verification": {
+    "equivalence_mode": "100% cycle-accurate RTL, zero ISA/MMU/device/trap shortcuts",
+    "detail_byte_identical_files": [
+      "events.bin",
+      "traps.bin",
+      "chunks.txt",
+      "raw.bin",
+      "uart.bin"
+    ],
+    "fault_injection_summaries_passed": 72,
+    "fault_injection_breakdown": {
+      "jit_requests": 24,
+      "scalar_aot_full": 24,
+      "fused_aot_full": 24
+    },
+    "unit_and_integration_tests_passed": 169
+  }
+}
