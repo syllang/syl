@@ -1,14 +1,10 @@
-# syltest for Rust
+# `syltest` for Rust
 
-Use ordinary Rust integration tests to drive a running Syl design, inspect
-internal state and check properties with SymbiYosys. The Rust binding starts
-the local `sylc` executable and keeps a single reference simulator alive for
-each interactive session.
+`syltest` lets you test Syl hardware designs inside standard `cargo test` integration suites. Each interactive session spawns `sylc` and maintains a persistent four-state reference simulator subprocess, while the formal verification builder drives SymbiYosys proofs, bounded model checks, coverage searches, and native counterexample replay from strongly typed Rust builders.
 
-## Set up a test project
+## Quickstart and Project Setup
 
-Use Rust 1.88 or newer. In the Syl repository, build the compiler and run
-the example. The recording file must be new.
+Using Rust 1.88 or newer from the Syl repository root, build `sylc` and run the bundled session recording and verification example (passing a fresh filename for the recording):
 
 ```sh
 cargo build --locked -p sylc
@@ -17,47 +13,32 @@ cargo run --locked --manifest-path bindings/rust/Cargo.toml --example session --
 cargo run --locked --manifest-path bindings/rust/Cargo.toml --example session -- verify skid.jsonl
 ```
 
-The [example](examples/session.rs) writes two bytes while the receiver is
-stalled. It prints `head=00010001 tail=00100010`. Use `record-failure` with
-a different file to capture a deliberate mismatch and try `verify` on it.
+The [`examples/session.rs`](examples/session.rs) program stalls the downstream receiver on `CheckedSkid`, writes `17` and `34` into the upstream port, and prints the internal buffer registers (`head=00010001 tail=00100010`). You can also invoke `record-failure` with a new filename to record an intentional expectation mismatch and confirm that `verify` reproduces the exact failure metadata.
 
-To use this crate in a separate Cargo project, add the checkout as a path
-dependency in that project's `Cargo.toml`.
+To depend on `syltest` from a separate Cargo project, add a path dependency in your `Cargo.toml`:
 
 ```toml
 [dev-dependencies]
 syltest = { path = "/path/to/syl/bindings/rust" }
 ```
 
-Set `SYLC` to the absolute compiler path, or put `sylc` on PATH. You can
-also select a specific compiler with `.sylc(path)`. All design paths in the
-examples below assume the Syl repository root. Use `.cwd(repo_root)` on
-the design when running from another directory.
+`Design` discovers the compiler via `.sylc(path)` when configured explicitly, falls back to the `SYLC` environment variable, and otherwise searches `PATH`. All relative hardware paths in the examples below assume the Syl repository root; call `.cwd(repo_root)` on `Design` when running tests from an external crate.
 
-### Where tests read and write files
+### Working Directories and Artifact Paths
 
-`Design::cwd` changes the working directory of `sylc`. The Rust test process
-keeps its own working directory.
+`Design::cwd` configures the working directory of the spawned `sylc` child process without altering your Rust test binary's working directory:
 
-| Relative paths | Base directory |
+| Relative Path Argument | Base Working Directory |
 | --- | --- |
-| Source, manifest, instance, memory image | `sylc` working directory |
-| `formal().out_dir(...)`, `design.replay(...)`, `design.witness(...)`, `vcd(...)`, `stimulus_out(...)` | `sylc` working directory |
+| Hardware sources, project manifests, saved instance JSON, memory images | `sylc` working directory (`Design::cwd`) |
+| `formal().out_dir(...)`, `design.replay(...)`, `design.witness(...)`, `vcd(...)`, `stimulus_out(...)` | `sylc` working directory (`Design::cwd`) |
 | `simulator().record(...)` and `simulator().replay(...)` | Rust test process working directory |
 
-With `.cwd(repo_root)`, default formal jobs write into
-`repo_root/target/syl-formal/`. To keep results in your own project, pass
-absolute paths to `out_dir` and waveform exports. For example, if `run`
-is an absolute temporary directory, use `job.out_dir(run.join("proof"))`
-and `design.witness(&example.witness).vcd(run.join("failed.vcd"))`.
-Give each solver run a new output directory. The compiler creates its
-parents. For recordings, create the parent directory first, then choose
-a new filename. Existing recordings are never replaced.
+When `.cwd(repo_root)` points at a shared Syl checkout, formal jobs without an explicit `out_dir` default to `repo_root/target/syl-formal/`. To keep solver artifacts and waveforms inside your own test crate or temporary directory `run`, pass absolute paths such as `job.out_dir(run.join("proof"))` and `design.witness(&example.witness).vcd(run.join("failed.vcd"))`. Give every solver run a fresh output directory (`sylc` creates missing parent directories automatically). For session recordings, create the parent directory beforehand and pass a new file path—existing recording files are never overwritten.
 
-## Drive and observe
+## Driving and Observing a Live Design
 
-This function can be used directly in a Rust integration test file such as
-`tests/buffer_test.rs`. Mark the function with Rust's test attribute.
+Drop functions like `second_write_keeps_the_head` directly into an integration test file such as `tests/buffer_test.rs` under `#[test]`:
 
 ```rust
 use syltest::{Design, Result, Step};
@@ -88,65 +69,42 @@ fn second_write_keeps_the_head() -> Result<()> {
 }
 ```
 
-The [live suite](tests/rust_live_test.rs) includes an adaptive queue test
-that checks the public data stream against a Rust `VecDeque`. It also tests
-active-low resets, two clocks, a saved instance and 257-bit words.
+For broader patterns—including checking a data stream against a Rust `VecDeque` reference model, driving active-low resets and dual clock domains, loading saved parameter instances, and manipulating 257-bit words—explore [`tests/rust_live_test.rs`](tests/rust_live_test.rs).
+
+### Simulation Operations Reference
 
 | Operation | Behavior |
 | --- | --- |
-| `Design::new(file, top).param("T_WIDTH", 8)` | Select a concrete parameterized cell. `Design::from_instance(file, json)` uses saved bindings instead. |
-| `Design::project(manifest, top)` | Resolve the manifest. Add `.resource("firmware.hex", path)` for a memory override. |
-| `dut.ports()` | Discover physical top port names, widths, directions, clocks and reset polarity. |
-| `dut.signals("buffered.")?` | List all matching internal paths. `dut.describe("buffered.head")?` resolves one signal with its concrete width and source location. |
-| `dut.poke("up_valid", true)?` | Drive a top input and settle. Its exact dotted path (`up.valid`) also works. Internal signals are read-only. |
-| `dut.peek("buffered.head")?` | Read a settled signal. A first read settles once. Subsequent reads leave step and cycle counters unchanged. |
-| `dut.peek_many(["buffered.head", "buffered.tail"])?` | Read several signals in one request. Full and top-relative paths are accepted. |
-| `dut.memory("storage", 0)?` | Read one four-state word. For the first four entries of `SyncFifo` use `dut.read_memory("storage", 0, 4)?`. Memory reads work before the first step and never evaluate logic or advance time. Addresses are zero-based 32-bit word indices. |
-| `dut.step()?` or `dut.steps(32)?` | Pulse the unique clock. Repeats are batched in the simulator. |
-| `dut.step_on(["src_clk", "dst_clk"])?` | Pulse named clocks simultaneously. Use `dut.steps_on(["dst_clk"], 8)?` to repeat a selected group. |
-| `dut.reset_cycles(2)?` | Assert the unique reset using its polarity for two pulses and release it without an extra pulse. For multiple domains use `dut.reset_on("src_rst", ["src_clk"], 2)?`. |
-| `dut.reset_cycles(0)?` | Assert and release the unique reset with two clock-free settles, even on a multi-clock design. For a named reset use `dut.reset_on("rst_n", Vec::<&str>::new(), 0)?`. Synchronous registers need a clock pulse to sample reset. |
-| `dut.expect("down_valid", true)?` | Perform a clock-free settle and compare the exact four-state value. A mismatch ends this session. |
-| `dut.wait_until(8, predicate)?` | Test the current state and wait for at most eight more pulses of the unique clock. Use `dut.wait_until_on(["dst_clk"], 8, predicate)?` to wait on a specific domain. A wait timeout leaves the simulator usable. |
+| `Design::new(file, top).param("T_WIDTH", 8)` | Elaborates a parameterized module, whereas `Design::from_instance(file, json)` loads pre-saved parameter bindings. |
+| `Design::project(manifest, top)` | Loads a `syl.toml` project manifest; chain `.resource("firmware.hex", path)` to bind declared memory resource files. |
+| `dut.ports()` | Inspects physical top-level pin names, bit widths, directions, clock markers, and reset polarities. |
+| `dut.signals("buffered.")?` | Lists matching internal hierarchy paths; `dut.describe("buffered.head")?` resolves a single signal's width and source span. |
+| `dut.poke("up_valid", true)?` | Drives a top-level input (by physical pin or exact dotted source path like `up.valid`) and settles combinational logic; internal paths are read-only. |
+| `dut.peek("buffered.head")?` | Reads a signal's four-state value, performing one initial settle on an untouched session and leaving step/cycle counters unchanged thereafter. |
+| `dut.peek_many(["buffered.head", "buffered.tail"])?` | Samples a coherent multi-signal snapshot in one round-trip, accepting full or top-relative paths. |
+| `dut.memory("storage", 0)?` | Reads one four-state RAM word at a zero-based `u32` index (`dut.read_memory("storage", 0, 4)?` reads a slice) without evaluating logic or advancing time, even prior to the first step. |
+| `dut.step()?` or `dut.steps(32)?` | Pulses a single-clock design once or batches multiple pulses inside the simulator engine. |
+| `dut.step_on(["src_clk", "dst_clk"])?` | Pulses named clock domains together as a simultaneous edge group (`dut.steps_on(["dst_clk"], 8)?` repeats the group). |
+| `dut.reset_cycles(2)?` | Asserts the unique reset using its declared polarity across two clock pulses and releases it cleanly; use `dut.reset_on("src_rst", ["src_clk"], 2)?` on multi-domain modules. |
+| `dut.reset_cycles(0)?` | Asserts and releases an asynchronous reset across two clock-free settles (use `dut.reset_on("rst_n", Vec::<&str>::new(), 0)?` for a named reset; synchronous flip-flops still require a clock edge). |
+| `dut.expect("down_valid", true)?` | Settles combinational logic without a clock pulse and verifies the exact four-state value, terminating the session on mismatch. |
+| `dut.wait_until(8, predicate)?` | Evaluates `predicate` immediately and across at most eight pulses of the unique clock (`wait_until_on` selects specific clocks); timeouts leave the session open and usable. |
 
-For `poke` and `Step::drive`, `up_payload` and `up.payload` select the same
-input on `CheckedSkid`. The first use of a dotted name checks the simulator's
-signal descriptions and caches the matching physical input. Using both
-spellings in one transaction is a duplicate drive. Physical names skip
-these metadata requests. Use physical names for clocks and formal ports.
+### Naming, Transaction Semantics, and Four-State Values
 
-`Step::new()` starts with no clocks. A step applies all drives together,
-settles combinational logic, pulses any selected clocks as a group, and
-samples after the falling edges settle. Empty clock lists still allow
-asynchronous effects. A step with `.repeat(n)` executes 1 to 100,000 times.
-Requested reads and expectations apply to the last sample. Design assertions
-remain active on every edge. Read `dut.logs()` and `dut.warnings()` after a
-step for DUT messages and warnings. Each has a corresponding truncation flag.
+In `poke` and `Step::drive`, physical names (`up_payload`) and dotted source aliases (`up.payload`) resolve to the same top-level input. The first time a session encounters a dotted name, it queries signal metadata once and caches the underlying physical port; supplying both spellings in the same `Step` is rejected as a duplicate drive. Using physical port names directly skips metadata lookup, and physical names are always required for clocks and formal expressions.
 
-Integers must be nonnegative. Use a bit string for arbitrary widths.
-Known values are zero-extended. If a word contains `x` or `z`, specify every
-bit. `Bits::bits()` preserves all four states and leading zeros. `as_bool()`
-requires one known bit. `as_u64()` and `as_u128()` report unknowns and
-numeric overflow.
+`Step::new()` starts with an empty clock list. Applying a `Step` drives all specified inputs together, settles combinational logic, pulses any requested clocks simultaneously, and samples outputs once falling edges settle (an empty clock list still evaluates combinational paths and asynchronous resets). Chaining `.repeat(n)` repeats the transaction between `1` and `100,000` times inside the simulator: requested `read`s and `expect`s inspect the final iteration, while in-design Syl assertions check every intermediate edge. After stepping, inspect `dut.logs()` and `dut.warnings()` (alongside their truncation flags) for runtime messages and nonfatal diagnostics.
 
-## Failures and portable recordings
+Numeric literals passed to drives and expectations must be nonnegative; use bit strings for arbitrary widths beyond Rust's integer types. Known values narrower than the target signal zero-extend automatically, whereas strings containing `x` or `z` must specify every bit explicitly. On sampled `Bits` values, `.bits()` returns the exact four-state string including leading zeros, `.as_bool()` requires a single known bit, and `.as_u64()` / `.as_u128()` report an error on unknown bits or width overflow.
 
-Select `design.simulator().timeout(duration).record(path).open()?` for an
-explicit per-request deadline and a new JSON Lines recording. The default
-deadline is 30 seconds. A rejected validation request leaves the trajectory
-unchanged. `Error::failure()` provides the phase, signal, attempted edge
-when available, step and committed cycle. Assertion and expectation failures
-stop the trajectory. A broken exchange is never retried automatically.
+## Error Handling and Portable Session Recordings
 
-Use `dut.close()?` to check clean shutdown. A terminal simulation failure
-finishes its recording before returning the error. If a Rust assertion
-panics, the session tries to close during unwinding so that the completed
-interactions can still be replayed. The full greeting binds the design,
-parameters, memory and strictness options. The stream contains accepted
-requests and replies, the first terminal failure if any, and a final count.
-Verification requires the final count, matching replies, a clean end of
-stdout and the expected process exit code (0 on close, 1 on a terminal
-failure). A transport timeout leaves an incomplete recording.
+Configure per-request deadlines (defaulting to 30 seconds) and JSON Lines recording through the simulator builder: `design.simulator().timeout(duration).record(path).open()?`. Preflight request validation failures return an error without advancing or mutating the simulation trajectory. When a hardware assertion or expectation fails, `Error::failure()` supplies the exact failure phase, signal path, attempted edge (when applicable), step count, and committed cycle, halting the session without automatic retries.
+
+Call `dut.close()?` at the end of a test to verify clean simulator shutdown. Terminal simulation failures flush and close the recording before returning `Err`, and if a host Rust assertion panics mid-test, `Drop` attempts a clean session shutdown during stack unwinding so all completed exchanges remain replayable.
+
+Every `syltest.session` v1 file records a complete greeting (binding source digests, parameter choices, memory initializers, and strictness flags), each accepted request/reply pair, the terminal failure record if one occurred, and a final exchange count. Replaying a recording verifies the greeting, every response, the final count, clean stdout EOF, and the expected process exit code (`0` on clean close, `1` on terminal failure; transport timeouts leave recordings incomplete):
 
 ```rust
 use syltest::{Design, Result};
@@ -159,17 +117,11 @@ fn verify_another_run() -> Result<()> {
 }
 ```
 
-Python and Scala can verify the same `syltest.session` v1 file.
-`Simulator::replay` checks recorded interactions with the design supplied
-by the caller. Rust callbacks and assertions that only exist in the host
-program require running that program again. For an intentional mismatch,
-check `verified.failure` for the expected error code and phase.
+Recordings are interchangeable across the Python, Rust, and Scala clients. `Simulator::replay` validates the recorded hardware interactions against the caller's `Design` configuration (inspect `verified.failure` when replaying a deliberate mismatch); re-run the host Rust test binary itself whenever you also want to re-execute Rust-side closures and `assert_eq!` checks.
 
-## Prove, cover and replay a counterexample
+## Formal Verification and Counterexample Replay
 
-Install SymbiYosys, Yosys and a supported SMT solver on PATH. The examples
-use Z3. The compiler's default is Yices. Each job gets its own solver
-environment and initial state, independent of any interactive simulation.
+Formal jobs require SymbiYosys (`sby`), Yosys with `yosys-smtbmc`, and a supported SMT solver on `PATH`. `sylc` defaults to Yices (`Solver::Yices`), while the example below selects `Solver::Z3`. Every formal run executes in an isolated solver environment with its own symbolic initial state, completely independent of any live simulator session:
 
 ```rust
 use syltest::{Design, Result, formal::{Property, Solver, Status, port, uint}};
@@ -184,7 +136,7 @@ fn verify_delay() -> Result<()> {
     let property = Property::assert("captured", captured.clone()).when(advanced.clone());
     job.clone().property(property).prove()?.require(Status::Proved)?;
 
-    // Deliberately reverse the same assertion and check the first failing edge.
+    // Flip the assertion to trigger a violation and replay the counterexample natively.
     let wrong = Property::assert("reversed", !captured).when(advanced);
     let report = job.clone().property(wrong).bmc()?;
     let example = report.counterexample()?;
@@ -197,45 +149,28 @@ fn verify_delay() -> Result<()> {
 }
 ```
 
-A host property refers to physical top ports and exact-width binary
-literals using `port("q")` and `bits("0011")`. Use `uint(17, 8)?` for
-a zero-padded integer. It rejects negative values and overflow. Supply
-a binary string for values larger than `u128`. Compose expressions with
-`eq`, `neq`, `!`, `and`, `or` and `implies`. The compiler checks widths and
-names. Formal sampling occurs before active rising edges. A property with
-`past()` skips the first active sample and can refer back one edge.
-Use a single `.when(a.and(b))` to require both conditions. Repeating
-`.when()` on one property is an error. Assumptions, including their
-enables, may only constrain inputs. Clocks
-and resets are managed by the formal harness. Choose one coverage goal
-per cover run. One job may include up to 64 properties, with 32 levels
-of nesting and 1,024 total expression nodes including enables.
+### Property Expressions and Protocol Constraints
 
-For designs with Syl assertions, use `design.formal().prove()?`. A stream
-sink can be constrained with `assume_stream("up")` and an output stream
-exercised with `cover_stream("down")`. See the
-[real solver tests](tests/rust_formal_test.rs) for working examples.
+Host formal properties address physical top-level ports via `port("q")` and exact-width binary constants via `bits("0011")` or `uint(17, 8)?` (`uint` rejects negative inputs and overflow; pass a binary string to `bits(...)` for constants wider than `u128`). Compose expressions using `.eq(...)`, `.neq(...)`, `!`, `.and(...)`, `.or(...)`, and `.implies(...)`, which `sylc` width-checks against the elaborated module.
 
-The SDK checks that a report matches the submitted properties, coverage
-goal, host assertion list, explicit parameters, stream assumptions and
-solver settings. For a saved instance, it checks the module and every
-effective parameter, including defaults. If a standalone source moved,
-the SDK confirms its new top through `sylc inspect --instance`.
-Always check the exact status or call `require`. A completed job may have
-failed, timed out or found only a bounded result. `Status::Proved` requires
-an induction proof. `Status::Bounded` means no violation within the tested
-depth. `Status::Covered` and `Status::Unreached` describe reachability
-within the bound. `Status::Failed` is distinct from `Unknown`, `Timeout`,
-`MissingTool` and `Error`. `report.counterexample()?` additionally requires
-native confirmation. Inspect `report.out_dir`, `report.stderr` and
-`report.raw` for full evidence. `design.witness(path).vcd(output).run()?`
-exports a native waveform during standalone formal replay.
+Properties sample immediately before active post-reset rising edges. Expressions using `.past()` look back one active rising edge and skip evaluation on the first active post-reset edge. Combine multiple enable conditions into a single `.when(a.and(b))` call—invoking `.when(...)` more than once on the same `Property` returns an error. Assumptions and their `.when(...)` enables may constrain only top-level inputs, while clocks and resets remain managed by the formal harness. Each cover run targets a single coverage goal, and a formal job accepts up to 64 properties with at most 32 nesting levels and 1,024 total AST expression nodes (including enables).
 
-## Run the SDK tests
+To prove inline assertions already written inside Syl source files, call `design.formal().prove()?` directly. Stream interfaces can be constrained with `.assume_stream("up")` and exercised with `.cover_stream("down")`; see [`tests/rust_formal_test.rs`](tests/rust_formal_test.rs) for end-to-end solver tests.
 
-From the Syl repository root with `SYLC` set as above, use the following
-commands. Test features select whole integration suites. A missing required
-tool causes the selected suite to fail.
+### Verdicts, Report Integrity, and Waveform Export
+
+Before returning a `FormalReport`, the SDK verifies that `sylc`'s structured report matches the submitted properties, coverage goal, host assertion list, explicit parameters, stream assumptions, and solver configuration (for `Design::from_instance`, it verifies the module identity and every effective parameter including defaults; if a standalone source file moved, it confirms the canonical top path through `sylc inspect --instance`).
+
+Always check the returned status explicitly or chain `.require(...)`, because a finished solver process can return any of the nine distinct verdicts:
+- `Status::Proved` (unbounded inductive proof) vs. `Status::Bounded` (no failure within `depth` edges).
+- `Status::Covered` vs. `Status::Unreached` (reachability within `depth`).
+- `Status::Failed`, `Status::Unknown`, `Status::Timeout`, `Status::MissingTool`, and `Status::Error`.
+
+Calling `report.counterexample()?` extracts the failure witness once confirmed by native four-state replay. Full solver evidence remains accessible via `report.out_dir`, `report.stderr`, and `report.raw`, and `design.witness(path).vcd(output).run()?` exports a VCD waveform from any standalone witness file without invoking an SMT solver.
+
+## Running the Rust SDK Tests
+
+From the Syl repository root with `SYLC` set to your matching compiler binary, run the offline unit tests, add `live-tests` for reference-simulator integration suites, or enable both `live-tests` and `formal-tests` to exercise real SymbiYosys/Z3 jobs (missing tools fail the selected suite immediately):
 
 ```sh
 cargo test --locked --manifest-path bindings/rust/Cargo.toml

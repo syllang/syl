@@ -1,14 +1,10 @@
-# Test a Syl design from Scala 3
+# `syltest` for Scala 3
 
-Use `syltest` to drive inputs, inspect a child register, or compare a real
-device under test with a Scala model. Each `sim` block owns a fresh
-four-state simulator. The [formal guide](FORMAL.md) shows how to check
-properties with Z3 and replay a solver counterexample.
+`syltest` lets you drive Syl hardware designs, inspect registers deep inside child modules, and validate RTL against golden Scala reference models using clean, scoped Scala 3 APIs. Every `design.sim() { dut => ... }` block manages an isolated four-state reference simulator process, while the companion [formal verification guide](FORMAL.md) covers inductive proofs, bounded checks, and counterexample replay with SymbiYosys and Z3.
 
-## Run an example
+## Quickstart Example
 
-Start in the Syl repository root with JDK 17, sbt and Cargo. The project
-pins Scala 3.3.4 and sbt 2.0.8. Choose new filenames for the recordings.
+Start in the Syl repository root with JDK 17, `sbt`, and Cargo installed (the Scala binding project pins Scala `3.3.4` and `sbt` `2.0.8`). Build `sylc`, then record and replay both a passing run and an intentional mismatch using fresh recording filenames:
 
 ```sh
 export SYL_ROOT="$PWD"
@@ -21,21 +17,13 @@ sbt -batch 'runMain syltest.SessionExample record-failure mismatch.jsonl'
 sbt -batch 'runMain syltest.SessionExample verify mismatch.jsonl'
 ```
 
-The [example](src/main/scala/syltest/SessionExample.scala) stalls a receiver
-and sends two bytes. The first command prints `head=00010001 tail=00100010`.
-The deliberate failure expects a clear full flag while both slots are
-occupied. Verification reports the same mismatch on cycle 3.
+[`SessionExample.scala`](src/main/scala/syltest/SessionExample.scala) holds the downstream receiver stalled while pushing `17` and `34`, printing the internal skid-buffer registers (`head=00010001 tail=00100010`). The `record-failure` subcommand deliberately asserts that `buffered.full` is clear while both slots are occupied, and `verify` confirms that a fresh simulator reproduces the identical mismatch on cycle 3.
 
-For this repository's test suites, run `python3 -B scripts/test_bindings.py --scala`
-from the root. Add `--formal` with the [solver tools](FORMAL.md) on PATH.
-Alternatively, from `bindings/scala` with `SYLC` set, run `sbt -batch testFull`.
-The process tests use a POSIX shell.
+To run the repository's Scala integration test suite from the root directory, invoke `python3 -B scripts/test_bindings.py --scala` (append `--formal` when the [formal solver tools](FORMAL.md) are on `PATH`), or run `sbt -batch testFull` directly inside `bindings/scala` with `SYLC` exported (process tests require a POSIX shell).
 
-## Add the SDK to your own test project
+## Using `syltest` in Your Own `sbt` Project
 
-Keep `SYL_ROOT` and `SYLC` from the first example. In a separate sbt
-project, put the following in `build.sbt`. The dependency points at the
-checkout so the test library and compiler can be upgraded together.
+To add `syltest` to a standalone Scala 3 test project while keeping the SDK and `sylc` compiler synchronized in lockstep, reference `bindings/scala` as an `sbt` `RootProject` in your `build.sbt` (keeping `SYL_ROOT` and `SYLC` exported as above):
 
 ```scala
 scalaVersion := "3.3.4"
@@ -43,13 +31,9 @@ lazy val sdk = RootProject(file(sys.env("SYL_ROOT") + "/bindings/scala"))
 lazy val root = project.in(file(".")).dependsOn(sdk)
 ```
 
-Use `sbt -batch testFull` to rerun all tests after changing only a Syl source
-or the compiler. The default sbt 2 test task can reuse cached results.
+When re-running tests after editing `.syl` hardware files or rebuilding `sylc` without changing Scala sources, invoke `sbt -batch testFull` so `sbt` 2 executes the full suite rather than serving cached JVM test results.
 
-Save the next example in `src/main/scala/BufferTest.scala` and run
-`sbt -batch 'runMain BufferTest'`. The upstream producer waits for a free
-slot before offering each byte. The test checks the internal head and
-tail, lets the receiver consume a byte, then checks the public output.
+Save the following program as `src/main/scala/BufferTest.scala` and run `sbt -batch 'runMain BufferTest'`. The producer waits for `up_ready` before offering each byte while the downstream consumer is stalled, verifies the internal `head` and `tail` registers, and then drains one transfer to check the public output stream:
 
 ```scala
 import java.nio.file.Path
@@ -77,64 +61,41 @@ object BufferTest:
     }
 ```
 
-The [live tests](src/test/scala/syltest/sim_test.scala) also use a Scala
-queue to check 64 transfers under randomly chosen stalls.
+For randomized scoreboard testing, see [`sim_test.scala`](src/test/scala/syltest/sim_test.scala), which verifies 64 backpressured transfers against a Scala reference queue under random upstream and downstream stalls.
 
-## Choose a design and sample time
+## Design Configuration, Simulation Controls, and Four-State Values
 
-The executable defaults to `SYLC` or `sylc` on PATH. Set `executable` to
-choose an absolute compiler path. Source, manifest, resource and memory
-overlay paths are relative to the design's `cwd`. For a saved concrete
-instance, pass `instance = Some("saved.json")` in place of the top and
-parameters. A project can use `Design(top = "Top", manifest = Some("syl.toml"))`.
-Use `resources` for declared image paths and `memInits` for memory overlays.
-Both accept a map of names to files.
+`Design` resolves the compiler binary from `executable` when specified, falling back to `SYLC` or `sylc` on `PATH`. Relative paths for hardware sources, project manifests, declared resources, and memory overlays resolve against `design.cwd`. You can load pre-saved parameter bindings via `instance = Some("saved.json")` in place of `top` and `params`, or target a Cargo-style Syl workspace via `Design(top = "Top", manifest = Some("syl.toml"))`. Pass `Map`s of logical names to file paths in `resources` for declared resource images and `memInits` for runtime simulation memory overlays.
 
-| Call | What it does |
+### Session Operations Reference
+
+| Method Call | Behavior |
 | --- | --- |
-| `dut.ports` | Lists physical pins, directions, widths, clocks and reset polarity. |
-| `dut.signals("buffered.", pageSize = 32)` | Follows discovery pages without advancing time. For a large hierarchy, use `signalPage` and its `nextOffset` one page at a time. |
-| `dut.describe("buffered.head")` | Resolves one exact path with its width, kind and optional source location. |
-| `dut.poke("up_valid", true)` | Drives a physical input or inout and settles with no explicit edge. Internal signals are read-only. |
-| `(dut / "up" / "payload").poke(34)` | Asks the compiler to resolve a dotted top input path, then drives its physical pin. Duplicate drives through different names are rejected. |
-| `dut.transaction(drive = pins, read = Seq("up_ready"))` | Applies all drives at once. With the default empty clock group, this samples before the next pulse. |
-| `dut.step(4, clocks = Seq("src_clk", "dst_clk"))` | Pulses both clocks together four times. Omitting clocks from `step` requires a single clock. |
-| `dut.reset(cycles = 2, signal = "src_rst", clocks = Seq("src_clk"))` | Asserts according to polarity, pulses twice, then releases without another pulse. Use `cycles = 0` without clocks for an asynchronous reset. |
-| `dut.read("down_payload", "down_valid")` | Reads one coherent sample. The first read settles once if needed. Further reads and `peek` leave time unchanged. |
-| `dut.waitUntil(8, Seq("dst_clk"))(_.peek("dst_pulse").toBoolean)` | Checks immediately and after each pulse. Returns the number of pulses. A `WaitTimeout` leaves the session usable. |
+| `dut.ports` | Lists physical top-level pins with their directions, bit widths, clock markers, and reset polarities. |
+| `dut.signals("buffered.", pageSize = 32)` | Streams paginated signal hierarchy metadata without advancing time (`signalPage` with `nextOffset` fetches single pages manually on large hierarchies). |
+| `dut.describe("buffered.head")` | Resolves an exact signal path with its bit width, kind, and optional source location. |
+| `dut.poke("up_valid", true)` | Drives a physical top-level input or inout and settles combinational logic without pulsing a clock; internal signals are read-only. |
+| `(dut / "up" / "payload").poke(34)` | Resolves a dotted top-level source path to its physical pin and drives it (driving the same pin under two spellings in one transaction is rejected). |
+| `dut.transaction(drive = pins, read = Seq("up_ready"))` | Applies all drives atomically and settles; with the default empty `clocks` sequence, samples combinational outputs prior to the next clock edge. |
+| `dut.step(4, clocks = Seq("src_clk", "dst_clk"))` | Pulses both clock domains together four times (omitting `clocks` requires a single-clock module). |
+| `dut.reset(cycles = 2, signal = "src_rst", clocks = Seq("src_clk"))` | Asserts reset using its declared polarity, pulses the clock group twice, and releases reset cleanly; pass `cycles = 0` without `clocks` for an asynchronous reset settle. |
+| `dut.read("down_payload", "down_valid")` | Fetches a coherent multi-signal snapshot, performing one initial settle on an untouched session and leaving time unchanged on subsequent reads or `peek`s. |
+| `dut.waitUntil(8, Seq("dst_clk"))(_.peek("dst_pulse").toBoolean)` | Checks the predicate immediately and after each pulse up to the bound, returning elapsed pulses or throwing `WaitTimeout` (which leaves the session open). |
 
-Both `step` and `transaction` accept `drive`, `clocks`, `read` and `expect`.
-An explicit pulse group rises together and then falls together. With
-`transaction(repeat = n)` or `step(n)`, checks and reads sample the last
-settled iteration. Hardware assertions remain active throughout.
-`dut.steps` counts iterations, including clock-free settles. `dut.cycle`
-counts committed rising groups. An asynchronous reset or a generated
-clock can change state even when no explicit pulse was requested.
+### Time Advancement and `LogicValue` Conversions
 
-Pass unsigned `Int`, `Long`, `BigInt`, `Boolean`, `LogicValue` or plain
-MSB-first `01xz` strings. Uppercase X and Z are accepted and normalized
-to lowercase. The simulator zero-extends known short values.
-Mixed X/Z values need the exact width. Use `.bits` for the normalized word,
-`.toBigIntOption` to handle unknowns, or `.toBigInt` for a strict numeric
-comparison. `.toInt` and `.toLong` check overflow. `.toBoolean` requires
-one known bit.
+Both `step` and `transaction` accept `drive`, `clocks`, `read`, and `expect`. Clocks in an explicit pulse group rise simultaneously and fall simultaneously. When repeating transactions via `transaction(repeat = n)` or `step(n)`, `read` and `expect` evaluate on the final settled iteration while hardware assertions inside the RTL remain active across every intermediate edge. `dut.steps` counts total transactions (including clock-free settles), whereas `dut.cycle` counts committed rising-edge groups—note that asynchronous resets or internally generated clocks can update stateful elements even without an explicit top-level clock pulse.
 
-When an output may start unknown, use
-`dut.waitUntil(8)(_.peek("down_payload").toBigIntOption.contains(BigInt(34)))`.
-This keeps waiting through unknown samples. Gate the comparison on
-`down_valid` as well if only valid data should match.
+Drive and expectation calls accept unsigned `Int`, `Long`, `BigInt`, `Boolean`, `LogicValue`, or case-insensitive MSB-first `01xz` strings (normalized to lowercase). Known values narrower than the target signal zero-extend automatically, while strings containing `x` or `z` must specify the full signal width. On a sampled `LogicValue`:
+- `.bits` returns the normalized lowercase four-state bit string.
+- `.toBigIntOption` returns `None` when any bit is `x` or `z`, making it ideal for polling registers that start uninitialized—for example, `dut.waitUntil(8)(_.peek("down_payload").toBigIntOption.contains(BigInt(34)))` keeps waiting across unknown startup cycles (combine with `down_valid` when waiting specifically for valid transfers).
+- `.toBigInt`, `.toInt`, and `.toLong` perform strict numeric conversions (checking width overflow on `Int` and `Long`), and `.toBoolean` requires a single known bit.
 
-## Read a FIFO without popping it
+## Non-Destructive Memory Inspection
 
-In the same sbt project, save this as `src/main/scala/FifoTest.scala` and
-run `sbt -batch 'runMain FifoTest'`. A memory read returns consecutive
-words, the selected path, the canonical path, the width and the depth.
-Use an unsigned 32-bit word address and a count of 1 to 256.
+`dut.memory(path, addr)` and `dut.readMemory(path, start, count)` let you inspect internal RAM and FIFO arrays without popping entries or perturbing circuit state. Supply an unsigned 32-bit word address and a batch count between `1` and `256`; `readMemory` returns the requested word slice along with the requested path, resolved `canonicalPath`, word width, and memory depth.
 
-Both `memory` and `readMemory` can read initial contents immediately. They
-never settle the circuit or advance the step and cycle counters. Invalid
-reads leave the session usable. Even with `failOnX = true`, uninitialized
-words retain their unknown bits. A first signal `peek` still settles once.
+Memory reads work immediately at cycle 0 prior to reset, never settle combinational logic or advance `steps` and `cycle`, leave the session usable if an out-of-range query is rejected, and preserve `x` bits on uninitialized entries even when `failOnX = true` (whereas the first signal `peek` still performs an initial settle). Save this example as `src/main/scala/FifoTest.scala` and run `sbt -batch 'runMain FifoTest'`:
 
 ```scala
 import java.nio.file.Path
@@ -157,41 +118,15 @@ object FifoTest:
     }
 ```
 
-## Record and verify a test
+## Recording and Verifying Portable Sessions
 
-Pass `record = Some(path)` to `design.sim`. The file path is relative to
-the Scala program's working directory for both recording and
-`replaySession`. Create its parent directory first and choose a new file.
-Formal artifact paths instead resolve against `design.cwd`. Use absolute
-paths when these directories differ. The SDK streams
-the complete greeting and accepted requests and replies using the
-[shared JSON Lines format](../../docs/verification-protocol.md#record-and-verify-a-session).
-The SDK writes the final count only after stdout reaches EOF and the simulator
-exits with code 0 after a normal close or code 1 after a terminal failure.
-A timeout, extra output or any other exit leaves the recording incomplete.
+Pass `record = Some(path)` to `design.sim` to capture a portable trace in the [shared JSON Lines session format](../../docs/verification-protocol.md#record-and-verify-a-session). Both `record` and `design.replaySession(path)` resolve relative paths against the Scala JVM process's working directory (unlike formal artifact paths, which resolve against `design.cwd`—prefer absolute `Path`s whenever those directories differ). Create the parent directory beforehand and supply a fresh filename. The SDK streams the full simulator greeting and every accepted request/reply pair, writing the closing exchange count only after stdout reaches EOF and `sylc` exits with `0` (normal close) or `1` (terminal simulation failure); timeouts, extra stdout bytes, or unexpected exit codes leave the recording incomplete.
 
-Call `val result = design.replaySession(path)` on the same design to start
-a fresh process. This also reads Python and Rust recordings. The verifier
-compares the full greeting and every reply. It rejects changed observations,
-extra or missing exchanges, invalid JSON types, duplicate keys and partial
-files with `ReplayError`. A matching terminal failure is available as
-`result.failure`. Require `result.failure.isEmpty` when expecting a clean run.
-Run the original test to repeat host callbacks and Scala assertions.
+Calling `val result = design.replaySession(path)` spawns a fresh simulator and verifies recordings produced by Scala, Python, or Rust. The verifier checks the entire greeting and every reply, throwing `ReplayError` on divergent signal values, missing or extra exchanges, malformed JSON types, duplicate object keys, or truncated files. When replaying a run that ended in a terminal hardware or expectation failure, `result.failure` holds the verified failure record; assert `result.failure.isEmpty` when expecting a clean session. Because recordings capture protocol exchanges with `sylc`, run the Scala test itself whenever you need to re-execute host-side Scala callbacks and assertions.
 
-## Diagnose a failure
+## Diagnosing Failures and Managing Session Lifecycle
 
-- A `SimulationFailure` with `terminal == false` means the simulator rejected
-  the entire transaction before changing state. Correct the request and continue.
-- Terminal failures include the phase, attempted step, committed cycle and,
-  when available, `attemptedCycle`, `path`, `expected`, `actual` and `location`.
-  The last accepted step's messages are available as `logs` and `warnings`
-  with `logsTruncated` and `warningsTruncated`. Set `strictUnique = true` to
-  stop on overlapping unique guards or `failOnX = true` to check unknowns.
-- The default I/O deadline is 30 seconds per exchange. For a close or a
-  terminal failure, the reply, stdout EOF and process exit share that deadline.
-  Change `timeoutMs` on `Design` for longer requests. A `SessionTimeout`
-  stops the child without retrying any pulse and leaves the recording
-  incomplete. A `ProcessError` retains the tail of stderr in
-  `diagnostics` and the exit code when available.
-- Use one test thread per session. If your test framework manages its own
-  lifecycle, call `design.open()` and always call `close()` in cleanup.
+- **Recoverable vs. terminal failures:** A `SimulationFailure` with `terminal == false` indicates `sylc` rejected an invalid request during preflight checks without mutating circuit state, allowing the session to continue. Terminal failures halt the trajectory and report the failure phase, attempted step, committed cycle, and—when applicable—`attemptedCycle`, `path`, `expected`, `actual`, and `location`.
+- **Runtime logs and strictness checks:** Inspect `dut.logs` and `dut.warnings` (with `logsTruncated` and `warningsTruncated`) for messages emitted during the last accepted step. Pass `strictUnique = true` to halt immediately on overlapping `select unique` guards, or `failOnX = true` to trap unknown `x` propagation on checked control paths.
+- **Deadlines and process errors:** Exchanges default to a 30-second I/O deadline (`timeoutMs` on `Design`); during close or terminal failure, the final reply, stdout EOF, and child process exit share that deadline. A `SessionTimeout` terminates the simulator subprocess immediately without retrying pulses and leaves any active recording incomplete, while `ProcessError` preserves trailing `stderr` output in `diagnostics` alongside the exit code when available.
+- **Thread safety and manual teardown:** Each simulator session is owned by a single test thread. If your test runner manages setup and teardown hooks separately rather than wrapping tests in `design.sim() { ... }`, acquire a session with `val dut = design.open()` and ensure `dut.close()` always runs in your cleanup hook.
