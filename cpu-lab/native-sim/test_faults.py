@@ -35,6 +35,37 @@ def fault_build(root):
         require(text.count(line) == 1, f'injection point changed: {line}')
         text = text.replace(line, replacement)
     board.write_text(text)
+
+    # Also inject corresponding TEST_FAULT hooks into the isolated mutant's
+    # fused C kernel (`syl_run_v1`) and `run_batch_v1` entry so the fused suite
+    # exercises timer and DRAM read faults directly inside C.
+    step_rs = src / 'crates/syl_sim/src/jit_cpu/step.rs'
+    step_text = step_rs.read_text()
+    step_anchor = '        io[23] = u64::MAX;'
+    step_repl = '''        io[23] = u64::MAX;
+        io[25] = match std::env::var("TEST_FAULT").unwrap_or_default().as_str() {
+            "timer" => 1,
+            "read" => 2,
+            _ => 0,
+        };'''
+    require(step_text.count(step_anchor) == 1, 'step.rs fault anchor changed')
+    step_rs.write_text(step_text.replace(step_anchor, step_repl))
+
+    batch_rs = src / 'crates/syl_sim/src/jit_cpu/step/aot/batch.rs'
+    batch_text = batch_rs.read_text()
+    batch_replacements = {
+        'writeln!(out, "    const U start=io[2], cmp=io[4];").unwrap();':
+            'writeln!(out, "    const U start=io[2], cmp=io[4], fault=io[25];").unwrap();',
+        'writeln!(out, "        const U ticks=tick_q;").unwrap();':
+            'writeln!(out, "        const U ticks=tick_q + (U)(fault == 1 && c >= 65539ULL);").unwrap();',
+        '"        const U response=valid ? (store ? 0 : syl_ram_get(ram, off, len, n)) : cur_rdata;"':
+            '"        const U response=valid ? (store ? 0 : syl_ram_get(ram, off, len, n) ^ (U)(fault == 2 && !store && !off)) : cur_rdata;"',
+    }
+    for line, replacement in batch_replacements.items():
+        require(batch_text.count(line) == 1, f'batch.rs fault anchor changed: {line}')
+        batch_text = batch_text.replace(line, replacement)
+    batch_rs.write_text(batch_text)
+
     target = root / 'target'
     with (root / 'build.log').open('wb') as log:
         subprocess.run(['cargo', 'build', '--locked', '--offline', '--release', '--target-dir',
@@ -179,16 +210,30 @@ def main():
     os.environ.pop('SYL_BOARD_AOT_DIR', None)
     root = a.output.resolve()
     root.mkdir(parents=True)
-    aot_cache = root / 'aot-cache'
-    aot_cache.mkdir(mode=0o700)
-    aot_cache.chmod(0o700)
+    aot_cache_scalar = root / 'aot-cache-scalar'
+    aot_cache_scalar.mkdir(mode=0o700)
+    aot_cache_scalar.chmod(0o700)
+    aot_cache_fused = root / 'aot-cache-fused'
+    aot_cache_fused.mkdir(mode=0o700)
+    aot_cache_fused.chmod(0o700)
     check_images(a.images)
     mutant = fault_build(root)
     tiny = tiny_images(root / 'tiny')
     invalid = tiny_images(root / 'invalid', invalid=True)
     suites = [
         ('jit-requests', 'cpu-jit', 'requests', None),
-        ('aot-full', 'cpu-aot', 'full', {'SYL_BOARD_AOT_DIR': str(aot_cache)}),
+        (
+            'aot-full-scalar',
+            'cpu-aot',
+            'full',
+            {'SYL_BOARD_AOT_DIR': str(aot_cache_scalar), 'SYL_BOARD_BATCH': 'off'},
+        ),
+        (
+            'aot-full-fused',
+            'cpu-aot',
+            'full',
+            {'SYL_BOARD_AOT_DIR': str(aot_cache_fused), 'SYL_BOARD_BATCH': 'v1'},
+        ),
     ]
     for suite_name, engine, phase, base_env in suites:
         suite_root = root / suite_name

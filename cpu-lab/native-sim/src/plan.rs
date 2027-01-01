@@ -9,7 +9,79 @@ pub struct Plan {
     pub request_plan: &'static str,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchMode {
+    Auto,
+    V1,
+    Off,
+}
+
 impl Plan {
+    pub fn parse_batch(
+        &self,
+        mode_raw: &str,
+        cap_raw: &str,
+        phase: &str,
+        bytewise: bool,
+        profile: bool,
+        has_aot_cache: bool,
+    ) -> Result<(bool, u64)> {
+        let mode = match mode_raw {
+            "" => BatchMode::Auto,
+            "v1" => BatchMode::V1,
+            "off" => BatchMode::Off,
+            _ => return Err(format!("invalid SYL_BOARD_BATCH {mode_raw:?}").into()),
+        };
+        let cap = if cap_raw.is_empty() {
+            65536
+        } else {
+            let v: u64 = cap_raw
+                .parse()
+                .map_err(|_| format!("invalid SYL_BOARD_BATCH_CAP {cap_raw:?}"))?;
+            if !(1..=65536).contains(&v) {
+                return Err(format!("SYL_BOARD_BATCH_CAP out of range 1..=65536: {v}").into());
+            }
+            v
+        };
+        let aot_supported = cfg!(all(
+            feature = "aot",
+            target_os = "linux",
+            target_pointer_width = "64"
+        ));
+        let eligible = aot_supported
+            && has_aot_cache
+            && phase == "full"
+            && !bytewise
+            && !profile
+            && self.flags.is_empty();
+        let enabled = match mode {
+            BatchMode::Off => false,
+            BatchMode::Auto => eligible,
+            BatchMode::V1 => {
+                if !aot_supported {
+                    return Err("SYL_BOARD_BATCH=v1 requires 64-bit Linux build with feature aot".into());
+                }
+                if !has_aot_cache {
+                    return Err("SYL_BOARD_BATCH=v1 requires SYL_BOARD_AOT_DIR".into());
+                }
+                if phase != "full" {
+                    return Err("SYL_BOARD_BATCH=v1 requires phase full".into());
+                }
+                if bytewise {
+                    return Err("SYL_BOARD_BATCH=v1 requires direct device mode".into());
+                }
+                if profile {
+                    return Err("SYL_BOARD_BATCH=v1 requires SYL_BOARD_PROFILE=0".into());
+                }
+                if !self.flags.is_empty() {
+                    return Err("SYL_BOARD_BATCH=v1 requires empty SYL_BOARD_OPT".into());
+                }
+                true
+            }
+        };
+        Ok((enabled, cap))
+    }
+
     pub fn parse(phase: &str, flags: &str, profile: bool) -> Result<Self> {
         let mut options = JitStepOptions {
             count_arithmetic: profile,

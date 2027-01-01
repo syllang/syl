@@ -4,7 +4,7 @@ use crate::Result;
 use std::{fs, path::Path};
 
 pub const BASE: u64 = 0x8000_0000;
-const SIZE: usize = 64 << 20;
+pub const SIZE: usize = 64 << 20;
 const MTIMECMP: u64 = 0x0200_4000;
 const MTIME: u64 = 0x0200_bff8;
 const TX: u64 = 0x1000_0000;
@@ -59,6 +59,10 @@ impl Board {
             shutdown: None,
             uart: Vec::with_capacity(1024),
         })
+    }
+
+    pub fn ram_mut(&mut self) -> &mut [u8] {
+        &mut self.ram
     }
 
     /// Return (rdata, mem_error). In particular, a write to mtimecmp
