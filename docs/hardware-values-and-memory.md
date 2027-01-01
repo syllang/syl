@@ -1,55 +1,41 @@
-# Hardware values and memories
+# Hardware Values and Memories
 
-## Literals and parameters
+Syl models hardware bit vectors, structured wires, and addressable storage with explicit widths and deterministic two-state and four-state semantics. Compile-time `nat` expressions size ports, arrays, and memories during elaboration, while hardware types (`Bit`, `Bits<W>`, `UInt<W>`, `SInt<W>`, bundles, and fixed arrays) define exact physical bit layouts in both native simulation and emitted SystemVerilog.
 
-Hardware literals accept up to 128 bits. Compile-time `nat` arithmetic and
-array dimensions use `u64`. Decimal, hexadecimal (`0x`), binary
-(`0b`) and octal (`0o`) accept one underscore between digits. Prefixes are
-case insensitive. For example, `0xff_00`, `0B1111_1111_0000_0000` and
-`65_280` are equal. A prefix needs at least one digit.
+## Literals, Width Math, and Interface Views
 
-`clog2(n)` returns the smallest nonnegative exponent whose power of two
-is at least `n`. Both `clog2(0)` and `clog2(1)` return zero. A hardware
-vector needs a positive width. Use `UInt<max(1,clog2(DEPTH))>` when a
-one-entry memory is possible. `min(a,b)` and `max(a,b)` select natural
-numbers. `pow2(n)` requires `n < 64`. `is_pow2(n)` returns a boolean and
-is false for zero. These functions can appear in generic defaults and
-natural-number functions can also appear in array lengths, memory depths
-and vector widths, as in `[pow2(K)] UInt<max(1,clog2(D))>`.
+Hardware integer literals support widths up to 128 bits, whereas compile-time `nat` arithmetic and array dimensions evaluate in 64-bit unsigned arithmetic (`u64`). Decimal, hexadecimal (`0x`), binary (`0b`), and octal (`0o`) literals accept single underscores between digits for readability, and radix prefixes are case-insensitive—so `0xff_00`, `0B1111_1111_0000_0000`, and `65_280` all denote the same value. Every prefixed literal must include at least one digit after the prefix.
 
-A view of a non-generic interface can be written as `Bus.device` or
-`Bus.host`. Generic views use the same suffix, as in `Bus<8>.host`.
+Five built-in compile-time functions compute bit widths and table sizes directly inside generic parameter defaults, vector widths, array lengths, and memory depths (for example, `[pow2(K)] UInt<max(1, clog2(D))>`):
 
-## Arithmetic and bit operations
+- **`clog2(n)`** returns the smallest non-negative integer $k$ such that $2^k \ge n$, with both `clog2(0)` and `clog2(1)` evaluating to `0`. Because every hardware vector requires a strictly positive width (`W >= 1`), parameterize address buses that may target a single-entry memory as `UInt<max(1, clog2(DEPTH))>`.
+- **`min(a, b)`** and **`max(a, b)`** return the smaller or larger of two `nat` values.
+- **`pow2(n)`** computes $2^n$ for `n < 64`.
+- **`is_pow2(n)`** returns a `bool` indicating whether `n` is an exact power of two (`false` when `n == 0`).
 
-`SInt<W>` uses two's complement. Integer division rounds toward zero and
-the remainder has the dividend's sign. Arithmetic wraps at the hardware
-width. The RTL uses explicit signed casts at signed operations, so a
-slice or flattened bundle field can carry its declared signed meaning.
-An explicit `>>>` on `UInt` or `Bits` still returns an unsigned result
-for subsequent comparisons and arithmetic.
+Directional views on an interface attach `.device` or `.host` to the interface type, appearing after any generic arguments—such as `Bus.device`, `Bus.host`, or `Bus<8>.host`.
 
-| Expression | Hardware result |
+## Arithmetic, Width Conversions, and Bit Packing
+
+`SInt<W>` represents signed integers in two's complement. Arithmetic wraps modulo $2^W$, integer division truncates toward zero, and the remainder `%` takes the sign of the dividend. Emitted SystemVerilog wraps signed operands in explicit `$signed(...)` casts at each signed operation so bit slices and flattened bundle fields preserve their declared signedness.
+
+| Expression | Hardware semantics |
 | --- | --- |
-| `SInt<8>(-8) / SInt<8>(2)` | `0xfc`, the encoding of −4 |
-| `SInt<8>(-9) % SInt<8>(2)` | `0xff`, the encoding of −1 |
-| `x >> n` | Sign fill for `SInt`, zero fill for `UInt` and `Bits` |
-| `x >>> n` | Replicate the most significant bit for every vector kind |
-| `not x` | Invert every vector bit, or negate a single bit or boolean |
-| `<`, `<=`, `>`, `>=`, `==`, `!=`, `eq` | One `Bit` in hardware. Software comparisons use `bool` |
+| `SInt<8>(-8) / SInt<8>(2)` | `0xfc` (8-bit two's-complement `-4`) |
+| `SInt<8>(-9) % SInt<8>(2)` | `0xff` (8-bit two's-complement `-1`) |
+| `x >> n` | Arithmetic sign-extending shift for `SInt`; logical zero-filling shift for `UInt` and `Bits` |
+| `x >>> n` | Arithmetic right shift replicating the most significant bit for every vector kind (`UInt` and `Bits` results remain unsigned for subsequent operations) |
+| `not x` | Bitwise inversion on vectors; logical negation on `Bit` or `bool` |
+| `<`, `<=`, `>`, `>=`, `==`, `!=`, `eq` | Yield a 1-bit `Bit` in hardware expressions and `bool` in compile-time expressions |
 
-`as_uint(x)`, `as_sint(x)` and `as_bits(x)` preserve the bit pattern and
-width. `zext<W>(x)` and `sext<W>(x)` preserve the input vector kind and
-extend with zeroes or copies of the most significant bit. They accept
-equal or greater widths. `truncate<W>(x)` keeps the low `W` bits and
-accepts equal or smaller positive widths. `resize<W>(x)` truncates when
-shrinking and uses sign extension only for `SInt` when growing.
+Type-reinterpreting casts and width adjustments separate bit-pattern reinterpretation from numerical extension:
 
-`bits_of<T>()` computes the packed width of a bit, vector, enum, bundle
-or fixed array. `pack(x)` returns `Bits` of that width. `unpack<T>(bits)`
-requires exactly that many bits and preserves the underlying encoding.
-Bundle fields are ordered from most to least significant in declaration
-order. Array element zero occupies the least significant bits.
+- **`as_uint(x)`**, **`as_sint(x)`**, and **`as_bits(x)`** reinterpret the vector kind without altering the bit width or underlying bit pattern.
+- **`zext<W>(x)`** and **`sext<W>(x)`** extend `x` to width `W` (`W >= current_width`) by filling high bits with zeros or copies of the most significant bit while preserving the input vector kind.
+- **`truncate<W>(x)`** keeps the least significant `W` bits (`1 <= W <= current_width`) and preserves the input vector kind.
+- **`resize<W>(x)`** adapts `x` to target width `W`, truncating when shrinking and extending when growing (sign-extending `SInt`, zero-extending `UInt` and `Bits`).
+
+Structured hardware values serialize deterministically to and from flat bit vectors. `bits_of<T>()` computes the packed bit width of any `Bit`, vector, `enum`, `bundle`, or fixed-size array; `pack(x)` produces `Bits<bits_of<T>()>`, and `unpack<T>(bits)` reconstructs `T` from a `Bits` vector of that exact width. Bundles pack fields from most significant bit to least significant bit in declaration order, while fixed arrays place element `0` in the least significant bits.
 
 ```syl
 bundle Header { kind: UInt<4>, payload: [2] UInt<8> }
@@ -63,17 +49,16 @@ cell ReadHeader(raw: in Bits<bits_of<Header>()>, offset: in UInt<3>,
 }
 ```
 
-`[HI:LO]` includes both constant endpoints. `[base +: WIDTH]` starts at
-bit `base` and selects toward the most significant bit. Its width is a
-positive compile-time constant. A four-state simulation returns X for
-any bit beyond the immediate input. For example, at `i = 6` the result of
-`x[15:8][i +: 8]` has six unknown high bits and `x[15:14]` in its low bits.
-Two-state engines fill the missing bits with zeros. Hardware array indices
-may be `UInt`, `Bit` or a compile-time `nat`. The checker uses unsigned widths
-and static loop ranges with constant addition or multiplication to prove
-bounds, and checks expanded memory addresses and slices after conversions.
+Bit selection supports both static endpoint ranges and indexed part-selects:
 
-## Lane writes and initialization
+- **`raw[HI:LO]`** selects an inclusive range between two compile-time constant bit indices.
+- **`raw[base +: WIDTH]`** starts at bit `base` (constant or dynamic) and selects `WIDTH` bits toward the most significant end, where `WIDTH` is a positive compile-time constant. Any bit position extending past the immediate operand's width yields `X` in four-state simulation and `0` in two-state engines—for example, evaluating `x[15:8][i +: 8]` at `i = 6` places `x[15:14]` in the low two bits and fills the upper six bits with `X` (or `0` in two-state mode).
+
+Hardware array indices accept `UInt`, `Bit`, or compile-time `nat` values. During elaboration, the bounds checker combines unsigned operand widths with static loop ranges (under constant addition and multiplication) to prove array accesses in-bounds, and validates expanded memory addresses and slices after width conversions.
+
+## Memories, Lane-Masked Writes, and Firmware Images
+
+Synchronous and combinational memories declare their depth and element type with `mem`, optionally paired with an inline constant image or an external hex file attribute:
 
 ```syl
 cell Storage(clk: in Clock, en: in Bit, mask: in Bits<4>,
@@ -85,43 +70,34 @@ cell Storage(clk: in Clock, en: in Bit, mask: in Bits<4>,
 }
 ```
 
-An inline image has one constant word per address in ascending order.
-Words support up to 128 literal bits, including negative two's complement
-initializers for signed elements. The accelerated engines use separate
-64-bit banks for the low and high parts of a wide word.
-A `Bits<L>` or `UInt<L>` mask controls `L` equal lanes. A vector word
-must divide evenly into lanes, and an array word requires one mask bit
-per element. Bit zero enables the least significant lane. Disabled lanes
-retain their data. A simultaneous synchronous read samples the old word.
-Use `mem_read_comb(words, addr)` for a combinational read. Constant
-addresses must be smaller than the depth.
+An inline initializer provides one constant word per address in ascending order (`0` through `DEPTH - 1`), supporting literals up to 128 bits as well as negative two's-complement values for signed elements. Accelerated two-state engines store words wider than 64 bits across separate low and high 64-bit banks.
 
-To load firmware instead, declare a memory with
-`@mem_init_file("fw.hex") mem words: [4] UInt<32>`. The generated RTL
-uses `initial $readmemh("fw.hex", words);`. Relative file paths are
-resolved from the simulator's working directory. A hex image contains
-whitespace-separated hexadecimal words. `@address` moves the write
-cursor to a hexadecimal address. The following image writes addresses
-zero, one and three.
+Memory read and write intrinsics follow synchronous read-before-write semantics:
+
+- **`mem_write_masked(words, clk, en, mask, addr, data)`** divides the word into `L` equal lanes controlled by a `Bits<L>` or `UInt<L>` write mask. Vector words must divide evenly by `L`, while array words take one mask bit per array element. Bit `0` of `mask` enables the least significant lane, and disabled lanes retain their stored bits.
+- **`mem_read_sync(words, clk, en, addr, q)`** registers a synchronous read on `clk` when `en` is high. When a read and write hit the same address on the same active clock edge, `q` samples the pre-write word.
+- **`mem_read_comb(words, addr)`** performs an asynchronous combinational lookup. Constant memory addresses are verified statically to lie strictly below `DEPTH`.
+
+### Loading Hex Images and Runtime Overlays
+
+For external firmware or lookup tables, annotate the declaration with `@mem_init_file("fw.hex")`:
+
+```text
+@mem_init_file("fw.hex") mem words: [4] UInt<32>
+```
+
+SystemVerilog emission lowers this binding to `initial $readmemh("fw.hex", words);`, and native simulation resolves relative paths from the process's working directory. Hex files list whitespace-separated hexadecimal words, with optional `@address` directives that reposition the hexadecimal word cursor. For instance, the image below populates addresses `0`, `1`, and `3`:
 
 ```text
 dead_beef 00000000
 @3 0000002a
 ```
 
-Use `sylc sim Storage.syl --top Storage --cycles 1 --mem-init Storage.words=patch.hex`
-to overlay a file before the first cycle. Repeat the flag to apply more
-patches in order. A unique memory name works in place of a full path.
-Rust callers pass the **contents** of the image to
-`SimDesign::load_memory_hex` before creating any engine, or to
-`Simulator::load_memory_hex` for a live reference simulation. Call
-`eval_comb()` to observe updated asynchronous reads. Invalid input
-leaves the previous image intact. Unspecified words retain their initial
-state, which defaults to X in four-state simulation and zero in two-state
-simulation.
+Unwritten addresses keep their default initial state (`X` in four-state simulation, `0` in two-state engines). You can also layer hex patches onto any memory before cycle `0` without editing the design:
 
-`@sv_attr("keep")` emits `(* keep *)`. A second string gives the
-attribute value, as in `@sv_attr("async_reg", "true")`. Attributes can
-be repeated on cells, registers, signals and memories. The key must
-be a simple identifier other than a SystemVerilog keyword. Values cannot
-contain control characters or the attribute delimiters `(*` and `*)`.
+- **CLI**: pass `--mem-init Storage.words=patch.hex` (for example, `sylc sim Storage.syl --top Storage --cycles 1 --mem-init Storage.words=patch.hex`). Repeat `--mem-init` to apply multiple overlays in order; an unambiguous short memory name may be used in place of the full hierarchical path.
+- **Rust API**: pass the hex image string contents (not a file path) to `SimDesign::load_memory_hex` prior to building an execution engine, or to `Simulator::load_memory_hex` on a live reference simulator followed by `eval_comb()` to refresh combinational read ports. If a hex string fails validation, the existing memory image remains unmodified.
+
+### SystemVerilog Synthesis Attributes
+
+`@sv_attr` attaches synthesis and place-and-route attributes directly to cells, registers, signals, and memories. A single argument (`@sv_attr("keep")`) emits `(* keep *)`, while a key-value pair (`@sv_attr("async_reg", "true")`) emits `(* async_reg = "true" *)`. Multiple `@sv_attr` annotations may be stacked on the same declaration. Keys must be simple identifiers that do not collide with SystemVerilog keywords, and attribute values must omit control characters as well as the `(*` and `*)` delimiters.
