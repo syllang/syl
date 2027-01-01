@@ -2,6 +2,7 @@
 //! Cargo's target directory. Only use a process-owner-private local directory.
 #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
 mod cone;
+mod edge_opt;
 mod emit;
 #[cfg(test)]
 mod tests;

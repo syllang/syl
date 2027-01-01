@@ -37,8 +37,9 @@ struct Scope {
     work: usize,
     gate: Option<Gate>,
     definitions: Vec<usize>,
-    memo_loads: Vec<usize>,
-    loads_at: Vec<Vec<usize>>,
+    memo_loads: Vec<(usize, usize)>,
+    loads_at: Vec<Vec<(usize, usize)>>,
+    exit_loads: Vec<(usize, usize)>,
 }
 
 fn common(scopes: &[Scope], mut a: usize, mut b: usize) -> usize {
@@ -90,7 +91,7 @@ pub(super) struct Plan {
     arms: Vec<[usize; 2]>,
     expressions: Vec<String>,
     #[cfg(feature = "aot-prefix")]
-    memo: Option<prefix::Memo>,
+    memos: Vec<prefix::Memo>,
 }
 
 impl Plan {
@@ -183,7 +184,7 @@ impl Plan {
             arms,
             expressions: Vec::with_capacity(ops.len()),
             #[cfg(feature = "aot-prefix")]
-            memo: None,
+            memos: Vec::new(),
         })
     }
 
@@ -191,10 +192,22 @@ impl Plan {
         self.expressions.push(rhs);
     }
 
-    /// Schedule each live-in `v{id}` (`1..self.first`) inside the common
-    /// enclosing scope of all its uses, immediately before its first use
-    /// (or before `memo` when used as a memo key in `memo.home`).
-    pub(super) fn plan_late_loads(&mut self, ops: &[Op], inputs: &[usize]) {
+    fn is_in_any_memo(&self, op_idx: usize) -> bool {
+        #[cfg(feature = "aot-prefix")]
+        {
+            self.memos.iter().any(|m| m.body[op_idx])
+        }
+        #[cfg(not(feature = "aot-prefix"))]
+        {
+            let _ = op_idx;
+            false
+        }
+    }
+
+    /// Schedule each live-in `v{id}` (`1..self.first`) and each memo output
+    /// inside the common enclosing scope of all its uses, immediately before
+    /// its first use (or before the memo check when used as a memo key).
+    pub(super) fn plan_late_loads(&mut self, ops: &[Op], inputs: &[usize], outputs: &[u64]) {
         let first = self.first;
         let mut version = inputs.to_vec();
         let mut args = Vec::with_capacity(ops.len());
@@ -220,10 +233,17 @@ impl Plan {
         for scope in &mut self.scopes {
             scope.memo_loads.clear();
             scope.loads_at = vec![Vec::new(); scope.definitions.len()];
+            scope.exit_loads.clear();
         }
 
+        let in_memo: Vec<bool> = (0..ops.len()).map(|i| self.is_in_any_memo(i)).collect();
+
+        // 1) Schedule raw live-in loads (1..first).
         let mut input_home = vec![None::<usize>; first];
         for (i, deps) in args.iter().enumerate() {
+            if in_memo[i] {
+                continue;
+            }
             let s = final_scope[i];
             for &id in deps {
                 if id != 0 && id < first {
@@ -233,7 +253,7 @@ impl Plan {
             }
         }
         #[cfg(feature = "aot-prefix")]
-        if let Some(memo) = &self.memo {
+        for memo in &self.memos {
             for &id in &memo.keys {
                 if id != 0 && id < first {
                     let home = &mut input_home[id];
@@ -245,6 +265,9 @@ impl Plan {
 
         let mut min_pos = vec![usize::MAX; first];
         for (i, deps) in args.iter().enumerate() {
+            if in_memo[i] {
+                continue;
+            }
             for &id in deps {
                 if id != 0 && id < first {
                     let home = input_home[id].unwrap();
@@ -258,34 +281,156 @@ impl Plan {
                 }
             }
         }
+        #[cfg(feature = "aot-prefix")]
+        let mut input_memo_load = vec![false; first];
+        #[cfg(feature = "aot-prefix")]
+        for memo in &self.memos {
+            for &id in &memo.keys {
+                if id != 0 && id < first {
+                    let home = input_home[id].unwrap();
+                    if memo.home == home {
+                        input_memo_load[id] = true;
+                    } else {
+                        let mut cur_scope = memo.home;
+                        let mut cur_pos = 0;
+                        while cur_scope != home {
+                            cur_pos = launched_by_pos[cur_scope];
+                            cur_scope = self.scopes[cur_scope].parent;
+                        }
+                        min_pos[id] = min_pos[id].min(cur_pos);
+                    }
+                }
+            }
+        }
 
         for id in 1..first {
             let Some(home) = input_home[id] else {
                 continue;
             };
             #[cfg(feature = "aot-prefix")]
-            if self
-                .memo
-                .as_ref()
-                .is_some_and(|m| m.home == home && m.keys.contains(&id))
-            {
-                self.scopes[home].memo_loads.push(id);
+            if input_memo_load[id] {
+                self.scopes[home].memo_loads.push((id, id - 1));
                 continue;
             }
             let pos = min_pos[id];
             debug_assert!(pos < self.scopes[home].loads_at.len());
-            self.scopes[home].loads_at[pos].push(id);
+            self.scopes[home].loads_at[pos].push((id, id - 1));
         }
+
+        // 2) Schedule memo output loads at their dominating consumer sites.
+        #[cfg(feature = "aot-prefix")]
+        if !self.memos.is_empty() {
+            let mut published_def = vec![false; ops.len()];
+            for (&id, &mask) in version.iter().zip(outputs) {
+                if mask != 0 && id >= first {
+                    published_def[id - first] = true;
+                }
+            }
+            let mut op_consumers: Vec<Vec<usize>> = vec![Vec::new(); ops.len()];
+            for (i, deps) in args.iter().enumerate() {
+                if in_memo[i] {
+                    continue;
+                }
+                for &id in deps {
+                    if id >= first && in_memo[id - first] {
+                        op_consumers[id - first].push(i);
+                    }
+                }
+            }
+            let memos_len = self.memos.len();
+            for m_idx in 0..memos_len {
+                let offset = self.memos[m_idx].offset;
+                let base = offset + 1 + self.memos[m_idx].keys.len();
+                let outs: Vec<usize> = self.memos[m_idx].outputs.iter().copied().collect();
+                for (out_pos, out_id) in outs.into_iter().enumerate() {
+                    let p_slot = base + out_pos;
+                    let mut out_home: Option<usize> = None;
+                    for &consumer in &op_consumers[out_id - first] {
+                        let s = final_scope[consumer];
+                        out_home =
+                            Some(out_home.map_or(s, |old| common(&self.scopes, old, s)));
+                    }
+                    for (k, m2) in self.memos.iter().enumerate() {
+                        if k != m_idx && m2.keys.contains(&out_id) {
+                            out_home = Some(
+                                out_home
+                                    .map_or(m2.home, |old| common(&self.scopes, old, m2.home)),
+                            );
+                        }
+                    }
+                    if published_def[out_id - first] {
+                        out_home = Some(0);
+                    }
+                    let Some(out_home) = out_home else {
+                        continue;
+                    };
+                    let mut needs_memo_load = false;
+                    let mut out_min_pos = usize::MAX;
+                    for &consumer in &op_consumers[out_id - first] {
+                        let mut cur_scope = final_scope[consumer];
+                        let mut cur_pos = pos_in_scope[consumer];
+                        while cur_scope != out_home {
+                            cur_pos = launched_by_pos[cur_scope];
+                            cur_scope = self.scopes[cur_scope].parent;
+                        }
+                        out_min_pos = out_min_pos.min(cur_pos);
+                    }
+                    for (k, m2) in self.memos.iter().enumerate() {
+                        if k != m_idx && m2.keys.contains(&out_id) {
+                            if m2.home == out_home {
+                                needs_memo_load = true;
+                            } else {
+                                let mut cur_scope = m2.home;
+                                let mut cur_pos = 0;
+                                while cur_scope != out_home {
+                                    cur_pos = launched_by_pos[cur_scope];
+                                    cur_scope = self.scopes[cur_scope].parent;
+                                }
+                                out_min_pos = out_min_pos.min(cur_pos);
+                            }
+                        }
+                    }
+                    if needs_memo_load {
+                        self.scopes[out_home].memo_loads.push((out_id, p_slot));
+                    } else if out_min_pos < usize::MAX {
+                        self.scopes[out_home].loads_at[out_min_pos].push((out_id, p_slot));
+                    } else {
+                        self.scopes[0].exit_loads.push((out_id, p_slot));
+                    }
+                }
+            }
+        }
+        #[cfg(not(feature = "aot-prefix"))]
+        let _ = outputs;
     }
 
     /// Returns true if `op_idx` is emitted unconditionally in root scope 0
     /// (outside any guarded branch or prefix memo body).
     pub(super) fn is_unconditional_root_def(&self, op_idx: usize) -> bool {
-        #[cfg(feature = "aot-prefix")]
-        if self.memo.as_ref().is_some_and(|m| m.body[op_idx]) {
+        if self.is_in_any_memo(op_idx) {
             return false;
         }
         self.scopes[0].definitions.binary_search(&op_idx).is_ok()
+    }
+
+    /// Emit any standalone cold memo miss helpers before the phase function.
+    /// Returns the number of cone guards emitted inside those helpers.
+    pub(super) fn write_helpers(&self, c: &mut String) -> usize {
+        #[cfg(feature = "aot-prefix")]
+        {
+            let mut guards = 0;
+            for (m_idx, memo) in self.memos.iter().enumerate() {
+                if memo.should_outline(self.first) {
+                    guards += memo.write_cold_helper(c, m_idx, self);
+                }
+            }
+            guards
+        }
+        #[cfg(not(feature = "aot-prefix"))]
+        {
+            let _ = c;
+            0
+        }
     }
 
     // Count emitted guards, not proposed scopes or runtime branch executions.
@@ -309,23 +454,22 @@ impl Plan {
             )
             .unwrap();
         }
-        for &load_id in &scope.memo_loads {
-            writeln!(c, "const U v{load_id}=p[{}];", load_id - 1).unwrap();
+        for &(load_id, p_slot) in &scope.memo_loads {
+            writeln!(c, "const U v{load_id}=p[{p_slot}];").unwrap();
         }
         #[cfg(feature = "aot-prefix")]
-        if let Some(memo) = &self.memo
-            && memo.home == id
-        {
-            memo.write(c, self.first, &self.expressions);
+        for (m_idx, memo) in self.memos.iter().enumerate() {
+            if memo.home == id {
+                guards += memo.write_check(c, m_idx, self);
+            }
         }
         for (pos, &i) in scope.definitions.iter().enumerate() {
             if let Some(loads) = scope.loads_at.get(pos) {
-                for &load_id in loads {
-                    writeln!(c, "const U v{load_id}=p[{}];", load_id - 1).unwrap();
+                for &(load_id, p_slot) in loads {
+                    writeln!(c, "const U v{load_id}=p[{p_slot}];").unwrap();
                 }
             }
-            #[cfg(feature = "aot-prefix")]
-            if self.memo.as_ref().is_some_and(|m| m.body[i]) {
+            if self.is_in_any_memo(i) {
                 continue;
             }
             for child in self.arms[i] {
@@ -345,6 +489,9 @@ impl Plan {
                     writeln!(c, "p[{slot}]=v{value};").unwrap();
                 }
             }
+        }
+        for &(load_id, p_slot) in &scope.exit_loads {
+            writeln!(c, "const U v{load_id}=p[{p_slot}];").unwrap();
         }
         if scope.gate.is_some() {
             c.push_str("}\n");

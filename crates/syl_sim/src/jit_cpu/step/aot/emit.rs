@@ -20,7 +20,7 @@ static inline U srem64(I x, I y) {
 }
 "#;
 
-fn binary(op: B, x: &str, y: &str, signed: bool) -> String {
+pub(super) fn binary_expr(op: B, x: &str, y: &str, signed: bool) -> String {
     let token = match op {
         B::Add => "+",
         B::Sub => "-",
@@ -75,9 +75,58 @@ pub(super) fn phase_with_masks(
     outputs: &[u64],
     slot_masks: &[u64],
 ) -> usize {
+    if name == "syl_edge" && super::edge_opt::try_emit(c, ops, inputs, outputs, slot_masks) {
+        return 0;
+    }
+    emit_phase_inner(
+        c,
+        name,
+        "__attribute__((visibility(\"default\")))",
+        true,
+        ops,
+        inputs,
+        outputs,
+        slot_masks,
+    )
+}
+
+pub(super) fn phase_helper(
+    c: &mut String,
+    name: &str,
+    ops: &[Op],
+    inputs: &[u64],
+    outputs: &[u64],
+    slot_masks: &[u64],
+) {
+    let _ = emit_phase_inner(
+        c,
+        name,
+        "static __attribute__((noinline, cold))",
+        false,
+        ops,
+        inputs,
+        outputs,
+        slot_masks,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_phase_inner(
+    c: &mut String,
+    name: &str,
+    attrs: &str,
+    emit_markers: bool,
+    ops: &[Op],
+    inputs: &[u64],
+    outputs: &[u64],
+    slot_masks: &[u64],
+) -> usize {
+    let mut fn_buf = String::new();
+    let c_out = c;
+    let c = &mut fn_buf;
     writeln!(
         c,
-        "__attribute__((visibility(\"default\"))) U {name}(U * __restrict p) {{\nU f=UINT64_MAX;\nconst U v0=0;"
+        "{attrs} U {name}(U * __restrict p) {{\nU f=UINT64_MAX;\nconst U v0=0;"
     )
     .unwrap();
     let late_load = !ops.iter().any(|op| matches!(op, Op::Scatter { .. }));
@@ -105,7 +154,7 @@ pub(super) fn phase_with_masks(
     #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
     let use_plan = if let Some(plan) = &mut plan {
         if late_load {
-            plan.plan_late_loads(ops, &ids);
+            plan.plan_late_loads(ops, &ids, outputs);
         }
         true
     } else {
@@ -212,7 +261,7 @@ pub(super) fn phase_with_masks(
                     _ => mask,
                 };
                 (
-                    format!("({}) & {mask}ULL", binary(op, &v(a), &v(b), false)),
+                    format!("({}) & {mask}ULL", binary_expr(op, &v(a), &v(b), false)),
                     res_mask,
                 )
             }
@@ -232,7 +281,7 @@ pub(super) fn phase_with_masks(
                 (
                     format!(
                         "(U)({}) & {width_mask}ULL",
-                        binary(op, &extend(a), &y, true),
+                        binary_expr(op, &extend(a), &y, true),
                     ),
                     res_mask,
                 )
@@ -317,7 +366,9 @@ pub(super) fn phase_with_masks(
         }
     }
     #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
-    let _guards = plan.map_or(0, |p| p.write(c, &early_stores));
+    let _guards = plan.map_or(0, |p| {
+        p.write_helpers(c_out) + p.write(c, &early_stores)
+    });
     for (slot, &id) in ids.iter().enumerate() {
         if outputs[slot] != 0 && id > inputs.len() && !emitted_store[slot] {
             writeln!(c, "p[{slot}]=v{id};").unwrap();
@@ -325,6 +376,11 @@ pub(super) fn phase_with_masks(
     }
     c.push_str("return f;\n}\n");
     #[cfg(feature = "aot-cone")]
-    writeln!(c, "/* aot-cone phase={name} guards={_guards} */").unwrap();
+    if emit_markers {
+        writeln!(c, "/* aot-cone phase={name} guards={_guards} */").unwrap();
+    }
+    #[cfg(not(feature = "aot-cone"))]
+    let _ = emit_markers;
+    c_out.push_str(&fn_buf);
     memo_words
 }

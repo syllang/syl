@@ -371,3 +371,157 @@ fn aot_same_value_drive_preserves_jit_state_machine_contract() {
         assert_eq!(aot.cycle(), jit.cycle());
     }
 }
+
+#[test]
+fn aot_edge_reset_self_hold_and_multi_memo_match_jit() {
+    // End-to-end Syl design exercising:
+    // - >=10 reset registers with shared enables, 2-enable priority trees, and narrow widths
+    // - assertion firing across both rst=0 and rst=1
+    // - synchronous RAM write (Scatter)
+    // - 2 disjoint heavy combinational cones (1-key and 2-key) for multi-region memoization
+    let mut source = String::from(
+        "cell EdgeAndMemo<D: Domain>(\n\
+         clk: in Clock<D>, rst: in Reset<D>,\n\
+         en_a: in Bit, en_b: in Bit, en_c: in Bit,\n\
+         din: in UInt<32>, ok: in Bit,\n\
+         out_sum: out UInt<32>, out_cone: out UInt<32>\n\
+         ) {\n",
+    );
+    source.push_str("    mem ram: [8] UInt<32>\n");
+    for r in 0..10 {
+        source.push_str(&format!("    reg r{r}: UInt<32> reset(rst, {})\n", r * 3));
+    }
+    source.push_str("    reg narrow: UInt<8> reset(rst, 5)\n");
+    // Shared enable en_a for r0..r3
+    for r in 0..4 {
+        source.push_str(&format!(
+            "    next r{r} := select priority {{ en_a => din + {}, default => r{r}, }}\n",
+            r + 1
+        ));
+    }
+    // Active-low / inverted enable for r4, and en_b for r5
+    source.push_str("    next r4 := select priority { not en_a => r4, default => din xor 17, }\n");
+    source.push_str("    next r5 := select priority { en_b => r4 + 1, default => r5, }\n");
+    // 2-enable priority tree for r6, r7
+    source.push_str(
+        "    next r6 := select priority { en_b => din, en_c => r6 + 7, default => r6, }\n",
+    );
+    source.push_str(
+        "    next r7 := select priority { en_b => din xor 255, en_c => r7 + 9, default => r7, }\n",
+    );
+    // Unguarded registers r8, r9 (r8 depends on r0, r9 unconditionally increments)
+    source.push_str("    next r8 := r0 + r9\n");
+    source.push_str("    next r9 := r9 + 1\n");
+    // Narrow 8-bit register gated on en_c
+    source.push_str("    next narrow := select priority { en_c => din[7:0], default => narrow, }\n");
+    // Synchronous RAM write gated on en_c
+    source.push_str("    mem_write(ram, clk, en_c, r9[2:0], din + 42)\n");
+    // Assertion that can fail when ok == 0
+    source.push_str("    assert(ok)\n");
+
+    // Heavy Cone 1 (1 key: r0)
+    source.push_str("    signal c0: UInt<32>\n    c0 := r0 + 11\n");
+    for i in 1..80 {
+        source.push_str(&format!(
+            "    signal c{i}: UInt<32>\n    c{i} := (c{} xor (c{} >> 2)) + {}\n",
+            i - 1,
+            i - 1,
+            i * 5 + 3
+        ));
+    }
+    // Heavy Cone 2 (2 keys: r6, r7)
+    source.push_str("    signal d0: UInt<32>\n    d0 := (r6 xor r7) + 19\n");
+    for i in 1..80 {
+        source.push_str(&format!(
+            "    signal d{i}: UInt<32>\n    d{i} := (d{} + (d{} >> 3)) xor {}\n",
+            i - 1,
+            i - 1,
+            i * 11 + 7
+        ));
+    }
+    source.push_str(
+        "    out_sum := r0 + r1 + r2 + r3 + r4 + r5 + r6 + r7 + r8 + r9 + zext<32>(narrow) + ram[r9[2:0]]\n",
+    );
+    source.push_str("    out_cone := c79 xor d79\n");
+    source.push_str("}\n");
+
+    let ir = workload::compile(&[("edge_and_memo", &source)]);
+    let design = SimDesign::lower(&ir, "EdgeAndMemo", &Default::default()).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    fs::set_permissions(cache.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+    let mut jit = JitStepper::new(&design).unwrap();
+    // SAFETY: test-owned private temporary directory, trusted local compiler.
+    let mut aot = unsafe { JitStepper::with_aot(&design, None, cache.path()) }.unwrap();
+
+    let entries: Vec<_> = fs::read_dir(cache.path())
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    let model_c = fs::read_to_string(entries[0].path().join("model.c")).unwrap();
+    assert!(
+        model_c.contains("syl_edge_cold"),
+        "expected reset fast-path in model.c"
+    );
+    assert!(
+        model_c.contains("/* aot-edge rst="),
+        "expected aot-edge marker in model.c"
+    );
+    if cfg!(feature = "aot-prefix") {
+        assert!(
+            model_c.contains("regions=2 "),
+            "expected 2 disjoint memo regions in model.c"
+        );
+    }
+
+    let rst = jit.port("rst").unwrap();
+    let en_a = jit.port("en_a").unwrap();
+    let en_b = jit.port("en_b").unwrap();
+    let en_c = jit.port("en_c").unwrap();
+    let din = jit.port("din").unwrap();
+    let ok = jit.port("ok").unwrap();
+    let out_sum = jit.port("out_sum").unwrap();
+    let out_cone = jit.port("out_cone").unwrap();
+
+    for run in 0..2u64 {
+        jit.restart();
+        aot.restart();
+        let mut rng = 0x1234_5678_9abc_def0u64 ^ (run.wrapping_mul(0x9e37_79b9));
+        for cycle in 0..64u64 {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            let rst_v = u64::from(cycle < 2 || cycle == 30 || cycle == 31);
+            let ea = u64::from(rng & 3 == 0);
+            let eb = u64::from((rng >> 2) & 3 == 0);
+            let ec = u64::from((rng >> 4) & 3 == 0);
+            let d = (rng >> 8) & 0xffff_ffff;
+            // Trigger assertion failure on cycle 50 (rst=0) in run 0 and cycle 30 (rst=1) in run 1.
+            let ok_v = u64::from(!((run == 0 && cycle == 50) || (run == 1 && cycle == 30)));
+            for sim in [&mut jit, &mut aot] {
+                sim.drive(rst, rst_v).unwrap();
+                sim.drive(en_a, ea).unwrap();
+                sim.drive(en_b, eb).unwrap();
+                sim.drive(en_c, ec).unwrap();
+                sim.drive(din, d).unwrap();
+                sim.drive(ok, ok_v).unwrap();
+                sim.settle();
+            }
+            assert_eq!(
+                aot.read(out_sum).unwrap(),
+                jit.read(out_sum).unwrap(),
+                "run={run} cycle={cycle} out_sum"
+            );
+            assert_eq!(
+                aot.read(out_cone).unwrap(),
+                jit.read(out_cone).unwrap(),
+                "run={run} cycle={cycle} out_cone"
+            );
+            jit.commit().unwrap();
+            aot.commit().unwrap();
+            assert_eq!(aot.failure(), jit.failure(), "run={run} cycle={cycle} failure");
+            assert_eq!(aot.cycle(), jit.cycle());
+        }
+    }
+}
