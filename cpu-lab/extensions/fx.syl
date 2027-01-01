@@ -1,0 +1,122 @@
+// RV32 custom-0, rs1/rs2 -> rd. Installation is a separate host decision.
+map is_add4(insn: UInt<32>) -> Bit = (insn and 0xfe00707f) eq 0x0000000b
+map is_freeze(insn: UInt<32>) -> Bit = (insn and 0xfe00707f) eq 0x0000100b
+map is_cfu(insn: UInt<32>) -> Bit = (insn and 0xfe00707f) eq 0x0000200b
+map is_cfu1(insn: UInt<32>) -> Bit = (insn and 0xfe00707f) eq 0x0200200b
+
+map add4(lhs: UInt<32>, rhs: UInt<32>) -> UInt<32> =
+    zext<32>(lhs[7:0] + rhs[7:0]) or
+    (zext<32>(lhs[15:8] + rhs[15:8]) << 8) or
+    (zext<32>(lhs[23:16] + rhs[23:16]) << 16) or
+    (zext<32>(lhs[31:24] + rhs[31:24]) << 24)
+
+// Single-entry restoring unsigned divider. Consume the dividend MSB first.
+// advance clocks the arithmetic only. A completed result stalls on out_ready.
+cell FreezeDiv<T: nat>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    valid: in Bit, tag: in UInt<T>, lhs: in UInt<32>, rhs: in UInt<32>,
+    kill: in Bit, advance: in Bit, out_ready: in Bit,
+    ready: out Bit, busy: out Bit, out_valid: out Bit,
+    out_tag: out UInt<T>, result: out UInt<32>,
+) {
+    reg occupied: Bit reset(rst, 0)
+    reg identity: UInt<T> reset(rst, 0)
+    reg remaining: UInt<6> reset(rst, 0)
+    reg divisor: UInt<32> reset(rst, 0)
+    reg remainder: UInt<32> reset(rst, 0)
+    reg quotient: UInt<32> reset(rst, 0)
+
+    signal open_slot: Bit := not (occupied or kill) and not rst
+    signal accept: Bit := valid and open_slot
+    signal done: Bit := occupied and (remaining eq 0) and not kill and not rst
+    signal step: Bit := occupied and (remaining != 0) and advance and not kill
+
+    next occupied := accept or (occupied and not kill and not (done and out_ready))
+    next identity := select priority { accept => tag, default => identity, }
+    next remaining := select priority {
+        accept => 32,
+        step => remaining - 1,
+        default => remaining,
+    }
+
+    signal trial: UInt<33> := (zext<33>(remainder) << 1) or zext<33>(quotient[31:31])
+    signal difference: UInt<34> := zext<34>(trial) - zext<34>(divisor)
+    signal digit: UInt<32> := select priority { difference[33] => 0, default => 1, }
+    next divisor := select priority { accept => rhs, default => divisor, }
+    next remainder := select priority {
+        accept => 0,
+        step and difference[33] => trial[31:0],
+        step => difference[31:0],
+        default => remainder,
+    }
+    next quotient := select priority {
+        accept => lhs,
+        step => (quotient << 1) or digit,
+        default => quotient,
+    }
+    ready := open_slot
+    busy := occupied and not rst
+    out_valid := done
+    out_tag := identity
+    result := quotient
+}
+
+// One ordered request per instance. Only the host can grant permission.
+// A global reset resets both endpoints. A local reset must preserve every
+// externally visible command, even one which has yet to handshake.
+cell CountCfu<T: nat>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    valid: in Bit, tag: in UInt<T>, lhs: in UInt<32>, rhs: in UInt<32>,
+    kill: in Bit, permit: in Bit, local_reset: in Bit,
+    cmd_ready: in Bit, respond: in Bit, out_ready: in Bit,
+    ready: out Bit, busy: out Bit, out_valid: out Bit, out_tag: out UInt<T>,
+    result: out UInt<32>, cmd_valid: out Bit, cmd_tag: out UInt<T>,
+    cmd_lhs: out UInt<32>, cmd_rhs: out UInt<32>, count: out UInt<32>, drained: out Bit,
+) {
+    reg occupied: Bit reset(rst, 0)
+    reg identity: UInt<T> reset(rst, 0)
+    reg a: UInt<32> reset(rst, 0)
+    reg b: UInt<32> reset(rst, 0)
+    reg promised: Bit reset(rst, 0)
+    reg sent: Bit reset(rst, 0)
+    reg returned: Bit reset(rst, 0)
+    reg draining: Bit reset(rst, 0)
+    reg counter: UInt<32> reset(rst, 0)
+
+    signal abort: Bit := (kill or local_reset) and not promised
+    signal open_slot: Bit := not (occupied or abort) and not rst
+    signal accept: Bit := valid and open_slot
+    signal offer: Bit := occupied and not (abort or sent) and not rst and (promised or permit)
+    signal send: Bit := offer and cmd_ready
+    signal available: Bit := (returned or ((sent or send) and respond)) and not rst
+    signal discard: Bit := local_reset or draining
+    signal drain: Bit := available and discard
+    signal keep: Bit := occupied and not abort and not (available and (discard or out_ready))
+
+    next occupied := accept or keep
+    next identity := select priority { accept => tag, default => identity, }
+    next a := select priority { accept => lhs, default => a, }
+    next b := select priority { accept => rhs, default => b, }
+    next promised := keep and (promised or offer)
+    next sent := keep and (sent or send)
+    next returned := keep and available
+    next draining := keep and discard
+
+    // Count at device acceptance. Bypass the increment on zero-latency replies.
+    signal after_send: UInt<32> := select priority { send => counter + 1, default => counter, }
+    next counter := select priority {
+        drain or (local_reset and not promised) => 0,
+        default => after_send,
+    }
+    ready := open_slot
+    busy := occupied and not rst
+    out_valid := available and not discard
+    out_tag := identity
+    result := a + b + after_send
+    cmd_valid := offer
+    cmd_tag := identity
+    cmd_lhs := a
+    cmd_rhs := b
+    count := counter
+    drained := drain
+}

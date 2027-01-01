@@ -1,0 +1,229 @@
+// Tagged direct-mapped BTB with saturating direction counters. Training is
+// architectural (retire), so wrong-path control transfers cannot poison it.
+cell LaPredict(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    query: in UInt<32>, train: in Bit, branch_pc: in UInt<32>, taken: in Bit,
+    actual_pc: in UInt<32>, prediction: out UInt<32>,
+) {
+    mem tags: [256] UInt<22>
+    mem targets: [256] UInt<32>
+    mem counters: [1024] UInt<2>
+    reg live: UInt<256> reset(rst, 0)
+    reg initialized: UInt<1024> reset(rst, 0)
+    signal q: UInt<8> := query[9:2]
+    signal w: UInt<8> := branch_pc[9:2]
+    signal index: UInt<10> := branch_pc[11:2]
+    signal hit: Bit := live[q] and (tags[q] eq query[31:10])
+    signal ctr: UInt<2> := counters[query[11:2]]
+    prediction := select priority {
+        hit and ctr[1] => targets[q],
+        default => query + 4,
+    }
+    // Cold PHT entries start weakly not taken. A BTB hit implies the
+    // corresponding counter was initialized by an earlier taken update.
+    signal old: UInt<2> := select priority {
+        initialized[index] => counters[index], default => 1,
+    }
+    signal updated: UInt<2> := select priority {
+        taken and (old != 3) => old + 1,
+        not taken and (old != 0) => old - 1,
+        default => old,
+    }
+    next live := select priority {
+        train and taken => live or (UInt<256>(1) << w),
+        default => live,
+    }
+    next initialized := select priority {
+        train => initialized or (UInt<1024>(1) << index),
+        default => initialized,
+    }
+    mem_write(tags, clk, train and taken, w, branch_pc[31:10])
+    mem_write(counters, clk, train, index, updated)
+    mem_write(targets, clk, train and taken, w, actual_pc)
+}
+
+// Four 32-bit banks, 64 sets, two ways. Only a complete, error-free refill
+// publishes a cache line. Dispatch is single-wide from a four-word buffer.
+cell LaFetch(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    advance: in Bit, redirect: in Bit, target: in UInt<32>, stop: in Bit,
+    train: in Bit, branch_pc: in UInt<32>, taken: in Bit, actual_pc: in UInt<32>,
+    i_ready: in Bit, i_rsp_valid: in Bit, i_rsp_data: in UInt<32>, i_rsp_error: in Bit,
+    i_valid: out Bit, i_addr: out UInt<32>,
+    valid: out Bit, pc: out UInt<32>, insn: out UInt<32>, predicted_pc: out UInt<32>,
+    fetch_error: out Bit, cache_hit: out Bit, cache_miss: out Bit,
+) {
+    reg cursor: UInt<32> reset(rst, 0x80000000)
+    reg full: Bit reset(rst, 0)
+    reg word0: UInt<32> reset(rst, 0)
+    reg word1: UInt<32> reset(rst, 0)
+    reg word2: UInt<32> reset(rst, 0)
+    reg word3: UInt<32> reset(rst, 0)
+    reg errors: UInt<4> reset(rst, 0)
+    reg filling: Bit reset(rst, 0)
+    reg refill_base: UInt<32> reset(rst, 0)
+    reg beat: UInt<2> reset(rst, 0)
+    reg pending: Bit reset(rst, 0)
+    reg discard: Bit reset(rst, 0)
+    reg stalled: Bit reset(rst, 0)
+    reg held: UInt<32> reset(rst, 0)
+    signal guess: UInt<32>
+    place LaPredict(clk: clk, rst: rst, query: cursor, train: train, branch_pc: branch_pc,
+        taken: taken, actual_pc: actual_pc, prediction: guess)
+    signal prediction: UInt<32> := select priority { stalled => held, default => guess, }
+    signal cancel: Bit := redirect or stop or not (rst eq zero<Reset<Sync, ActiveHigh>>())
+    signal offer: Bit := full and not cancel
+    signal accept: Bit := offer and advance
+    next stalled := offer and not advance
+    next held := prediction
+    signal next_pc: UInt<32> := select priority {
+        redirect => target,
+        accept => prediction,
+        default => cursor,
+    }
+    next cursor := next_pc
+    valid := offer
+    pc := cursor
+    predicted_pc := prediction
+    signal slot: UInt<2> := cursor[3:2]
+    reg cached: Bit reset(rst, 0)
+    signal data0: UInt<32>
+    signal data1: UInt<32>
+    signal data2: UInt<32>
+    signal data3: UInt<32>
+    // Reject every fetch group overlapping the inclusive device aperture.
+    signal denied: Bit := (cursor >= 0xbfd00000) and (cursor <= 0xc010000f)
+    insn := select priority {
+        denied => 0,
+        cached and (slot eq 0) => data0,
+        cached and (slot eq 1) => data1,
+        cached and (slot eq 2) => data2,
+        cached => data3,
+        slot eq 0 => word0,
+        slot eq 1 => word1,
+        slot eq 2 => word2,
+        default => word3,
+    }
+    fetch_error := denied or errors[slot]
+
+    mem tag0: [64] UInt<22>
+    mem tag1: [64] UInt<22>
+    mem bank0: [128] UInt<32>
+    mem bank1: [128] UInt<32>
+    mem bank2: [128] UInt<32>
+    mem bank3: [128] UInt<32>
+    reg live0: UInt<64> reset(rst, 0)
+    reg live1: UInt<64> reset(rst, 0)
+    reg victim: UInt<64> reset(rst, 0)
+    signal idx: UInt<6> := cursor[9:4]
+    signal mask: UInt<64> := UInt<64>(1) << idx
+    signal tag: UInt<22> := cursor[31:10]
+    // Read both tags for the next cursor. A refill publishes into the
+    // current set. Keep its new metadata until a different set is read,
+    // including across redirects to a different line in this same set.
+    signal changed: Bit := next_pc[9:4] != idx
+    signal raw0: UInt<22>
+    signal raw1: UInt<22>
+    reg bypass0: Bit reset(rst, 0)
+    reg bypass1: Bit reset(rst, 0)
+    reg published: UInt<22> reset(rst, 0)
+    signal read0: UInt<22> := select priority { bypass0 => published, default => raw0, }
+    signal read1: UInt<22> := select priority { bypass1 => published, default => raw1, }
+    signal h0: Bit := live0[idx] and (read0 eq tag)
+    signal h1: Bit := live1[idx] and (read1 eq tag)
+    signal lookup: Bit := not full and not filling and not cancel
+    signal hit: Bit := lookup and (h0 or h1)
+    signal miss: Bit := lookup and not denied and not (h0 or h1)
+    cache_hit := hit
+    cache_miss := miss
+
+    // Once offered, a read cannot be revoked. Keep its address independent
+    // of cursor on a redirect, then drain exactly the one outstanding beat.
+    signal request: Bit := filling and not pending and not rst
+    signal sent: Bit := request and i_ready
+    signal received: Bit := (sent or pending) and i_rsp_valid
+    signal drop: Bit := discard or cancel
+    signal capture: Bit := received and not drop
+    signal finish: Bit := capture and (beat eq 3)
+    i_valid := request
+    i_addr := refill_base or (zext<32>(beat) << 2)
+    next pending := (pending or sent) and not received
+    next discard := filling and drop and not received
+    next filling := miss or (filling and not finish and not (received and drop))
+    next refill_base := select priority {
+        miss => cursor and UInt<32>(0xfffffff0),
+        default => refill_base,
+    }
+    next beat := select priority {
+        miss => 0,
+        capture => beat + 1,
+        default => beat,
+    }
+    signal bad: Bit := capture and i_rsp_error
+    next errors := select priority {
+        hit or miss => 0,
+        bad => errors or (UInt<4>(1) << beat),
+        default => errors,
+    }
+    next full := not cancel and ((lookup and denied) or hit or finish or
+        (full and (not advance or (prediction[31:4] eq cursor[31:4]))))
+
+    signal publish: Bit := finish and not bad and (errors eq 0)
+    signal way: Bit := select priority { hit => h1, default => victim[idx], }
+    signal row: UInt<7> := select priority {
+        way => zext<7>(idx) + 64,
+        default => zext<7>(idx),
+    }
+    next victim := select priority {
+        (publish or hit) and way => victim and not mask,
+        publish or hit => victim or mask,
+        default => victim,
+    }
+    next live0 := select priority {
+        publish and not way => live0 or mask,
+        default => live0,
+    }
+    next live1 := select priority {
+        publish and way => live1 or mask,
+        default => live1,
+    }
+    mem_read_sync(tag0, clk, changed or publish, next_pc[9:4], raw0)
+    mem_read_sync(tag1, clk, changed or publish, next_pc[9:4], raw1)
+    next bypass0 := not changed and select priority {
+        publish => not way, default => bypass0,
+    }
+    next bypass1 := not changed and select priority {
+        publish => way, default => bypass1,
+    }
+    next published := select priority { publish => tag, default => published, }
+    mem_write(tag0, clk, publish and not way, idx, tag)
+    mem_write(tag1, clk, publish and way, idx, tag)
+    mem_write(bank0, clk, publish, row, word0)
+    mem_write(bank1, clk, publish, row, word1)
+    mem_write(bank2, clk, publish, row, word2)
+    mem_write(bank3, clk, publish, row, i_rsp_data)
+    mem_read_sync(bank0, clk, hit, row, data0)
+    next cached := hit or (cached and full and not cancel)
+    next word0 := select priority {
+        capture and (beat eq 0) => i_rsp_data,
+        default => word0,
+    }
+    mem_read_sync(bank1, clk, hit, row, data1)
+    next word1 := select priority {
+        capture and (beat eq 1) => i_rsp_data,
+        default => word1,
+    }
+    mem_read_sync(bank2, clk, hit, row, data2)
+    next word2 := select priority {
+        capture and (beat eq 2) => i_rsp_data,
+        default => word2,
+    }
+    mem_read_sync(bank3, clk, hit, row, data3)
+    next word3 := select priority {
+        finish => i_rsp_data,
+        default => word3,
+    }
+    assert(not pending or filling, "instruction response without refill")
+    assert(not (full and filling), "issuing from incomplete instruction group")
+    assert(not (h0 and h1), "duplicate instruction cache tag")
+}

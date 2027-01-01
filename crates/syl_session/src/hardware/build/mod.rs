@@ -179,6 +179,22 @@ impl<'hw> Builder<'_, 'hw> {
             },
             module: module.name().to_owned(),
             canonical_path: Some(module.canonical_path().join(".")),
+            assembly: self
+                .metadata
+                .bindings()
+                .iter()
+                .filter(|edge| edge.owner.as_slice() == module.canonical_path())
+                .map(|edge| super::AssemblyBinding {
+                    priority: edge.priority,
+                    capacity: edge.capacity,
+                    rejected: edge.rejected.clone(),
+                    key: edge.key.clone(),
+                    src: edge.src.clone(),
+                    dst: edge.dst.clone(),
+                    offer: SourceLocation::from_span(self.map, edge.offer),
+                    request: SourceLocation::from_span(self.map, edge.request),
+                })
+                .collect(),
             parameters: params.clone(),
             source: origin.and_then(|origin| self.location(origin)),
             definition: module.origin().and_then(|origin| self.location(origin)),
@@ -275,6 +291,7 @@ impl<'hw> Builder<'_, 'hw> {
                     kind: InstanceKind::Inline,
                     module: frame.callable().to_owned(),
                     canonical_path: module.map(|m| m.canonical_path().join(".")),
+                    assembly: Vec::new(),
                     parameters: Bindings::new(),
                     source: SourceLocation::from_span(
                         self.map,

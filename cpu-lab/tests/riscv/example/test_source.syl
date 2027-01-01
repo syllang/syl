@@ -1,0 +1,27 @@
+use cores.riscv.bindings.policy.SOURCE_BITS
+
+cell InstructionSource<X: nat, CACHE: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    lookup: in UInt<X>, following: in UInt<X>, fill: in Bit, word: in UInt<32>, invalidate: in Bit,
+    found: out Bit, data: out UInt<32>, neighbor_ok: out Bit, neighbor: out UInt<32>,
+) {
+    const ENTRIES: nat = 1 << SOURCE_BITS
+    mem lines: [ENTRIES] UInt<32>
+    mem addresses: [ENTRIES] UInt<X>
+    reg present: UInt<ENTRIES> reset(rst, 0)
+    signal cacheable: Bit
+    if CACHE { cacheable := 1 } else { cacheable := 0 }
+    const HI: nat = SOURCE_BITS + 1
+    signal slot: UInt<SOURCE_BITS> := lookup[HI:2]
+    signal idx: UInt<SOURCE_BITS> := following[HI:2]
+    found := cacheable and present[slot] and (addresses[slot] eq lookup)
+    data := lines[slot]
+    neighbor_ok := cacheable and present[idx] and (addresses[idx] eq following)
+    neighbor := lines[idx]
+    signal write: Bit := cacheable and fill
+    mem_write(lines, clk, write, slot, word)
+    mem_write(addresses, clk, write, slot, lookup)
+    next present := select priority {
+        invalidate => 0, write => present or (UInt<ENTRIES>(1) << slot), default => present,
+    }
+}

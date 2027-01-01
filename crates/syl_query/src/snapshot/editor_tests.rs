@@ -122,3 +122,27 @@ mod presentation_tests;
 mod references_tests;
 #[path = "signature_help_tests.rs"]
 mod signature_help_tests;
+
+#[test]
+fn assembly_endpoints_use_their_own_cell_and_skip_keys() {
+    use crate::AnalysisQueries;
+    let text = "@assembly()\n@offer(data, data)\n@request(data, sink)\ncell Top(data: in Bit, sink: out Bit) {}\ncell Peer(data: in Bit) {}";
+    let (s, uri) = snapshot(text);
+    let p = position(text, "data)");
+    let def = s.definition_at(&uri, p).unwrap();
+    assert_eq!(def.range.start, position(text, "data: in"));
+    let edits = s.rename_at(&uri, p, "payload").unwrap().unwrap();
+    let changes = &edits.changes[&uri];
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0].range.start, p);
+    assert_eq!(changes[1].range, def.range);
+    let completion = s.completions_at(&uri, position(text, "sink)"));
+    assert_eq!(
+        completion
+            .items
+            .iter()
+            .map(|i| i.label.as_str())
+            .collect::<Vec<_>>(),
+        ["sink"]
+    );
+}

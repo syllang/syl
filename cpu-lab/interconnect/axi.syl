@@ -1,0 +1,80 @@
+// AXI4 subset with explicit IDs. No optional sidebands. Both endpoints
+// reset together. Byte addresses, full-width aligned INCR, no exclusives.
+interface AxiId<A: nat, W: nat, I: nat, S: nat = W / 8> {
+    awaddr: UInt<A>
+    awid: UInt<I>
+    awlen: UInt<8>
+    awsize: UInt<3>
+    awburst: UInt<2>
+    awvalid: Bit
+    awready: Bit
+    wdata: UInt<W>
+    wstrb: UInt<S>
+    wlast: Bit
+    wvalid: Bit
+    wready: Bit
+    bid: UInt<I>
+    bresp: UInt<2>
+    bvalid: Bit
+    bready: Bit
+    araddr: UInt<A>
+    arid: UInt<I>
+    arlen: UInt<8>
+    arsize: UInt<3>
+    arburst: UInt<2>
+    arvalid: Bit
+    arready: Bit
+    rid: UInt<I>
+    rdata: UInt<W>
+    rresp: UInt<2>
+    rlast: Bit
+    rvalid: Bit
+    rready: Bit
+
+    view master {
+        out awaddr out awid out awlen out awsize out awburst out awvalid in awready
+        out wdata out wstrb out wlast out wvalid in wready
+        in bid in bresp in bvalid out bready
+        out araddr out arid out arlen out arsize out arburst out arvalid in arready
+        in rid in rdata in rresp in rlast in rvalid out rready
+    }
+    view slave {
+        in awaddr in awid in awlen in awsize in awburst in awvalid out awready
+        in wdata in wstrb in wlast in wvalid out wready
+        out bid out bresp out bvalid in bready
+        in araddr in arid in arlen in arsize in arburst in arvalid out arready
+        out rid out rdata out rresp out rlast out rvalid in rready
+    }
+}
+
+@layout(packed)
+bundle Address<A: nat, I: nat> {
+    addr: UInt<A>,
+    id: UInt<I>,
+    len: UInt<8>,
+    size: UInt<3>,
+    burst: UInt<2>,
+}
+
+@layout(packed)
+bundle Beat<W: nat, S: nat> {
+    data: UInt<W>,
+    strb: UInt<S>,
+    last: Bit,
+}
+
+cell Park<T, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    offer: in Bit, allow: in Bit, payload: in T, ready: out Bit,
+    take: in Bit, valid: out Bit, held: out T,
+) {
+    reg full: Bit reset(rst, 0)
+    reg saved: T reset(rst, zero<T>())
+    signal room: Bit := not full and allow and not rst
+    signal push: Bit := offer and room
+    ready := room
+    next full := push or (full and not take)
+    next saved := select priority { push => payload, default => saved, }
+    held := saved
+    valid := full and not rst
+}

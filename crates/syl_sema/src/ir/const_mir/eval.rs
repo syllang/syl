@@ -57,6 +57,7 @@ pub struct ConstEvaluator<'program> {
     program_layout: Option<&'program ConstMirProgram>,
     local_words: Option<&'program dyn Fn(LocalId) -> Option<ConstValue>>,
     call_stack: Vec<String>,
+    step_check: Option<&'program dyn Fn(Span) -> bool>,
     step_limit: usize,
     remaining_steps: usize,
     word_budget: super::WordBudget,
@@ -89,12 +90,18 @@ impl<'program> ConstEvaluator<'program> {
             program_layout,
             local_words: None,
             call_stack: Vec::new(),
+            step_check: None,
             step_limit,
             remaining_steps: step_limit,
             word_budget: super::WordBudget::default(),
             call_cache: BTreeMap::new(),
             expr_values: BTreeMap::new(),
         }
+    }
+
+    pub(super) fn with_step_check(mut self, check: &'program dyn Fn(Span) -> bool) -> Self {
+        self.step_check = Some(check);
+        self
     }
 
     pub(crate) fn with_local_words(
@@ -551,7 +558,7 @@ impl<'program> ConstEvaluator<'program> {
     }
 
     fn consume_step(&mut self, span: Span) -> Result<(), CompileError> {
-        if self.remaining_steps == 0 {
+        if self.remaining_steps == 0 || self.step_check.is_some_and(|check| !check(span)) {
             return Err(CompileError::lowering_at(
                 ConstEvalError::StepLimitExceeded {
                     limit: self.step_limit,

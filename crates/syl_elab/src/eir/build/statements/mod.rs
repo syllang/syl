@@ -61,6 +61,7 @@ where
         outer: &mut Updates,
     ) -> Result<Vec<EirItem>, CompileError> {
         let mut updates = Updates::default();
+        env.update_bases = Default::default();
         env.enter_scope(body);
         if !env.expansion_stack.is_empty() {
             self.predeclare_cell_locals(body, env);
@@ -224,6 +225,10 @@ where
         }
         if let Some(tail) = &body.tail {
             items.extend(self.emit_expr_stmt(tail, env, false)?);
+        }
+        for (signal, drive) in env.update_bases.take() {
+            items.push(signal);
+            items.push(drive);
         }
         updates.bind(body, env, &mut items, outer)?;
         Ok(items)

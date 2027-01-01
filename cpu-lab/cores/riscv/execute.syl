@@ -1,0 +1,131 @@
+use cores.riscv.bindings.extension.Extension
+
+map custom_space(ins: UInt<32>) -> Bit =
+    (ins[6:0] eq 0x0b) or (ins[6:0] eq 0x2b) or (ins[6:0] eq 0x5b) or (ins[6:0] eq 0x7b)
+
+// The narrow lane only implements this class of single-cycle operations.
+// Shift legality and operand width differ for OP-IMM, OP-IMM-32 and OP-32.
+cell Integer<X: nat = 64, ADD4: bool = false, LANE: nat = 0>(
+    ins: in UInt<32>, p: in UInt<X>, a: in UInt<X>, b: in UInt<X>,
+    valid: out Bit, y: out UInt<X>, ra: out UInt<5>, rb: out UInt<5>,
+) {
+    signal wide: Bit
+    if X == 64 { wide := 1 } else { wide := 0 }
+    signal op: UInt<7> := ins[6:0]
+    signal f: UInt<3> := ins[14:12]
+    signal seven: UInt<7> := ins[31:25]
+    signal word: Bit := op[3]
+    signal full: Bit := wide and not word
+    signal lui: Bit := op eq 0x37
+    signal auipc: Bit := op eq 0x17
+    signal imm: Bit := (op eq 0x13) or ((op eq 0x1b) and wide)
+    signal register: Bit := (op eq 0x33) or ((op eq 0x3b) and wide)
+    signal right: Bit := f eq 5
+    signal shift: Bit := right or (f eq 1)
+    signal okay: Bit := not word or shift or (f eq 0)
+    signal shift_ok: Bit := (full or not seven[0]) and
+        ((seven[6:1] eq 0) or (right and (seven[6:1] eq 16)))
+    signal reg_ok: Bit := (seven eq 0) or ((seven eq 32) and (right or (f eq 0)))
+    signal claimed: Bit
+    signal custom_value: UInt<X>
+    place Extension<X,ADD4,LANE>(ins: ins, a: a, b: b, legal: claimed, value: custom_value)
+    signal custom: Bit := claimed and custom_space(ins)
+    valid := lui or auipc or custom or (okay and ((imm and (not shift or shift_ok)) or
+        (register and reg_ok)))
+    ra := select priority { lui or auipc => 0, default => ins[19:15], }
+    rb := select priority { register or custom => ins[24:20], default => 0, }
+    signal u: UInt<X> := sext<X>(ins and 0xfffff000)
+    signal rhs: UInt<X> := select priority { imm => sext<X>(ins[31:20]), default => b, }
+    signal sh: UInt<6> := select priority { full => rhs[5:0], default => zext<6>(rhs[4:0]), }
+    signal shr: UInt<X> := select priority {
+        full => a, ins[30] => sext<X>(a[31:0]), default => zext<X>(a[31:0]),
+    }
+    signal lo: UInt<X> := select priority {
+        (f eq 0) and register and ins[30] => a - rhs,
+        f eq 0 => a + rhs,
+        f eq 1 => a << sh,
+        (f eq 2) and (as_sint(a) < as_sint(rhs)) => 1,
+        (f eq 3) and (a < rhs) => 1,
+        f[2:1] eq 1 => 0,
+        f eq 4 => a xor rhs,
+        right and ins[30] => shr >>> sh,
+        right => shr >> sh,
+        f eq 6 => a or rhs,
+        default => a and rhs,
+    }
+    y := select priority {
+        lui => u, auipc => p + u,
+        custom => custom_value,
+        word => sext<X>(lo[31:0]), default => lo,
+    }
+}
+
+// Magnitude division avoids signed overflow on INT_MIN/-1. DIVW and
+// REMUW both sign-extend their 32-bit result, irrespective of signedness.
+cell MultiplyDivide<X: nat = 64>(
+    ins: in UInt<32>, a: in UInt<X>, b: in UInt<X>,
+    valid: out Bit, y: out UInt<X>,
+) {
+    signal wide: Bit
+    if X == 64 { wide := 1 } else { wide := 0 }
+    signal f: UInt<3> := ins[14:12]
+    signal full: Bit := wide and not ins[3]
+    valid := (ins[31:25] eq 1) and ((ins[6:0] eq 0x33) or
+        ((ins[6:0] eq 0x3b) and wide and ((f eq 0) or f[2])))
+    signal signed_div: Bit := f[2] and not f[0]
+    signal signed_a: Bit := signed_div or (f eq 1) or (f eq 2)
+    signal signed_b: Bit := signed_div or (f eq 1)
+    signal lhs: UInt<64> := select priority {
+        full => zext<64>(a), signed_a => sext<64>(a[31:0]), default => zext<64>(a[31:0]),
+    }
+    signal rhs: UInt<64> := select priority {
+        full => zext<64>(b), signed_b => sext<64>(b[31:0]), default => zext<64>(b[31:0]),
+    }
+    signal na: Bit := signed_a and lhs[63]
+    signal nb: Bit := signed_b and rhs[63]
+    signal la: UInt<64> := select priority { na => UInt<64>(0) - lhs, default => lhs, }
+    signal lb: UInt<64> := select priority { nb => UInt<64>(0) - rhs, default => rhs, }
+    signal mag: UInt<128> := zext<128>(la) * zext<128>(lb)
+    signal product: UInt<128> := select priority {
+        na xor nb => UInt<128>(0) - mag, default => mag,
+    }
+    signal divisor: UInt<64> := select priority { lb eq 0 => 1, default => lb, }
+    signal quotient: UInt<64> := la / divisor
+    signal remainder: UInt<64> := la % divisor
+    signal result: UInt<64> := select priority {
+        f eq 0 => product[63:0],
+        not f[2] and full => product[127:64],
+        not f[2] => zext<64>(product[63:32]),
+        (lb eq 0) and f[1] => lhs,
+        lb eq 0 => not UInt<64>(0),
+        f[1] and na => UInt<64>(0) - remainder,
+        f[1] => remainder,
+        na xor nb => UInt<64>(0) - quotient,
+        default => quotient,
+    }
+    y := select priority { full => truncate<X>(result), default => sext<X>(result[31:0]), }
+}
+
+cell Registers<X: nat = 64>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    rd: in UInt<5>, data: in UInt<X>, rd1: in UInt<5>, data1: in UInt<X>,
+    ra: in UInt<5>, rb: in UInt<5>, rc: in UInt<5>, re: in UInt<5>,
+    a: out UInt<X>, b: out UInt<X>, c: out UInt<X>, e: out UInt<X>,
+) {
+    // One write per bank. The owner mask changes on the same edge as
+    // the selected bank. Prefix serializes two writes to the same rd.
+    mem first: [32] UInt<X>
+    mem second: [32] UInt<X>
+    reg owner: UInt<32> reset(rst, 0)
+    reg present: UInt<32> reset(rst, 0)
+    mem_write(first, clk, rd != 0, rd, data)
+    mem_write(second, clk, rd1 != 0, rd1, data1)
+    signal first_mask: UInt<32> := (UInt<32>(1) << rd) and 0xfffffffe
+    signal second_mask: UInt<32> := (UInt<32>(1) << rd1) and 0xfffffffe
+    next present := present or first_mask or second_mask
+    next owner := (owner and not first_mask) or second_mask
+    a := select priority { not present[ra] => 0, owner[ra] => second[ra], default => first[ra], }
+    b := select priority { not present[rb] => 0, owner[rb] => second[rb], default => first[rb], }
+    c := select priority { not present[rc] => 0, owner[rc] => second[rc], default => first[rc], }
+    e := select priority { not present[re] => 0, owner[re] => second[re], default => first[re], }
+}

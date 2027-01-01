@@ -1,0 +1,83 @@
+use cores.privileged.system.PolicySystem
+use extensions.policy.Policy
+
+cell InstalledCore<CACHE: bool = false, F: bool = false, D: bool = false>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    boot: in UInt<64>, ticks: in UInt<64>, irq: in UInt<12>,
+    mem_valid: out Bit, mem_store: out Bit, mem_addr: out UInt<64>, mem_size: out UInt<2>, mem_wdata: out UInt<64>,
+    mem_ready: in Bit, mem_rdata: in UInt<64>, mem_error: in Bit, mem_retry: in Bit,
+    retire: out Bit, pc: out UInt<64>, insn: out UInt<32>, rd: out UInt<5>, data: out UInt<64>,
+    trap: out Bit, irq_taken: out Bit, reason: out UInt<64>, badaddr: out UInt<64>,
+    mode: out UInt<2>, status: out UInt<64>, satp: out UInt<64>, target: out UInt<64>,
+    accepted: out Bit, event_valid: out Bit, event_data: out UInt<64>,
+    flushed: out Bit, policy_fault: out Bit,
+) {
+    signal p_csr: UInt<12>
+    signal p_request: Bit
+    signal p_reading: Bit
+    signal p_writing: Bit
+    signal p_source: UInt<64>
+    signal p_commit: Bit
+    signal p_value: UInt<64>
+    signal p_allow: Bit
+    signal p_data: UInt<64>
+    signal p_flush: Bit
+    signal p_effect: Bit
+    signal p_valid: Bit
+    signal p_op: UInt<3>
+    signal p_va: UInt<64>
+    signal p_effective: UInt<2>
+    signal p_pa: UInt<64>
+    signal p_ptw: Bit
+    signal p_tlb_hit: Bit
+    signal p_done: Bit
+    signal p_failed: Bit
+    signal p_deny: Bit
+    signal p_page_fault: Bit
+    signal p_mode: UInt<2>
+    mode := p_mode
+    signal p_status: UInt<64>
+    status := p_status
+    signal p_satp: UInt<64>
+    satp := p_satp
+    signal p_pc: UInt<64>
+    pc := p_pc
+    signal p_insn: UInt<32>
+    insn := p_insn
+    place Policy(
+        clk: clk, rst: rst, mode: p_mode,
+        status: p_status, satp: p_satp, pc: p_pc,
+        insn: p_insn, csr: p_csr, request: p_request,
+        reading: p_reading, writing: p_writing, source: p_source,
+        commit: p_commit, value: p_value, allow: p_allow,
+        data: p_data, flush: p_flush, effect: p_effect,
+        valid: p_valid, op: p_op, va: p_va,
+        effective: p_effective, pa: p_pa, ptw: p_ptw,
+        tlb_hit: p_tlb_hit, done: p_done, failed: p_failed,
+        deny: p_deny, page_fault: p_page_fault,
+    )
+    accepted := p_commit
+    event_valid := p_commit and p_effect
+    event_data := p_value
+    flushed := p_commit and p_flush
+    policy_fault := p_done and p_failed and (p_deny or p_page_fault)
+    place PolicySystem<CACHE, false, F, D>(
+        clk: clk, rst: rst, boot: boot,
+        ticks: ticks, irq: irq, mem_valid: mem_valid,
+        mem_store: mem_store, mem_addr: mem_addr, mem_size: mem_size,
+        mem_wdata: mem_wdata, mem_ready: mem_ready, mem_rdata: mem_rdata,
+        mem_error: mem_error, mem_retry: mem_retry, retire: retire,
+        pc: p_pc, insn: p_insn, rd: rd,
+        data: data, trap: trap, irq_taken: irq_taken,
+        reason: reason, badaddr: badaddr, mode: p_mode,
+        status: p_status, satp: p_satp, target: target,
+        p_csr: p_csr, p_request: p_request, p_reading: p_reading,
+        p_writing: p_writing, p_source: p_source, p_commit: p_commit,
+        p_value: p_value, p_allow: p_allow, p_data: p_data,
+        p_flush: p_flush, p_effect: p_effect, p_valid: p_valid,
+        p_op: p_op, p_va: p_va, p_effective: p_effective,
+        p_pa: p_pa, p_ptw: p_ptw, p_tlb_hit: p_tlb_hit,
+        p_done: p_done, p_failed: p_failed, p_deny: p_deny,
+        p_page_fault: p_page_fault,
+    )
+}

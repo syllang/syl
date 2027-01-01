@@ -1,0 +1,36 @@
+use std.pipeline.Delay
+
+// The reservation age of one operation changes only on advancing edges.
+// Other operations can enter every advancing edge and are tracked in simulation.
+cell CheckedLockstep<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, stall: in Bit, flush: in Bit,
+    valid: in Bit, payload: in UInt<8>, watch: in Bit,
+    down_valid: out Bit, data: out UInt<8>, fire: out Bit, resumed: out Bit,
+) {
+    signal offered: Bit
+    signal word: UInt<8>
+    place Delay<UInt<8>, 3, D>(
+        clk: clk, rst: rst, stall: stall, flush: flush,
+        payload: payload, present: valid, delayed: word, valid: offered,
+    )
+    reg remaining: UInt<2> reset(rst, 0)
+    reg expected: UInt<8> reset(rst, 0)
+    reg stalled: Bit reset(rst, 0)
+    let take = not stall and valid and watch and ((remaining eq 0) or (remaining eq 1))
+    let active = (rst eq zero<Reset<D>>()) and not flush
+    let transfer = offered and active and not stall
+    next remaining := select priority {
+        flush => 0,
+        take => 3,
+        stall or (remaining eq 0) => remaining,
+        default => remaining - 1,
+    }
+    next expected := select priority { take => payload, default => expected }
+    next stalled := stall and offered and not flush
+    assert(not (remaining eq 1) or (offered and (expected eq word)), "Wrong reservation age")
+    assert(not stalled or offered, "Lockstep stall lost its output")
+    down_valid := offered
+    data := word
+    fire := transfer
+    resumed := stalled and transfer
+}

@@ -37,5 +37,11 @@ pub(super) fn assemble(stages: &[&EirBuildStage]) -> EirBuildStage {
     for stage in stages {
         modules.extend_from_slice(stage.design.modules());
     }
-    EirBuildStage::new(EirRawDesign::new(EirModule::disambiguate(modules)))
+    let mut stage = EirBuildStage::new(EirRawDesign::new(EirModule::disambiguate(modules)));
+    stage.bindings = stages
+        .iter()
+        .flat_map(|s| s.bindings.iter().cloned())
+        .collect();
+    stage.bindings.sort_by(|a, b| a.owner.cmp(&b.owner));
+    stage
 }

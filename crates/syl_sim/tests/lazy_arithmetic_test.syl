@@ -1,0 +1,39 @@
+cell Arithmetic(x: in UInt<64>, y: in UInt<64>, mode: in UInt<3>, tap: in Bit,
+                result: out UInt<64>, observed: out UInt<64>, signed_value: out SInt<64>) {
+    signal prod: UInt<128> := zext<128>(x) * zext<128>(y)
+    signal quot: UInt<64> := x / y
+    signal residue: UInt<64> := x % y
+    result := select priority {
+        mode eq 0 => prod[63:0],
+        mode eq 1 => prod[127:64],
+        mode eq 2 => quot,
+        mode eq 3 => residue,
+        default => x,
+    }
+    observed := select priority { tap => quot, default => y, }
+    signed_value := select priority {
+        mode eq 4 => as_sint(x) / as_sint(y),
+        mode eq 5 => as_sint(x) % as_sint(y),
+        default => as_sint(x),
+    }
+}
+
+cell Storage<D: Domain>(clk: in Clock<D>, rst: in Reset<D, Sync, ActiveLow>,
+                        en: in Bit, irq: in Bit, x: in UInt<64>, y: in UInt<64>,
+                        q: out UInt<64>, saved: out UInt<64>, path: out UInt<64>) {
+    reg value: UInt<64> reset(rst, 41)
+    next value := select priority { en => x / y, default => value, }
+    q := value
+    mem words: [2] UInt<64>
+    signal addr: UInt<1> := select priority { irq => 1, default => 0, }
+    mem_write(words, clk, en, addr, x * y)
+    saved := words[addr]
+    signal rem_value: UInt<64> := x % y
+    path := select priority { en => rem_value, default => x, }
+    assert(not (irq and (rem_value eq 1)))
+}
+
+cell Feedback(x: in UInt<64>, y: in UInt<64>, z: out UInt<64>) {
+    signal quot: UInt<64> := x / y
+    z := select priority { quot eq 0 => x * y, default => quot, }
+}

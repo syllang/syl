@@ -12,7 +12,7 @@ use syl_session::{AnalysisSnapshot, CancellationToken};
 use syl_span::Span;
 use syl_syntax::{AstNodeKind, token::TokenKind};
 
-fn member(design: &HirDesign, owner: DefId, name: &str, view: bool) -> Option<Target> {
+pub(super) fn member(design: &HirDesign, owner: DefId, name: &str, view: bool) -> Option<Target> {
     if let Some(item) = design.enums().get(&owner) {
         return item
             .variants
@@ -120,12 +120,19 @@ pub(super) fn collect(
             continue;
         }
         let index = file.ast_node_index();
-        for node in index
-            .nodes()
-            .iter()
-            .filter(|n| matches!(n.kind(), AstNodeKind::NamedExpr | AstNodeKind::PathPattern))
-        {
+        for node in index.nodes().iter().filter(|n| {
+            matches!(
+                n.kind(),
+                AstNodeKind::CallExpr | AstNodeKind::NamedExpr | AstNodeKind::PathPattern
+            )
+        }) {
             check(token)?;
+            if node.kind() == AstNodeKind::CallExpr {
+                if let Some(tir) = tir {
+                    super::update::collect(snapshot, hir, tir, node.span(), sites);
+                }
+                continue;
+            }
             let Some(parent) = node.parent().and_then(|id| index.record(id)) else {
                 continue;
             };

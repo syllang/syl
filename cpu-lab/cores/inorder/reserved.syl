@@ -1,0 +1,7 @@
+// V11 extends the V0 base set. Reserve exactly the implemented funct3
+// values so an extension can still use a different width or condition.
+map v11_branch(w: UInt<32>) -> Bit = (w and 0x607f) eq 0x63
+map v11_load(w: UInt<32>) -> Bit =
+    ((w and 0x207f) eq 3) or ((w and 0x707f) eq 0x2003)
+map v11_store(w: UInt<32>) -> Bit =
+    ((w and 0x607f) eq 0x23) or ((w and 0x707f) eq 0x2023)

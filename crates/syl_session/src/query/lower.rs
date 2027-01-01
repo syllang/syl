@@ -16,15 +16,15 @@ use crate::query::SylDb;
 use syl_span::{Diagnostic, DiagnosticRelatedInfo, SourceId, Span};
 
 pub(super) fn diagnostics_from(
-    hir: &HirAnalysisOutput,
-    tir: &syl_sema::StageOutput<syl_sema::TirAnalysis>,
+    hir: &[Diagnostic],
+    tir: &[Diagnostic],
     elaboration: Option<&syl_elab::ElaborationOutput>,
 ) -> Vec<syl_span::Diagnostic> {
-    if !hir.diagnostics().is_empty() {
-        return hir.diagnostics().to_vec();
+    if !hir.is_empty() {
+        return hir.to_vec();
     }
-    if !tir.diagnostics().is_empty() {
-        return tir.diagnostics().to_vec();
+    if !tir.is_empty() {
+        return tir.to_vec();
     }
     elaboration
         .map(|output| output.diagnostics().to_vec())

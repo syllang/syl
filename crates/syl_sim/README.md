@@ -107,6 +107,30 @@ source condition. Interface ports are split into individual fields. Bundle data 
   writes have unspecified data. These contracts follow the standard pulse, skid buffer,
   arbiter, CDC, RAM and FIFO cells and their C++ reference harnesses.
 
+## Host-driven JIT simulation
+
+Use `JitStepper::new(&design)` for a persistent two-state CPU JIT. Construction returns an
+error for an unsupported design or host. Inputs, registers and RAM start at zero with
+explicit RAM initializers applied. The simulator controls the clock. Resolve physical
+top port names once with `port`, then repeat these steps for a synchronous design.
+
+1. Use `drive` for changing inputs. Inputs retain their last values between calls.
+2. Call `settle_requests` and `read` the request. For a smaller first pass, construct
+   the simulator with `JitStepper::with_requests(&design, &request_ids)` to evaluate
+   only the selected output dependencies here.
+3. Drive the response, call `settle`, then recheck the request and sample the outputs.
+   Settle calls leave registers, RAM and assertion history unchanged. Apply external
+   device effects once per accepted transaction in the host.
+4. Call `commit` once for the rising edge. It updates storage even on assertion failure.
+   Check `failure()` for the earliest failing edge (one-based) and assertion ID.
+   Settle again to observe post-edge outputs.
+
+Use `read_word` and `drive_word` for wider ports, with limb zero holding the low 64 bits.
+Each drive or commit invalidates the previous observation. A reduced request settle
+allows only the selected reads and requires a full settle before commit. Pausing the
+loop preserves state. `restart` restores the initial image and clears the edge count
+and failure history. `code_bytes` reports the total size of generated code buffers.
+
 ## Running the CPU reference model
 
 Create a `Simulator::new(&design)` for four-state execution, drive the top inputs, then call
@@ -231,9 +255,12 @@ The fast path runs in two-state mode, initializes storage to zero and projects `
 to zero. It supports a single external clock, synchronous resets, register updates, RAM words
 up to 64 bits, fixed packed slices and clocked assertions. Wider packed buses use multiple
 limbs. Compilation returns an error for unsupported operations such as wide division, dynamic
-packed indexing or external cells. Wide addition, bitwise logic and equality use little-endian
-limbs. On an assertion failure, `tick` returns the tile-local lane and one-based edge before
-committing the sequential updates. Add the tile offset to recover the global trajectory index.
+packed indexing or external cells. Wide addition, multiplication, bitwise logic and
+equality use little-endian limbs. Products retain the low bits at the expression width after
+operand extension. For two zero-extended 64-bit operands, the JIT can compute either half
+of the 128-bit product independently. On an assertion failure, `tick` returns the tile-local
+lane and one-based edge before committing the sequential updates. Add the tile offset to
+recover the global trajectory index.
 
 ## Single trajectories
 
@@ -254,7 +281,10 @@ parent pins, and parent and member storage sample the same old state.
 
 `select_backend` uses the explicit GPU availability and cache-hit observations in
 `BackendRequest`. `select_local_backend` obtains those observations on the host and retains
-the selected program for repeated calls to `LocalBackend::run`. `run_batch` executes an
+the selected program for repeated calls to `LocalBackend::run`. Its `selection.backend` names
+the actual engine. The static `selection.reason` explains the routing decision.
+When acceleration fails, `LocalBackend::fallback_error()` gives the underlying error.
+Automatic batch routing in `sylc sim` reports these details. `run_batch` executes an
 explicitly resolved backend. `BatchOptions` defaults to two-state execution. The reference
 backend also accepts four-state execution. Setting `fail_on_x` requires four-state checks on
 sampled assertions and settled outputs. Accelerated backends require two-state mode and

@@ -128,6 +128,12 @@
         "docs"
       ]
     },
+    "cpu-lab": {
+      "kind": "path",
+      "paths": [
+        "cpu-lab"
+      ]
+    },
     "examples": {
       "kind": "path",
       "paths": [

@@ -1,0 +1,124 @@
+use packages.mul.killable_mul_lo.KillableMulLo
+use extensions.fx.FreezeDiv
+use extensions.fx.CountCfu
+use extensions.fx.add4
+use extensions.fx.is_add4
+use extensions.fx.is_cfu
+use extensions.fx.is_freeze
+
+// Lane 0 owns the ordered long operations. Either lane can host ADD4.
+cell V0Units<LATENCY: nat, ADD0: bool, ADD1: bool, CFU0: bool, CFU1: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    insn0: in UInt<32>, insn1: in UInt<32>,
+    lhs: in UInt<32>, rhs: in UInt<32>, lhs1: in UInt<32>, rhs1: in UInt<32>,
+    tag: in UInt<32>, start: in Bit, freeze: in Bit, flush: in Bit,
+    add0: out Bit, add1: out Bit, sum0: out UInt<32>, sum1: out UInt<32>,
+    mul: out Bit, div: out Bit, cfu0: out Bit, cfu1: out Bit,
+    ready: out Bit, done: out Bit, done_tag: out UInt<32>, value: out UInt<32>,
+    cmd_ready0: in Bit, respond0: in Bit, local_reset0: in Bit,
+    cmd_ready1: in Bit, respond1: in Bit, local_reset1: in Bit,
+    cmd_valid0: out Bit, count0: out UInt<32>, cmd_valid1: out Bit, count1: out UInt<32>,
+) {
+    if ADD0 {
+        add0 := is_add4(insn0)
+        sum0 := add4(lhs, rhs)
+    } else {
+        add0 := 0
+        sum0 := 0
+    }
+    if ADD1 {
+        add1 := is_add4(insn1)
+        sum1 := add4(lhs1, rhs1)
+    } else {
+        add1 := 0
+        sum1 := 0
+    }
+
+    let product = (insn0 and 0xfe00707f) eq 0x02000033
+    let quotient = is_freeze(insn0)
+    mul := product
+    div := quotient
+    signal high: Bit := 1
+    signal low: Bit := 0
+    signal m_req_ready: Bit
+    signal m_valid: Bit
+    signal m_token: UInt<32>
+    signal m_value: UInt<32>
+    place KillableMulLo<32, LATENCY>(
+        req_ready: m_req_ready, rsp_valid: m_valid, rsp_token: m_token, rsp_value: m_value,
+        clk: clk, rst: rst, req_valid: start and product, req_token: tag,
+        req_lhs: lhs, req_rhs: rhs, kill_valid: low, kill_token: 0,
+        stall: freeze, flush: flush, rsp_ready: high,
+    )
+    signal d_ready: Bit
+    signal d_valid: Bit
+    signal d_tag: UInt<32>
+    signal d_result: UInt<32>
+    place FreezeDiv<32>(
+        ready: d_ready, out_valid: d_valid, out_tag: d_tag, result: d_result,
+        clk: clk, rst: rst, valid: start and quotient, tag: tag,
+        lhs: lhs, rhs: rhs, advance: not freeze, kill: flush, out_ready: high,
+    )
+
+    signal left: Bit
+    signal right: Bit
+    signal can0: Bit
+    signal can1: Bit
+    signal valid0: Bit
+    signal valid1: Bit
+    signal tag0: UInt<32>
+    signal tag1: UInt<32>
+    signal data0: UInt<32>
+    signal data1: UInt<32>
+    if CFU0 {
+        left := is_cfu(insn0)
+        place CountCfu<32>(
+            clk: clk, rst: rst, valid: start and left, tag: tag,
+            lhs: lhs, rhs: rhs, kill: flush, permit: high, local_reset: local_reset0,
+            cmd_ready: cmd_ready0, respond: respond0, out_ready: high,
+            cmd_valid: cmd_valid0, count: count0, ready: can0,
+            out_valid: valid0, out_tag: tag0, result: data0,
+        )
+    } else {
+        left := 0
+        cmd_valid0 := 0
+        count0 := 0
+        can0 := 0
+        valid0 := 0
+        tag0 := 0
+        data0 := 0
+    }
+    if CFU1 {
+        right := (insn0 and 0xfe00707f) eq 0x0200200b
+        place CountCfu<32>(
+            clk: clk, rst: rst, valid: start and right, tag: tag,
+            lhs: lhs, rhs: rhs, kill: flush, permit: high, local_reset: local_reset1,
+            cmd_ready: cmd_ready1, respond: respond1, out_ready: high,
+            cmd_valid: cmd_valid1, count: count1, ready: can1,
+            out_valid: valid1, out_tag: tag1, result: data1,
+        )
+    } else {
+        right := 0
+        cmd_valid1 := 0
+        count1 := 0
+        can1 := 0
+        valid1 := 0
+        tag1 := 0
+        data1 := 0
+    }
+    cfu0 := left
+    cfu1 := right
+    ready := (product and m_req_ready) or (quotient and d_ready) or
+        (left and can0) or (right and can1)
+
+    // Decode may already point at a different instruction on the return edge.
+    done := m_valid or d_valid or valid0 or valid1
+    done_tag := select priority {
+        m_valid => m_token, d_valid => d_tag,
+        valid0 => tag0, default => tag1,
+    }
+    value := select priority {
+        m_valid => m_value, d_valid => d_result,
+        valid0 => data0, default => data1,
+    }
+}

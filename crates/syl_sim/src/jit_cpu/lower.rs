@@ -180,6 +180,10 @@ impl Frame<'_, '_> {
                     let v = self.binary(op, x, y, false);
                     self.b.ins().band_imm(v, mask as i64)
                 }
+                Op::MulHigh { a, b, .. } => {
+                    let (x, y) = (self.read(a), self.read(b));
+                    self.b.ins().umulhi(x, y)
+                }
                 Op::SignedBinary {
                     a, b, op, width, ..
                 } => {
@@ -253,3 +257,7 @@ impl Frame<'_, '_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "product_tests.rs"]
+mod tests;

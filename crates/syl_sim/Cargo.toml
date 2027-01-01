@@ -10,6 +10,16 @@ repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 
+[features]
+aot = []
+aot-cone = ["aot"]
+aot-prefix = ["aot"]
+jit-edgecut = []
+jit-edgecut-stats = ["jit-edgecut"]
+jit-const-zero = []
+fast-part-select = []
+fast-truncated-shr = ["fast-part-select"]
+
 [dependencies]
 cranelift-codegen = "0.121.2"
 cranelift-frontend = "0.121.2"

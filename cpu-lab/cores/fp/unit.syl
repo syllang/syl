@@ -1,0 +1,108 @@
+use cores.fp.format.UnpackFp
+use cores.fp.arithmetic.ArithmeticFp
+use cores.fp.rounding.ToInteger
+use cores.fp.compare.CompareFp
+
+// Combinational execution. Only commit may update architectural state.
+// The host owns FS checks, memory faults, and sticky fflags/frm CSRs.
+cell FpUnit<X: nat = 64, D: bool = true>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    insn: in UInt<32>, xdata: in UInt<X>, load_data: in UInt<64>,
+    frm: in UInt<3>, commit: in Bit,
+    legal: out Bit, load: out Bit, store: out Bit, store_data: out UInt<64>,
+    write_x: out Bit, result: out UInt<X>, flags: out UInt<5>,
+    write_f: out Bit, fp_data: out UInt<64>,
+) {
+    if X != 32 && X != 64 { compile_error("FpUnit requires RV32 or RV64") }
+    signal has_d: Bit
+    if D { has_d := 1 } else { has_d := 0 }
+    signal rv64: Bit
+    if X == 64 { rv64 := 1 } else { rv64 := 0 }
+    signal op: UInt<7> := insn[6:0]
+    signal f3: UInt<3> := insn[14:12]
+    signal f5: UInt<5> := insn[31:27]
+    signal rd: UInt<5> := insn[11:7]
+    signal rs1: UInt<5> := insn[19:15]
+    signal rs2: UInt<5> := insn[24:20]
+    signal rs3: UInt<5> := insn[31:27]
+    signal dbl: Bit := insn[25]
+    signal rm: UInt<3> := select priority { f3 eq 7 => frm, default => f3, }
+    signal size_ok: Bit := (f3 eq 2) or (has_d and (f3 eq 3))
+    signal ld: Bit := (op eq 0x07) and size_ok
+    signal st: Bit := (op eq 0x27) and size_ok
+    signal fused: Bit := (op eq 0x43) or (op eq 0x47) or (op eq 0x4b) or (op eq 0x4f)
+    signal normal: Bit := op eq 0x53
+    signal format_ok: Bit := not insn[26] and (has_d or not dbl)
+    signal int_type: Bit := (rs2 < 2) or (rv64 and (rs2 < 4))
+    signal sign_op: Bit := (f5 eq 4) and (f3 < 3)
+    signal minmax: Bit := (f5 eq 5) and (f3 < 2)
+    signal cmp_op: Bit := (f5 eq 20) and (f3 < 3)
+    signal classify: Bit := (f5 eq 28) and (rs2 eq 0) and (f3 eq 1)
+    signal move: Bit := (rs2 eq 0) and (f3 eq 0) and (not dbl or rv64)
+    signal move_x: Bit := (f5 eq 28) and move
+    signal move_f: Bit := (f5 eq 30) and move
+    signal cvt_x: Bit := (f5 eq 24) and int_type
+    signal cvt_f: Bit := (f5 eq 26) and int_type
+    signal narrow_widen: Bit := (f5 eq 8) and has_d and (rs2 < 2) and (dbl xor rs2[0])
+    signal rounded: Bit := (f5 < 4) or ((f5 eq 11) and (rs2 eq 0)) or cvt_x or cvt_f or narrow_widen
+    signal simple: Bit := sign_op or minmax or cmp_op or classify or move_x or move_f
+    signal accept: Bit := ld or st or (format_ok and (
+        (normal and simple) or ((rm <= 4) and (fused or (normal and rounded)))))
+    signal wx: Bit := accept and normal and (cmp_op or classify or move_x or cvt_x)
+    signal wf: Bit := accept and not (st or wx)
+
+    // Three independent FP reads and a single commit-only write port.
+    // Initial values are deterministic without a RAM-wide reset network.
+    mem words: [32] UInt<64>
+    reg live: UInt<32> reset(rst, 0)
+    signal we: Bit := commit and wf and not rst
+    signal wb: UInt<64>
+    mem_write(words, clk, we, rd, wb)
+    next live := select priority { we => live or (UInt<32>(1) << rd), default => live, }
+    signal ra: UInt<64> := select priority { live[rs1] => words[rs1], default => 0, }
+    signal rb: UInt<64> := select priority { live[rs2] => words[rs2], default => 0, }
+    signal rc: UInt<64> := select priority { live[rs3] => words[rs3], default => 0, }
+    signal input_d: Bit := dbl xor (normal and narrow_widen)
+    let a = place UnpackFp(word: ra, dbl: input_d)
+    let b = place UnpackFp(word: rb, dbl: dbl)
+    let c = place UnpackFp(word: rc, dbl: dbl)
+    signal arith_data: UInt<64>
+    signal arith_flags: UInt<5>
+    signal int_data: UInt<64>
+    signal int_flags: UInt<5>
+    signal classified: UInt<64>
+    signal injected: UInt<64>
+    signal ordered: UInt<64>
+    signal cmp: UInt<64>
+    signal cmp_nv: Bit
+    signal xword: UInt<64> := zext<64>(xdata)
+    place ArithmeticFp(a: a, b: b, c: c, insn: insn, xdata: xword, rm: rm, dbl: dbl,
+        bits: arith_data, flags: arith_flags)
+    place ToInteger(a: a, rm: rm, wide: insn[21], uns: insn[20], data: int_data, flags: int_flags)
+    place CompareFp(a: a, b: b, f3: f3, dbl: dbl, classified: classified,
+        injected: injected, ordered: ordered, cmp: cmp, cmp_nv: cmp_nv)
+
+    signal raw: UInt<64> := select priority { ld => load_data, default => xword, }
+    wb := select priority {
+        (ld and f3[0]) or (normal and move_f and dbl) => raw,
+        ld or (normal and move_f) => raw or 0xffffffff00000000,
+        normal and sign_op => injected, normal and minmax => ordered, default => arith_data,
+    }
+    signal integer_result: UInt<64> := select priority {
+        cmp_op => cmp, classify => classified, cvt_x => int_data,
+        dbl => ra, default => sext<64>(ra[31:0]),
+    }
+    legal := accept
+    load := ld
+    store := st
+    store_data := select priority { f3[0] => rb, default => zext<64>(rb[31:0]), }
+    write_x := wx
+    write_f := wf
+    fp_data := wb
+    result := truncate<X>(integer_result)
+    flags := select priority {
+        not accept or ld or st => 0, fused => arith_flags, cvt_x => int_flags,
+        cmp_op and cmp_nv => 16, minmax and (a.snan or b.snan) => 16,
+        simple => 0, default => arith_flags,
+    }
+}

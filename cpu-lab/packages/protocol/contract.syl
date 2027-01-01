@@ -1,0 +1,57 @@
+// Observe events at the host boundary. No assumptions on channel delays,
+// grant timing, wrong-ID traffic, or changing data when backpressured.
+// One acquisition must cover every outgoing beat, including a drained beat.
+cell EffectContract<K, T, R, D: Domain, SPECULATIVE: bool = false>(
+    clk: in Clock<D>, rst: in Reset<D>, local_reset: in Bit,
+    req_valid: in Bit, req_token: in K, req_data: in T,
+    grant_valid: in Bit, grant_token: in K, cancel: in Bit,
+    cmd_ready: in Bit, rsp_valid: in Bit, rsp_token: in K, rsp_data: in R,
+    done_ready: in Bit,
+    req_ready: in Bit, busy: in Bit, token: in K, consume: in Bit,
+    cmd_valid: in Bit, cmd_data: in T, rsp_ready: in Bit,
+    done_valid: in Bit, done_data: in R, drained: in Bit, committed: in Bit,
+) {
+    reg live: Bit reset(rst, 0)
+    reg ticket: Bit reset(rst, 0)
+    reg sent: Bit reset(rst, 0)
+    reg returned: Bit reset(rst, 0)
+    reg poisoned: Bit reset(rst, 0)
+    reg owner: K reset(rst, zero<K>())
+    reg command: T reset(rst, zero<T>())
+    reg answer: R reset(rst, zero<R>())
+
+    let acquire = req_valid and req_ready
+    let send = cmd_valid and cmd_ready
+    let receive = rsp_valid and rsp_ready
+    let complete = done_valid and done_ready
+    let stop = local_reset or cancel
+    signal ignore: Bit
+    if SPECULATIVE {
+        ignore := poisoned or stop
+    } else {
+        ignore := 0
+    }
+    let abandon = live and not ticket and stop
+    let release_slot = abandon or complete or (ignore and (receive or returned))
+    next live := acquire or (live and not release_slot)
+    next ticket := (ticket or consume) and not release_slot
+    next sent := (sent or send) and not release_slot
+    next returned := (returned or receive) and not release_slot
+    next poisoned := ignore and ticket and not release_slot
+    next owner := select priority { acquire => req_token, default => owner }
+    next command := select priority { acquire => req_data, default => command }
+    next answer := select priority { receive => rsp_data, default => answer }
+
+    assert(busy eq live, "Effect lost or replayed")
+    assert(req_ready eq not (live or local_reset), "Incorrect effect admission")
+    assert(not live or (owner eq token), "Effect token changed")
+    assert(committed eq ticket, "Lost or spurious ticket")
+    assert(consume eq (live and not ticket and not stop and grant_valid and (owner eq grant_token)),
+        "Wrong effect authorization")
+    assert(cmd_valid eq ((ticket or consume) and not sent), "Missing or duplicate command")
+    assert(not cmd_valid or (cmd_data eq command), "Command data mismatch")
+    assert(rsp_ready eq ((send or sent) and not returned and (rsp_token eq owner)), "Wrong response")
+    assert(drained eq (receive and ignore), "Missing or spurious drain")
+    assert(done_valid eq (returned and not ignore), "Missing or spurious completion")
+    assert(not done_valid or (done_data eq answer), "Wrong completion payload")
+}

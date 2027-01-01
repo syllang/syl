@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "cpu-lab/native-sim",
     "crates/syl",
     "crates/syl_csr",
     "crates/syl_syntax",

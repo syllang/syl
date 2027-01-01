@@ -1,0 +1,73 @@
+use cores.ooo.p.P
+use bindings.extra.PDecode
+
+// The CPU offers its existing load/store port. The surrounding fabric
+// supplies acceptance and the response, including errors on killed reads.
+@assembly()
+@offer(command, core.cmd_valid)
+@request(command, cmd_valid)
+@offer(grant, cmd_ready)
+@request(grant, core.cmd_ready)
+@offer(memory_address, core.cmd_addr)
+@request(memory_address, cmd_addr)
+@offer(read_data, rsp_data)
+@request(read_data, core.rsp_data)
+@offer(response_error, rsp_err)
+@request(response_error, core.rsp_err)
+cell PInstalled<LATENCY: nat = 3, RF: nat = 0, GEN_BITS: nat = 30, SQ: nat = 2,
+    ADD0: bool = true, ADD1: bool = true,
+    CFU0: bool = true, CFU1: bool = true>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    valid0: in Bit, pc0: in UInt<32>, insn0: in UInt<32>,
+    valid1: in Bit, pc1: in UInt<32>, insn1: in UInt<32>,
+    advance: in Bit, cmd_ready0: in Bit, respond0: in Bit, local_reset0: in Bit,
+    cmd_ready1: in Bit, respond1: in Bit, local_reset1: in Bit,
+    ready0: out Bit, ready1: out Bit, token0: out UInt<32>, token1: out UInt<32>,
+    redirect: out Bit, target: out UInt<32>, issue: out Bit, issue_tag: out UInt<32>,
+    issue_mul: out Bit, wb: out Bit, wb_tag: out UInt<32>, wb_value: out UInt<32>, wake: out Bit,
+    commit0: out Bit, tag0: out UInt<32>, retire_pc0: out UInt<32>, retire_insn0: out UInt<32>,
+    next_pc0: out UInt<32>, rd0: out UInt<5>, data0: out UInt<32>,
+    commit1: out Bit, tag1: out UInt<32>, retire_pc1: out UInt<32>, retire_insn1: out UInt<32>,
+    next_pc1: out UInt<32>, rd1: out UInt<5>, data1: out UInt<32>,
+    cmd_valid0: out Bit, count0: out UInt<32>, cmd_valid1: out Bit, count1: out UInt<32>, empty: out Bit,
+    cmd_ready: in Bit, rsp_valid: in Bit, rsp_data: in UInt<32>, rsp_err: in Bit,
+    cmd_valid: out Bit, cmd_write: out Bit, cmd_addr: out UInt<32>,
+    cmd_data: out UInt<32>, cmd_mask: out UInt<4>, rsp_ready: out Bit,
+    drained: out Bit, store_error: out Bit, consumed: out Bit,
+    trap: out Bit, store0: out Bit, store_addr: out UInt<32>,
+    store_mask: out UInt<4>, store_data: out UInt<32>,
+    operation0: out UInt<3>, operation1: out UInt<3>,
+) {
+    signal word0: UInt<32>
+    signal word1: UInt<32>
+    signal request_valid: Bit
+    signal grant_ready: Bit
+    signal physical_address: UInt<32>
+    signal returned_data: UInt<32>
+    signal fault: Bit
+    let core = place P<LATENCY, RF, GEN_BITS, SQ, ADD0, ADD1, CFU0, CFU1>(
+        clk: clk, rst: rst, advance: advance,
+        valid0: valid0, pc0: pc0, insn0: insn0,
+        valid1: valid1, pc1: pc1, insn1: insn1,
+        cmd_ready0: cmd_ready0, respond0: respond0, local_reset0: local_reset0,
+        cmd_ready1: cmd_ready1, respond1: respond1, local_reset1: local_reset1,
+        ready0: ready0, ready1: ready1, token0: token0, token1: token1,
+        redirect: redirect, target: target, issue: issue, issue_tag: issue_tag,
+        issue_mul: issue_mul, wb: wb, wb_tag: wb_tag, wb_value: wb_value, wake: wake,
+        commit0: commit0, tag0: tag0, retire_pc0: retire_pc0, retire_insn0: word0,
+        next_pc0: next_pc0, rd0: rd0, data0: data0,
+        commit1: commit1, tag1: tag1, retire_pc1: retire_pc1, retire_insn1: word1,
+        next_pc1: next_pc1, rd1: rd1, data1: data1,
+        cmd_valid0: cmd_valid0, count0: count0, cmd_valid1: cmd_valid1, count1: count1,
+        empty: empty, cmd_ready: grant_ready, rsp_valid: rsp_valid, rsp_data: returned_data,
+        rsp_err: fault, cmd_valid: request_valid, cmd_write: cmd_write,
+        cmd_addr: physical_address, cmd_data: cmd_data, cmd_mask: cmd_mask, rsp_ready: rsp_ready,
+        drained: drained, store_error: store_error, consumed: consumed,
+        trap: trap, store0: store0, store_addr: store_addr, store_mask: store_mask,
+        store_data: store_data,
+    )
+    retire_insn0 := word0
+    retire_insn1 := word1
+    let primary = place PDecode(w: word0, operation: operation0)
+    let secondary = place PDecode(w: word1, operation: operation1)
+}

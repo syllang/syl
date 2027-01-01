@@ -1,0 +1,65 @@
+// Common internal binary format. Normalized magnitudes have leading bit 127.
+// Bias 4096 covers the exact product of two binary64 minimum subnormals.
+bundle FpOperand {
+    raw: UInt<64>,
+    neg: Bit,
+    nan: Bit,
+    snan: Bit,
+    inf: Bit,
+    nil: Bit,
+    sub: Bit,
+    mag: UInt<53>,
+    exp: UInt<13>,
+}
+
+map jam(value: UInt<128>, distance: UInt<13>) -> UInt<128> =
+    (value >> distance) or select priority {
+        ((value >> distance) << distance) != value => 1, default => 0,
+    }
+
+cell Normalize(value: in UInt<128>, bias: in UInt<13>, mag: out UInt<128>, exp: out UInt<13>) {
+    signal d6: UInt<13> := select priority { value[127:64] eq 0 => 64, default => 0, }
+    signal u6: UInt<128> := value << d6
+    signal d5: UInt<13> := select priority { u6[127:96] eq 0 => 32, default => 0, }
+    signal u5: UInt<128> := u6 << d5
+    signal d4: UInt<13> := select priority { u5[127:112] eq 0 => 16, default => 0, }
+    signal u4: UInt<128> := u5 << d4
+    signal d3: UInt<13> := select priority { u4[127:120] eq 0 => 8, default => 0, }
+    signal u3: UInt<128> := u4 << d3
+    signal d2: UInt<13> := select priority { u3[127:124] eq 0 => 4, default => 0, }
+    signal u2: UInt<128> := u3 << d2
+    signal d1: UInt<13> := select priority { u2[127:126] eq 0 => 2, default => 0, }
+    signal u1: UInt<128> := u2 << d1
+    signal d0: UInt<13> := select priority { not u1[127] => 1, default => 0, }
+    signal u0: UInt<128> := u1 << d0
+    mag := u0
+    exp := bias - (d6 or d5 or d4 or d3 or d2 or d1 or d0)
+}
+
+cell UnpackFp(word: in UInt<64>, dbl: in Bit) -> operand: FpOperand {
+    // Malformed narrow operands read as canonical quiet NaNs. Raw moves
+    // and stores bypass this check in the register file.
+    signal raw: UInt<64> := select priority {
+        dbl or (word[63:32] eq 0xffffffff) => word,
+        default => 0xffffffff7fc00000,
+    }
+    signal neg: Bit := select priority { dbl => raw[63], default => raw[31], }
+    signal field: UInt<11> := select priority { dbl => raw[62:52], default => zext<11>(raw[30:23]), }
+    signal frac: UInt<52> := select priority {
+        dbl => raw[51:0], default => zext<52>(raw[22:0]) << 29,
+    }
+    signal special: Bit := select priority { dbl => field eq 2047, default => field eq 255, }
+    signal nan: Bit := special and (frac != 0)
+    signal lead: UInt<53> := select priority { field eq 0 => 0, default => UInt<53>(1) << 52, }
+    signal significand: UInt<53> := lead or zext<53>(frac)
+    signal shift: UInt<13> := select priority { dbl => 3073, default => 3969, }
+    signal unbiased: UInt<13> := select priority { field eq 0 => 1, default => zext<13>(field), }
+    signal mag: UInt<128>
+    signal exp: UInt<13>
+    place Normalize(value: zext<128>(significand) << 75, bias: unbiased + shift, mag: mag, exp: exp)
+    operand := FpOperand {
+        raw: raw, neg: neg, nan: nan, snan: nan and not frac[51],
+        inf: special and not nan, nil: significand eq 0,
+        sub: (field eq 0) and (frac != 0), mag: mag[127:75], exp: exp,
+    }
+}

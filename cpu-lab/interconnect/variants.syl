@@ -1,0 +1,112 @@
+// Classic Wishbone B4, byte granularity, word-addressed ADR. The slave may
+// terminate on the first active cycle, so capture the reply before release.
+cell WishboneClient<A: nat = 32, W: nat = 32, I: nat = 8, D: Domain, S: nat = W / 8>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    cmd_valid: in Bit, cmd_ready: out Bit, cmd_id: in UInt<I>, cmd_addr: in UInt<A>,
+    cmd_write: in Bit, cmd_data: in UInt<W>, cmd_mask: in UInt<S>,
+    rsp_valid: out Bit, rsp_ready: in Bit, rsp_id: out UInt<I>, rsp_data: out UInt<W>, rsp_err: out Bit,
+    cyc: out Bit, stb: out Bit, adr: out UInt<A>, we: out Bit, sel: out UInt<S>,
+    dat_w: out UInt<W>, dat_r: in UInt<W>, ack: in Bit, err: in Bit,
+) {
+    if W != 32 && W != 64 { compile_error("Wishbone requires 32 or 64 data bits") }
+    if S != W / 8 { compile_error("bad Wishbone geometry") }
+    reg active: Bit reset(rst, 0)
+    reg reply: Bit reset(rst, 0)
+    reg write: Bit reset(rst, 0)
+    reg addr: UInt<A> reset(rst, 0)
+    reg id: UInt<I> reset(rst, 0)
+    reg data: UInt<W> reset(rst, 0)
+    reg mask: UInt<S> reset(rst, 0)
+    reg result: UInt<W> reset(rst, 0)
+    reg fault: Bit reset(rst, 0)
+
+    signal free: Bit := not active and not reply and not rst
+    signal start: Bit := free and cmd_valid
+    signal done: Bit := active and (ack or err)
+    cmd_ready := free
+    next active := start or (active and not done)
+    next reply := done or (reply and not rsp_ready)
+    next write := select priority { start => cmd_write, default => write, }
+    next addr := select priority { start => cmd_addr, default => addr, }
+    next id := select priority { start => cmd_id, default => id, }
+    next data := select priority { start => cmd_data, default => data, }
+    next mask := select priority { start => cmd_mask, default => mask, }
+    next result := select priority { done and write => 0, done => dat_r, default => result, }
+    next fault := select priority { done => err, default => fault, }
+    cyc := active and not rst
+    stb := active and not rst
+    if W == 32 {
+        adr := addr >> 2
+    } else {
+        adr := addr >> 3
+    }
+    we := write
+    sel := select priority { write => mask, default => not zero<UInt<S>>(), }
+    dat_w := data
+    rsp_valid := reply and not rst
+    rsp_data := result
+    rsp_id := id
+    rsp_err := fault
+}
+cell TileLinkClient<A: nat = 32, W: nat = 32, I: nat = 8, D: Domain, S: nat = W / 8>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    cmd_valid: in Bit, cmd_ready: out Bit, cmd_id: in UInt<I>, cmd_addr: in UInt<A>,
+    cmd_write: in Bit, cmd_data: in UInt<W>, cmd_mask: in UInt<S>,
+    rsp_valid: out Bit, rsp_ready: in Bit, rsp_id: out UInt<I>, rsp_data: out UInt<W>, rsp_err: out Bit,
+    a_valid: out Bit, a_ready: in Bit, a_opcode: out UInt<3>, a_param: out UInt<3>,
+    a_size: out UInt<3>, a_source: out UInt<I>, a_address: out UInt<A>,
+    a_mask: out UInt<S>, a_data: out UInt<W>, a_corrupt: out Bit,
+    d_valid: in Bit, d_ready: out Bit, d_opcode: in UInt<3>, d_param: in UInt<2>,
+    d_size: in UInt<3>, d_source: in UInt<I>, d_denied: in Bit,
+    d_data: in UInt<W>, d_corrupt: in Bit,
+) {
+    if W != 32 && W != 64 { compile_error("TL-UL requires 32 or 64 data bits") }
+    if S != W / 8 { compile_error("one mask bit per byte required") }
+    reg pending: Bit reset(rst, 0)
+    reg sent: Bit reset(rst, 0)
+    reg reply: Bit reset(rst, 0)
+    reg write: Bit reset(rst, 0)
+    reg addr: UInt<A> reset(rst, 0)
+    reg id: UInt<I> reset(rst, 0)
+    reg data: UInt<W> reset(rst, 0)
+    reg mask: UInt<S> reset(rst, 0)
+    reg result: UInt<W> reset(rst, 0)
+    reg fault: Bit reset(rst, 0)
+
+    signal free: Bit := not pending and not sent and not reply and not rst
+    signal start: Bit := free and cmd_valid
+    signal accepted: Bit := pending and a_ready
+    // Reserve D storage before offering A. A and D may fire together.
+    signal done: Bit := (accepted or sent) and d_valid
+    cmd_ready := free
+    next pending := start or (pending and not a_ready)
+    next sent := (sent or accepted) and not done
+    next reply := done or (reply and not rsp_ready)
+    next write := select priority { start => cmd_write, default => write, }
+    next addr := select priority { start => cmd_addr, default => addr, }
+    next id := select priority { start => cmd_id, default => id, }
+    next data := select priority { start => cmd_data, default => data, }
+    next mask := select priority { start => cmd_mask, default => mask, }
+    next result := select priority { done and write => 0, done => d_data, default => result, }
+    signal size: UInt<3>
+    if W == 32 { size := 2 } else { size := 3 }
+    signal opcode: UInt<3> := select priority { write => 0, default => 1, }
+    signal bad: Bit := d_denied or d_corrupt or (d_source != id) or
+        (d_size != size) or (d_opcode != opcode) or (d_param != 0)
+    next fault := select priority { done => bad, default => fault, }
+
+    a_valid := pending and not rst
+    a_opcode := select priority { not write => 4, mask eq not zero<UInt<S>>() => 0, default => 1, }
+    a_param := 0
+    a_size := size
+    a_source := id
+    a_address := addr
+    a_mask := select priority { write => mask, default => not zero<UInt<S>>(), }
+    a_data := data
+    a_corrupt := 0
+    d_ready := (pending or sent) and not rst
+    rsp_valid := reply and not rst
+    rsp_data := result
+    rsp_id := id
+    rsp_err := fault
+}

@@ -1,0 +1,214 @@
+use cores.fp.port.FpPort
+use cores.privileged.priv.Priv
+use cores.privileged.pmp.Pmp
+use cores.riscv.v1.V1
+use cores.mmu.mmu.Mmu
+use cores.coherence.pair.CoherentPair
+
+// Instruction ports read immutable local ROM. Keep the MMU's private cache bypassed: all data,
+// including physical page-table reads, must pass through the MSI pair.
+cell CoherentHart<X: nat = 64, F: bool = false, D: bool = false>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>, boot: in UInt<X>,
+    hart: in UInt<X>, clear: out Bit,
+    iv: out Bit, ia: out UInt<X>, ir: in Bit, idata: in UInt<32>,
+    retire: out Bit, pc: out UInt<X>, insn: out UInt<32>, rd: out UInt<5>, data: out UInt<X>,
+    exception: out Bit, cause: out UInt<6>,
+    v: out Bit, addr: out UInt<64>, wr: out Bit, size: out UInt<2>, payload: out UInt<64>,
+    atomic: out Bit, amo: out UInt<5>, ready: in Bit, result: in UInt<64>, fault: in Bit
+) {
+    signal dv: Bit
+    signal da: UInt<X>
+    signal dw: Bit
+    signal ds: UInt<2>
+    signal wd: UInt<X>
+    signal dr: Bit
+    signal read_data: UInt<64>
+    signal dfault: Bit
+    signal dpage: Bit
+    signal atom: Bit
+    signal walk: Bit
+    signal rv32: Bit
+    if X == 32 { rv32 := 1 } else { rv32 := 0 }
+
+    signal here: UInt<X>
+    signal raw: UInt<32>
+    signal first: Bit
+    signal except: Bit
+    signal why: UInt<6>
+    signal bad: UInt<X>
+    signal sys: Bit
+    signal a: UInt<X>
+    signal b: UInt<X>
+    signal sys_ok: Bit
+    signal csr: UInt<X>
+    signal redirect: Bit
+    signal target: UInt<X>
+    signal boundary: Bit
+    signal expanded: UInt<32>
+    signal fp_ok: Bit
+    signal fp_store: UInt<X>
+    signal fp_write: Bit
+    signal fp_result: UInt<X>
+    signal dirty: Bit
+    signal flags: UInt<5>
+    signal state: UInt<X>
+    signal frm: UInt<3>
+    signal cfg: UInt<128>
+    signal bounds: UInt<864>
+    signal translated: UInt<X>
+    signal effective: UInt<2>
+    signal fence: Bit
+    signal rdata: UInt<X> := truncate<X>(read_data)
+    if F {
+        // Keep unrelated integer operations off the combinational FPU.
+        signal opcode: UInt<7> := expanded[6:0]
+        signal uses_fp: Bit := (opcode eq 7) or (opcode eq 0x27) or (opcode eq 0x53) or
+            (opcode eq 0x43) or (opcode eq 0x47) or (opcode eq 0x4b) or (opcode eq 0x4f)
+        signal float_op: UInt<32> := select priority { uses_fp => expanded, default => 0, }
+        signal integer_src: UInt<X> := select priority { uses_fp => a, default => 0, }
+        place FpPort<X, D>(
+            clk: clk, rst: rst, expanded: float_op, src1: integer_src, rdata: rdata,
+            status: state, frm: frm, retire: first, fp_ok: fp_ok,
+            fp_store: fp_store, fp_write_x: fp_write, fp_result: fp_result,
+            fp_dirty: dirty, fp_flags: flags,
+        )
+    } else {
+        fp_ok := 0
+        fp_store := 0
+        fp_write := 0
+        fp_result := 0
+        dirty := 0
+        flags := 0
+    }
+    signal count: UInt<2> := select priority { first => 1, default => 0, }
+    reg ticks: UInt<64> reset(rst, 0)
+    next ticks := ticks + 1
+    place Priv<X, false, F, D, true, false>(
+        clk: clk, rst: rst, pc: here, insn: raw, src1: a, src2: b,
+        sys: sys, exception: except, cause: why, tval: bad, retired: count,
+        boundary: boundary, irq: 0, ticks: ticks, hart: hart, fp_flags: flags, fp_dirty: dirty,
+        sys_ok: sys_ok, sys_data: csr, redirect: redirect, target: target,
+        trap: _, interrupt: _, reason: _, badaddr: _, mode: _, dmode: effective,
+        status: state, satp: translated, fence: fence, fence_va: _, fence_asid: _,
+        pmpcfg: cfg, pmpaddr: bounds, frm: frm, ext_event: _,
+    )
+    reg drop_res: Bit reset(rst, 0)
+    next drop_res := redirect or fence
+    clear := drop_res
+    exception := except
+    cause := why
+    retire := first
+    pc := here
+    insn := raw
+    place V1<X, true, false, true, true, false, false, true, F, D>(
+        clk: clk, rst: rst, boot: boot,
+        iv: iv, ia: ia, ir: ir, idata: idata, ifault: 0,
+        dv: dv, da: da, dw: dw, ds: ds, wd: wd, dr: dr, rdata: rdata, dfault: dfault,
+        retire: first, pc: here, insn: raw, rd: rd, data: data,
+        retire1: _, pc1: _, insn1: _, rd1: _, data1: _,
+        exception: except, cause: why, tval: bad,
+        sys: sys, src1: a, src2: b, sys_ok: sys_ok, sys_data: csr,
+        redirect: redirect, target: target, invalidate: 0,
+        prediction: _, miss: _, hit: _, boundary: boundary,
+        datomic: atom, damo: amo, ipage: 0, dpage: dpage, fence_i: _,
+        expanded: expanded, fp_ok: fp_ok, fp_store: fp_store, fp_write_x: fp_write, fp_result: fp_result,
+    )
+    // SFENCE.VMA is a one-edge MMU operation and cannot coincide with dv.
+    reg maintenance: Bit reset(rst, 0)
+    next maintenance := fence
+    signal status32: UInt<32> := truncate<32>(state)
+    assert(not (maintenance and dv), "data request during SFENCE")
+    signal op: UInt<3> := select priority { maintenance => 3, dw => 2, default => 1, }
+    signal check_pa: UInt<64>
+    signal width: UInt<2>
+    signal allow: Bit
+    signal mode: UInt<2> := select priority { walk => 1, default => effective, }
+    signal mask: UInt<3> := select priority {
+        walk or not dw => 1, atom => 3, default => 2,
+    }
+    place Pmp(
+        pmpcfg: cfg, pmpaddr: bounds, mode: mode, addr: check_pa[55:0],
+        size: zext<3>(width), access: mask, allow: allow,
+    )
+    place Mmu(
+        clk: clk, rst: rst, valid: dv or maintenance, op: op, va: zext<64>(da), size: ds, wdata: zext<64>(wd),
+        rv32: rv32, satp: zext<64>(translated), priv: effective, mxr: status32[19], sum: status32[18],
+        ready: dr, rdata: read_data, page_fault: dpage, access_fault: dfault,
+        check_pa: check_pa, check_size: width, ptw: walk, deny: not allow or (check_pa[63:56] != 0), uncached: 1,
+        mem_valid: v, mem_store: wr, mem_addr: addr, mem_size: size, mem_wdata: payload,
+        mem_ready: ready, mem_rdata: result, mem_error: fault, mem_retry: 0,
+        tlb_hit: _, cache_hit: _, writeback: _,
+    )
+    atomic := atom and not walk
+}
+
+cell CoherentCluster<X: nat = 64, F: bool = false, D: bool = false>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    boot0: in UInt<X>,
+    iv0: out Bit, ia0: out UInt<X>, ir0: in Bit, idata0: in UInt<32>,
+    retire0: out Bit, pc0: out UInt<X>, insn0: out UInt<32>, rd0: out UInt<5>, data0: out UInt<X>,
+    exception0: out Bit, cause0: out UInt<6>,
+    boot1: in UInt<X>,
+    iv1: out Bit, ia1: out UInt<X>, ir1: in Bit, idata1: in UInt<32>,
+    retire1: out Bit, pc1: out UInt<X>, insn1: out UInt<32>, rd1: out UInt<5>, data1: out UInt<X>,
+    exception1: out Bit, cause1: out UInt<6>,
+    cmd_valid: out Bit, cmd_ready: in Bit, cmd_id: out UInt<8>, cmd_addr: out UInt<64>,
+    cmd_write: out Bit, cmd_data: out UInt<64>, cmd_mask: out UInt<8>,
+    rsp_valid: in Bit, rsp_ready: out Bit, rsp_id: in UInt<8>, rsp_data: in UInt<64>, rsp_err: in Bit,
+    invalidated: out Bit, lost: out Bit, writeback: out Bit, contention: out Bit
+) {
+    if X != 32 && X != 64 { compile_error("coherent cluster requires RV32 or RV64") }
+    if D && !F { compile_error("D requires F") }
+    if D && X != 64 { compile_error("D requires a 64-bit data port") }
+    signal v0: Bit
+    signal addr0: UInt<64>
+    signal wr0: Bit
+    signal size0: UInt<2>
+    signal payload0: UInt<64>
+    signal atomic0: Bit
+    signal amo0: UInt<5>
+    signal ready0: Bit
+    signal result0: UInt<64>
+    signal fault0: Bit
+    signal clear0: Bit
+    place CoherentHart<X, F, D>(
+        clk: clk, rst: rst, boot: boot0, hart: 0, clear: clear0,
+        iv: iv0, ia: ia0, ir: ir0, idata: idata0,
+        retire: retire0, pc: pc0, insn: insn0, rd: rd0, data: data0,
+        exception: exception0, cause: cause0,
+        v: v0, addr: addr0, wr: wr0, size: size0, payload: payload0,
+        atomic: atomic0, amo: amo0, ready: ready0, result: result0, fault: fault0,
+    )
+    signal v1: Bit
+    signal addr1: UInt<64>
+    signal wr1: Bit
+    signal size1: UInt<2>
+    signal payload1: UInt<64>
+    signal atomic1: Bit
+    signal amo1: UInt<5>
+    signal ready1: Bit
+    signal result1: UInt<64>
+    signal fault1: Bit
+    signal clear1: Bit
+    place CoherentHart<X, F, D>(
+        clk: clk, rst: rst, boot: boot1, hart: 1, clear: clear1,
+        iv: iv1, ia: ia1, ir: ir1, idata: idata1,
+        retire: retire1, pc: pc1, insn: insn1, rd: rd1, data: data1,
+        exception: exception1, cause: cause1,
+        v: v1, addr: addr1, wr: wr1, size: size1, payload: payload1,
+        atomic: atomic1, amo: amo1, ready: ready1, result: result1, fault: fault1,
+    )
+    place CoherentPair(
+        clk: clk, rst: rst,
+        v0: v0, addr0: addr0, wr0: wr0, size0: size0, data0: payload0,
+        atomic0: atomic0, amo0: amo0, flush0: 0, clear0: clear0,
+        ready0: ready0, out0: result0, fault0: fault0,
+        v1: v1, addr1: addr1, wr1: wr1, size1: size1, data1: payload1,
+        atomic1: atomic1, amo1: amo1, flush1: 0, clear1: clear1,
+        ready1: ready1, out1: result1, fault1: fault1,
+        cmd_valid: cmd_valid, cmd_ready: cmd_ready, cmd_id: cmd_id, cmd_addr: cmd_addr,
+        cmd_write: cmd_write, cmd_data: cmd_data, cmd_mask: cmd_mask,
+        rsp_valid: rsp_valid, rsp_ready: rsp_ready, rsp_id: rsp_id, rsp_data: rsp_data, rsp_err: rsp_err,
+        invalidated: invalidated, lost: lost, writeback: writeback, contention: contention,
+    )
+}

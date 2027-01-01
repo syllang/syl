@@ -1,5 +1,8 @@
 mod expr;
 mod order;
+#[cfg(feature = "fast-part-select")]
+mod part_select;
+mod product;
 use super::{FastOp as Op, FastProgram, mask};
 use crate::runtime::signed;
 use crate::{
@@ -158,6 +161,9 @@ impl Builder<'_> {
     // Lower wide operations to the existing word-plane instructions. Carry and
     // equality reductions stay lane-local, including a partially occupied high limb.
     fn wide_binary(&mut self, op: B, a: View, b: View, width: u32) -> Result<View> {
+        if op == B::Mul {
+            return self.product(a, b, width);
+        }
         let bits = a.width.max(b.width).max(width);
         if matches!(op, B::Lt | B::LtEq | B::Gt | B::GtEq) {
             return self.wide_order(op, (a, b), bits, false);
@@ -193,7 +199,12 @@ impl Builder<'_> {
                     equal = self.binary(B::BitAnd, equal, same, 1)?;
                     continue;
                 }
-                _ => return Err(invalid("unsupported wide arithmetic operation")),
+                _ => {
+                    return Err(invalid(&format!(
+                        "unsupported wide arithmetic operation {op:?} ({} and {} bits, result {width} bits)",
+                        a.width, b.width
+                    )));
+                }
             };
             self.copy(out.slice(low, w), chunk);
         }
@@ -445,6 +456,8 @@ pub(super) fn compile_scope(
         return Err(invalid("requires an external top clock"));
     }
     Ok(FastProgram {
+        #[cfg(feature = "jit-const-zero")]
+        zero_slot: b.zero.slot,
         initial,
         comb_ends,
         clock_used_in_comb: clock.is_some_and(|clk| comb.iter().any(|op| op.reads(clk))),

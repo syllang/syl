@@ -26,11 +26,15 @@ impl Flow {
     fn merge(&mut self, other: &Self) -> bool {
         let before = (self.launches.len(), self.inputs.len());
         for (clock, origin) in &other.launches {
-            self.launches
-                .entry(clock.clone())
-                .or_insert_with(|| origin.clone());
+            if !self.launches.contains_key(clock.as_str()) {
+                self.launches.insert(clock.clone(), origin.clone());
+            }
         }
-        self.inputs.extend(other.inputs.iter().cloned());
+        for input in &other.inputs {
+            if !self.inputs.contains(input.as_str()) {
+                self.inputs.insert(input.clone());
+            }
+        }
         before != (self.launches.len(), self.inputs.len())
     }
     fn launched(clock: String, source_signal: String, origin: &EirOrigin) -> Self {
@@ -581,9 +585,12 @@ fn place_root(expr: &EirExpr) -> Option<&str> {
         _ => None,
     }
 }
+// Merge borrowed leaves once into the caller's accumulator. Ordered union is
+// associative here: an input is a set member and a clock keeps its first
+// launch origin. Visiting operands in source order therefore gives the same
+// witnesses without cloning entire expression subtrees at every branch.
 fn expression_flow(exprs: &[EirExpr], flows: &BTreeMap<String, Flow>) -> Flow {
-    let mut result = Flow::default();
-    for expr in exprs {
+    fn visit(expr: &EirExpr, flows: &BTreeMap<String, Flow>, result: &mut Flow) {
         match expr {
             EirExpr::Ident(name) => {
                 if let Some(flow) = flows.get(name) {
@@ -591,7 +598,7 @@ fn expression_flow(exprs: &[EirExpr], flows: &BTreeMap<String, Flow>) -> Flow {
                 }
             }
             EirExpr::Unary { expr, .. } | EirExpr::Slice { value: expr, .. } => {
-                result.merge(&expression_flow(std::slice::from_ref(expr.as_ref()), flows));
+                visit(expr, flows, result);
             }
             EirExpr::Binary { left, right, .. }
             | EirExpr::Index {
@@ -603,38 +610,45 @@ fn expression_flow(exprs: &[EirExpr], flows: &BTreeMap<String, Flow>) -> Flow {
                 index: right,
                 ..
             } => {
-                result.merge(&expression_flow(&[*left.clone(), *right.clone()], flows));
+                visit(left, flows, result);
+                visit(right, flows, result);
             }
             EirExpr::Mux {
                 cond,
                 then_value,
                 else_value,
             } => {
-                result.merge(&expression_flow(
-                    &[*cond.clone(), *then_value.clone(), *else_value.clone()],
-                    flows,
-                ));
+                visit(cond, flows, result);
+                visit(then_value, flows, result);
+                visit(else_value, flows, result);
             }
             EirExpr::Select { arms, default, .. } => {
                 for arm in arms {
-                    result.merge(&expression_flow(
-                        &[arm.guard().clone(), arm.value().clone()],
-                        flows,
-                    ));
+                    visit(arm.guard(), flows, result);
+                    visit(arm.value(), flows, result);
                 }
-                result.merge(&expression_flow(
-                    std::slice::from_ref(default.as_ref()),
-                    flows,
-                ));
+                visit(default, flows, result);
             }
             EirExpr::Concat(parts) | EirExpr::Call { args: parts, .. } => {
-                result.merge(&expression_flow(parts, flows));
+                for part in parts {
+                    visit(part, flows, result);
+                }
             }
-            _ => {}
+            EirExpr::Bool(_)
+            | EirExpr::Int(_)
+            | EirExpr::Str(_)
+            | EirExpr::HighZ
+            | EirExpr::Zero
+            | EirExpr::Unsupported { .. } => {}
         }
+    }
+    let mut result = Flow::default();
+    for expr in exprs {
+        visit(expr, flows, &mut result);
     }
     result
 }
+
 pub(super) fn flatten<'a>(items: &'a [EirItem], out: &mut Vec<&'a EirItem>) {
     for item in items {
         match item {

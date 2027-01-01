@@ -130,8 +130,17 @@ pub(super) fn run(
         Some(false) => " cache=miss",
         None => "",
     };
+    let reason = if choice == SimBackendChoice::Auto {
+        let mut detail = format!(" reason={:?}", plan.selection.reason);
+        if let Some(e) = plan.fallback_error() {
+            detail.push_str(&format!(" fallback_error={e:?}"));
+        }
+        detail
+    } else {
+        String::new()
+    };
     write_stdout_line(format_args!(
-        "{} backend={backend} batch={batch} cycles={} seed={seed} digest={}{cache}",
+        "{} backend={backend} batch={batch} cycles={} seed={seed} digest={}{cache}{reason}",
         design.instances[0].source.path, args.cycles, result.digest
     ))?;
     Ok(true)

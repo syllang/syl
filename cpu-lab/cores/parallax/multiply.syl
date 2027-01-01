@@ -1,0 +1,15 @@
+use packages.mul.killable_mul_lo.KillableMulLo
+
+// Both the stock and extended arithmetic profiles use this timing point.
+cell LaMul(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>, flush: in Bit,
+    req_valid: in Bit, req_ready: out Bit,
+    lhs: in UInt<32>, rhs: in UInt<32>, req_token: in UInt<32>,
+    rsp_valid: out Bit, rsp_token: out UInt<32>, rsp_value: out UInt<32>,
+) {
+    place KillableMulLo<32, 6>(
+        clk: clk, rst: rst, req_valid: req_valid, req_ready: req_ready,
+        req_lhs: lhs, req_rhs: rhs, req_token: req_token, rsp_valid: rsp_valid, rsp_ready: 1,
+        rsp_value: rsp_value, rsp_token: rsp_token, kill_valid: 0, kill_token: 0, stall: 0, flush: flush,
+    )
+}

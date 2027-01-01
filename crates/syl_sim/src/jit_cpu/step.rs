@@ -1,0 +1,644 @@
+//! Host-driven simulation. Generated settle functions never run edge operations.
+#[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+mod aot;
+#[cfg(feature = "jit-edgecut")]
+mod edgecut;
+mod reuse;
+use super::*;
+use crate::{HwDirection, SignalId, fast_cpu::kernel::FastOp};
+use cranelift_module::FuncId;
+use std::{collections::BTreeMap, path::Path};
+
+type Phase = unsafe extern "C" fn(*mut u64) -> u64;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Status {
+    Dirty,
+    Requests,
+    Settled,
+}
+
+#[derive(Clone, Copy)]
+struct Port {
+    base: usize,
+    width: u32,
+    direction: HwDirection,
+    request: bool,
+}
+
+impl Port {
+    fn word(self, limb: usize) -> Result<(usize, u64), RuntimeError> {
+        if limb >= self.width.div_ceil(64) as usize {
+            return Err(invalid("port limb out of range"));
+        }
+        let bits = (self.width - limb as u32 * 64).min(64);
+        Ok((self.base + limb, u64::MAX >> (64 - bits)))
+    }
+}
+
+/// Independent compilation experiments. Default settings use the full schedule.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct JitStepOptions {
+    /// Cache the static request cone across feedback. Requires requests and no sparse plan.
+    pub reuse: bool,
+    /// Defer dirty non-request partitions until full settle. Requires sparse and requests.
+    pub pending: bool,
+    /// Collect partition activity for the pending schedule.
+    pub count_pending: bool,
+    /// Reuse partitions whose inputs have not changed.
+    pub sparse: bool,
+    /// Restrict change detection to live bits. Requires sparse evaluation.
+    pub bits: bool,
+    /// Branch around expensive arithmetic where legal.
+    pub lazy: bool,
+    /// Share identical pure expressions within a phase or partition.
+    pub dedup: bool,
+    /// Avoid redundant stores at the edge.
+    pub writeback: bool,
+    /// Instrument word arithmetic. This affects generated code and timing.
+    pub count_arithmetic: bool,
+}
+
+/// Single-clock, synchronous two-state JIT with persistent state and host-driven ports.
+///
+/// Construction forces native compilation. Drive inputs, settle, and read outputs as
+/// often as needed before each commit. The clock is managed by the simulator.
+pub struct JitStepper {
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    library: Option<aot::Library>,
+    module: Option<JITModule>,
+    requests: Option<Phase>,
+    reuse: Option<reuse::Cache>,
+    full: Phase,
+    edge: Phase,
+    bytes: usize,
+    names: BTreeMap<String, SignalId>,
+    ports: Vec<Option<Port>>,
+    clock: Option<usize>,
+    initial: Vec<(usize, u64)>,
+    plane: Vec<u64>,
+    prefix: usize,
+    count_pending: bool,
+    status: Status,
+    cycle: u64,
+    failure: Option<(u64, AssertId)>,
+}
+
+impl Drop for JitStepper {
+    fn drop(&mut self) {
+        // SAFETY: no entry point escapes this object.
+        if let Some(module) = self.module.take() {
+            unsafe { module.free_memory() }
+        }
+    }
+}
+
+impl JitStepper {
+    /// Compile full combinational evaluation for every settle.
+    pub fn new(design: &SimDesign) -> Result<Self, RuntimeError> {
+        Self::with_options(design, None, JitStepOptions::default())
+    }
+
+    /// Also compile a reduced settle for the given request outputs. All other
+    /// outputs and edge inputs are computed by the subsequent full settle.
+    pub fn with_requests(design: &SimDesign, outputs: &[SignalId]) -> Result<Self, RuntimeError> {
+        Self::with_options(design, Some(outputs), JitStepOptions::default())
+    }
+
+    /// Compile with explicit experiments. With sparse evaluation alone, both settles
+    /// use the same incremental schedule and cache. Request read limits still apply.
+    pub fn with_options(
+        d: &SimDesign,
+        requests: Option<&[SignalId]>,
+        options: JitStepOptions,
+    ) -> Result<Self, RuntimeError> {
+        Self::build(d, requests, options, None)
+    }
+
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    /// Linux-only experiment. Compile and cache a host-native word program.
+    ///
+    /// # Safety
+    /// The cache directory, its ancestors and contents must remain trusted.
+    /// The host compiler, toolchain environment and generated shared libraries
+    /// execute with the caller's privileges.
+    pub unsafe fn with_aot(
+        d: &SimDesign,
+        requests: Option<&[SignalId]>,
+        cache: &Path,
+    ) -> Result<Self, RuntimeError> {
+        Self::build(d, requests, JitStepOptions::default(), Some(cache))
+    }
+
+    fn build(
+        d: &SimDesign,
+        requests: Option<&[SignalId]>,
+        options: JitStepOptions,
+        _cache: Option<&Path>,
+    ) -> Result<Self, RuntimeError> {
+        if options.reuse && (requests.is_none_or(|ports| ports.is_empty()) || options.sparse) {
+            return Err(invalid(
+                "request reuse requires selected outputs and a non-sparse schedule",
+            ));
+        }
+        if options.pending && (!options.sparse || requests.is_none_or(|ports| ports.is_empty())) {
+            return Err(invalid(
+                "pending schedule requires sparse and selected request outputs",
+            ));
+        }
+        if options.count_pending && !options.pending {
+            return Err(invalid("pending counters require the pending schedule"));
+        }
+        if options.bits && !options.sparse {
+            return Err(invalid("bit-level activation requires sparse evaluation"));
+        }
+        let prefix = if options.count_arithmetic { 4 } else { 0 };
+        let p = FastProgram::new(d)?;
+        let mut ports = vec![None; d.signals.len()];
+        let mut names = BTreeMap::new();
+        let mut outputs = vec![0; p.slots];
+        let mark = |live: &mut [u64], id: SignalId| {
+            let (base, width) = p.signals[id.0];
+            live[base..base + width.div_ceil(64) as usize].fill(u64::MAX);
+        };
+        for port in d.top_ports() {
+            names.insert(port.name.clone(), port.signal);
+            let (base, width) = p.signals[port.signal.0];
+            ports[port.signal.0] = Some(Port {
+                base,
+                width,
+                direction: port.direction,
+                request: false,
+            });
+            if port.direction == HwDirection::Out {
+                mark(&mut outputs, port.signal);
+            }
+        }
+        let mut request_words = vec![0; p.slots];
+        for &id in requests.unwrap_or_default() {
+            let Some(Some(port)) = ports.get_mut(id.0) else {
+                return Err(invalid("unknown request port"));
+            };
+            if port.direction != HwDirection::Out {
+                return Err(invalid("request must be an output"));
+            }
+            port.request = true;
+            mark(&mut request_words, id);
+        }
+        let mut state = vec![0; p.slots];
+        for reg in &d.regs {
+            mark(&mut state, reg.signal);
+        }
+        for read in d.memories.iter().flat_map(|m| &m.sync_reads) {
+            mark(&mut state, read.target.signal);
+        }
+        // The full settle must publish the edge's live-ins, including internal
+        // wires. If a rising clock changes combinational logic, recompute the
+        // edge cone at clock=1 instead. RAM reads/writes address the plane directly.
+        let mut edge_inputs = state.clone();
+        #[cfg(feature = "jit-edgecut")]
+        let edge_ops = edgecut::plan(&p, &mut edge_inputs, &mut outputs);
+        #[cfg(not(feature = "jit-edgecut"))]
+        let edge_ops = if p.clock_used_in_comb {
+            liveness::trace(p.comb.iter().chain(&p.edge), &mut edge_inputs)
+        } else {
+            let ops = liveness::trace(p.edge.iter(), &mut edge_inputs);
+            for (output, &input) in outputs.iter_mut().zip(&edge_inputs) {
+                *output |= input;
+            }
+            ops
+        };
+        // emit initializes unrequested live-ins to zero. The dedicated zero
+        // slot is never an input, a RAM word, or a destination. Keeping it in
+        // SSA as a literal also lets Cranelift fold generated index arithmetic.
+        #[cfg(feature = "jit-const-zero")]
+        {
+            edge_inputs[p.zero_slot] = 0;
+        }
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        if let Some(cache) = _cache {
+            validate_plane(&p)?;
+            let program = aot::compile(
+                cache,
+                &p,
+                requests.map(|_| request_words.as_slice()),
+                &outputs,
+                &edge_ops,
+                &edge_inputs,
+                &state,
+            )?;
+            let mut sim = Self {
+                library: Some(program.library),
+                module: None,
+                requests: program.requests,
+                full: program.full,
+                edge: program.edge,
+                bytes: program.bytes,
+                reuse: None,
+                names,
+                ports,
+                clock: p.clock,
+                initial: p.initial,
+                // Only syl_full can access the instance-private suffix.
+                // Restart zeros the entire allocation before applying initializers.
+                plane: vec![0; p.slots + program.memo_words],
+                prefix: 0,
+                count_pending: false,
+                status: Status::Dirty,
+                cycle: 0,
+                failure: None,
+            };
+            sim.restart();
+            return Ok(sim);
+        }
+        let mut module = native_module(&p)?;
+        let mut bytes = 0;
+        let mut build = || {
+            let reuse = options
+                .reuse
+                .then(|| {
+                    reuse::compile(
+                        &mut module,
+                        &mut bytes,
+                        &p,
+                        &mut request_words,
+                        &outputs,
+                        options,
+                    )
+                })
+                .transpose()?;
+            let (req, full, extra) = if options.pending {
+                let (req, full, extra) = sparse::emit_pending(
+                    &mut module,
+                    &mut bytes,
+                    &p,
+                    &outputs,
+                    &request_words,
+                    options,
+                )?;
+                if options.count_pending && extra < 6 {
+                    return Err(invalid("missing partition counters"));
+                }
+                (Some(req), full, extra)
+            } else if options.sparse {
+                let (id, extra) =
+                    sparse::emit_sparse(&mut module, &mut bytes, &p, &outputs, options)?;
+                (requests.map(|_| id), id, extra)
+            } else {
+                let mut settle = |published: &[u64]| {
+                    let mut inputs = published.to_vec();
+                    let ops = liveness::trace(p.comb.iter(), &mut inputs);
+                    #[cfg(feature = "jit-const-zero")]
+                    {
+                        inputs[p.zero_slot] = 0;
+                    }
+                    emit(
+                        &mut module,
+                        &mut bytes,
+                        &ops,
+                        &inputs,
+                        published,
+                        options,
+                        false,
+                    )
+                };
+                let req = requests.map(|_| settle(&request_words)).transpose()?;
+                (req, settle(&outputs)?, 0)
+            };
+            let slots = p
+                .slots
+                .checked_add(extra)
+                .filter(|&n| n <= i32::MAX as usize / 8)
+                .ok_or_else(|| invalid("phase state exceeds native address displacement"))?;
+            let edge = emit(
+                &mut module,
+                &mut bytes,
+                &edge_ops,
+                &edge_inputs,
+                &state,
+                options,
+                true,
+            )?;
+            module.finalize_definitions().map_err(invalid)?;
+            Ok((req, full, edge, slots, reuse))
+        };
+        let (req, full, edge, slots, reuse) = match build() {
+            Ok(ids) => ids,
+            Err(e) => {
+                // SAFETY: no entry point has been published.
+                unsafe { module.free_memory() }
+                return Err(e);
+            }
+        };
+        let phase = |id| {
+            // SAFETY: emit uses the host ABI with one pointer argument and u64 result.
+            unsafe { std::mem::transmute::<*const u8, Phase>(module.get_finalized_function(id)) }
+        };
+        let mut sim = Self {
+            requests: req.map(phase),
+            reuse: reuse.map(|(id, guard)| reuse::Cache {
+                phase: phase(id),
+                guard,
+                pending: None,
+                counts: (0, 0),
+            }),
+            full: phase(full),
+            edge: phase(edge),
+            #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+            library: None,
+            module: Some(module),
+            bytes,
+            names,
+            ports,
+            clock: p.clock,
+            initial: p.initial,
+            plane: vec![0; slots + prefix],
+            prefix,
+            count_pending: options.count_pending,
+            status: Status::Dirty,
+            cycle: 0,
+            failure: None,
+        };
+        sim.restart();
+        Ok(sim)
+    }
+
+    /// Restore zero-filled inputs, registers and RAM plus explicit RAM initializers.
+    pub fn restart(&mut self) {
+        self.plane.fill(0);
+        for &(slot, value) in &self.initial {
+            self.plane[self.prefix + slot] = value;
+        }
+        self.status = Status::Dirty;
+        if let Some(cache) = &mut self.reuse {
+            cache.pending = None;
+            cache.counts = (0, 0);
+        }
+        self.failure = None;
+        self.cycle = 0;
+    }
+
+    /// Dynamic counts for multiply, high multiply, divide and remainder.
+    /// All counters start at zero and stay zero when instrumentation is disabled.
+    pub fn arithmetic_counts(&self) -> [u64; 4] {
+        self.plane[..self.prefix].try_into().unwrap_or_default()
+    }
+
+    /// Counts of reused and invalidated request phases since restart.
+    /// Full settles without a pending request do not affect either count.
+    pub fn reuse_counts(&self) -> (u64, u64) {
+        self.reuse.as_ref().map_or((0, 0), |cache| cache.counts)
+    }
+
+    /// Partition counts in order: total, request, indexed read, request runs,
+    /// full runs, and full runs already evaluated since the last full settle.
+    /// Returns zeros until the first settle or when instrumentation is disabled.
+    pub fn pending_counts(&self) -> [u64; 6] {
+        if self.count_pending {
+            self.plane[self.plane.len() - 6..].try_into().unwrap()
+        } else {
+            [0; 6]
+        }
+    }
+
+    pub fn backend(&self) -> &'static str {
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        if self.library.is_some() {
+            return "cpu-aot";
+        }
+        "cpu-jit"
+    }
+
+    /// Sum of JIT machine code sizes or the shared object's .text size for AOT.
+    pub fn code_bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn port(&self, name: &str) -> Result<SignalId, RuntimeError> {
+        self.names
+            .get(name)
+            .copied()
+            .ok_or_else(|| invalid(format!("unknown port {name}")))
+    }
+
+    #[inline]
+    fn lookup(&self, id: SignalId) -> Result<Port, RuntimeError> {
+        self.ports
+            .get(id.0)
+            .copied()
+            .flatten()
+            .ok_or_else(|| invalid("unknown port ID"))
+    }
+
+    /// Drive the least significant word, leaving other words unchanged.
+    #[inline]
+    pub fn drive(&mut self, id: SignalId, value: u64) -> Result<(), RuntimeError> {
+        self.drive_word(id, 0, value)
+    }
+
+    /// Write one little-endian input limb. Unused high bits are masked.
+    #[inline]
+    pub fn drive_word(
+        &mut self,
+        id: SignalId,
+        limb: usize,
+        value: u64,
+    ) -> Result<(), RuntimeError> {
+        let port = self.lookup(id)?;
+        if port.direction != HwDirection::In || self.clock == Some(port.base) {
+            return Err(invalid("expected a non-clock input"));
+        }
+        let (slot, mask) = port.word(limb)?;
+        let word = &mut self.plane[self.prefix + slot];
+        let value = value & mask;
+        if let Some(cache) = &mut self.reuse
+            && cache.pending == Some(true)
+            && (value ^ *word) & cache.guard[slot] != 0
+        {
+            cache.pending = Some(false);
+        }
+        *word = value;
+        self.status = Status::Dirty;
+        Ok(())
+    }
+
+    #[inline]
+    fn run(&mut self, phase: Phase) -> u64 {
+        // SAFETY: validate_plane checked static offsets, generated RAM accesses
+        // guard dynamic indices, and the plane is exclusively owned for the call.
+        // Instrumented code addresses four reserved words immediately before
+        // the base pointer. Both regions are in the same allocation.
+        unsafe { phase(self.plane.as_mut_ptr().add(self.prefix)) }
+    }
+
+    /// Evaluate the selected request cone, or all outputs with the default plan.
+    pub fn settle_requests(&mut self) {
+        if let Some(phase) = self.requests {
+            self.run(phase);
+            if let Some(cache) = &mut self.reuse {
+                cache.pending = Some(true);
+            }
+            self.status = Status::Requests;
+        } else {
+            self.settle();
+        }
+    }
+
+    /// Evaluate all outputs and prepare for commit at clock low.
+    pub fn settle(&mut self) {
+        let mut phase = self.full;
+        if let Some(cache) = &mut self.reuse
+            && let Some(valid) = cache.pending.take()
+        {
+            if valid {
+                phase = cache.phase;
+                cache.counts.0 = cache.counts.0.saturating_add(1);
+            } else {
+                cache.counts.1 = cache.counts.1.saturating_add(1);
+            }
+        }
+        self.run(phase);
+        self.status = Status::Settled;
+    }
+
+    #[inline]
+    pub fn read(&self, id: SignalId) -> Result<u64, RuntimeError> {
+        self.read_word(id, 0)
+    }
+
+    /// Read a settled output limb, least significant word first.
+    #[inline]
+    pub fn read_word(&self, id: SignalId, limb: usize) -> Result<u64, RuntimeError> {
+        let port = self.lookup(id)?;
+        if port.direction != HwDirection::Out
+            || self.status == Status::Dirty
+            || (self.status == Status::Requests && !port.request)
+        {
+            return Err(invalid("expected a settled output"));
+        }
+        let (slot, mask) = port.word(limb)?;
+        Ok(self.plane[self.prefix + slot] & mask)
+    }
+
+    /// Apply one rising edge, record assertion failures and return the clock low.
+    /// A new settle is required before observing the post-edge state.
+    pub fn commit(&mut self) -> Result<(), RuntimeError> {
+        if self.status != Status::Settled {
+            return Err(invalid("commit requires full settle"));
+        }
+        let cycle = self
+            .cycle
+            .checked_add(1)
+            .ok_or_else(|| invalid("cycle overflow"))?;
+        if let Some(clk) = self.clock {
+            self.plane[self.prefix + clk] = 1;
+        }
+        let failed = self.run(self.edge);
+        if let Some(clk) = self.clock {
+            self.plane[self.prefix + clk] = 0;
+        }
+        if failed != u64::MAX && self.failure.is_none() {
+            self.failure = Some((cycle, AssertId(failed as usize)));
+        }
+        self.cycle = cycle;
+        self.status = Status::Dirty;
+        Ok(())
+    }
+
+    /// Number of committed rising edges since construction or restart.
+    pub fn cycle(&self) -> u64 {
+        self.cycle
+    }
+
+    /// First failing edge (one-based) and lowest failing assertion ID on that edge.
+    pub fn failure(&self) -> Option<(u64, AssertId)> {
+        self.failure
+    }
+}
+
+pub(super) fn execute(
+    frame: &mut Frame<'_, '_>,
+    ops: &[FastOp],
+    outputs: &[u64],
+    options: JitStepOptions,
+) {
+    let shared;
+    let ops = if options.dedup {
+        shared = layout::dedup(ops, outputs);
+        &shared[..]
+    } else {
+        ops
+    };
+    if options.lazy || options.count_arithmetic {
+        lazy::execute(frame, ops, outputs, options);
+    } else {
+        frame.execute(ops);
+    }
+}
+
+fn emit(
+    module: &mut JITModule,
+    bytes: &mut usize,
+    ops: &[FastOp],
+    inputs: &[u64],
+    outputs: &[u64],
+    options: JitStepOptions,
+    edge: bool,
+) -> Result<FuncId, RuntimeError> {
+    let mut ctx = module.make_context();
+    ctx.func.signature = module.make_signature();
+    ctx.func.signature.params.push(AbiParam::new(I64));
+    ctx.func.signature.returns.push(AbiParam::new(I64));
+    let id = module
+        .declare_anonymous_function(&ctx.func.signature)
+        .map_err(invalid)?;
+    let mut context = FunctionBuilderContext::new();
+    let mut b = FunctionBuilder::new(&mut ctx.func, &mut context);
+    let entry = b.create_block();
+    b.append_block_params_for_function_params(entry);
+    b.switch_to_block(entry);
+    let plane = b.block_params(entry)[0];
+    let zero = b.ins().iconst(I64, 0);
+    let failed = b.ins().iconst(I64, -1);
+    let mut values = vec![zero; inputs.len()];
+    for (s, &live) in inputs.iter().enumerate() {
+        if live != 0 {
+            values[s] = b.ins().load(I64, MemFlags::trusted(), plane, offset(s));
+        }
+    }
+    let old = (edge && options.writeback).then(|| values.clone());
+    let mut frame = Frame {
+        b: &mut b,
+        values,
+        plane,
+        failed,
+    };
+    execute(&mut frame, ops, outputs, options);
+    let mut stored = vec![false; outputs.len()];
+    for slot in ops.iter().filter_map(|op| op.dst()) {
+        if outputs[slot] != 0 && !stored[slot] {
+            if let Some(original) = &old {
+                layout::store(
+                    &mut frame,
+                    slot,
+                    (inputs[slot] != 0).then_some(original[slot]),
+                );
+            } else {
+                frame.store(slot, frame.read(slot));
+            }
+            stored[slot] = true;
+        }
+    }
+    frame.b.ins().return_(&[frame.failed]);
+    b.seal_all_blocks();
+    b.finalize();
+    module.define_function(id, &mut ctx).map_err(invalid)?;
+    #[cfg(feature = "jit-edgecut-stats")]
+    eprintln!(
+        "edge={edge} ops={} code_bytes={}",
+        ops.len(),
+        ctx.compiled_code().unwrap().code_buffer().len()
+    );
+    *bytes += ctx.compiled_code().unwrap().code_buffer().len();
+    Ok(id)
+}

@@ -1,0 +1,7 @@
+// Downstream profiles may import a service's policy and generic cell together.
+struct ReadPolicy { capacity: nat, rank: nat }
+const shared_pair = ReadPolicy { capacity: 1 + 1, rank: 1 }
+
+cell Reader<N: nat>(data: in UInt<N>, value: out UInt<N>) {
+    value := data
+}

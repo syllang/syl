@@ -103,6 +103,14 @@ where
                 self.collect_elab_read_places(right, env, reads);
             }
             ElabExprNode::Call { callee, args } => {
+                // Only retained fields depend on the old packed value. Use
+                // the same projected reads as the equivalent map expansion.
+                if callee.wire_name() == Some("update")
+                    && self.map_callee_from_elab(callee, env).is_none()
+                {
+                    self.collect_eir_value_read_places(&self.elab_expr(expr, env), env, reads);
+                    return;
+                }
                 if self.map_callee_from_elab(callee, env).is_some() {
                     let value = self.map_call_expr_from_elab(callee, args, env);
                     self.collect_eir_value_read_places(&value, env, reads);
@@ -170,7 +178,7 @@ where
         }
     }
 
-    fn collect_eir_value_read_places(
+    pub(super) fn collect_eir_value_read_places(
         &self,
         expr: &EirExpr,
         env: &Env,

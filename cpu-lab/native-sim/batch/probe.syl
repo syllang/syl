@@ -1,0 +1,9 @@
+cell BatchProbe<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, data: in UInt<48>,
+    observed: out UInt<48>, marker: out Bit,
+) {
+    reg q: UInt<48> reset(rst,0)
+    next q := data
+    observed := q
+    marker := 0
+}

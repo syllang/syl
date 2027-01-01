@@ -7,6 +7,7 @@ use syl_hir::DefId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BuiltinIntrinsic {
+    Update,
     HighZ,
     Zero,
     Assert,
@@ -52,6 +53,7 @@ impl<'a> BuiltinResolver<'a> {
         match name {
             "z" => Some(BuiltinIntrinsic::HighZ),
             "zero" => Some(BuiltinIntrinsic::Zero),
+            "update" => Some(BuiltinIntrinsic::Update),
             "assert" => Some(BuiltinIntrinsic::Assert),
             "log" => Some(BuiltinIntrinsic::Log),
             "mem_write" | "mem_write_masked" => Some(BuiltinIntrinsic::MemWrite),

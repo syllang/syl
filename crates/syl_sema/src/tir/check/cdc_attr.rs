@@ -97,10 +97,20 @@ impl TypePhaseChecker {
         if let Some(result) = result {
             directions.insert(result.name.clone(), (false, true, false));
         }
-        for attr in attrs
-            .iter()
-            .filter(|attr| !matches!(attr.name.as_str(), "sv_attr" | "fsm" | "pipeline"))
-        {
+        for attr in attrs.iter().filter(|attr| {
+            !matches!(
+                attr.name.as_str(),
+                "sv_attr"
+                    | "fsm"
+                    | "pipeline"
+                    | "assembly"
+                    | "offer"
+                    | "request"
+                    | "depends"
+                    | "partition"
+                    | "disjoint"
+            )
+        }) {
             let names = attr
                 .args
                 .iter()

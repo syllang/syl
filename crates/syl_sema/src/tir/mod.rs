@@ -1,3 +1,4 @@
+pub mod assembly;
 mod binding;
 mod bit_ops;
 mod builtin;

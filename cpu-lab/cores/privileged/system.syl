@@ -1,0 +1,303 @@
+use cores.fp.port.FpPort
+use cores.riscv.v1.V1
+use cores.privileged.priv.Priv
+use cores.privileged.pmp.Pmp
+use cores.privileged.atomic.AtomicPort
+use cores.mmu.mmu.Mmu
+
+// RV64IMA single-hart profile. All instruction and data accesses (including
+// page walks) share one physical port. Only the MMU caches physical lines.
+cell SystemCore<CACHE: bool = false, EXT: bool = false, F: bool = false, D: bool = false>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    boot: in UInt<64>, ticks: in UInt<64>, irq: in UInt<12>,
+    mem_valid: out Bit, mem_store: out Bit, mem_addr: out UInt<64>, mem_size: out UInt<2>, mem_wdata: out UInt<64>,
+    mem_ready: in Bit, mem_rdata: in UInt<64>, mem_error: in Bit, mem_retry: in Bit,
+    retire: out Bit, pc: out UInt<64>, insn: out UInt<32>, rd: out UInt<5>, data: out UInt<64>,
+    trap: out Bit, irq_taken: out Bit, reason: out UInt<64>, badaddr: out UInt<64>,
+    mode: out UInt<2>, status: out UInt<64>, satp: out UInt<64>, target: out UInt<64>,
+) {
+    signal p_csr: UInt<12>
+    signal p_request: Bit
+    signal p_reading: Bit
+    signal p_writing: Bit
+    signal p_source: UInt<64>
+    signal p_commit: Bit
+    signal p_value: UInt<64>
+    signal p_allow: Bit
+    signal p_data: UInt<64>
+    signal p_flush: Bit
+    signal p_effect: Bit
+    signal p_valid: Bit
+    signal p_op: UInt<3>
+    signal p_va: UInt<64>
+    signal p_effective: UInt<2>
+    signal p_pa: UInt<64>
+    signal p_ptw: Bit
+    signal p_tlb_hit: Bit
+    signal p_done: Bit
+    signal p_failed: Bit
+    signal p_deny: Bit
+    signal p_page_fault: Bit
+    p_allow := 0
+    p_data := 0
+    p_flush := 0
+    p_effect := 0
+    p_deny := 0
+    p_page_fault := 0
+    place PolicySystem<CACHE, EXT, F, D>(
+        clk: clk, rst: rst, boot: boot,
+        ticks: ticks, irq: irq, mem_valid: mem_valid,
+        mem_store: mem_store, mem_addr: mem_addr, mem_size: mem_size,
+        mem_wdata: mem_wdata, mem_ready: mem_ready, mem_rdata: mem_rdata,
+        mem_error: mem_error, mem_retry: mem_retry, retire: retire,
+        pc: pc, insn: insn, rd: rd,
+        data: data, trap: trap, irq_taken: irq_taken,
+        reason: reason, badaddr: badaddr, mode: mode,
+        status: status, satp: satp, target: target,
+        p_csr: p_csr, p_request: p_request, p_reading: p_reading,
+        p_writing: p_writing, p_source: p_source, p_commit: p_commit,
+        p_value: p_value, p_allow: p_allow, p_data: p_data,
+        p_flush: p_flush, p_effect: p_effect, p_valid: p_valid,
+        p_op: p_op, p_va: p_va, p_effective: p_effective,
+        p_pa: p_pa, p_ptw: p_ptw, p_tlb_hit: p_tlb_hit,
+        p_done: p_done, p_failed: p_failed, p_deny: p_deny,
+        p_page_fault: p_page_fault,
+    )
+}
+
+cell PolicySystem<CACHE: bool = false, EXT: bool = false, F: bool = false, D: bool = false>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    boot: in UInt<64>, ticks: in UInt<64>, irq: in UInt<12>,
+    mem_valid: out Bit, mem_store: out Bit, mem_addr: out UInt<64>, mem_size: out UInt<2>, mem_wdata: out UInt<64>,
+    mem_ready: in Bit, mem_rdata: in UInt<64>, mem_error: in Bit, mem_retry: in Bit,
+    retire: out Bit, pc: out UInt<64>, insn: out UInt<32>, rd: out UInt<5>, data: out UInt<64>,
+    trap: out Bit, irq_taken: out Bit, reason: out UInt<64>, badaddr: out UInt<64>,
+    mode: out UInt<2>, status: out UInt<64>, satp: out UInt<64>, target: out UInt<64>,
+    p_csr: out UInt<12>,
+    p_request: out Bit,
+    p_reading: out Bit,
+    p_writing: out Bit,
+    p_source: out UInt<64>,
+    p_commit: out Bit,
+    p_value: out UInt<64>,
+    p_allow: in Bit,
+    p_data: in UInt<64>,
+    p_flush: in Bit,
+    p_effect: in Bit,
+    p_valid: out Bit,
+    p_op: out UInt<3>,
+    p_va: out UInt<64>,
+    p_effective: out UInt<2>,
+    p_pa: out UInt<64>,
+    p_ptw: out Bit,
+    p_tlb_hit: out Bit,
+    p_done: out Bit,
+    p_failed: out Bit,
+    p_deny: in Bit,
+    p_page_fault: in Bit,
+) {
+    signal iv: Bit
+    signal ia: UInt<64>
+    signal ir: Bit
+    signal dv: Bit
+    signal da: UInt<64>
+    signal dw: Bit
+    signal ds: UInt<2>
+    signal wd: UInt<64>
+    signal dr: Bit
+    signal rdata: UInt<64>
+    signal page: Bit
+    signal fault: Bit
+    signal fetched: UInt<64>
+    signal commit: Bit
+    signal here: UInt<64>
+    signal raw: UInt<32>
+    signal except: Bit
+    signal cause: UInt<6>
+    signal tval: UInt<64>
+    signal sys: Bit
+    signal src1: UInt<64>
+    signal src2: UInt<64>
+    signal base_ok: Bit
+    signal base_data: UInt<64>
+    signal sys_ok: Bit
+    signal sys_data: UInt<64>
+    signal redirect: Bit
+    signal destination: UInt<64>
+    signal boundary: Bit
+    signal atomic: Bit
+    signal fn5: UInt<5>
+    signal fence_i: Bit
+    signal fence: Bit
+    signal ext_event: Bit
+    signal unused_retire: Bit
+    signal unused_pc: UInt<64>
+    signal unused_insn: UInt<32>
+    signal unused_rd: UInt<5>
+    signal unused_data: UInt<64>
+    signal prediction: Bit
+    signal miss: Bit
+    signal hit: Bit
+    signal expanded: UInt<32>
+    signal fp_ok: Bit
+    signal fp_write_x: Bit
+    signal fp_store: UInt<64>
+    signal fp_result: UInt<64>
+    signal fp_dirty: Bit
+    signal fp_flags: UInt<5>
+    signal state: UInt<64>
+    signal frm: UInt<3>
+    if F {
+        place FpPort<64, D>(
+            clk: clk, rst: rst, expanded: expanded, src1: src1, rdata: rdata,
+            status: state, frm: frm, retire: commit, fp_ok: fp_ok, fp_write_x: fp_write_x,
+            fp_store: fp_store, fp_result: fp_result, fp_dirty: fp_dirty, fp_flags: fp_flags,
+        )
+    } else {
+        fp_ok := 0
+        fp_write_x := 0
+        fp_store := 0
+        fp_result := 0
+        fp_dirty := 0
+        fp_flags := 0
+    }
+    place V1<64, true, false, false, false, false, false, true, F, D>(
+        clk: clk, rst: rst, boot: boot,
+        iv: iv, ia: ia, ir: ir, idata: fetched[31:0], ifault: fault, ipage: page,
+        dv: dv, da: da, dw: dw, ds: ds, wd: wd, dr: dr, rdata: rdata, dfault: fault, dpage: page,
+        retire: commit, pc: here, insn: raw, rd: rd, data: data,
+        retire1: unused_retire, pc1: unused_pc, insn1: unused_insn, rd1: unused_rd, data1: unused_data,
+        exception: except, cause: cause, tval: tval, sys: sys, src1: src1, src2: src2,
+        sys_ok: sys_ok, sys_data: sys_data, redirect: redirect, target: destination,
+        invalidate: 0, prediction: prediction, miss: miss, hit: hit, boundary: boundary,
+        datomic: atomic, damo: fn5, fence_i: fence_i,
+        expanded: expanded, fp_ok: fp_ok, fp_store: fp_store, fp_write_x: fp_write_x, fp_result: fp_result,
+    )
+    retire := commit
+    pc := here
+    insn := raw
+    target := destination
+
+    reg maintenance: UInt<3> reset(rst, 0)
+    signal busy: Bit := maintenance != 0
+    signal ready: Bit
+    signal level: UInt<2>
+    signal dmode: UInt<2>
+    signal translation: UInt<64>
+    signal cfg: UInt<128>
+    signal bounds: UInt<864>
+    signal fence_va: UInt<64>
+    signal fence_asid: UInt<64>
+    signal retired: UInt<2> := select priority { commit => 1, default => 0, }
+    // Custom CSR slots only. Never override an architectural CSR.
+    signal address: UInt<12> := raw[31:20]
+    signal fun: UInt<2> := raw[13:12]
+    signal reserved: Bit
+    signal custom: Bit := (fun != 0) and (
+        (address[11:6] eq 0x1f) or (address[11:6] eq 0x17) or (address[11:8] eq 8)
+    ) and not reserved
+    if EXT {
+        reserved := (address eq 0x7c0) or (address eq 0x5c0)
+    } else {
+        reserved := 0
+    }
+    signal read_intent: Bit := (fun != 1) or (raw[11:7] != 0)
+    signal write_intent: Bit := (fun eq 1) or (raw[19:15] != 0)
+    signal operand_csr: UInt<64> := select priority {
+        raw[14] => zext<64>(raw[19:15]), default => src1,
+    }
+    sys_ok := select priority {
+        custom => (level >= address[9:8]) and p_allow, default => base_ok,
+    }
+    sys_data := select priority { custom => p_data, default => base_data, }
+    signal accepted: Bit := sys and custom and commit
+    p_request := sys and custom
+    p_commit := accepted
+    p_reading := read_intent
+    p_writing := write_intent
+    p_source := operand_csr
+    p_csr := address
+    p_value := select priority {
+        fun eq 2 => p_data or operand_csr,
+        fun eq 3 => p_data and not operand_csr,
+        default => operand_csr,
+    }
+    place Priv<64, false, F, D, true, EXT>(
+        clk: clk, rst: rst, pc: here, insn: raw, src1: src1, src2: src2,
+        sys: sys and not custom, exception: except, cause: cause, tval: tval,
+        retired: retired, boundary: boundary and not busy,
+        irq: irq, ticks: ticks, hart: 0, fp_flags: fp_flags, fp_dirty: fp_dirty,
+        sys_ok: base_ok, sys_data: base_data, redirect: redirect, target: destination,
+        trap: trap, interrupt: irq_taken, reason: reason, badaddr: badaddr,
+        mode: level, dmode: dmode, status: state, satp: translation,
+        fence: fence, fence_va: fence_va, fence_asid: fence_asid,
+        pmpcfg: cfg, pmpaddr: bounds, frm: frm, ext_event: ext_event,
+    )
+    mode := level
+    status := state
+    satp := translation
+
+    // Delay the next fetch response until maintenance finishes. The
+    // optional doorbell flushes translations through the same port.
+    next maintenance := select priority {
+        fence or ext_event or (accepted and p_flush) => 3, fence_i => 4, ready => 0, default => maintenance,
+    }
+    signal data_op: UInt<3>
+    signal operand: UInt<64>
+    signal pa: UInt<64>
+    place AtomicPort(
+        clk: clk, rst: rst, valid: dv, store: dw, atomic: atomic, fn5: fn5, size: ds,
+        wd: wd, kill: redirect, pa: pa, response: ready and not busy, fault: fault or page,
+        fetched: fetched, operation: data_op, operand: operand, result: rdata, done: dr,
+    )
+    signal op: UInt<3> := select priority {
+        busy => maintenance, dv => data_op, default => 0,
+    }
+    signal va: UInt<64> := select priority { dv => da, default => ia, }
+    signal size: UInt<2> := select priority { dv => ds, default => 2, }
+    signal effective: UInt<2> := select priority { dv => dmode, default => level, }
+    ir := iv and ready and not busy
+    signal ptw: Bit
+    signal width: UInt<2>
+    signal permitted: Bit
+    signal access: UInt<3> := select priority {
+        ptw => 1, op eq 0 => 4, op eq 5 => 3, op eq 1 => 1, default => 2,
+    }
+    signal check_mode: UInt<2> := select priority { ptw => 1, default => effective, }
+    place Pmp(
+        pmpcfg: cfg, pmpaddr: bounds, mode: check_mode, addr: pa[55:0],
+        size: zext<3>(width), access: access, allow: permitted,
+    )
+    signal bypass: Bit
+    if CACHE {
+        bypass := (pa < 0x80000000) or (pa >= 0x84000000)
+    } else {
+        bypass := 1
+    }
+    signal tlb_hit: Bit
+    signal cache_hit: Bit
+    signal writeback: Bit
+    signal blocked: Bit := not busy and (iv or dv) and p_page_fault
+    signal mmu_ready: Bit
+    signal mmu_page: Bit
+    ready := blocked or mmu_ready
+    page := blocked or mmu_page
+    p_valid := not busy and (iv or dv)
+    p_op := op
+    p_va := va
+    p_effective := effective
+    p_pa := pa
+    p_ptw := ptw
+    p_tlb_hit := tlb_hit
+    p_done := ready and not busy
+    p_failed := fault or page
+    place Mmu(
+        clk: clk, rst: rst, valid: busy or ((iv or dv) and not blocked), op: op, va: va, size: size, wdata: operand,
+        rv32: 0, satp: translation, priv: effective, mxr: state[19], sum: state[18],
+        ready: mmu_ready, rdata: fetched, page_fault: mmu_page, access_fault: fault,
+        check_pa: pa, check_size: width, ptw: ptw, deny: p_deny or not permitted or (pa[63:56] != 0), uncached: bypass,
+        mem_valid: mem_valid, mem_store: mem_store, mem_addr: mem_addr, mem_size: mem_size,
+        mem_wdata: mem_wdata, mem_ready: mem_ready, mem_rdata: mem_rdata, mem_error: mem_error,
+        mem_retry: mem_retry, tlb_hit: tlb_hit, cache_hit: cache_hit, writeback: writeback,
+    )
+}

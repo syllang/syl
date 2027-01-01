@@ -1,0 +1,22 @@
+[package]
+name = "syl-linux-board"
+description = "In-process physical board for Syl SystemCore simulation"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+aot = ["syl_sim/aot"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+syl_session.workspace = true
+syl_sim.workspace = true
+syl_span.workspace = true
+
+[dev-dependencies]
+tempfile = "3.10"

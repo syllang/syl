@@ -1,0 +1,161 @@
+use interconnect.axi.AxiId
+use interconnect.axi.Beat
+use interconnect.axi.Park
+
+// One pending burst per direction. Reject a whole malformed transaction
+// before issuing its first device effect. Invalid reads retain their length,
+// invalid writes drain LEN+1 data beats. The sender must still honor LAST.
+map decode(addr: UInt<32>, len: UInt<8>, size: UInt<3>, burst: UInt<2>) -> UInt<2> =
+    select priority {
+        (size != 2) or (burst != 1) or (addr[1:0] != 0) => 2,
+        (zext<13>(addr[11:0]) + (zext<13>(len) << 2)) >= 4096 => 2,
+        (addr >> 23) eq 256 => 0,
+        (addr >> 10) != (UInt<32>(0xbfd00000) >> 10) => 3,
+        len != 0 => 2,
+        default => 0,
+    }
+
+// SRAM completion is sampled on valid && ready. Decode bank from address
+// bit 22. The word index is local to the selected bank. UART receives and
+// transmits only at offset zero, with a status word at offset four.
+cell BoardTarget<I: nat = 9, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    bus: in AxiId<32, 32, I, 4>.slave,
+    ram_valid: out Bit, ram_ready: in Bit, ram_bank: out Bit, ram_word: out UInt<20>,
+    ram_write: out Bit, ram_mask: out UInt<4>, ram_wdata: out UInt<32>,
+    ram_rdata: in UInt<32>, ram_err: in Bit,
+    tx_valid: out Bit, tx_ready: in Bit, tx_data: out UInt<8>,
+    rx_valid: in Bit, rx_ready: out Bit, rx_data: in UInt<8>,
+) {
+    reg wr: Bit reset(rst, 0)
+    reg rd: Bit reset(rst, 0)
+    reg wid: UInt<I> reset(rst, 0)
+    reg rid: UInt<I> reset(rst, 0)
+    reg wa: UInt<32> reset(rst, 0)
+    reg ra: UInt<32> reset(rst, 0)
+    reg wl: UInt<8> reset(rst, 0)
+    reg rl: UInt<8> reset(rst, 0)
+    reg wc: UInt<2> reset(rst, 0)
+    reg rc: UInt<2> reset(rst, 0)
+    reg b: Bit reset(rst, 0)
+    reg r: Bit reset(rst, 0)
+    reg final_beat: Bit reset(rst, 0)
+    reg read_value: UInt<32> reset(rst, 0)
+    reg read_code: UInt<2> reset(rst, 0)
+    reg write_code: UInt<2> reset(rst, 0)
+
+    signal aw_free: Bit := not (wr or b) and not rst
+    signal ar_free: Bit := not (rd or r) and not rst
+    signal aw: Bit := aw_free and bus.awvalid
+    signal ar: Bit := ar_free and bus.arvalid
+    bus.awready := aw_free
+    bus.arready := ar_free
+    next wid := select priority { aw => bus.awid, default => wid, }
+    next rid := select priority { ar => bus.arid, default => rid, }
+    next wc := select priority {
+        aw => decode(bus.awaddr, bus.awlen, bus.awsize, bus.awburst),
+        default => wc,
+    }
+    next rc := select priority {
+        ar => decode(bus.araddr, bus.arlen, bus.arsize, bus.arburst),
+        default => rc,
+    }
+
+    signal beat: Beat<32, 4>
+    signal have: Bit
+    signal consume: Bit
+    signal high: Bit := 1
+    place Park<Beat<32, 4>, D>(clk: clk, rst: rst, offer: bus.wvalid, allow: high,
+        payload: Beat<32, 4>{data: bus.wdata, strb: bus.wstrb, last: bus.wlast},
+        ready: bus.wready, take: consume, valid: have, held: beat)
+
+    // Pick a beat, then freeze the choice and payload through any wait.
+    reg active: Bit reset(rst, 0)
+    reg writing: Bit reset(rst, 0)
+    reg read_turn: Bit reset(rst, 0)
+    signal can_write: Bit := wr and have
+    signal can_read: Bit := rd and not r
+    signal complete: Bit
+    next active := select priority {
+        active => not complete,
+        default => can_write or can_read,
+    }
+    next writing := select priority {
+        active => writing,
+        default => can_write and (not can_read or not read_turn),
+    }
+    next read_turn := select priority { complete => writing, default => read_turn, }
+    signal addr: UInt<32> := select priority { writing => wa, default => ra, }
+    signal code: UInt<2> := select priority { writing => wc, default => rc, }
+    signal issue: Bit := active and not rst
+    signal ram: Bit := (addr >> 23) eq 256
+    signal serial: Bit := issue and not ram and (code eq 0)
+    signal data_reg: Bit := addr[9:0] eq 0
+    signal status_reg: Bit := addr[9:0] eq 4
+    signal bad_last: Bit := writing and (beat.last != (wl eq 0))
+    signal ram_request: Bit := issue and ram and (code eq 0) and not bad_last
+    signal tx: Bit := serial and data_reg and writing and beat.strb[0] and not bad_last
+    signal rx: Bit := serial and data_reg and not writing
+    ram_valid := ram_request
+    ram_write := writing
+    ram_bank := addr[22]
+    ram_word := addr[21:2]
+    ram_mask := select priority { writing => beat.strb, default => 15, }
+    ram_wdata := select priority { writing => beat.data, default => 0, }
+    tx_valid := tx
+    tx_data := beat.data[7:0]
+    rx_ready := rx
+    complete := select priority {
+        ram_request => ram_ready,
+        tx => tx_ready,
+        rx => rx_valid,
+        default => issue,
+    }
+    signal result: UInt<2> := select priority {
+        code != 0 => code,
+        bad_last or (ram and ram_err) => 2,
+        serial and not (data_reg or (status_reg and not writing)) => 2,
+        serial and writing and ((beat.strb and 14) != 0) and not beat.strb[0] => 2,
+        default => 0,
+    }
+    signal status: UInt<32> := select priority {
+        tx_ready and rx_valid => 3,
+        rx_valid => 2,
+        tx_ready => 1,
+        default => 0,
+    }
+    consume := complete and writing
+    signal receive: Bit := complete and not writing
+    signal end_write: Bit := consume and (wl eq 0)
+    signal end_read: Bit := receive and (rl eq 0)
+    next wr := aw or (wr and not end_write)
+    next rd := ar or (rd and not end_read)
+    next wa := select priority { aw => bus.awaddr, consume => wa + 4, default => wa, }
+    next ra := select priority { ar => bus.araddr, receive => ra + 4, default => ra, }
+    next wl := select priority { aw => bus.awlen, consume => wl - 1, default => wl, }
+    next rl := select priority { ar => bus.arlen, receive => rl - 1, default => rl, }
+    next b := end_write or (b and not bus.bready)
+    next r := receive or (r and not bus.rready)
+    next final_beat := select priority { receive => rl eq 0, default => final_beat, }
+    next write_code := select priority {
+        aw => 0,
+        consume and (result != 0) => result,
+        default => write_code,
+    }
+    next read_code := select priority { receive => result, default => read_code, }
+    next read_value := select priority {
+        not receive => read_value,
+        result != 0 => 0,
+        ram => ram_rdata,
+        rx => zext<32>(rx_data),
+        default => status,
+    }
+    bus.bid := wid
+    bus.bvalid := b and not rst
+    bus.bresp := write_code
+    bus.rid := rid
+    bus.rvalid := r and not rst
+    bus.rresp := read_code
+    bus.rdata := read_value
+    bus.rlast := final_beat
+}

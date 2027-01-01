@@ -1,0 +1,47 @@
+use std.contract.pipeline.FrozenSlotContract
+use packages.protocol.ports.FreezeSlot
+
+@layout(packed)
+bundle Tagged {
+    tag: UInt<3>,
+    word: UInt<8>,
+}
+
+cell CheckedSlot<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, stall: in Bit, flush: in Bit,
+    valid: in Bit, tag: in UInt<3>, payload: in UInt<8>, ready: in Bit, cancel: in Bit,
+    up_ready: out Bit, down_valid: out Bit, token: out UInt<3>, data: out UInt<8>,
+    advance: out Bit, fire: out Bit, moving: out Bit, occupied: out Bit,
+    replaced: out Bit,
+) {
+    signal ack: Bit
+    signal offer: Bit
+    signal owner: UInt<3>
+    signal word: UInt<8>
+    signal step: Bit
+    signal sent: Bit
+    signal leave: Bit
+    signal full: Bit
+    place FreezeSlot<UInt<3>, UInt<8>, D>(
+        clk: clk, rst: rst, flush: flush, freeze: stall, cancel: cancel,
+        up_valid: valid, up_token: tag, up_data: payload, down_ready: ready,
+        up_ready: ack, down_valid: offer, token: owner, data: word,
+        advance: step, fire: sent, moving: leave, occupied: full,
+    )
+    place FrozenSlotContract<Tagged, D>(
+        clk: clk, rst: rst, flush: flush, freeze: stall, cancel: cancel,
+        up_valid: valid, up_payload: Tagged { tag: tag, word: payload },
+        up_ready: ack, down_valid: offer, down_ready: ready,
+        down_payload: Tagged { tag: owner, word: word },
+        advance: step, fire: sent, moving: leave, occupied: full,
+    )
+    up_ready := ack
+    down_valid := offer
+    token := owner
+    data := word
+    advance := step
+    fire := sent
+    moving := leave
+    occupied := full
+    replaced := leave and cancel and ack and valid
+}

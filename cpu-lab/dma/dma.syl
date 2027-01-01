@@ -1,0 +1,161 @@
+use std.arbiter.RoundRobinArbiter
+use std.arbiter.PriorityArbiter
+use std.arbiter.OneHotMux
+
+// One descriptor and one in-flight memory operation per installation.
+// Both reads and writes require a response. A read accepted at t can
+// consume data at t+L or later. Writes are acknowledged at t+1 or later.
+cell DmaClient<L: nat = 1, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    start: in Bit, src: in UInt<32>, dst: in UInt<32>, words: in UInt<16>,
+    ready: out Bit, busy: out Bit, done: out Bit,
+    req_valid: out Bit, req_ready: in Bit, req_write: out Bit,
+    req_addr: out UInt<32>, req_data: out UInt<32>,
+    rsp_valid: in Bit, rsp_ready: out Bit, rsp_data: in UInt<32>,
+) {
+    if L < 1 || L > 255 { compile_error("DmaClient requires 1 <= L <= 255") }
+    reg source: UInt<32> reset(rst, 0)
+    reg target: UInt<32> reset(rst, 0)
+    reg left: UInt<16> reset(rst, 0)
+    reg buffer: UInt<32> reset(rst, 0)
+    reg writing: Bit reset(rst, 0)
+    reg waiting: Bit reset(rst, 0)
+    reg delay: UInt<8> reset(rst, 0)
+    reg completed: Bit reset(rst, 0)
+
+    signal active: Bit := (left != 0) and not rst
+    signal idle: Bit := (left eq 0) and not rst
+    signal launch: Bit := start and idle
+    signal offer: Bit := active and not waiting
+    signal send: Bit := offer and req_ready
+    signal listen: Bit := waiting and (delay eq 0) and not rst
+    signal receive: Bit := listen and rsp_valid
+    signal advance: Bit := receive and writing
+    ready := idle
+    busy := active
+    done := completed and not rst
+    req_valid := offer
+    req_write := writing
+    req_addr := select priority { writing => target, default => source, }
+    req_data := select priority { writing => buffer, default => 0, }
+    rsp_ready := listen
+
+    next waiting := send or (waiting and not receive)
+    next delay := select priority {
+        send and not writing => UInt<8>(L) - 1,
+        delay != 0 => delay - 1,
+        default => 0,
+    }
+    next writing := writing xor receive
+    next buffer := select priority {
+        receive and not writing => rsp_data,
+        default => buffer,
+    }
+    next source := select priority {
+        launch => src,
+        advance => source + 4,
+        default => source,
+    }
+    next target := select priority {
+        launch => dst,
+        advance => target + 4,
+        default => target,
+    }
+    next left := select priority {
+        launch => words,
+        advance => left - 1,
+        default => left,
+    }
+    next completed := (launch and (words eq 0)) or (advance and (left eq 1))
+}
+
+// Round-robin advances only on a real transfer. Fixed priority also
+// preserves a stalled offer when a lower index starts requesting.
+cell DmaArbiter<N: nat = 2, RR: bool = true, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, req: in UInt<N>, ready: in Bit,
+) -> grant: UInt<N> {
+    if RR {
+        signal valid: Bit
+        place RoundRobinArbiter<N, D>(
+            clk: clk, rst: rst, req: req, ready: ready, grant: grant, grant_valid: valid,
+        )
+    } else {
+        reg held: UInt<N> reset(rst, 0)
+        let winner = place PriorityArbiter<N>(req: req)
+        signal selected: UInt<N> := select priority {
+            not (rst eq zero<Reset<D>>()) => 0,
+            held != 0 => held,
+            default => winner,
+        }
+        next held := select priority { ready => 0, default => selected, }
+        grant := selected
+    }
+}
+
+bundle DmaOffer {
+    id: UInt<8>,
+    write: Bit,
+    addr: UInt<32>,
+    data: UInt<32>,
+}
+
+// Decode both selectors independently. Responses never follow the
+// current request grant, which can already belong to a different client.
+cell DmaEndpoint<I: nat, L: nat, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    start: in Bit, channel: in UInt<8>, src: in UInt<32>, dst: in UInt<32>, words: in UInt<16>,
+    ready: out Bit, busy: out Bit, done: out Bit,
+    req_valid: out Bit, req_ready: in Bit, offer: out DmaOffer,
+    rsp_valid: in Bit, rsp_ready: out Bit, rsp_id: in UInt<8>, rsp_data: in UInt<32>,
+) {
+    signal chosen: Bit := channel eq UInt<8>(I)
+    signal returning: Bit := rsp_id eq UInt<8>(I)
+    signal available: Bit
+    signal listening: Bit
+    signal write: Bit
+    signal addr: UInt<32>
+    signal data: UInt<32>
+    place DmaClient<L, D>(
+        clk: clk, rst: rst, start: start and chosen, src: src, dst: dst, words: words,
+        ready: available, busy: busy, done: done, req_valid: req_valid, req_write: write,
+        req_addr: addr, req_data: data, rsp_ready: listening,
+        req_ready: req_ready, rsp_valid: rsp_valid and returning, rsp_data: rsp_data,
+    )
+    ready := chosen and available
+    offer := DmaOffer { id: UInt<8>(I), write: write, addr: addr, data: data }
+    rsp_ready := returning and listening
+}
+
+cell DmaFabric<N: nat = 2, RR: bool = true, L: nat = 1, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    start: in Bit, channel: in UInt<8>, src: in UInt<32>, dst: in UInt<32>, words: in UInt<16>,
+    ready: out Bit, busy: out UInt<N>, done: out UInt<N>,
+    req_valid: out Bit, req_ready: in Bit, req_id: out UInt<8>,
+    req_write: out Bit, req_addr: out UInt<32>, req_data: out UInt<32>,
+    rsp_valid: in Bit, rsp_ready: out Bit, rsp_id: in UInt<8>, rsp_data: in UInt<32>,
+) {
+    if N < 1 || N > 255 { compile_error("DmaFabric requires 1 <= N <= 255") }
+    signal grant: UInt<N>
+    signal requests: UInt<N>
+    signal accepts: UInt<N>
+    signal responses: UInt<N>
+    signal offers: [N] DmaOffer
+    let lanes = for i in 0..N {
+        place DmaEndpoint<i, L, D>(
+            clk: clk, rst: rst, start: start, channel: channel, src: src, dst: dst, words: words,
+            ready: accepts[i], busy: busy[i], done: done[i], req_valid: requests[i],
+            offer: offers[i], rsp_ready: responses[i],
+            req_ready: req_ready and grant[i], rsp_valid: rsp_valid, rsp_id: rsp_id, rsp_data: rsp_data,
+        )
+    }
+    let winner = place DmaArbiter<N, RR, D>(clk: clk, rst: rst, req: requests, ready: req_ready)
+    grant := winner
+    let selected = place OneHotMux<DmaOffer, N>(words: offers, grant: grant)
+    ready := accepts != 0
+    req_valid := grant != 0
+    req_id := selected.id
+    req_write := selected.write
+    req_addr := selected.addr
+    req_data := selected.data
+    rsp_ready := responses != 0
+}

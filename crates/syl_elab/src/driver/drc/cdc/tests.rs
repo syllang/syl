@@ -173,3 +173,78 @@ fn clocked_assertions_and_reset_values_sample_data_domains() {
         "E_MIDDLE_CDC_VIOLATION",
     );
 }
+
+#[test]
+fn nested_operands_keep_all_domains_and_first_launch_per_clock() {
+    use super::{Flow, expression_flow};
+    use crate::eir::{
+        EirBinaryOp, EirExpr as E, EirOrigin, EirSelectArm, EirSelectMode, EirUnaryOp,
+    };
+    use std::collections::{BTreeMap, BTreeSet};
+    use syl_span::Span;
+
+    let mut flows = BTreeMap::new();
+    let names = [
+        "guard", "value", "index", "fallback", "left", "right", "other",
+    ];
+    for (i, name) in names.iter().enumerate() {
+        let clock = if *name == "other" { "guard" } else { *name };
+        let origin = EirOrigin::new(Span::new(i, i + 1), vec![]);
+        let mut flow = Flow::launched(clock.to_string(), name.to_string(), &origin);
+        flow.inputs.insert(name.to_string());
+        flows.insert(name.to_string(), flow);
+    }
+    let expr = E::mux(
+        E::select(
+            EirSelectMode::Priority,
+            vec![EirSelectArm::new(
+                E::ident("guard"),
+                E::indexed_part_select(E::ident("value"), E::ident("index"), "1"),
+            )],
+            E::unary(EirUnaryOp::Not, E::ident("fallback")),
+        ),
+        E::binary(
+            EirBinaryOp::BitOr,
+            E::slice(E::ident("left"), "2", "1"),
+            E::ident("right"),
+        ),
+        E::call(
+            "f",
+            vec![E::Concat(vec![E::index(
+                E::ident("unknown"),
+                E::ident("other"),
+            )])],
+        ),
+    );
+    let result = expression_flow(&[expr], &flows);
+    assert_eq!(
+        result.inputs,
+        names.map(String::from).into_iter().collect::<BTreeSet<_>>()
+    );
+    assert_eq!(result.launches.len(), names.len() - 1);
+    assert_eq!(result.launches["guard"].source_signal, "guard");
+    assert_eq!(result.launches["guard"].origin.span(), Span::new(0, 1));
+    let reversed = expression_flow(&[E::ident("other"), E::ident("guard")], &flows);
+    assert_eq!(reversed.launches["guard"].source_signal, "other");
+    assert_eq!(reversed.launches["guard"].origin.span(), Span::new(6, 7));
+}
+
+#[test]
+fn select_guard_is_checked_even_when_all_data_arms_are_constants() {
+    let source = format!(
+        "cell Top{DUAL} {{ reg qa: Bit reset(ra, 0) reg qb: Bit reset(rb, 0) next qa := x next qb := select priority {{ qa => 1, default => 0, }} y := qb }}"
+    );
+    let output = rejects(&source, "E_MIDDLE_CDC_VIOLATION");
+    let diagnostic = output
+        .diagnostics()
+        .iter()
+        .find(|d| d.code.as_deref() == Some("E_MIDDLE_CDC_VIOLATION"))
+        .unwrap();
+    assert!(
+        diagnostic
+            .related
+            .iter()
+            .any(|r| source[r.span.start..r.span.end].contains("qa"))
+    );
+    accepts(&source.replace("qa =>", "x =>"));
+}

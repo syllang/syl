@@ -1,0 +1,56 @@
+use dma.dma.DmaClient
+use dma.dma.DmaArbiter
+use std.arbiter.OneHotMux
+
+// One client per channel. Grant controls the request only. A response can
+// arrive for a different channel while the selected offer is stalled.
+cell DmaTop<N: nat = 2, RR: bool = true, L: nat = 1, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    start: in Bit, channel: in UInt<8>, src: in UInt<32>, dst: in UInt<32>, words: in UInt<16>,
+    ready: out Bit, busy: out UInt<N>, done: out UInt<N>,
+    req_valid: out Bit, req_ready: in Bit, req_id: out UInt<8>,
+    req_write: out Bit, req_addr: out UInt<32>, req_data: out UInt<32>,
+    rsp_valid: in Bit, rsp_ready: out Bit, rsp_id: in UInt<8>, rsp_data: in UInt<32>,
+) {
+    if N < 1 || N > 255 { compile_error("Manual DMA requires 1..255 channels") }
+    signal requests: UInt<N>
+    signal selected: UInt<N>
+    signal returned: UInt<N>
+    signal idle: UInt<N>
+    signal listening: UInt<N>
+    signal available: UInt<N>
+    signal accepting: UInt<N>
+    signal ids: [N] UInt<8>
+    signal writes: [N] Bit
+    signal addresses: [N] UInt<32>
+    signal data: [N] UInt<32>
+    let grants = place DmaArbiter<N, RR, D>(
+        clk: clk, rst: rst, req: requests, ready: req_ready,
+    )
+    for i in 0..N {
+        ids[i] := UInt<8>(i)
+        selected[i] := channel eq ids[i]
+        returned[i] := rsp_id eq ids[i]
+        available[i] := idle[i] and selected[i]
+        accepting[i] := listening[i] and returned[i]
+        place DmaClient<L, D>(
+            clk: clk, rst: rst, start: start and selected[i],
+            src: src, dst: dst, words: words, ready: idle[i], busy: busy[i], done: done[i],
+            req_valid: requests[i], req_ready: req_ready and grants[i],
+            req_write: writes[i], req_addr: addresses[i], req_data: data[i],
+            rsp_valid: rsp_valid and returned[i],
+            rsp_data: rsp_data, rsp_ready: listening[i],
+        )
+    }
+    ready := available != 0
+    rsp_ready := accepting != 0
+    req_valid := grants != 0
+    let selected_req_id = place OneHotMux<UInt<8>, N>(grant: grants, words: ids)
+    req_id := selected_req_id
+    let selected_req_write = place OneHotMux<Bit, N>(grant: grants, words: writes)
+    req_write := selected_req_write
+    let selected_req_addr = place OneHotMux<UInt<32>, N>(grant: grants, words: addresses)
+    req_addr := selected_req_addr
+    let selected_req_data = place OneHotMux<UInt<32>, N>(grant: grants, words: data)
+    req_data := selected_req_data
+}

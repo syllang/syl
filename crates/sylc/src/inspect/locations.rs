@@ -30,6 +30,10 @@ pub(super) fn stabilize(
     for instance in hierarchy {
         resolve(&mut instance.source);
         resolve(&mut instance.definition);
+        for edge in &mut instance.assembly {
+            resolve(&mut edge.offer);
+            resolve(&mut edge.request);
+        }
     }
     for signal in signals {
         resolve(&mut signal.source);

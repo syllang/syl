@@ -58,6 +58,7 @@ fn architecture_std_sources_enter_ordinary_session_pipeline() {
         "std.mem",
         "std.pipeline",
         "std.pulse",
+        "std.selection",
         "std.skid",
         "std.spi",
         "std.stage",

@@ -1,4 +1,5 @@
 mod api;
+mod assembly;
 mod completion_context;
 mod diagnostics;
 #[cfg(test)]
@@ -15,6 +16,7 @@ mod references;
 mod rename;
 mod semantic_tokens;
 mod signature_help;
+mod update;
 mod workspace_symbols;
 
 pub use api::{AnalysisQueries, ProjectQueries};

@@ -3,6 +3,7 @@ pub use syl_sema::CompileError;
 pub(crate) use syl_sema::LoweringError;
 pub(crate) use syl_sema::{ConstEvalError, DriverError, EirError, TirError};
 
+pub mod assembly;
 mod const_eval;
 mod const_mir;
 mod driver;

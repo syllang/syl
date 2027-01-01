@@ -1,0 +1,84 @@
+// ROB writeback and DMA write acknowledgement. Bundle order is MSB first.
+bundle Status {
+    fault: Bit,
+    cause: UInt<6>,
+    valid: Bit,
+}
+
+bundle RobRow {
+    pc: UInt<32>,
+    dst: UInt<6>,
+    tag: UInt<5>,
+    done: Bit,
+    status: Status,
+    data: UInt<32>,
+}
+
+bundle Control {
+    active: Bit,
+    finished: Bit,
+}
+
+bundle Descriptor {
+    src: UInt<32>,
+    dst: UInt<32>,
+    words: UInt<16>,
+    channel: UInt<8>,
+    control: Control,
+}
+
+map writeback(r: RobRow, fault: Bit, result: UInt<32>) -> RobRow =
+    update(r, done: 1, status.fault: fault, data: result)
+
+map advance(d: Descriptor) -> Descriptor =
+    update(d, src: d.src + 4, dst: d.dst + 4, words: d.words - 1,
+        control.active: not (d.words eq 1), control.finished: d.words eq 1)
+
+cell Check(
+    clk: in Clock,
+    r: in RobRow,
+    fault: in Bit,
+    result: in UInt<32>,
+    d: in Descriptor,
+    rob_full: out RobRow,
+    rob_map: out RobRow,
+    rob_cell: out RobRow,
+    rob_reg: out RobRow,
+    dma_full: out Descriptor,
+    dma_map: out Descriptor,
+    dma_cell: out Descriptor,
+    dma_reg: out Descriptor,
+    swapped: out RobRow,
+    chained: out RobRow,
+) {
+    reg rob: RobRow
+    reg dma: Descriptor
+    rob_full := RobRow {
+        pc: r.pc,
+        dst: r.dst,
+        tag: r.tag,
+        done: 1,
+        status: Status { fault: fault, cause: r.status.cause, valid: r.status.valid },
+        data: result,
+    }
+    rob_map := writeback(r, fault, result)
+    rob_cell := update(r, data: result, status.fault: fault, done: 1)
+    next rob := update(r, status.fault: fault, done: 1, data: result)
+    rob_reg := rob
+
+    dma_full := Descriptor {
+        src: d.src + 4,
+        dst: d.dst + 4,
+        words: d.words - 1,
+        channel: d.channel,
+        control: Control { active: not (d.words eq 1), finished: d.words eq 1 },
+    }
+    dma_map := advance(d)
+    dma_cell := update(d, control.finished: d.words eq 1, control.active: not (d.words eq 1),
+        src: d.src + 4, dst: d.dst + 4, words: d.words - 1)
+    next dma := advance(d)
+    dma_reg := dma
+
+    swapped := update(r, done: r.status.valid, status.valid: r.done)
+    chained := update(writeback(r, fault, result), status.valid: 0)
+}

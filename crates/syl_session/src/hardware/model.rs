@@ -45,6 +45,23 @@ pub struct Instance {
     /// Call site, or the definition for the root.
     pub source: Option<SourceLocation>,
     pub definition: Option<SourceLocation>,
+    /// Frozen connections within this instance. Endpoints use local names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub assembly: Vec<AssemblyBinding>,
+}
+
+/// One selected offer and the request it drives, before HWIR optimization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct AssemblyBinding {
+    pub priority: u32,
+    pub capacity: u32,
+    pub rejected: Vec<String>,
+    pub key: String,
+    pub src: String,
+    pub dst: String,
+    pub offer: Option<SourceLocation>,
+    pub request: Option<SourceLocation>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -1,0 +1,27 @@
+use bindings.v0.V0Units
+
+// Preserve the manual execution path behind the independent W3 binding.
+cell V11Units<LATENCY: nat, ADD0: bool, ADD1: bool, CFU0: bool, CFU1: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    insn0: in UInt<32>, insn1: in UInt<32>,
+    lhs: in UInt<32>, rhs: in UInt<32>, lhs1: in UInt<32>, rhs1: in UInt<32>,
+    tag: in UInt<32>, start: in Bit, freeze: in Bit, flush: in Bit,
+    add0: out Bit, add1: out Bit, sum0: out UInt<32>, sum1: out UInt<32>,
+    mul: out Bit, div: out Bit, cfu0: out Bit, cfu1: out Bit,
+    ready: out Bit, done: out Bit, done_tag: out UInt<32>, value: out UInt<32>,
+    cmd_ready0: in Bit, respond0: in Bit, local_reset0: in Bit,
+    cmd_ready1: in Bit, respond1: in Bit, local_reset1: in Bit,
+    cmd_valid0: out Bit, count0: out UInt<32>, cmd_valid1: out Bit, count1: out UInt<32>,
+) {
+    place V0Units<LATENCY, ADD0, ADD1, CFU0, CFU1>(
+        clk: clk, rst: rst, insn0: insn0, insn1: insn1,
+        lhs: lhs, rhs: rhs, lhs1: lhs1, rhs1: rhs1,
+        tag: tag, start: start, freeze: freeze, flush: flush,
+        add0: add0, add1: add1, sum0: sum0, sum1: sum1,
+        mul: mul, div: div, cfu0: cfu0, cfu1: cfu1,
+        ready: ready, done: done, done_tag: done_tag, value: value,
+        cmd_ready0: cmd_ready0, respond0: respond0, local_reset0: local_reset0,
+        cmd_ready1: cmd_ready1, respond1: respond1, local_reset1: local_reset1,
+        cmd_valid0: cmd_valid0, count0: count0, cmd_valid1: cmd_valid1, count1: count1,
+    )
+}

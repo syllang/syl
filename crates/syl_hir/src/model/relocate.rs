@@ -117,6 +117,7 @@ impl Relocate for HirCallArg {
     fn relocate(&mut self, map: Mapper<'_>) {
         self.span.relocate(map);
         self.value.relocate(map);
+        self.label_spans.relocate(map);
         match &mut self.format {
             Some(Ok(parts)) => {
                 for part in parts {

@@ -1,0 +1,131 @@
+use std.fifo.SyncFifo
+use std.uart.UartTx
+
+// rx is synchronized at the pin boundary. Reject short start pulses,
+// sample in the centre, and never enqueue a frame with a low stop bit.
+cell SerialIn<DIVISOR: nat = 15625, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>, rx: in Bit, pop: in Bit,
+    data: out UInt<8>, count: out UInt<4>, failed: out Bit,
+) {
+    if DIVISOR < 4 || DIVISOR > 65536 {
+        compile_error("8N1 receiver requires 4..65536 clocks per bit")
+    }
+    reg phase: UInt<16> reset(rst, 0)
+    reg step: UInt<4> reset(rst, 0)
+    reg shift: UInt<8> reset(rst, 0)
+    reg error: Bit reset(rst, 0)
+    signal start: Bit := (step eq 0) and not rx
+    signal tick: Bit := not (step eq 0) and (phase eq 0)
+    signal stop: Bit := tick and (step eq 10)
+    next phase := select priority {
+        start => DIVISOR / 2 - 1,
+        tick => DIVISOR - 1,
+        step eq 0 => 0,
+        default => phase - 1,
+    }
+    next step := select priority {
+        start => 1,
+        stop or (tick and (step eq 1) and rx) => 0,
+        tick => step + 1,
+        default => step,
+    }
+    signal high: UInt<8> := select priority { rx => 128, default => 0, }
+    next shift := select priority {
+        tick and not (step eq 1) and not stop => (shift >> 1) or high,
+        default => shift,
+    }
+    signal full: Bit
+    signal empty: Bit
+    place SyncFifo<UInt<8>, 8, 3, 4, D>(
+        clk: clk, rst: rst, push: stop and rx, pop: pop, wdata: shift,
+        rdata: data, count: count, full: full, empty: empty,
+    )
+    next error := error or (stop and (full or not rx))
+    failed := error
+}
+
+// At most one transaction in the physical bus. Capture the complete payload.
+// Address setup, WE pulse, hold and turnaround all have distinct clocks.
+cell Peripherals<DIVISOR: nat = 15625, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    i_valid: in Bit, i_addr: in UInt<32>, i_ready: out Bit,
+    i_rsp_valid: out Bit, i_rsp_data: out UInt<32>, i_rsp_error: out Bit,
+    d_valid: in Bit, d_addr: in UInt<32>, d_write: in Bit,
+    d_wdata: in UInt<32>, d_mask: in UInt<4>, d_ready: out Bit,
+    d_rsp_valid: out Bit, d_rsp_data: out UInt<32>, d_rsp_error: out Bit,
+    rx: in Bit, tx: out Bit, serial_error: out Bit,
+    base_in: in UInt<32>, ext_in: in UInt<32>,
+    base_en: out Bit, ext_en: out Bit, ram_addr: out UInt<20>,
+    ram_drive: out Bit, ram_we: out Bit, ram_mask: out UInt<4>, ram_out: out UInt<32>,
+) {
+    reg timer: UInt<3> reset(rst, 0)
+    reg owner: Bit reset(rst, 0)
+    reg location: UInt<32> reset(rst, 0)
+    reg payload: UInt<32> reset(rst, 0)
+    reg mask: UInt<4> reset(rst, 0)
+    reg writing: Bit reset(rst, 0)
+    reg pulse: Bit reset(rst, 0)
+    signal idle: Bit := (timer eq 0) and not rst
+    signal prefer_d: Bit := d_valid and (not i_valid or not owner)
+    signal grant: Bit := idle and (d_valid or i_valid)
+    i_ready := idle and not prefer_d
+    d_ready := idle and prefer_d
+    next owner := select priority { grant => prefer_d, default => owner, }
+    next location := select priority {
+        grant and prefer_d => d_addr, grant => i_addr, default => location,
+    }
+    next payload := select priority { grant => d_wdata, default => payload, }
+    next mask := select priority { grant => d_mask, default => mask, }
+    next writing := select priority { grant => prefer_d and d_write, default => writing, }
+
+    signal active: Bit := not (timer eq 0) and not rst
+    signal memory: Bit := location[31:23] eq 0x100
+    signal uart: Bit := owner and (location[31:10] eq 0x2ff400)
+    signal status: Bit := location[2]
+    signal bad_write: Bit := writing and (status or not mask[0])
+    signal fault: Bit := not memory and (not uart or bad_write)
+    signal put: Bit := uart and writing and not bad_write
+    signal ready: Bit
+    signal finish: Bit := (timer eq 1) and not rst and (not put or ready)
+    next timer := select priority {
+        grant => 6,
+        timer eq 1 and not finish => 1,
+        active => timer - 1,
+        default => 0,
+    }
+    next pulse := (timer eq 6) or (timer eq 5) or (timer eq 4)
+    ram_we := pulse and writing and memory and active
+    ram_drive := active and writing and memory
+    base_en := active and memory and not location[22]
+    ext_en := active and memory and location[22]
+    ram_addr := location[21:2]
+    ram_out := payload
+    ram_mask := select priority { writing => mask, default => 15, }
+
+    signal byte_in: UInt<8>
+    signal count: UInt<4>
+    place SerialIn<DIVISOR, D>(
+        clk: clk, rst: rst, rx: rx, pop: finish and uart and not status and not writing,
+        data: byte_in, count: count, failed: serial_error,
+    )
+    place UartTx<DIVISOR, D>(
+        clk: clk, rst: rst, start: finish and put, data: payload[7:0],
+        ready: ready, tx: tx,
+    )
+    signal tx_bit: UInt<32> := select priority { ready => 1, default => 0, }
+    signal rx_bit: UInt<32> := select priority { count eq 0 => 0, default => 2, }
+    signal result: UInt<32> := select priority {
+        writing or fault => 0,
+        uart and status => tx_bit or rx_bit or (zext<32>(count) << 8),
+        uart and (count eq 0) => 0,
+        uart => zext<32>(byte_in),
+        location[22] => ext_in,
+        default => base_in,
+    }
+    i_rsp_valid := finish and not owner
+    d_rsp_valid := finish and owner
+    i_rsp_error := finish and not owner and fault
+    d_rsp_error := finish and owner and fault
+    i_rsp_data := result
+    d_rsp_data := result
+}

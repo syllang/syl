@@ -1,0 +1,72 @@
+use interconnect.board.BusBoard
+use bindings.d.DmaTop
+
+// Two independent AXI masters. BusBoard's single-entry bridge on each
+// port limits outstanding traffic, never the number of DMA descriptors.
+cell BoardIo<D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    cmd_valid: in Bit, cmd_ready: out Bit, cmd_id: in UInt<8>, cmd_addr: in UInt<32>,
+    cmd_write: in Bit, cmd_data: in UInt<32>, cmd_mask: in UInt<4>,
+    rsp_valid: out Bit, rsp_ready: in Bit, rsp_id: out UInt<8>, rsp_data: out UInt<32>, rsp_err: out Bit,
+    start: in Bit, channel: in UInt<8>, src: in UInt<32>, dst: in UInt<32>, words: in UInt<16>,
+    ready: out Bit, busy: out UInt<2>, done: out UInt<2>, dma_error: out Bit,
+    dma_req: out Bit, dma_rsp: out Bit, dma_id: out UInt<8>, dma_return: out UInt<8>, dma_addr: out UInt<32>,
+    dma_data: out UInt<32>, dma_write: out Bit, dma_value: out UInt<32>,
+    ram_valid: out Bit, ram_ready: in Bit, ram_bank: out Bit, ram_word: out UInt<20>,
+    ram_write: out Bit, ram_mask: out UInt<4>, ram_wdata: out UInt<32>,
+    ram_rdata: in UInt<32>, ram_err: in Bit,
+    tx_valid: out Bit, tx_ready: in Bit, tx_data: out UInt<8>,
+    rx_valid: in Bit, rx_ready: out Bit, rx_data: in UInt<8>,
+) {
+    signal all_bytes: UInt<4> := 15
+    signal can_start: Bit
+    signal offer: Bit
+    signal allow: Bit
+    signal request: UInt<8>
+    signal write: Bit
+    signal addr: UInt<32>
+    signal data: UInt<32>
+    signal reply: Bit
+    signal take: Bit
+    signal returned: UInt<8>
+    signal value: UInt<32>
+    signal error: Bit
+    reg failed: Bit reset(rst, 0)
+    // A bad read must not be followed by a destination write. Block all
+    // new DMA commands until a coordinated reset. The host can still drain.
+    let fault = reply and error
+    next failed := failed or fault
+    ready := can_start and not failed and not fault
+    dma_error := (failed or fault) and not rst
+    dma_req := offer and allow and not failed
+    dma_rsp := reply and take and not error
+    dma_id := request
+    dma_return := returned
+    dma_addr := addr
+    dma_write := write
+    dma_data := data
+    dma_value := value
+    // Board timing is fixed independently of standalone profile defaults.
+    place DmaTop<2, true, 3, D>(
+        clk: clk, rst: rst, start: start and not failed and not fault, channel: channel,
+        src: src, dst: dst, words: words, ready: can_start, busy: busy, done: done,
+        req_valid: offer, req_ready: allow and not failed, req_id: request, req_addr: addr,
+        req_write: write, req_data: data, rsp_valid: reply and not error,
+        rsp_ready: take, rsp_id: returned, rsp_data: value,
+    )
+    place BusBoard<D>(
+        clk: clk, rst: rst,
+        a_cmd_valid: cmd_valid, a_cmd_ready: cmd_ready, a_cmd_id: cmd_id, a_cmd_addr: cmd_addr,
+        a_cmd_write: cmd_write, a_cmd_data: cmd_data, a_cmd_mask: cmd_mask,
+        a_rsp_valid: rsp_valid, a_rsp_ready: rsp_ready, a_rsp_id: rsp_id,
+        a_rsp_data: rsp_data, a_rsp_err: rsp_err,
+        b_cmd_valid: offer and not failed, b_cmd_ready: allow, b_cmd_id: request,
+        b_cmd_addr: addr, b_cmd_write: write, b_cmd_data: data, b_cmd_mask: all_bytes,
+        b_rsp_valid: reply, b_rsp_ready: take or error, b_rsp_id: returned, b_rsp_data: value, b_rsp_err: error,
+        ram_valid: ram_valid, ram_ready: ram_ready, ram_bank: ram_bank, ram_word: ram_word,
+        ram_write: ram_write, ram_mask: ram_mask, ram_wdata: ram_wdata,
+        ram_rdata: ram_rdata, ram_err: ram_err,
+        tx_valid: tx_valid, tx_ready: tx_ready, tx_data: tx_data,
+        rx_valid: rx_valid, rx_ready: rx_ready, rx_data: rx_data,
+    )
+}

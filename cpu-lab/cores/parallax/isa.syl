@@ -1,0 +1,146 @@
+// LA32R subset accepted by limi's LA32RSimpleDecoder. Unused sources
+// map to p0, and dest 0 never allocates a physical register.
+cell LaDecode(
+    insn: in UInt<32>,
+    legal: out Bit, src_a: out UInt<5>, src_b: out UInt<5>, dest: out UInt<5>,
+    is_mul: out Bit, is_control: out Bit, is_load: out Bit, is_store: out Bit,
+    is_idle: out Bit, size: out UInt<2>, signed_load: out Bit, imm: out UInt<32>,
+) {
+    signal r: UInt<17> := insn[31:15]
+    signal i: UInt<10> := insn[31:22]
+    signal j: UInt<6> := insn[31:26]
+    signal mul: Bit := r eq 0x38
+    signal rr: Bit := (r eq 0x20) or (r eq 0x22) or (r eq 0x24) or (r eq 0x25) or
+        ((r >= 0x28) and (r <= 0x2b)) or ((r >= 0x2e) and (r <= 0x30)) or mul
+    signal sh: Bit := (r eq 0x81) or (r eq 0x89) or (r eq 0x91)
+    signal si: Bit := (i >= 8) and (i <= 10)
+    signal ui: Bit := (i >= 13) and (i <= 15)
+    signal upper: Bit := (insn[31:25] eq 10) or (insn[31:25] eq 14)
+    signal ld: Bit := ((i >= 0xa0) and (i <= 0xa2)) or ((i >= 0xa8) and (i <= 0xa9))
+    signal st: Bit := (i >= 0xa4) and (i <= 0xa6)
+    signal cond: Bit := (j >= 22) and (j <= 27)
+    signal direct: Bit := (j eq 20) or (j eq 21)
+    signal indirect: Bit := j eq 19
+    signal idle: Bit := r eq 0xc91
+    signal alu: Bit := rr or sh or si or ui
+    legal := alu or upper or ld or st or cond or direct or indirect or idle
+    src_a := select priority {
+        alu or ld or st or cond or indirect => insn[9:5],
+        default => 0,
+    }
+    src_b := select priority {
+        rr => insn[14:10],
+        st or cond => insn[4:0],
+        default => 0,
+    }
+    dest := select priority {
+        j eq 21 => 1,
+        alu or upper or ld or indirect => insn[4:0],
+        default => 0,
+    }
+    is_mul := mul
+    is_control := cond or direct or indirect
+    is_load := ld
+    is_store := st
+    is_idle := idle
+    size := insn[23:22]
+    signed_load := ld and not insn[25]
+    imm := select priority {
+        direct => (sext<32>(insn[9:0]) << 18) or (zext<32>(insn[25:10]) << 2),
+        cond or indirect => sext<32>(insn[25:10]) << 2,
+        upper => zext<32>(insn[24:5]) << 12,
+        si or ld or st => sext<32>(insn[21:10]),
+        ui => zext<32>(insn[21:10]),
+        sh => zext<32>(insn[14:10]),
+        default => 0,
+    }
+}
+
+// MUL.W goes to KillableMulLo and loads take the LSU response.
+// Branch comparison uses both source registers even with a nonzero offset.
+cell LaExecute(
+    pc: in UInt<32>, insn: in UInt<32>, a: in UInt<32>, b: in UInt<32>,
+    value: out UInt<32>, next_pc: out UInt<32>, taken: out Bit,
+    address: out UInt<32>, fault: out UInt<4>, device: out Bit,
+) {
+    signal d_legal: Bit
+    signal d_src_a: UInt<5>
+    signal d_src_b: UInt<5>
+    signal d_dest: UInt<5>
+    signal d_is_mul: Bit
+    signal d_is_control: Bit
+    signal d_is_load: Bit
+    signal d_is_store: Bit
+    signal d_is_idle: Bit
+    signal d_size: UInt<2>
+    signal d_signed_load: Bit
+    signal d_imm: UInt<32>
+    place LaDecode(insn: insn,
+        legal: d_legal,
+        src_a: d_src_a,
+        src_b: d_src_b,
+        dest: d_dest,
+        is_mul: d_is_mul,
+        is_control: d_is_control,
+        is_load: d_is_load,
+        is_store: d_is_store,
+        is_idle: d_is_idle,
+        size: d_size,
+        signed_load: d_signed_load,
+        imm: d_imm,
+    )
+    signal r: UInt<17> := insn[31:15]
+    signal i: UInt<10> := insn[31:22]
+    signal j: UInt<6> := insn[31:26]
+    signal arg: UInt<32> := select priority {
+        (r >= 0x81) and (i < 16) => d_imm,
+        default => b,
+    }
+    signal sh: UInt<32> := zext<32>(arg[4:0])
+    signal lt: Bit := as_sint(a) < as_sint(arg)
+    signal ltu: Bit := a < arg
+    signal slt: UInt<32> := select priority { lt => 1, default => 0, }
+    signal sltu: UInt<32> := select priority { ltu => 1, default => 0, }
+    signal alu: UInt<32> := select priority {
+        r eq 0x22 => a - arg,
+        (r eq 0x24) or (i eq 8) => slt,
+        (r eq 0x25) or (i eq 9) => sltu,
+        r eq 0x28 => not (a or arg),
+        (r eq 0x29) or (i eq 13) => a and arg,
+        (r eq 0x2a) or (i eq 14) => a or arg,
+        (r eq 0x2b) or (i eq 15) => a xor arg,
+        (r eq 0x2e) or (r eq 0x81) => a << sh,
+        (r eq 0x2f) or (r eq 0x89) => a >> sh,
+        (r eq 0x30) or (r eq 0x91) => a >>> sh,
+        insn[31:25] eq 10 => d_imm,
+        insn[31:25] eq 14 => pc + d_imm,
+        default => a + arg,
+    }
+    signal effective: UInt<32> := a + d_imm
+    signal jump: Bit := d_is_control and ((j <= 21) or
+        ((j eq 22) and (a eq b)) or ((j eq 23) and (a != b)) or
+        ((j eq 24) and lt) or ((j eq 25) and not lt) or
+        ((j eq 26) and ltu) or ((j eq 27) and not ltu))
+    signal aligned: Bit := (d_size eq 0) or ((d_size eq 1) and not effective[0]) or
+        (effective[1:0] eq 0)
+    value := select priority {
+        d_dest eq 0 => 0,
+        d_is_control => pc + 4,
+        default => alu,
+    }
+    taken := jump
+    next_pc := select priority {
+        j eq 19 => effective,
+        jump => pc + d_imm,
+        default => pc + 4,
+    }
+    address := effective
+    device := (effective >= 0xbfd00000) and (effective <= 0xc0100000)
+    fault := select priority {
+        pc[1:0] != 0 => 2,
+        not d_legal => 1,
+        (j eq 19) and (effective[1:0] != 0) => 2,
+        (d_is_load or d_is_store) and not aligned => 3,
+        default => 0,
+    }
+}

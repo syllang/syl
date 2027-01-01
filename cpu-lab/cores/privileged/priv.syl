@@ -1,0 +1,302 @@
+use cores.privileged.pmp.PmpCsrs
+use cores.privileged.counters.Counters
+use cores.privileged.doorbell.Doorbell
+
+// Inputs refer to the oldest instruction only. A boundary is an opportunity
+// to preempt before pc. No younger write may be irrevocable at that point.
+cell Priv<X: nat = 64, C: bool = true, F: bool = false, D: bool = false, A: bool = true, EXT: bool = false>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    pc: in UInt<X>, insn: in UInt<32>, src1: in UInt<X>, src2: in UInt<X>,
+    sys: in Bit, exception: in Bit, cause: in UInt<6>, tval: in UInt<X>,
+    retired: in UInt<2>, boundary: in Bit,
+    irq: in UInt<12>, ticks: in UInt<64>, hart: in UInt<X>,
+    fp_flags: in UInt<5>, fp_dirty: in Bit,
+    sys_ok: out Bit, sys_data: out UInt<X>,
+    redirect: out Bit, target: out UInt<X>, trap: out Bit, interrupt: out Bit,
+    reason: out UInt<X>, badaddr: out UInt<X>,
+    mode: out UInt<2>, dmode: out UInt<2>, status: out UInt<X>, satp: out UInt<X>,
+    fence: out Bit, fence_va: out UInt<X>, fence_asid: out UInt<X>,
+    pmpcfg: out UInt<128>, pmpaddr: out UInt<864>,
+    frm: out UInt<3>, ext_event: out Bit,
+) {
+    if X != 32 && X != 64 { compile_error("Priv requires RV32 or RV64") }
+    if D && !F { compile_error("D requires F") }
+    reg level: UInt<2> reset(rst, 3)
+    reg state: UInt<32> reset(rst, 0)
+    reg translation: UInt<64> reset(rst, 0)
+    reg epc_m: UInt<64> reset(rst, 0)
+    reg epc_s: UInt<64> reset(rst, 0)
+    reg vector_m: UInt<64> reset(rst, 0)
+    reg vector_s: UInt<64> reset(rst, 0)
+    reg scratch_m: UInt<64> reset(rst, 0)
+    reg scratch_s: UInt<64> reset(rst, 0)
+    reg cause_m: UInt<64> reset(rst, 0)
+    reg cause_s: UInt<64> reset(rst, 0)
+    reg tval_m: UInt<64> reset(rst, 0)
+    reg tval_s: UInt<64> reset(rst, 0)
+    reg edeleg: UInt<16> reset(rst, 0)
+    reg ideleg: UInt<12> reset(rst, 0)
+    reg enables: UInt<12> reset(rst, 0)
+    reg pending: UInt<12> reset(rst, 0)
+    reg fcsr: UInt<8> reset(rst, 0)
+
+    signal m: Bit := level eq 3
+    signal s: Bit := level eq 1
+    signal u: Bit := level eq 0
+    mode := level
+    dmode := select priority { m and state[17] => state[12:11], default => level, }
+    satp := truncate<X>(translation)
+    frm := fcsr[7:5]
+    signal rv32: Bit
+    signal align_mask: UInt<64>
+    signal isa_c: UInt<64>
+    signal isa_a: UInt<64>
+    signal isa_f: UInt<64>
+    signal isa_d: UInt<64>
+    signal fs_mask: UInt<32>
+    if X == 32 { rv32 := 1 } else { rv32 := 0 }
+    if C {
+        align_mask := 1
+        isa_c := 4
+    } else {
+        align_mask := 3
+        isa_c := 0
+    }
+    if A { isa_a := 1 } else { isa_a := 0 }
+    if F {
+        fs_mask := 0x6000
+        isa_f := 32
+    } else {
+        fs_mask := 0
+        isa_f := 0
+    }
+    if D { isa_d := 8 } else { isa_d := 0 }
+    signal msb: UInt<64> := UInt<64>(1) << (X - 1)
+    signal mxl: UInt<64> := select priority { rv32 => msb >> 1, default => msb, }
+    signal misa: UInt<64> := mxl or 0x141100 or isa_a or isa_c or isa_f or isa_d
+    signal sd: UInt<64> := select priority { state[14:13] eq 3 => msb, default => 0, }
+    signal status_m: UInt<64> := zext<64>(state) or sd or (UInt<64>(10) << 32)
+    signal status_s: UInt<64> := zext<64>(state and 0xc6122) or sd or (UInt<64>(2) << 32)
+    status := truncate<X>(status_m)
+
+    // Decode and permission checks must not depend on the eventual commit.
+    signal csr: UInt<12> := insn[31:20]
+    signal op: UInt<2> := insn[13:12]
+    signal wants_write: Bit := (op eq 1) or (insn[19:15] != 0)
+    signal source: UInt<64> := select priority {
+        insn[14] => zext<64>(insn[19:15]), default => zext<64>(src1),
+    }
+    signal write: Bit
+    signal value: UInt<64>
+    signal pmp_ok: Bit
+    signal pmp_data: UInt<64>
+    place PmpCsrs<X>(
+        clk: clk, rst: rst, csr: csr, write: write, value: value, legal: pmp_ok,
+        data: pmp_data, cfg: pmpcfg, addrs: pmpaddr,
+    )
+    signal ctr_ok: Bit
+    signal ctr_data: UInt<64>
+    place Counters<X>(
+        clk: clk, rst: rst, mode: level, csr: csr, write: write, value: value,
+        ticks: ticks, retired: retired, legal: ctr_ok, data: ctr_data,
+    )
+    signal ext_ok: Bit
+    signal ext_data: UInt<64>
+    place Doorbell<EXT>(
+        clk: clk, rst: rst, mode: level, csr: csr, write: write, value: value,
+        legal: ext_ok, data: ext_data, pulse: ext_event,
+    )
+    signal fp_ok: Bit := (state[14:13] != 0) and (csr >= 1) and (csr <= 3)
+    signal known: Bit :=
+        (csr eq 0x100) or (csr eq 0x104) or (csr eq 0x105) or
+        ((csr >= 0x140) and (csr <= 0x144)) or
+        ((csr eq 0x180) and (m or not state[20])) or
+        ((csr >= 0x300) and (csr <= 0x305)) or
+        ((csr eq 0x310) and rv32) or
+        ((csr >= 0x340) and (csr <= 0x344)) or
+        ((csr >= 0xf11) and (csr <= 0xf15)) or
+        pmp_ok or ctr_ok or ext_ok or fp_ok
+    signal allowed: Bit := known and (level >= csr[9:8]) and
+        (not wants_write or (csr[11:10] != 3))
+    signal mret: Bit := (insn eq 0x30200073) and m
+    signal sret: Bit := (insn eq 0x10200073) and (m or (s and not state[22]))
+    signal wfi: Bit := (insn eq 0x10500073) and (m or (s and not state[21]))
+    signal sfence: Bit := ((insn and 0xfe007fff) eq 0x12000073) and (m or (s and not state[20]))
+    signal legal: Bit := (insn[6:0] eq 0x73) and (((op != 0) and allowed) or mret or sret or wfi or sfence)
+    sys_ok := legal
+
+    signal mip: UInt<12> := (pending or irq) and 0xaaa
+    signal readback: UInt<64> := select priority {
+        csr eq 1 => zext<64>(fcsr[4:0]),
+        csr eq 2 => zext<64>(fcsr[7:5]),
+        csr eq 3 => zext<64>(fcsr),
+        csr eq 0x100 => status_s,
+        csr eq 0x104 => zext<64>(enables and ideleg),
+        csr eq 0x105 => vector_s,
+        csr eq 0x140 => scratch_s,
+        csr eq 0x141 => epc_s,
+        csr eq 0x142 => cause_s,
+        csr eq 0x143 => tval_s,
+        csr eq 0x144 => zext<64>(mip and ideleg),
+        csr eq 0x180 => translation,
+        csr eq 0x300 => status_m,
+        csr eq 0x301 => misa,
+        csr eq 0x302 => zext<64>(edeleg),
+        csr eq 0x303 => zext<64>(ideleg),
+        csr eq 0x304 => zext<64>(enables),
+        csr eq 0x305 => vector_m,
+        csr eq 0x340 => scratch_m,
+        csr eq 0x341 => epc_m,
+        csr eq 0x342 => cause_m,
+        csr eq 0x343 => tval_m,
+        csr eq 0x344 => zext<64>(mip),
+        csr eq 0xf14 => zext<64>(hart),
+        pmp_ok => pmp_data, ctr_ok => ctr_data, ext_ok => ext_data,
+        default => 0,
+    }
+    sys_data := truncate<X>(readback)
+    // Hardware interrupt inputs are not part of the software pending latch.
+    signal old: UInt<64> := select priority {
+        csr eq 0x344 => zext<64>(pending),
+        csr eq 0x144 => zext<64>(pending and ideleg),
+        default => zext<64>(truncate<X>(readback)),
+    }
+    value := select priority {
+        op eq 2 => old or source, op eq 3 => old and not source, default => source,
+    }
+
+    // Prioritize the target privilege before the fixed ordering within it.
+    signal live: UInt<12> := mip and enables
+    signal machine_irq: UInt<12> := select priority {
+        not m or state[3] => live and not ideleg, default => 0,
+    }
+    signal supervisor_irq: UInt<12> := select priority {
+        u or (s and state[1]) => live and ideleg, default => 0,
+    }
+    signal requests: UInt<12> := select priority {
+        machine_irq != 0 => machine_irq, default => supervisor_irq,
+    }
+    signal code: UInt<6> := select priority {
+        requests[11] => 11, requests[3] => 3, requests[7] => 7,
+        requests[9] => 9, requests[1] => 1, default => 5,
+    }
+    signal async_trap: Bit := not rst and boundary and (requests != 0)
+    signal take: Bit := not rst and (async_trap or exception or (sys and not legal))
+    signal ecall: Bit := (insn eq 0x73) and (sys or (cause eq 8) or (cause eq 9) or (cause eq 11))
+    signal breakpoint: Bit := sys and (insn eq 0x00100073)
+    signal number: UInt<6> := select priority {
+        async_trap => code,
+        exception and (cause != 8) and (cause != 9) and (cause != 11) => cause,
+        ecall => 8 + zext<6>(level),
+        breakpoint => 3, exception => cause, default => 2,
+    }
+    signal deleg_bit: UInt<16> := (edeleg >> number) and 1
+    signal to_s: Bit := select priority {
+        async_trap => machine_irq eq 0, default => not m and deleg_bit[0],
+    }
+    signal take_s: Bit := take and to_s
+    signal take_m: Bit := take and not to_s
+    signal exception_code: UInt<64> := select priority {
+        async_trap => msb or zext<64>(number), default => zext<64>(number),
+    }
+    signal fault_addr: UInt<64> := select priority {
+        async_trap => 0, exception => zext<64>(tval),
+        ecall => 0, breakpoint => zext<64>(pc), default => zext<64>(insn),
+    }
+    signal handler: UInt<64> := select priority { to_s => vector_s, default => vector_m, }
+    signal offset: UInt<64> := select priority {
+        handler[0] and async_trap => zext<64>(number) << 2, default => 0,
+    }
+    signal commit: Bit := sys and legal and not take and not rst
+    signal ret_m: Bit := commit and mret
+    signal ret_s: Bit := commit and sret
+    write := commit and (op != 0) and wants_write
+    fence := commit and sfence
+    fence_va := src1
+    fence_asid := src2
+    trap := take
+    interrupt := async_trap
+    reason := truncate<X>(exception_code)
+    badaddr := truncate<X>(fault_addr)
+    redirect := take or ret_m or ret_s
+    signal destination: UInt<64> := select priority {
+        take => (handler and not UInt<64>(3)) + offset, ret_m => epc_m, default => epc_s,
+    }
+    target := truncate<X>(destination)
+
+    // xIE -> xPIE on entry, restore and set xPIE on return. Clear MPRV
+    // whenever xRET lowers the effective privilege below M.
+    next level := select priority {
+        take_m => 3, take_s => 1, ret_m => state[12:11],
+        ret_s => zext<2>(state[8:8]), default => level,
+    }
+    signal machine_mask: UInt<32> := 0x7e19aa or fs_mask
+    signal supervisor_mask: UInt<32> := 0xc0122 or fs_mask
+    signal legal_status: UInt<32> := select priority {
+        value[12:11] eq 2 => value[31:0] and not UInt<32>(0x1800),
+        default => value[31:0],
+    }
+    signal clear_mprv: UInt<32> := select priority {
+        state[12:11] eq 3 => 0, default => 0x20000,
+    }
+    signal dirty: Bit := (write and fp_ok) or (fp_dirty and (state[14:13] != 0))
+    next state := select priority {
+        take_m => (state and not UInt<32>(0x1888)) or (zext<32>(level) << 11) or ((state and 8) << 4),
+        take_s => (state and not UInt<32>(0x122)) or (zext<32>(level) << 8) or ((state and 2) << 4),
+        ret_m => (state and not (UInt<32>(0x1808) or clear_mprv)) or 0x80 or ((state and 0x80) >> 4),
+        ret_s => (state and not UInt<32>(0x20102)) or 0x20 or ((state and 0x20) >> 4),
+        write and (csr eq 0x300) => legal_status and machine_mask,
+        write and (csr eq 0x100) => (state and not supervisor_mask) or (legal_status and supervisor_mask),
+        dirty => state or 0x6000, default => state,
+    }
+    next fcsr := select priority {
+        write and fp_ok and (csr eq 1) => (fcsr and 0xe0) or (value[7:0] and 31),
+        write and fp_ok and (csr eq 2) => (fcsr and 31) or (value[7:0] << 5),
+        write and fp_ok and (csr eq 3) => value[7:0],
+        dirty and not take => fcsr or zext<8>(fp_flags), default => fcsr,
+    }
+    signal set_epc: UInt<64> := value and not align_mask
+    signal trap_pc: UInt<64> := zext<64>(pc) and not align_mask
+    next epc_m := select priority {
+        take_m => trap_pc, write and (csr eq 0x341) => set_epc, default => epc_m,
+    }
+    next epc_s := select priority {
+        take_s => trap_pc, write and (csr eq 0x141) => set_epc, default => epc_s,
+    }
+    next cause_m := select priority {
+        take_m => exception_code, write and (csr eq 0x342) => value, default => cause_m,
+    }
+    next cause_s := select priority {
+        take_s => exception_code, write and (csr eq 0x142) => value, default => cause_s,
+    }
+    next tval_m := select priority {
+        take_m => fault_addr, write and (csr eq 0x343) => value, default => tval_m,
+    }
+    next tval_s := select priority {
+        take_s => fault_addr, write and (csr eq 0x143) => value, default => tval_s,
+    }
+    next vector_m := select priority {
+        write and (csr eq 0x305) => value and not UInt<64>(2), default => vector_m,
+    }
+    next vector_s := select priority {
+        write and (csr eq 0x105) => value and not UInt<64>(2), default => vector_s,
+    }
+    next scratch_m := select priority { write and (csr eq 0x340) => value, default => scratch_m, }
+    next scratch_s := select priority { write and (csr eq 0x140) => value, default => scratch_s, }
+    next edeleg := select priority { write and (csr eq 0x302) => value[15:0] and 0xb3ff, default => edeleg, }
+    next ideleg := select priority { write and (csr eq 0x303) => value[11:0] and 0x222, default => ideleg, }
+    next enables := select priority {
+        write and (csr eq 0x304) => value[11:0] and 0xaaa,
+        write and (csr eq 0x104) => (enables and not ideleg) or (value[11:0] and ideleg),
+        default => enables,
+    }
+    next pending := select priority {
+        write and (csr eq 0x344) => value[11:0] and 0x222,
+        write and (csr eq 0x144) and ideleg[1] => (pending and 0x220) or (value[11:0] and 2),
+        default => pending,
+    }
+    signal supported: Bit := rv32 or (value[63:60] eq 0) or (value[63:60] eq 8)
+    next translation := select priority {
+        write and (csr eq 0x180) and supported => value, default => translation,
+    }
+}

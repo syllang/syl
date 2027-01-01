@@ -1,0 +1,86 @@
+use cores.fp.format.FpOperand
+use cores.fp.format.Normalize
+use cores.fp.format.jam
+
+// Unrolled restoring recurrence. Division consumes a binary digit of
+// quotient and square root consumes a pair of radicand bits per step.
+// For sqrt, compare 4*remainder + pair against (2*q+1)^2 - (2*q)^2.
+cell Digit(
+    root: in Bit, divisor: in UInt<53>, pair_bits: in UInt<2>,
+    residual: in UInt<60>, prefix: in UInt<56>,
+    rest: out UInt<60>, digits: out UInt<56>,
+) {
+    signal candidate: UInt<60> := select priority {
+        root => (residual << 2) or zext<60>(pair_bits), default => residual,
+    }
+    signal trial: UInt<60> := select priority {
+        root => (zext<60>(prefix) << 2) or 1, default => zext<60>(divisor),
+    }
+    signal take: Bit := candidate >= trial
+    signal diff: UInt<60> := select priority { take => candidate - trial, default => candidate, }
+    rest := select priority { root => diff, default => diff << 1, }
+    digits := (prefix << 1) or select priority { take => 1, default => 0, }
+}
+
+cell DivRoot(
+    a: in FpOperand, b: in FpOperand, root: in Bit,
+    mag: out UInt<128>, exp: out UInt<13>,
+) {
+    signal radicand: UInt<112> := select priority {
+        a.exp[0] => zext<112>(a.mag) << 59, default => zext<112>(a.mag) << 58,
+    }
+    signal rems: [57] UInt<60>
+    signal quotients: [57] UInt<56>
+    rems[0] := select priority { root => 0, default => zext<60>(a.mag), }
+    quotients[0] := 0
+    for i in 0..56 {
+        const j: nat = i + 1
+        const hi: nat = 111 - 2 * i
+        const lo: nat = hi - 1
+        signal pair_bits: UInt<2> := truncate<2>(radicand >> lo)
+        place Digit(root: root, divisor: b.mag, pair_bits: pair_bits,
+            residual: rems[i], prefix: quotients[i], rest: rems[j], digits: quotients[j])
+    }
+    signal sticky: UInt<128> := select priority { rems[56] != 0 => 1, default => 0, }
+    signal bias: UInt<13> := select priority {
+        root => (a.exp >> 1) + 2048, default => a.exp + 4096 - b.exp,
+    }
+    place Normalize(value: (zext<128>(quotients[56]) << 72) or sticky, bias: bias, mag: mag, exp: exp)
+}
+
+// Exact product plus a third addend with a single final rounding.
+// Align binary points at bit 124. All 106 product bits survive near
+// cancellation. A distant addend only needs its sticky contribution.
+cell MultiplyAccumulate(
+    a: in FpOperand, b: in FpOperand, c: in FpOperand,
+    product: in Bit, fused: in Bit, neg_p: in Bit, neg_c: in Bit, down: in Bit,
+    neg: out Bit, exp: out UInt<13>, mag: out UInt<128>,
+) {
+    signal mul: UInt<106> := zext<106>(a.mag) * zext<106>(b.mag)
+    signal p: UInt<128> := select priority {
+        product => zext<128>(mul) << 20, default => zext<128>(a.mag) << 72,
+    }
+    signal q: UInt<128> := select priority {
+        fused => zext<128>(c.mag) << 72, product => 0, default => zext<128>(b.mag) << 72,
+    }
+    signal ep: UInt<13> := select priority {
+        product => a.exp + b.exp - 4096, default => a.exp,
+    }
+    signal eqt: UInt<13> := select priority { fused => c.exp, default => b.exp, }
+    signal right: Bit := ((ep < eqt) or (p eq 0)) and (q != 0)
+    signal common: UInt<13> := select priority { right => eqt, default => ep, }
+    signal left_mag: UInt<128> := select priority { right => jam(p, eqt - ep), default => p, }
+    signal right_mag: UInt<128> := select priority { right => q, default => jam(q, ep - eqt), }
+    signal unlike: Bit := neg_p xor neg_c
+    signal smaller: Bit := left_mag < right_mag
+    signal total: UInt<128> := select priority {
+        not unlike => left_mag + right_mag,
+        smaller => right_mag - left_mag, default => left_mag - right_mag,
+    }
+    neg := select priority {
+        product and not fused => neg_p,
+        unlike and (total eq 0) => down, smaller => neg_c, default => neg_p,
+    }
+    signal bias: UInt<13> := common + 3
+    place Normalize(value: total, bias: bias, mag: mag, exp: exp)
+}

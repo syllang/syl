@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "variants": {"baseline": {"revision": "0296e999fab1fe3707815d49e243b5d4b457bf2b"}},
+  "workloads": {
+    "cold_mvp_emit_process": {
+      "kind": "heavy",
+      "timeout_s": 30,
+      "inputs": ["examples/mvp", "examples/std"],
+      "file_contains": {"mvp.sv": ["module AlignedPipeline"]},
+      "equal_outputs": ["mvp.sv"],
+      "variants": {
+        "baseline": {
+          "argv": ["sylc", "emit", "examples/mvp", "--std-root", "examples/std", "--out", "mvp.sv"]
+        }
+      }
+    },
+    "skid_two_cycles_process": {
+      "kind": "heavy",
+      "timeout_s": 30,
+      "inputs": ["examples/std"],
+      "stdout_contains": ["SkidBuffer cycles=2", "up_ready=1", "down_valid=0"],
+      "variants": {
+        "baseline": {
+          "argv": ["sylc", "sim", "examples/std/skid.syl", "--top", "SkidBuffer", "--param", "T_WIDTH=8", "--cycles", "2", "--std-root", "examples/std"]
+        }
+      }
+    }
+  }
+}

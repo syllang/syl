@@ -1,0 +1,10 @@
+diff --git a/cpu-lab/native-sim/Cargo.toml b/cpu-lab/native-sim/Cargo.toml
+--- a/cpu-lab/native-sim/Cargo.toml
++++ b/cpu-lab/native-sim/Cargo.toml
+@@ -18,2 +18,6 @@
+ [dev-dependencies]
+ tempfile = "3.10"
++
++[[example]]
++name = "syl-batch-study"
++path = "batch/main.rs"

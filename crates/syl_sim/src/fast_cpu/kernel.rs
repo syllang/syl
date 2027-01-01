@@ -18,6 +18,11 @@ pub(crate) enum FastOp {
         op: B,
         mask: u64,
     },
+    MulHigh {
+        dst: usize,
+        a: usize,
+        b: usize,
+    },
     SignedBinary {
         dst: usize,
         a: usize,
@@ -52,6 +57,10 @@ pub(crate) enum FastOp {
     },
     Check(usize, usize),
     Stop,
+}
+
+fn mul_high(x: u64, y: u64) -> u64 {
+    ((u128::from(x) * u128::from(y)) >> 64) as u64
 }
 
 pub(crate) fn execute(
@@ -145,6 +154,10 @@ fn execute_rows(
                         temp[i] |= old[i] & !mask;
                     }
                 }
+                dst
+            }
+            FastOp::MulHigh { dst, a, b } => {
+                binary!(a, b, mul_high);
                 dst
             }
             FastOp::Binary {
@@ -298,9 +311,10 @@ impl FastOp {
             Bits {
                 source, merge, dst, ..
             } => [Some(source), merge.then_some(dst), None],
-            Lookup { a, b, .. } | Binary { a, b, .. } | SignedBinary { a, b, .. } => {
-                [Some(a), Some(b), None]
-            }
+            MulHigh { a, b, .. }
+            | Lookup { a, b, .. }
+            | Binary { a, b, .. }
+            | SignedBinary { a, b, .. } => [Some(a), Some(b), None],
             Mux { cond, a, b, .. } => [Some(cond), Some(a), Some(b)],
             Scatter {
                 address,
@@ -318,6 +332,7 @@ impl FastOp {
             | Copy(d, _)
             | Bits { dst: d, .. }
             | Lookup { dst: d, .. }
+            | MulHigh { dst: d, .. }
             | Binary { dst: d, .. }
             | SignedBinary { dst: d, .. }
             | Mux { dst: d, .. }
@@ -419,6 +434,7 @@ pub(super) fn scalar_words<P: std::ops::IndexMut<usize, Output = u64> + ?Sized>(
                 op,
                 mask,
             } => plane[dst] = scalar_binary(plane[a], plane[b], op, mask),
+            MulHigh { dst, a, b } => plane[dst] = mul_high(plane[a], plane[b]),
             SignedBinary {
                 dst,
                 a,

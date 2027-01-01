@@ -1,0 +1,28 @@
+cell Products(x: in UInt<192>, y: in UInt<192>, mode: in UInt<3>,
+              p64: out UInt<64>, p65: out UInt<65>, p127: out UInt<127>,
+              p128: out UInt<128>, p384: out UInt<384>, narrow: out UInt<69>,
+              mulhu: out UInt<64>, mulhsu: out UInt<64>, mulh: out UInt<64>) {
+    signal a: UInt<192> := select priority {
+        mode eq 0 => 0,
+        mode eq 1 => not UInt<192>(0),
+        mode eq 2 => zext<192>(UInt<64>(1) << 63),
+        default => x,
+    }
+    signal b: UInt<192> := select priority {
+        mode eq 1 => not UInt<192>(0),
+        mode eq 2 => 1,
+        default => y,
+    }
+    p64 := a[63:0] * b[63:0]
+    p65 := a[64:0] * b[64:0]
+    p127 := a[127:1] * b[129:3]
+    p128 := a[127:0] * b[127:0]
+    p384 := zext<384>(a) * zext<384>(b)
+    narrow := truncate<69>(a * b)
+    signal uu: UInt<128> := zext<128>(a[63:0]) * zext<128>(b[63:0])
+    signal su: UInt<128> := sext<128>(a[63:0]) * zext<128>(b[63:0])
+    signal ss: UInt<128> := sext<128>(a[63:0]) * sext<128>(b[63:0])
+    mulhu := uu[127:64]
+    mulhsu := su[127:64]
+    mulh := ss[127:64]
+}

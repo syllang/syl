@@ -82,9 +82,39 @@ impl Builder<'_> {
     pub(super) fn expr(&mut self, e: &E, context: u32) -> Result<View> {
         self.expr_typed(e, context, signed(e))
     }
-    fn expr_typed(&mut self, e: &E, context: u32, signed_context: bool) -> Result<View> {
+    pub(super) fn expr_typed(&mut self, e: &E, context: u32, signed_context: bool) -> Result<View> {
         match e {
             E::Resize { width, expr } => {
+                // The explicit resize discards every bit above the low word.
+                // Mirror unsigned Shr operand context exactly: the left
+                // operand has its natural width, the distance is self-sized.
+                #[cfg(feature = "fast-truncated-shr")]
+                let shift = match expr.as_ref() {
+                    // truncate<N> inserts an unsigned conversion. It is
+                    // width-preserving here because the shift is wider than N.
+                    E::Unary {
+                        op: HwUnaryOp::Unsigned,
+                        expr,
+                    } => expr.as_ref(),
+                    other => other,
+                };
+                #[cfg(feature = "fast-truncated-shr")]
+                if *width <= 64
+                    && let E::Binary {
+                        op: B::Shr,
+                        left,
+                        right,
+                    } = shift
+                    && !signed(left)
+                    && self.width(left)? > 64
+                {
+                    let bits = self.width(left)?;
+                    let value = self.expr_typed(left, bits, false)?;
+                    let amount = self.expr(right, 0)?;
+                    let value = self.resize(value, bits, false)?;
+                    let part = self.part_word(value, amount, *width)?;
+                    return self.resize(part, context.max(*width), false);
+                }
                 let v = self.expr(expr, *width)?;
                 let v = self.resize(v, *width, signed(expr))?;
                 self.resize(v, context.max(*width), signed_context && signed(expr))
@@ -99,6 +129,10 @@ impl Builder<'_> {
             E::PartSelect { value, base, width } => {
                 let a = self.expr(value, 0)?;
                 let b = self.expr(base, 0)?;
+                #[cfg(feature = "fast-part-select")]
+                if a.width > 64 && *width <= 64 {
+                    return self.part_word(a, b, *width);
+                }
                 let v = if a.width.max(b.width) > 64 {
                     self.wide_shift(B::Shr, a, b)?
                 } else {
@@ -198,6 +232,11 @@ impl Builder<'_> {
                 } else {
                     signed_context
                 };
+                if *op == B::Mul && ctx > 64 {
+                    let a = self.product_operand(left, ctx, signed_operands)?;
+                    let b = self.product_operand(right, ctx, signed_operands)?;
+                    return self.binary(*op, a, b, ctx);
+                }
                 let logical = matches!(op, B::AndAnd | B::OrOr);
                 let a = if logical {
                     self.expr(left, 0)?
@@ -245,7 +284,9 @@ impl Builder<'_> {
                         if pred {
                             return self.wide_order(*op, (a, b), ctx, true);
                         }
-                        return Err(invalid("wide signed arithmetic operand"));
+                        return Err(invalid(&format!(
+                            "wide signed arithmetic operand for {op:?} ({ctx} bits)"
+                        )));
                     }
                     return self.signed_word_binary(*op, a, b, ctx);
                 }

@@ -56,7 +56,7 @@ where
                     .collect(),
             );
         };
-        let mut map_env = Env::with_owner(callee);
+        let mut map_env = env.map_scope(callee);
         map_env.type_replacements = self.map_generic_replacements(map, generic_args, env);
         if let Err(error) = self.bind_map_args(
             MapArgBinding {
@@ -88,7 +88,7 @@ where
                     .collect(),
             );
         };
-        let mut map_env = Env::with_owner(callee);
+        let mut map_env = env.map_scope(callee);
         map_env.type_replacements = self.map_generic_replacements(map, generic_args, env);
         if let Err(error) = self.bind_map_args(
             MapArgBinding {
@@ -318,6 +318,22 @@ where
                 generic_args,
                 args,
             } => self.map_call_expr(*callee, generic_args, args, env),
+            MapExpr::Update { args, span } => {
+                let Some((base, changes)) = args.split_first() else {
+                    return EirExpr::unsupported("missing update base");
+                };
+                self.bundle_update(
+                    *span,
+                    (
+                        self.map_expr(base.value(), env),
+                        self.map_value_type(base.value(), env),
+                    ),
+                    changes
+                        .iter()
+                        .map(|arg| (arg.name(), self.map_expr(arg.value(), env))),
+                    env,
+                )
+            }
             MapExpr::Aggregate { ty, fields } => self.map_aggregate_expr(ty, fields, env),
             MapExpr::Field { base, field } => self.map_field_expr(base, field, env),
             MapExpr::Index { base, index } => {
@@ -387,6 +403,7 @@ where
                 generic_args,
                 args,
             } => self.map_conversion_type(name, generic_args, args, env),
+            MapExpr::Update { args, .. } => self.map_value_type(args.first()?.value(), env),
             MapExpr::Aggregate { ty, .. } => Some(
                 MapTypeLowerer::new()
                     .lower_type_ref(ty)

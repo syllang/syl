@@ -12,6 +12,7 @@ mod memory;
 mod pattern;
 mod returns;
 mod static_expansion;
+mod update;
 mod views;
 
 use super::consts::TirConstEnv;

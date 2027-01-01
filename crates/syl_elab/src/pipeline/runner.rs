@@ -98,9 +98,19 @@ impl<'a, C: Fn() -> bool + ?Sized> StageRunner<'a, C> {
                 self.checkpoint()?;
                 let map_ir = output.map_ir.insert(MapIrPass::run(tir)?);
                 self.checkpoint()?;
-                let build = output
-                    .eir_build
-                    .insert(EirBuildPass::run(tir, const_mir, map_ir)?);
+                // A cancellation raised by bounded static evaluation is not
+                // a language diagnostic. Preserve the same partial stages as
+                // cancellation at the preceding pass boundary.
+                let stopped = std::cell::Cell::new(false);
+                let result = EirBuildPass::run(tir, const_mir, map_ir, &|| {
+                    let stop = (self.cancellation)();
+                    stopped.set(stop);
+                    stop
+                });
+                if stopped.get() {
+                    return Err(Stop::Cancelled);
+                }
+                let build = output.eir_build.insert(result?);
                 self.checkpoint()?;
                 EirValidationPass::run(build)?
             }
@@ -143,7 +153,12 @@ impl<'a, C: Fn() -> bool + ?Sized> StageRunner<'a, C> {
         // lowering a design that passed DRC.
         if matches!(goal, Goal::AllStages) {
             match HardwareMetadataPass::run(eir, drivers, summaries.into_owned()) {
-                Ok(metadata) => output.metadata = Some(metadata),
+                Ok(mut metadata) => {
+                    metadata
+                        .bindings
+                        .clone_from(&output.eir_build.as_ref().expect("built design").bindings);
+                    output.metadata = Some(metadata);
+                }
                 Err(error) => output.diagnostics.push(error.into()),
             }
             self.checkpoint()?;
@@ -181,8 +196,9 @@ impl EirBuildPass {
         tir: &TirAnalysis,
         const_mir: &ConstMirStage,
         map_ir: &MapIrStage,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<EirBuildStage, CompileError> {
-        ElabStage::from_tir(tir.design()).build_raw_eir(const_mir, map_ir)
+        ElabStage::from_tir(tir.design(), None, cancelled)?.build_raw_eir(const_mir, map_ir)
     }
 
     fn run_module(
@@ -191,11 +207,8 @@ impl EirBuildPass {
         map_ir: &MapIrStage,
         canonical_path: &[String],
     ) -> Result<EirBuildStage, CompileError> {
-        ElabStage::from_tir(tir.design()).build_raw_eir_for_module(
-            const_mir,
-            map_ir,
-            canonical_path,
-        )
+        ElabStage::from_tir(tir.design(), Some(canonical_path), &|| false)?
+            .build_raw_eir_for_module(const_mir, map_ir, canonical_path)
     }
 }
 

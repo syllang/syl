@@ -693,6 +693,8 @@ pub struct NamedExpr {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct CallArg {
+    /// Identifier spans for a dotted update label, excluding trivia and dots.
+    pub label_spans: Vec<Span>,
     pub format: Option<crate::parser::FormatTemplate<Expr>>,
     pub name: Option<String>,
     pub value: Expr,

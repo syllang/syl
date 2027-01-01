@@ -1,0 +1,34 @@
+use dma.dma.DmaFabric
+
+@assembly()
+@offer(memory_address, fabric.req_addr)
+@request(memory_address, req_addr)
+@offer(memory_payload, fabric.req_data)
+@request(memory_payload, req_data)
+@offer(memory_owner, fabric.req_id)
+@request(memory_owner, req_id)
+@offer(memory_request, fabric.req_valid)
+@request(memory_request, req_valid)
+@offer(memory_response, fabric.rsp_ready)
+@request(memory_response, rsp_ready)
+cell DmaTop<N: nat = 2, RR: bool = true, L: nat = 1, D: Domain>(
+    clk: in Clock<D>, rst: in Reset<D>,
+    start: in Bit, channel: in UInt<8>, src: in UInt<32>, dst: in UInt<32>, words: in UInt<16>,
+    ready: out Bit, busy: out UInt<N>, done: out UInt<N>,
+    req_valid: out Bit, req_ready: in Bit, req_id: out UInt<8>,
+    req_write: out Bit, req_addr: out UInt<32>, req_data: out UInt<32>,
+    rsp_valid: in Bit, rsp_ready: out Bit, rsp_id: in UInt<8>, rsp_data: in UInt<32>,
+) {
+    signal address: UInt<32>
+    signal payload: UInt<32>
+    signal client: UInt<8>
+    signal pending: Bit
+    signal accept: Bit
+    let fabric = place DmaFabric<N, RR, L, D>(
+        clk: clk, rst: rst, start: start, channel: channel,
+        src: src, dst: dst, words: words, ready: ready, busy: busy, done: done,
+        req_valid: pending, req_ready: req_ready, req_id: client,
+        req_write: req_write, req_addr: address, req_data: payload,
+        rsp_ready: accept, rsp_valid: rsp_valid, rsp_id: rsp_id, rsp_data: rsp_data,
+    )
+}

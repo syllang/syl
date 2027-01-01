@@ -1,0 +1,10 @@
+// Two enables do not legalize two physical write ports.
+cell DoubleWriteTest(
+    clk: in Clock, en: in UInt<2>, addr: in [2] UInt<4>, data: in [2] UInt<32>,
+    q: out UInt<32>,
+) {
+    mem rows: [16] UInt<32>
+    mem_write(rows, clk, en[0], addr[0], data[0])
+    mem_write(rows, clk, en[1], addr[1], data[1])
+    q := rows[addr[0]]
+}

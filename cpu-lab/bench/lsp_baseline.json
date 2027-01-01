@@ -1,0 +1,17 @@
+{
+  "source": "examples/mvp/counter.syl",
+  "position": {"line": 40, "character": 17},
+  "definition": {"path": "examples/mvp/counter.syl", "line": 13},
+  "edits": {
+    "body_edit": {
+      "before": "value := count",
+      "after": "value := count\n    value := count",
+      "code": "E_MIDDLE_DUPLICATE_HARDWARE_DRIVER"
+    },
+    "signature_edit": {
+      "before": "enable: in Bit,",
+      "after": "enable: in MissingEnableKind,",
+      "code": "E_MIDDLE_UNKNOWN_TYPE"
+    }
+  }
+}

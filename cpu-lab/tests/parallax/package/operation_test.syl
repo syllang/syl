@@ -1,0 +1,4 @@
+// Pure R-type example. Addition wraps at 32 bits.
+cell SumInverted(lhs: in UInt<32>, rhs: in UInt<32>, value: out UInt<32>) {
+    value := lhs + (not rhs)
+}

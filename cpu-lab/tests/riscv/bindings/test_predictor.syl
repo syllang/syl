@@ -1,0 +1,16 @@
+// External example. Reuse the most recent taken destination across PCs.
+// This intentionally aliases targets, exercising wrong-path recovery.
+cell Predictor<X: nat, PREDICT: bool>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    p: in UInt<X>, sequential: in UInt<X>, advance: in Bit, control: in Bit, taken: in Bit,
+    resolved: in UInt<X>, invalidate: in Bit,
+    predict: out Bit, destination: out UInt<X>,
+) {
+    reg known: Bit reset(rst, 0)
+    reg saved: UInt<X> reset(rst, 0)
+    let train = advance and control and taken
+    next saved := select priority { train => resolved, default => saved, }
+    next known := (known or train) and not invalidate
+    if PREDICT { predict := known } else { predict := 0 }
+    destination := saved
+}

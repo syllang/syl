@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use syl_hir::{DefId, ExprId, LocalId};
 use syl_span::Span;
 
+pub mod assembly;
 mod builder;
 mod eval;
 mod integer;

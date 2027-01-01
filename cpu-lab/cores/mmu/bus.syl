@@ -1,0 +1,48 @@
+// Convert Mmu's held request to exactly one command and one response
+// on BusClient<64,64,8>. Narrow reads only expand in word-readable memory.
+cell MmuBus(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    mem_valid: in Bit, mem_store: in Bit, mem_addr: in UInt<64>,
+    mem_size: in UInt<2>, mem_wdata: in UInt<64>, expand_read: in Bit,
+    mem_ready: out Bit, mem_rdata: out UInt<64>, mem_error: out Bit, mem_retry: out Bit,
+    cmd_valid: out Bit, cmd_ready: in Bit, cmd_id: out UInt<8>, cmd_addr: out UInt<64>,
+    cmd_write: out Bit, cmd_data: out UInt<64>, cmd_mask: out UInt<8>,
+    rsp_valid: in Bit, rsp_ready: out Bit, rsp_id: in UInt<8>, rsp_data: in UInt<64>, rsp_err: in Bit,
+) {
+    reg busy: Bit reset(rst, 0)
+    reg id: UInt<8> reset(rst, 0)
+    signal lanes: UInt<8> := select priority {
+        mem_size eq 0 => 1,
+        mem_size eq 1 => 3,
+        mem_size eq 2 => 15,
+        default => 255,
+    }
+    signal shift: UInt<6> := zext<6>(mem_addr[2:0]) << 3
+    signal unaligned: Bit := select priority {
+        mem_size eq 0 => 0,
+        mem_size eq 1 => mem_addr[0],
+        mem_size eq 2 => mem_addr[1:0] != 0,
+        default => mem_addr[2:0] != 0,
+    }
+    signal issue: Bit := mem_valid and not busy and not rst
+    signal reject: Bit := issue and
+        (unaligned or (not mem_store and not expand_read and (mem_size != 3)))
+    signal offer: Bit := issue and not reject
+    signal start: Bit := offer and cmd_ready
+    signal waiting: Bit := busy and not rst
+    signal done: Bit := waiting and rsp_valid
+    next busy := start or (busy and not done)
+    next id := select priority { done => id + 1, default => id, }
+    cmd_valid := offer
+    cmd_write := mem_store
+    cmd_id := id
+    cmd_addr := mem_addr and not UInt<64>(7)
+    cmd_data := mem_wdata << shift
+    cmd_mask := lanes << mem_addr[2:0]
+    rsp_ready := waiting
+    mem_ready := done or reject
+    mem_rdata := rsp_data >> shift
+    mem_error := reject or (done and (rsp_err or (rsp_id != id)))
+    mem_retry := 0
+    assert(not waiting or mem_valid, "MmuBus lost its owning request")
+}

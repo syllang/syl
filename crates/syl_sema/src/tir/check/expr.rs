@@ -306,6 +306,12 @@ impl TypePhaseChecker {
         args: &[HirCallArg],
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
+        if BuiltinResolver::new(&self.hir, self.current_owner).resolve_call_callee(callee)
+            == Some(BuiltinIntrinsic::Update)
+        {
+            self.check_update(callee, args, errors)?;
+            return self.check_generator_args(args, errors);
+        }
         if let Some(result) = self.bit_call(self.current_owner()?, callee, args) {
             Self::record_recoverable(errors, result);
             if self.expr_name(callee).as_deref() == Some("mem_read_comb")
@@ -365,7 +371,9 @@ impl TypePhaseChecker {
                     BuiltinIntrinsic::MemWrite | BuiltinIntrinsic::MemReadSync => {
                         EirError::MemoryOpStatementOnly
                     }
-                    BuiltinIntrinsic::HighZ | BuiltinIntrinsic::Zero => unreachable!(),
+                    BuiltinIntrinsic::HighZ | BuiltinIntrinsic::Zero | BuiltinIntrinsic::Update => {
+                        unreachable!()
+                    }
                 };
                 errors.push(CompileError::lowering_at(error, callee.span()));
                 for arg in args {
@@ -406,6 +414,15 @@ impl TypePhaseChecker {
         args: &[HirCallArg],
         errors: &mut Vec<CompileError>,
     ) -> Result<(), CompileError> {
+        if BuiltinResolver::new(&self.hir, self.current_owner).resolve_call_callee(callee)
+            == Some(BuiltinIntrinsic::Update)
+        {
+            self.check_update(callee, args, errors)?;
+            for arg in args {
+                self.check_map_expr(&arg.value, errors)?;
+            }
+            return Ok(());
+        }
         if let Some(result) = self.bit_call(self.current_owner()?, callee, args) {
             Self::record_recoverable(errors, result);
             return self.check_generator_args(args, errors);
@@ -463,7 +480,9 @@ impl TypePhaseChecker {
                         BuiltinIntrinsic::MemWrite | BuiltinIntrinsic::MemReadSync => {
                             EirError::MemoryOpStatementOnly
                         }
-                        BuiltinIntrinsic::HighZ | BuiltinIntrinsic::Zero => unreachable!(),
+                        BuiltinIntrinsic::HighZ
+                        | BuiltinIntrinsic::Zero
+                        | BuiltinIntrinsic::Update => unreachable!(),
                     };
                     errors.push(CompileError::lowering_at(error, callee.span()));
                 } else {

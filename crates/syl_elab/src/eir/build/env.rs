@@ -1,6 +1,6 @@
 use crate::{
     const_eval::ConstValue,
-    eir::{EirExpansion, EirExpr, EirOrigin},
+    eir::{EirExpansion, EirExpr, EirItem, EirOrigin},
     mir::MirTypeRef,
     program::{ElabBlock, ElabStmt},
 };
@@ -60,6 +60,9 @@ pub(crate) struct Env {
     pub(crate) vars: HashMap<String, VarInfo>,
     pub(super) software_declarations: HashMap<String, Span>,
     pub(crate) type_replacements: HashMap<String, MirTypeRef>,
+    // Pairs of signal declarations and drives for computed update bases.
+    // Map expansions share their caller's statement, branches get a new list.
+    pub(super) update_bases: Rc<RefCell<Vec<(EirItem, EirItem)>>>,
     // Clones for generated branches share the enclosing module's numbering.
     labels: Rc<RefCell<HashMap<String, LabelSeries>>>,
     reserved: Rc<HashSet<String>>,
@@ -89,6 +92,23 @@ impl Env {
 
     pub(super) fn declare_memory_name(&mut self, name: &str) {
         Rc::make_mut(&mut self.captured_roots).insert(name.to_owned(), CapturedRoot::Memory);
+    }
+
+    pub(super) fn map_scope(&self, owner: DefId) -> Self {
+        Self {
+            update_bases: Rc::clone(&self.update_bases),
+            captured_roots: Rc::clone(&self.captured_roots),
+            labels: Rc::clone(&self.labels),
+            enclosing: self.enclosing.clone(),
+            reserved: Rc::clone(&self.reserved),
+            nested_names: Rc::clone(&self.nested_names),
+            expansion_stack: self.expansion_stack.clone(),
+            ..Self::with_owner(owner)
+        }
+    }
+
+    pub(super) fn update_label(&self) -> String {
+        self.allocate_label("syl_update", None, &self.nested_names)
     }
 
     pub(crate) fn with_owner(owner: DefId) -> Self {

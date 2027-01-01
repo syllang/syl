@@ -292,3 +292,206 @@ fn placement_completion_binds_positional_arguments_in_source_order() {
         }
     }
 }
+
+#[test]
+fn bundle_update_completion_and_rename_follow_the_base() {
+    use crate::AnalysisQueries;
+    let defs = "bundle Flags { fault: Bit, valid: Bit } bundle Row { flags: Flags, done: Bit } ";
+    for (body, wanted) in [
+        (
+            "map m(row: Row) -> Row = update(row, done: 1, $)",
+            vec!["flags"],
+        ),
+        (
+            "map m(row: Row) -> Row = update(row, flags.$)",
+            vec!["fault", "valid"],
+        ),
+        (
+            "map m(row: Row) -> Row = update(row, flags.valid: 1, flags.$)",
+            vec!["fault"],
+        ),
+    ] {
+        let input = format!("{defs}{body}");
+        let pos = position(&input, "$");
+        let (s, uri) = snapshot(&input.replace('$', ""));
+        let items = s.completions_at(&uri, pos).items;
+        assert_eq!(
+            items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
+            wanted,
+            "{body}"
+        );
+    }
+    let input =
+        format!("{defs}map m(row: Row, fault: Bit) -> Row = update(row, flags . fault: fault)");
+    let (s, uri) = snapshot(&input);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    for (decl, label) in [
+        ("fault: Bit, valid", "fault: fault"),
+        ("flags: Flags", "flags ."),
+    ] {
+        let refs = s.references_at(&uri, position(&input, decl), true);
+        assert_eq!(refs.len(), 2, "{refs:?}");
+        assert_eq!(refs, s.references_at(&uri, position(&input, label), true));
+        let edit = s
+            .rename_at(&uri, position(&input, label), "replacement")
+            .unwrap()
+            .unwrap();
+        assert_eq!(edit.changes.values().map(Vec::len).sum::<usize>(), 2);
+    }
+}
+
+#[test]
+fn assembly_endpoints_on_generic_placements_edit_port_and_call() {
+    use crate::AnalysisQueries;
+    let child = "cell Pass<W: nat>(x: in UInt<W>, y: out UInt<W>) { y := x }";
+    let top = "use child.Pass\n@assembly()\n@offer(k, stage.y)\n@request(k, result)\ncell Top(a: in UInt<8>, result: out UInt<8>) { signal b: UInt<8>\n let stage = place Pass<8>(x: a, y: b) }";
+    let (s, uris) = workspace(&[("child", child), ("top", top)]);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    let p = position(top, "y)");
+    let def = s.definition_at(&uris[1], p).unwrap();
+    assert_eq!(def.uri, uris[0]);
+    assert_eq!(def.range.start, position(child, "y: out"));
+    let edits = s.rename_at(&uris[1], p, "payload").unwrap().unwrap();
+    assert_eq!(edits.changes[&uris[0]].len(), 2);
+    assert_eq!(edits.changes[&uris[1]].len(), 2);
+    let completion = s.completions_at(&uris[1], p);
+    assert_eq!(
+        completion
+            .items
+            .iter()
+            .map(|i| i.label.as_str())
+            .collect::<Vec<_>>(),
+        ["y"]
+    );
+    let placement = position(top, "stage.y");
+    assert_eq!(
+        s.definition_at(&uris[1], placement).unwrap().range.start,
+        position(top, "stage =")
+    );
+    assert_eq!(s.references_at(&uris[1], placement, true).len(), 2);
+}
+
+#[test]
+fn assembly_endpoints_follow_positional_arguments_and_named_policies() {
+    use crate::AnalysisQueries;
+    let text = "struct Policy { capacity: nat, rank: nat }
+const shared = Policy { capacity: 1, rank: 0 }
+cell Pass(x: in Bit, y: out Bit) { y := x }
+@assembly()
+@offer(k, stage.y, shared)
+@request(k, result)
+cell Top(a: in Bit, result: out Bit) {
+    signal b: Bit
+    let stage = place Pass(a,b)
+}";
+    let (s, uri) = snapshot(text);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    for (needle, decl, count) in [("y, shared", "y: out", 3), ("shared)", "shared =", 2)] {
+        let p = position(text, needle);
+        let def = s.definition_at(&uri, p).unwrap();
+        assert_eq!(def.range.start, position(text, decl));
+        let edits = s.rename_at(&uri, p, "fresh").unwrap().unwrap();
+        assert_eq!(edits.changes[&uri].len(), count);
+    }
+}
+
+#[test]
+fn assembly_endpoints_follow_imported_predicate_references() {
+    use crate::AnalysisQueries;
+    let op = "map active(w: UInt<32>) -> Bit = (w and 0x7f) eq 0x0b";
+    let top = "use op.active
+@assembly()
+@partition(active, word, active, 1)
+@offer(k, valid)
+@request(k, matched)
+cell Top(word: in UInt<32>, matched: out Bit) { signal valid: Bit := custom(word) }
+map custom(w: UInt<32>) -> Bit = (w and 0x7f) eq 0x2b";
+    let (s, uris) = workspace(&[("op", op), ("top", top)]);
+    let p = position(top, "active, 1");
+    let def = s.definition_at(&uris[1], p).unwrap();
+    assert_eq!(def.uri, uris[0]);
+    assert_eq!(def.range.start, position(op, "active("));
+    let edits = s.rename_at(&uris[1], p, "renamed").unwrap().unwrap();
+    assert_eq!(edits.changes[&uris[0]].len(), 1);
+    assert_eq!(edits.changes[&uris[1]].len(), 2);
+    assert_eq!(edits.changes[&uris[1]][1].range.start, p);
+    let port = position(top, "word, active");
+    assert_eq!(
+        s.definition_at(&uris[1], port).unwrap().range.start,
+        position(top, "word: in")
+    );
+    assert_eq!(s.references_at(&uris[1], port, true).len(), 3);
+}
+
+#[test]
+fn update_labels_instantiate_generic_fields_in_maps_and_cells() {
+    use crate::AnalysisQueries;
+    let source = "bundle Flags { ready: Bit, fault: Bit }
+bundle Entry<W: nat, X> { tag: UInt<W>, flags: X }
+map changed<W: nat>(v: Entry<W, Flags>) -> Entry<W, Flags> =
+    update(v, flags.ready: v.flags.fault, flags.fault: v.flags.ready)
+cell T<W: nat>(v: in Entry<W, Flags>) -> result: Entry<W, Flags> {
+    result := update(changed<W>(v), flags.ready: 1, flags.fault: 0)
+}";
+    let (s, uri) = snapshot(source);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    let declaration = position(source, "ready: Bit");
+    let refs = s.references_at(&uri, declaration, true);
+    assert_eq!(refs.len(), 4, "{refs:?}");
+    for marker in ["ready: v.flags", "ready: 1"] {
+        let label = position(source, marker);
+        assert_eq!(
+            s.definition_at(&uri, label).unwrap().range.start,
+            declaration
+        );
+        assert_eq!(s.references_at(&uri, label, true), refs);
+        let rename = s.rename_at(&uri, label, "accepted").unwrap().unwrap();
+        assert_eq!(rename.changes.values().map(Vec::len).sum::<usize>(), 4);
+        let items = s.completions_at(&uri, label).items;
+        assert_eq!(
+            items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
+            ["ready"]
+        );
+    }
+}
+
+#[test]
+fn assembly_port_and_bundle_update_with_the_same_name_have_separate_edits() {
+    use crate::AnalysisQueries;
+    let child = r#"
+        bundle Row { done: Bit }
+        cell Complete(data: in Row, done: out Row) {
+            done := update(data, done: 1)
+        }
+    "#;
+    let root = r#"
+        use child.Row
+        use child.Complete
+        @assembly()
+        @offer(done, unit.done)
+        @request(done, result)
+        cell Top(data: in Row, result: out Row) {
+            signal updated: Row
+            let unit = place Complete(data: data, done: updated)
+        }
+    "#;
+    let (s, uris) = workspace(&[("child", child), ("root", root)]);
+    assert!(s.diagnostics().is_empty(), "{:?}", s.diagnostics());
+    let arg = position(child, "done: 1");
+    let port = position(root, "done)");
+    let field = s.definition_at(&uris[0], arg).unwrap();
+    let output = s.definition_at(&uris[1], port).unwrap();
+    assert_eq!(field.range.start, position(child, "done: Bit"));
+    assert_eq!(output.range.start, position(child, "done: out"));
+    let field_edit = s.rename_at(&uris[0], arg, "flag").unwrap().unwrap();
+    assert_eq!(field_edit.changes.len(), 1);
+    assert_eq!(field_edit.changes[&uris[0]].len(), 2);
+    let port_edit = s.rename_at(&uris[1], port, "payload").unwrap().unwrap();
+    assert_eq!(port_edit.changes[&uris[0]].len(), 2);
+    let mut positions = port_edit.changes[&uris[1]]
+        .iter()
+        .map(|e| e.range.start)
+        .collect::<Vec<_>>();
+    positions.sort_by_key(|p| (p.line, p.character));
+    assert_eq!(positions, [port, position(root, "done: updated")]);
+}

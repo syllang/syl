@@ -1,0 +1,94 @@
+// Address compare in four-byte units. The first entry that touches even one
+// byte owns the *whole* access. A partial match fails even for unlocked M.
+cell PmpRegion(
+    cfg: in UInt<8>, bound: in UInt<54>, prev: in UInt<54>,
+    first: in UInt<54>, last: in UInt<54>, machine: in Bit, access: in UInt<3>,
+    hit: out Bit, pass: out Bit,
+) {
+    signal tor: Bit := cfg[4:3] eq 1
+    // Flipping trailing ones plus the adjacent zero gives the NAPOT mask.
+    signal wildcard: UInt<54> := select priority {
+        cfg[4:3] eq 3 => bound xor (bound + 1), default => 0,
+    }
+    signal lo: UInt<54> := select priority {
+        tor => prev, default => bound and not wildcard,
+    }
+    signal hi: UInt<54> := select priority {
+        tor => bound - 1, default => bound or wildcard,
+    }
+    signal enabled: Bit := cfg[4] or (tor and (bound > prev))
+    hit := enabled and (last >= lo) and (first <= hi)
+    pass := (first >= lo) and (last <= hi) and
+        ((machine and not cfg[7]) or ((access and cfg[2:0]) eq access))
+}
+
+cell Pmp(
+    pmpcfg: in UInt<128>, pmpaddr: in UInt<864>,
+    mode: in UInt<2>, addr: in UInt<56>, size: in UInt<3>, access: in UInt<3>,
+    allow: out Bit,
+) {
+    signal last: UInt<57> := zext<57>(addr) + (UInt<57>(1) << size) - 1
+    signal hits: UInt<16>
+    signal passes: UInt<16>
+    signal prior: UInt<864> := pmpaddr << 54
+    let checks = for i in 0..16 {
+        place PmpRegion(
+            cfg: truncate<8>(pmpcfg >> (8*i)), bound: truncate<54>(pmpaddr >> (54*i)),
+            prev: truncate<54>(prior >> (54*i)),
+            first: addr[55:2], last: last[55:2], machine: mode eq 3, access: access,
+            hit: hits[i], pass: passes[i],
+        )
+    }
+    signal winner: UInt<16> := hits and (UInt<16>(0) - hits)
+    allow := not last[56] and (((hits eq 0) and (mode eq 3)) or ((winner and passes) != 0))
+}
+
+// Sixteen independent locks. A locked TOR entry also locks its predecessor's
+// address, regardless of that predecessor's own address matching mode.
+cell PmpCsrs<X: nat = 64>(
+    clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+    csr: in UInt<12>, write: in Bit, value: in UInt<64>,
+    legal: out Bit, data: out UInt<64>,
+    cfg: out UInt<128>, addrs: out UInt<864>,
+) {
+    reg controls: [16] UInt<8> reset(rst, zero())
+    reg bounds: [16] UInt<54> reset(rst, zero())
+    signal fresh: [16] UInt<8>
+    signal updated: [16] UInt<54>
+    signal packed_cfg: UInt<128> := as_uint(pack(controls))
+    cfg := packed_cfg
+    addrs := as_uint(pack(bounds))
+    signal above: UInt<128> := packed_cfg >> 8
+    signal cfg_hit: Bit
+    signal byte_offset: UInt<7> := zext<7>(csr[1:0]) << 5
+    if X == 64 {
+        cfg_hit := (csr eq 0x3a0) or (csr eq 0x3a2)
+    } else {
+        cfg_hit := csr[11:2] eq 0xe8
+    }
+    signal addr_hit: Bit := csr[11:4] eq 0x3b
+    legal := cfg_hit or addr_hit
+    data := select priority {
+        cfg_hit => truncate<64>(packed_cfg >> byte_offset),
+        default => zext<64>(bounds[csr[3:0]]),
+    }
+    signal incoming: UInt<128> := zext<128>(value) << byte_offset
+    for i in 0..16 {
+        signal current: UInt<8> := controls[i]
+        signal top: UInt<8> := truncate<8>(above >> (8*i))
+        signal new_cfg: UInt<8> := truncate<8>(incoming >> (8*i))
+        signal addr_locked: Bit := current[7] or (top[7] and (top[4:3] eq 1))
+        signal update_byte: Bit := csr eq UInt<12>(928 + (i / (X/8)) * (X/32))
+        fresh[i] := select priority {
+            write and update_byte and not current[7] and ((new_cfg and 3) eq 2) => new_cfg and 0x9d,
+            write and update_byte and not current[7] => new_cfg and 0x9f,
+            default => current,
+        }
+        updated[i] := select priority {
+            write and (csr eq UInt<12>(944+i)) and not addr_locked => value[53:0],
+            default => bounds[i],
+        }
+    }
+    next controls := fresh
+    next bounds := updated
+}

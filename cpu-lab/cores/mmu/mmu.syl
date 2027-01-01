@@ -1,0 +1,225 @@
+// One CPU transaction occupies the port until ready. Permission checks run
+// on every TLB lookup, including hits after SUM/MXR or privilege changes.
+map permits(p: UInt<8>, op: UInt<3>, priv: UInt<2>, mxr: Bit, sum: Bit) -> Bit =
+    p[6] and
+    ((p[4] and ((priv eq 0) or (sum and (op != 0)))) or
+     (not p[4] and (priv eq 1))) and
+    select priority {
+        op eq 0 => p[3],
+        op eq 1 => p[1] or (mxr and p[3]),
+        default => p[2] and p[7],
+    }
+
+map byte_mask(size: UInt<2>) -> UInt<64> =
+    select priority {
+        size eq 0 => 0xff,
+        size eq 1 => 0xffff,
+        size eq 2 => UInt<64>(0xffffffff),
+        default => not UInt<64>(0),
+    }
+
+cell Mmu(
+ clk: in Clock, rst: in Reset<Sync, ActiveHigh>,
+ valid: in Bit, op: in UInt<3>, va: in UInt<64>, size: in UInt<2>, wdata: in UInt<64>,
+ rv32: in Bit, satp: in UInt<64>, priv: in UInt<2>, mxr: in Bit, sum: in Bit,
+ ready: out Bit, rdata: out UInt<64>, page_fault: out Bit, access_fault: out Bit,
+ check_pa: out UInt<64>, check_size: out UInt<2>, ptw: out Bit, deny: in Bit, uncached: in Bit,
+ mem_valid: out Bit, mem_store: out Bit, mem_addr: out UInt<64>, mem_size: out UInt<2>, mem_wdata: out UInt<64>,
+ mem_ready: in Bit, mem_rdata: in UInt<64>, mem_error: in Bit, mem_retry: in Bit,
+ tlb_hit: out Bit, cache_hit: out Bit, writeback: out Bit
+) {
+    // Phase 0 translate / 1 walk / 2 probe / 3 refill / 4 clean.
+    reg phase: UInt<3> reset(rst, 0)
+    reg missed: Bit reset(rst, 0)
+    reg pa: UInt<64> reset(rst, 0)
+    reg table_ppn: UInt<44> reset(rst, 0)
+    reg level: UInt<2> reset(rst, 0)
+    reg sweep: UInt<4> reset(rst, 0)
+    signal start: Bit := valid and (phase eq 0) and not rst
+    signal walk: Bit := (phase eq 1) and not rst
+    signal probe: Bit := (phase eq 2) and not rst
+    signal refill: Bit := (phase eq 3) and not rst
+    signal clean: Bit := (phase eq 4) and not rst
+    signal flush: Bit := start and (op eq 3)
+    signal fence: Bit := start and (op eq 4)
+    signal instr: Bit := op eq 0
+    signal store: Bit := op eq 2
+    signal check_only: Bit := op eq 6
+    signal bad_op: Bit := start and (op eq 7)
+    signal translate: Bit := start and not (flush or fence or bad_op)
+    signal bypass: Bit := (priv eq 3) or (rv32 and not satp[31]) or
+        (not rv32 and (satp[63:60] eq 0))
+    signal malformed: Bit := not rv32 and ((satp[63:60] != 8) or
+        (sext<64>(va[38:0]) != va))
+    signal vpn: UInt<27> := va[38:12]
+    signal root: UInt<44> := select priority {
+        rv32 => zext<44>(satp[21:0]), default => satp[43:0],
+    }
+
+    // Cache one 4 KiB translation per slot, even for superpages. Full
+    // satp tags also protect translations when the same ASID is recycled.
+    mem t_context: [8] UInt<64>
+    mem t_vpn: [8] UInt<27>
+    mem t_pa: [8] UInt<44>
+    mem t_flags: [8] UInt<8>
+    reg present: UInt<8> reset(rst, 0)
+    signal ti: UInt<3> := vpn[2:0]
+    signal found: Bit := present[ti] and (t_context[ti] eq satp) and (t_vpn[ti] eq vpn)
+    signal cached_pa: UInt<64> := (zext<64>(t_pa[ti]) << 12) or zext<64>(va[11:0])
+    signal lookup: Bit := translate and not bypass
+    signal hit: Bit := lookup and not malformed and found
+    signal miss: Bit := lookup and not malformed and not found
+    signal t_fault: Bit := lookup and (malformed or
+        (found and not permits(t_flags[ti], op, priv, mxr, sum)))
+    tlb_hit := hit
+
+    signal index: UInt<10> := select priority {
+        rv32 and (level eq 1) => va[31:22],
+        rv32 => va[21:12],
+        level eq 2 => zext<10>(va[38:30]),
+        level eq 1 => zext<10>(va[29:21]),
+        default => zext<10>(va[20:12]),
+    }
+    signal ofs: UInt<64> := select priority {
+        rv32 => zext<64>(index) << 2, default => zext<64>(index) << 3,
+    }
+    signal pte_addr: UInt<64> := (zext<64>(table_ppn) << 12) or ofs
+    signal addr: UInt<64> := select priority { walk => pte_addr, default => pa, }
+    signal width: UInt<2> := select priority {
+        walk and rv32 => 2, walk => 3, default => size,
+    }
+    ptw := walk
+    check_pa := addr
+    check_size := width
+
+    // Separate direct-mapped physical I and D arrays. Forward dirty
+    // page-table writes directly to the walker without doing bus reads.
+    mem itag: [16] UInt<57>
+    mem idata: [16] UInt<64>
+    mem dtag: [16] UInt<57>
+    mem ddata: [16] UInt<64>
+    reg iv: UInt<16> reset(rst, 0)
+    reg dv: UInt<16> reset(rst, 0)
+    reg dirty: UInt<16> reset(rst, 0)
+    signal ci: UInt<4> := select priority { clean => sweep, default => addr[6:3], }
+    signal tag: UInt<57> := addr[63:7]
+    signal line_bit: UInt<16> := UInt<16>(1) << ci
+    signal ih: Bit := iv[ci] and (itag[ci] eq tag)
+    signal dh: Bit := dv[ci] and (dtag[ci] eq tag)
+    signal local_hit: Bit := (instr and ih) or (not instr and dh)
+    signal cached: Bit := probe and not deny and not uncached and not check_only
+    signal fast: Bit := cached and local_hit
+    signal slow: Bit := cached and not local_hit
+    signal forward_i: Bit := slow and instr and dh
+    signal direct: Bit := probe and not deny and uncached and not check_only
+    signal evict: Bit := (clean or (slow and not instr)) and dirty[ci]
+    signal victim: UInt<64> := (zext<64>(dtag[ci]) << 7) or (zext<64>(ci) << 3)
+    signal walk_read: Bit := walk and not deny and not dh
+    signal request: Bit := evict or walk_read or refill or direct
+    signal response: Bit := request and mem_ready and not mem_retry
+    signal failed: Bit := response and mem_error
+    signal ok: Bit := response and not mem_error
+    signal denied: Bit := (probe or walk) and deny
+    signal clean_step: Bit := clean and (not evict or ok)
+    signal clean_done: Bit := clean_step and (sweep eq 15)
+    signal replacing: Bit := slow and not forward_i and (not evict or ok)
+    signal allocated: Bit := refill and ok
+    cache_hit := fast and not missed
+    next missed := select priority { start => 0, slow => 1, default => missed, }
+    writeback := evict
+    mem_valid := request
+    mem_store := evict or (direct and store)
+    mem_addr := select priority {
+        evict => victim, refill => addr and not UInt<64>(7), default => addr,
+    }
+    mem_size := select priority { evict or refill => 3, default => width, }
+    mem_wdata := select priority { evict => ddata[ci], default => wdata, }
+
+    // Svade: an unaccessed or undirtied page raises a page fault. Non-leaf
+    // U/A/D and unsupported high PTE bits are reserved. RSW is ignored.
+    signal walked: Bit := walk and not deny and (dh or ok)
+    signal shift: UInt<6> := zext<6>(addr[2:0]) << 3
+    signal shifted: UInt<64> := ddata[ci] >> shift
+    signal raw: UInt<64> := select priority { dh => shifted, default => mem_rdata, }
+    signal pte: UInt<64> := select priority {
+        rv32 => zext<64>(raw[31:0]), default => raw,
+    }
+    signal ppn: UInt<44> := pte[53:10]
+    signal leaf: Bit := pte[1] or pte[3]
+    signal misaligned: Bit := select priority {
+        level eq 2 => ppn[17:0] != 0,
+        (level eq 1) and rv32 => ppn[9:0] != 0,
+        level eq 1 => ppn[8:0] != 0,
+        default => 0,
+    }
+    signal invalid: Bit := not pte[0] or (pte[2] and not pte[1]) or
+        (pte[63:54] != 0) or
+        (not leaf and ((level eq 0) or pte[4] or pte[6] or pte[7])) or
+        (leaf and (misaligned or not permits(pte[7:0], op, priv, mxr, sum)))
+    signal install: Bit := walked and leaf and not invalid
+    signal descend: Bit := walked and not leaf and not invalid
+    signal offset: UInt<64> := select priority {
+        level eq 2 => zext<64>(va[29:0]),
+        (level eq 1) and rv32 => zext<64>(va[21:0]),
+        level eq 1 => zext<64>(va[20:0]),
+        default => zext<64>(va[11:0]),
+    }
+    signal resolved: UInt<64> := (zext<64>(ppn) << 12) or offset
+    next table_ppn := select priority { miss => root, descend => ppn, default => table_ppn, }
+    next level := select priority {
+        miss and rv32 => 1, miss => 2, descend => level - 1, default => level,
+    }
+    next pa := select priority {
+        translate and bypass => va, hit => cached_pa, install => resolved, default => pa,
+    }
+    mem_write(t_context, clk, install, ti, satp)
+    mem_write(t_vpn, clk, install, ti, vpn)
+    mem_write(t_pa, clk, install, ti, resolved[55:12])
+    mem_write(t_flags, clk, install, ti, pte[7:0])
+    next present := select priority {
+        flush => 0, install => present or (UInt<8>(1) << ti), default => present,
+    }
+
+    signal mask: UInt<64> := byte_mask(size)
+    signal merge: UInt<64> := (ddata[ci] and not (mask << shift)) or ((wdata and mask) << shift)
+    signal update: Bit := fast and store
+    signal fill_d: Bit := allocated and not instr
+    signal fill_i: Bit := (allocated and instr) or forward_i
+    signal new_i: UInt<64> := select priority { forward_i => ddata[ci], default => mem_rdata, }
+    signal new_d: UInt<64> := select priority { update => merge, default => mem_rdata, }
+    mem_write(itag, clk, fill_i, ci, tag)
+    mem_write(idata, clk, fill_i, ci, new_i)
+    mem_write(dtag, clk, fill_d, ci, tag)
+    mem_write(ddata, clk, fill_d or update, ci, new_d)
+    next iv := select priority { fence => 0, fill_i => iv or line_bit, default => iv, }
+    next dv := select priority { clean_step => dv and not line_bit, fill_d => dv or line_bit, default => dv, }
+    next dirty := select priority {
+        update => dirty or line_bit,
+        evict and ok => dirty and not line_bit,
+        default => dirty,
+    }
+    next sweep := select priority { fence => 0, clean_step => sweep + 1, default => sweep, }
+
+    signal fault: Bit := t_fault or (walked and invalid)
+    signal error: Bit := failed or denied or bad_op
+    signal done: Bit := fault or error or flush or clean_done or
+        (direct and ok) or fast or (probe and check_only)
+    signal result: UInt<64> := select priority {
+        direct => mem_rdata, instr => idata[ci] >> shift, default => shifted,
+    }
+    ready := done
+    access_fault := error
+    page_fault := fault
+    rdata := result and mask
+    next phase := select priority {
+        done => 0,
+        fence => 4,
+        miss => 1,
+        translate or install or allocated => 2,
+        replacing => 3,
+        default => phase,
+    }
+
+    assert(not ((phase != 0) and not valid and not rst), "dropped MMU request")
+    assert((dirty and not dv) eq 0, "invalid dirty cache line")
+}

@@ -1,0 +1,11 @@
+use extensions.fx.add4
+use extensions.fx.is_add4
+
+// Default two-read, one-write custom integer slot on each physical lane.
+cell Extension<X: nat, ENABLE: bool, LANE: nat>(
+    ins: in UInt<32>, a: in UInt<X>, b: in UInt<X>,
+    legal: out Bit, value: out UInt<X>,
+) {
+    if ENABLE { legal := is_add4(ins) } else { legal := 0 }
+    value := zext<X>(add4(a[31:0], b[31:0]))
+}
