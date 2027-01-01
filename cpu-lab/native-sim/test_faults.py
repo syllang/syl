@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 
@@ -25,9 +26,9 @@ def fault_build(root):
     text = board.read_text()
     replacements = {
         'let ticks = tick_count;': '''let fault = std::env::var("TEST_FAULT").unwrap_or_default();
-        let ticks = tick_count + u64::from(fault == "timer" && cycle >= 65539);''',
+        let ticks = tick_count + u64::from(!s.has_aot_batch() && fault == "timer" && cycle >= 65539);''',
         'let (value, error) = board.respond(a, ticks);': '''let (value, error) = board.respond(a, ticks);
-            let value = value ^ u64::from(fault == "read" && !a.store && a.addr == BASE);''',
+            let value = value ^ u64::from(!s.has_aot_batch() && fault == "read" && !a.store && a.addr == BASE);''',
         'board.commit(a);': '''board.commit(a);
                 if fault == "duplicate" && a.addr == 0x1000_0000 {board.commit(a);}''',
     }
@@ -36,20 +37,26 @@ def fault_build(root):
         text = text.replace(line, replacement)
     board.write_text(text)
 
-    # Also inject corresponding TEST_FAULT hooks into the isolated mutant's
-    # fused C kernel (`syl_run_v1`) and `run_batch_v1` entry so the fused suite
-    # exercises timer and DRAM read faults directly inside C.
+    # Inject TEST_FAULT hooks and C-batch fast-edge witness logging ONLY into
+    # the isolated mutant's fused C kernel (`syl_run_v1`) and `run_batch_v1`
+    # entry. In fused mode (`s.has_aot_batch()`), `read` and `timer` faults are
+    # injected solely inside C `syl_run_core` (never scalar fallback).
     step_rs = src / 'crates/syl_sim/src/jit_cpu/step.rs'
     step_text = step_rs.read_text()
-    step_anchor = '        io[23] = u64::MAX;'
-    step_repl = '''        io[23] = u64::MAX;
+    step_replacements = {
+        '        io[23] = u64::MAX;': '''        io[23] = u64::MAX;
         io[25] = match std::env::var("TEST_FAULT").unwrap_or_default().as_str() {
             "timer" => 1,
             "read" => 2,
             _ => 0,
-        };'''
-    require(step_text.count(step_anchor) == 1, 'step.rs fault anchor changed')
-    step_rs.write_text(step_text.replace(step_anchor, step_repl))
+        };''',
+        '        let done = io[3];': '''        let done = io[3];
+        eprintln!("batch_witness start={} done={} rc={} fault_mask={}", io[2], done, rc, io[26]);''',
+    }
+    for anchor, repl in step_replacements.items():
+        require(step_text.count(anchor) == 1, f'step.rs fault anchor changed: {anchor}')
+        step_text = step_text.replace(anchor, repl)
+    step_rs.write_text(step_text)
 
     batch_rs = src / 'crates/syl_sim/src/jit_cpu/step/aot/batch.rs'
     batch_text = batch_rs.read_text()
@@ -60,6 +67,8 @@ def fault_build(root):
             'writeln!(out, "        const U ticks=tick_q + (U)(fault == 1 && c >= 65539ULL);").unwrap();',
         '"        const U response=valid ? (store ? 0 : syl_ram_get(ram, off, len, n)) : cur_rdata;"':
             '"        const U response=valid ? (store ? 0 : syl_ram_get(ram, off, len, n) ^ (U)(fault == 2 && !store && !off)) : cur_rdata;"',
+        '"        cur_ticks=ticks; cur_irq=irq; cur_rdata=response; cur_err=error;"':
+            '"        io[26] |= (U)(fault == 1 && c == 65539ULL) | ((U)(fault == 2 && valid && !store && !off) << 1); cur_ticks=ticks; cur_irq=irq; cur_rdata=response; cur_err=error;"',
     }
     for line, replacement in batch_replacements.items():
         require(batch_text.count(line) == 1, f'batch.rs fault anchor changed: {line}')
@@ -199,6 +208,46 @@ def check_native_summaries(root, engine, phase, expected_count):
             f'{root}: expected {expected_count} native summaries, got {count}')
 
 
+def check_fused_witness(root, expected_count):
+    pat = re.compile(r'^batch_witness start=(\d+) done=(\d+) rc=(\d+) fault_mask=(\d+)$', re.M)
+    count = 0
+    for path in sorted(root.rglob('summary.json')):
+        s = json.loads(path.read_text())
+        if s['engine'] == 'verilator':
+            continue
+        count += 1
+        case_dir = path.parent
+        name = case_dir.parent.name.split('-')[-1]
+        stderr_text = (case_dir / 'stderr.log').read_text()
+        rows = [tuple(map(int, m)) for m in pat.findall(stderr_text)]
+        require(bool(rows), f'{case_dir}: missing C batch_witness lines (fell back to scalar?)')
+        runs = []
+        fast = slow = flags = 0
+        for start, done, rc, mask in rows:
+            if start == 4 and (fast + slow) > 0:
+                runs.append((4 + fast + slow, fast, slow, flags))
+                fast = slow = flags = 0
+            require(start == 4 + fast + slow,
+                    f'{case_dir}: witness gap start={start} expected={4 + fast + slow}')
+            require(rc in (0, 1, 4), f'{case_dir}: unexpected batch rc={rc}')
+            fast += done
+            slow += int(rc == 1)
+            flags |= mask
+        runs.append((4 + fast + slow, fast, slow, flags))
+        expected_runs = 1 + int(s['mode'] == 'hot')
+        require(len(runs) == expected_runs and all(r == runs[0] for r in runs),
+                f'{case_dir}: inconsistent fused witness runs={runs}')
+        total_cycles, fast_edges, _, fault_mask = runs[0]
+        require(fast_edges > 0, f'{case_dir}: zero C-batch fast edges')
+        require(total_cycles == s['cycles'],
+                f'{case_dir}: 4+fast+slow={total_cycles} != cycles={s["cycles"]}')
+        expected_mask = {'timer': 1, 'read': 2}.get(name, 0)
+        require(fault_mask == expected_mask,
+                f'{case_dir}: fault_mask={fault_mask} expected={expected_mask} for {name}')
+    require(count == expected_count,
+            f'{root}: expected {expected_count} fused witness summaries, got {count}')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('cpu_lab', type=Path)
@@ -245,6 +294,8 @@ def main():
                                  ('truncate', tiny)]:
                 exercise(suite_root / f'{key}-{name}', images, cmds, name, base_env=base_env)
         check_native_summaries(suite_root, engine, phase, 24)
+        if suite_name == 'aot-full-fused':
+            check_fused_witness(suite_root, 24)
         print(f'{suite_name}: verified 24 native summaries ({engine}/{phase})', flush=True)
 
 
