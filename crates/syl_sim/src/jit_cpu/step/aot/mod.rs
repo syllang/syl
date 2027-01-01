@@ -1,5 +1,6 @@
 //! Opt-in Linux experiment. The cache is an executable trust boundary, like
 //! Cargo's target directory. Only use a process-owner-private local directory.
+pub(super) mod batch;
 #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
 mod cone;
 mod edge_opt;
@@ -11,7 +12,7 @@ use super::{FastOp, Phase, RuntimeError, liveness};
 use crate::FastProgram;
 use sha2::{Digest, Sha256};
 use std::{
-    ffi::{CStr, CString},
+    ffi::{CStr, CString, c_void},
     fs,
     os::unix::fs::MetadataExt,
     path::Path,
@@ -34,6 +35,8 @@ const FLAGS: &[&str] = &[
     "-shared",
     "-fno-plt",
     "-fno-semantic-interposition",
+    "-fno-stack-protector",
+    "-nostdlib",
     "-fvisibility=hidden",
     "-o",
     "model.so",
@@ -55,26 +58,242 @@ fn output(command: &mut Command) -> Result<String, RuntimeError> {
     String::from_utf8(result.stdout).map_err(invalid)
 }
 
-pub(super) struct Library(*mut libc::c_void);
+const THP_SLAB_SIZE: usize = 2 << 20;
+
+struct ThpSlab {
+    ptr: *mut c_void,
+    base_vaddr: usize,
+    max_end: usize,
+    dli_fbase: usize,
+}
+
+fn read_u16_le(bytes: &[u8], off: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(bytes.get(off..off + 2)?.try_into().ok()?))
+}
+
+fn read_u32_le(bytes: &[u8], off: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(off..off + 4)?.try_into().ok()?))
+}
+
+fn read_u64_le(bytes: &[u8], off: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(bytes.get(off..off + 8)?.try_into().ok()?))
+}
+
+fn read_i64_le(bytes: &[u8], off: usize) -> Option<i64> {
+    Some(i64::from_le_bytes(bytes.get(off..off + 8)?.try_into().ok()?))
+}
+
+/// Attempt to copy a relocation-free shared object into a single 2 MiB-aligned
+/// anonymous THP executable slab so physical hugepages eliminate 4KB L1I UTAG
+/// aliasing and ITLB misses. Returns `None` to fall back cleanly to `dlopen`.
+fn try_map_thp_slab(handle: *mut c_void, object: &[u8]) -> Option<ThpSlab> {
+    if object.len() < 64 || &object[0..4] != b"\x7fELF" || object[4] != 2 || object[5] != 1 {
+        return None;
+    }
+    let e_phoff = read_u64_le(object, 32)? as usize;
+    let e_shoff = read_u64_le(object, 40)? as usize;
+    let e_phentsize = read_u16_le(object, 54)? as usize;
+    let e_phnum = read_u16_le(object, 56)? as usize;
+    let e_shentsize = read_u16_le(object, 58)? as usize;
+    let e_shnum = read_u16_le(object, 60)? as usize;
+    if e_phentsize != 56 || e_phnum == 0 {
+        return None;
+    }
+
+    // Reject if any relocation section exists.
+    if e_shoff != 0 && e_shnum > 0 {
+        if e_shentsize != 64 {
+            return None;
+        }
+        for idx in 0..e_shnum {
+            let off = e_shoff.checked_add(idx.checked_mul(e_shentsize)?)?;
+            let sh_type = read_u32_le(object, off + 4)?;
+            let sh_size = read_u64_le(object, off + 32)?;
+            // SHT_RELA=4, SHT_REL=9, SHT_RELR=19
+            if matches!(sh_type, 4 | 9 | 19) && sh_size > 0 {
+                return None;
+            }
+        }
+    }
+
+    let mut loads = Vec::new();
+    for idx in 0..e_phnum {
+        let off = e_phoff.checked_add(idx.checked_mul(e_phentsize)?)?;
+        let p_type = read_u32_le(object, off)?;
+        let p_offset = read_u64_le(object, off + 8)? as usize;
+        let p_vaddr = read_u64_le(object, off + 16)? as usize;
+        let p_filesz = read_u64_le(object, off + 32)? as usize;
+        let p_memsz = read_u64_le(object, off + 40)? as usize;
+        match p_type {
+            // PT_LOAD
+            1 => {
+                if p_filesz > p_memsz {
+                    return None;
+                }
+                let file_end = p_offset.checked_add(p_filesz)?;
+                if file_end > object.len() {
+                    return None;
+                }
+                let vaddr_end = p_vaddr.checked_add(p_memsz)?;
+                loads.push((p_offset, p_vaddr, p_filesz, vaddr_end));
+            }
+            // PT_DYNAMIC
+            2 => {
+                let dyn_end = p_offset.checked_add(p_filesz)?;
+                if dyn_end > object.len() {
+                    return None;
+                }
+                let mut cur = p_offset;
+                while cur.checked_add(16)? <= dyn_end {
+                    let d_tag = read_i64_le(object, cur)?;
+                    if d_tag == 0 {
+                        break;
+                    }
+                    // Reject DT_RELA(7), DT_INIT(12), DT_REL(17), DT_JMPREL(23),
+                    // DT_INIT_ARRAY(25), DT_RELR(36).
+                    if matches!(d_tag, 7 | 12 | 17 | 23 | 25 | 36) {
+                        return None;
+                    }
+                    cur += 16;
+                }
+            }
+            _ => {}
+        }
+    }
+    if loads.is_empty() {
+        return None;
+    }
+
+    let base_vaddr = loads.iter().map(|&(_, v, _, _)| v).min()? & !4095usize;
+    let max_end = loads.iter().map(|&(_, _, _, e)| e).max()?;
+    if max_end.checked_sub(base_vaddr)? > THP_SLAB_SIZE {
+        return None;
+    }
+
+    // Resolve load bias via dladdr on syl_full.
+    // SAFETY: valid dlopen handle and static NUL-terminated symbol.
+    let probe_sym = unsafe { libc::dlsym(handle, c"syl_full".as_ptr()) };
+    if probe_sym.is_null() {
+        return None;
+    }
+    let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
+    // SAFETY: probe_sym is a valid symbol address in handle.
+    if unsafe { libc::dladdr(probe_sym, &mut info) } == 0 || info.dli_fbase.is_null() {
+        return None;
+    }
+    let dli_fbase = info.dli_fbase as usize;
+    let probe_vaddr = (probe_sym as usize).checked_sub(dli_fbase)?;
+    if probe_vaddr < base_vaddr || probe_vaddr >= max_end {
+        return None;
+    }
+
+    // Allocate 4 MiB anonymous RW region and trim to an exact 2 MiB-aligned 2 MiB slab.
+    // SAFETY: standard anonymous private mmap.
+    let raw = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            THP_SLAB_SIZE * 2,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
+    if raw == libc::MAP_FAILED {
+        return None;
+    }
+    let raw_addr = raw as usize;
+    let aligned_addr = (raw_addr + THP_SLAB_SIZE - 1) & !(THP_SLAB_SIZE - 1);
+    let lead = aligned_addr - raw_addr;
+    let trail = (raw_addr + THP_SLAB_SIZE * 2) - (aligned_addr + THP_SLAB_SIZE);
+    // SAFETY: trimming disjoint leading/trailing page-aligned subranges of `raw`.
+    unsafe {
+        if lead > 0 {
+            libc::munmap(raw, lead);
+        }
+        if trail > 0 {
+            libc::munmap((aligned_addr + THP_SLAB_SIZE) as *mut c_void, trail);
+        }
+    }
+    let slab = aligned_addr as *mut c_void;
+    // SAFETY: valid 2 MiB-aligned anonymous mapping.
+    unsafe {
+        libc::madvise(slab, THP_SLAB_SIZE, libc::MADV_HUGEPAGE);
+    }
+    for (p_offset, p_vaddr, p_filesz, _) in loads {
+        if p_filesz == 0 {
+            continue;
+        }
+        let dst_off = p_vaddr - base_vaddr;
+        // SAFETY: `dst_off + p_filesz <= THP_SLAB_SIZE` and `p_offset + p_filesz <= object.len()`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                object.as_ptr().add(p_offset),
+                (slab as *mut u8).add(dst_off),
+                p_filesz,
+            );
+        }
+    }
+    // SAFETY: slab is valid, 2 MiB-aligned, and contains relocation-free PIC code.
+    if unsafe { libc::mprotect(slab, THP_SLAB_SIZE, libc::PROT_READ | libc::PROT_EXEC) } != 0 {
+        unsafe {
+            libc::munmap(slab, THP_SLAB_SIZE);
+        }
+        return None;
+    }
+    Some(ThpSlab {
+        ptr: slab,
+        base_vaddr,
+        max_end,
+        dli_fbase,
+    })
+}
+
+pub(super) struct Library {
+    handle: *mut c_void,
+    slab: Option<ThpSlab>,
+}
+
 impl Drop for Library {
     fn drop(&mut self) {
-        // SAFETY: sole owner of the handle. Phase pointers never escape the stepper.
+        // SAFETY: sole owner of the slab and dlopen handle. Entry pointers never escape.
         unsafe {
-            libc::dlclose(self.0);
+            if let Some(slab) = self.slab.take() {
+                libc::munmap(slab.ptr, THP_SLAB_SIZE);
+            }
+            libc::dlclose(self.handle);
         }
     }
 }
 
 impl Library {
-    fn phase(&self, symbol: &CStr) -> Result<Phase, RuntimeError> {
+    fn symbol(&self, symbol: &CStr) -> Result<*mut c_void, RuntimeError> {
         // SAFETY: valid handle and static NUL-terminated symbol.
-        let p = unsafe { libc::dlsym(self.0, symbol.as_ptr()) };
+        let p = unsafe { libc::dlsym(self.handle, symbol.as_ptr()) };
         if p.is_null() {
             return Err(invalid(format!("missing {symbol:?}")));
         }
+        if let Some(slab) = &self.slab
+            && let Some(vaddr) = (p as usize).checked_sub(slab.dli_fbase)
+            && vaddr >= slab.base_vaddr
+            && vaddr < slab.max_end
+        {
+            return Ok((slab.ptr as usize + (vaddr - slab.base_vaddr)) as *mut c_void);
+        }
+        Ok(p)
+    }
+
+    fn phase(&self, symbol: &CStr) -> Result<Phase, RuntimeError> {
+        let p = self.symbol(symbol)?;
         // SAFETY: only the phase uint64_t(uint64_t*) entry points
         // (syl_requests, syl_full, syl_ico, syl_edge) are requested.
-        Ok(unsafe { std::mem::transmute::<*mut libc::c_void, Phase>(p) })
+        Ok(unsafe { std::mem::transmute::<*mut c_void, Phase>(p) })
+    }
+
+    fn batch(&self) -> Result<batch::BatchRunFn, RuntimeError> {
+        let p = self.symbol(c"syl_run_v1")?;
+        // SAFETY: syl_run_v1 is generated with the exact BatchRunFn C ABI.
+        Ok(unsafe { std::mem::transmute::<*mut c_void, batch::BatchRunFn>(p) })
     }
 }
 
@@ -118,6 +337,7 @@ pub(super) struct Program {
     pub ico: Option<Phase>,
     pub ico_signals: Vec<bool>,
     pub edge: Phase,
+    pub batch: Option<batch::BatchRunFn>,
     pub bytes: usize,
     pub memo_words: usize,
 }
@@ -355,6 +575,7 @@ fn plan_ico(p: &FastProgram, outputs: &[u64], full_probe_len: usize) -> Option<I
     best.map(|(_, plan)| plan)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compile(
     dir: &Path,
     p: &FastProgram,
@@ -363,6 +584,7 @@ pub(super) fn compile(
     edge_ops: &[FastOp],
     edge_inputs: &[u64],
     state: &[u64],
+    batch_binding: Option<&batch::ValidatedBinding>,
 ) -> Result<Program, RuntimeError> {
     let mut slot_masks = vec![u64::MAX; p.slots];
     for &(base, width) in &p.signals {
@@ -384,7 +606,7 @@ pub(super) fn compile(
     source.push_str("/* jit-edgecut */\n");
     #[cfg(feature = "aot-cone")]
     cone::write_header(&mut source);
-    let mut settle = |name, published: &[u64]| {
+    let trace_comb = |published: &[u64]| -> (Vec<FastOp>, Vec<u64>) {
         let mut inputs = published.to_vec();
         let ops = liveness::trace(p.comb.iter(), &mut inputs);
         // The dedicated FastProgram constant is outside all RAM and signal slots.
@@ -393,15 +615,37 @@ pub(super) fn compile(
         {
             inputs[p.zero_slot] = 0;
         }
-        emit::phase_with_masks(&mut source, name, &ops, &inputs, published, &slot_masks)
+        (ops, inputs)
     };
     if let Some(words) = requests {
-        settle("syl_requests", words);
+        let (ops, inputs) = trace_comb(words);
+        emit::phase_with_masks(&mut source, "syl_requests", &ops, &inputs, words, &slot_masks);
     }
     let full_probe_len = liveness::trace(p.comb.iter(), &mut outputs.to_vec()).len();
     let ico_plan = plan_ico(p, outputs, full_probe_len);
-    let memo_words = if let Some(ref plan) = ico_plan {
-        let words = settle("syl_full", &plan.full_outputs);
+    let full_outputs: &[u64] = ico_plan
+        .as_ref()
+        .map_or(outputs, |plan| plan.full_outputs.as_slice());
+    let (full_ops, full_inputs) = trace_comb(full_outputs);
+    #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
+    let (memo_words, full_plan) = emit::phase_with_masks_and_plan(
+        &mut source,
+        "syl_full",
+        &full_ops,
+        &full_inputs,
+        full_outputs,
+        &slot_masks,
+    );
+    #[cfg(not(any(feature = "aot-cone", feature = "aot-prefix")))]
+    let memo_words = emit::phase_with_masks(
+        &mut source,
+        "syl_full",
+        &full_ops,
+        &full_inputs,
+        full_outputs,
+        &slot_masks,
+    );
+    if let Some(ref plan) = ico_plan {
         emit::phase_with_masks(
             &mut source,
             "syl_ico",
@@ -410,10 +654,7 @@ pub(super) fn compile(
             &plan.tainted_outputs,
             &slot_masks,
         );
-        words
-    } else {
-        settle("syl_full", outputs)
-    };
+    }
     emit::phase_with_masks(
         &mut source,
         "syl_edge",
@@ -422,6 +663,22 @@ pub(super) fn compile(
         state,
         &slot_masks,
     );
+    if let Some(binding) = batch_binding {
+        batch::plan_and_emit(
+            &mut source,
+            binding,
+            p.slots,
+            &full_ops,
+            &full_inputs,
+            full_outputs,
+            edge_ops,
+            edge_inputs,
+            state,
+            &slot_masks,
+            #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
+            full_plan.as_ref(),
+        )?;
+    }
     let (library, bytes) = load(dir, &source)?;
     #[cfg(feature = "aot-prefix")]
     eprintln!("cpu-aot prefix=true memo_words={memo_words}");
@@ -429,6 +686,7 @@ pub(super) fn compile(
         Some(plan) => (Some(library.phase(c"syl_ico")?), plan.signals),
         None => (None, Vec::new()),
     };
+    let batch = batch_binding.map(|_| library.batch()).transpose()?;
     Ok(Program {
         requests: requests
             .map(|_| library.phase(c"syl_requests"))
@@ -437,6 +695,7 @@ pub(super) fn compile(
         ico,
         ico_signals,
         edge: library.phase(c"syl_edge")?,
+        batch,
         library,
         memo_words,
         bytes,
@@ -511,9 +770,11 @@ fn load(dir: &Path, source: &str) -> Result<(Library, usize), RuntimeError> {
     if handle.is_null() {
         return Err(invalid(format!("dlopen failed for {so:?}")));
     }
-    let library = Library(handle);
+    let slab = try_map_thp_slab(handle, &object);
+    let thp_slab = slab.is_some();
+    let library = Library { handle, slab };
     eprintln!(
-        "cpu-aot cache_hit={hit} path={path:?} sha256={digest} object_bytes={} text_bytes={bytes} edgecut={} zero={} part_select={} truncated_shr={} cone={} command={cc} {}",
+        "cpu-aot cache_hit={hit} path={path:?} sha256={digest} object_bytes={} text_bytes={bytes} thp_slab={thp_slab} edgecut={} zero={} part_select={} truncated_shr={} cone={} command={cc} {}",
         object.len(),
         cfg!(feature = "jit-edgecut"),
         cfg!(feature = "jit-const-zero"),

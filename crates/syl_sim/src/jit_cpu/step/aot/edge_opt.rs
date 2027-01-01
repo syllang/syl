@@ -1230,25 +1230,40 @@ fn find_best_guard(
     best
 }
 
-fn format_val(id: usize, first: usize, const_val: &[Option<u64>], is_readonly: &[bool]) -> String {
+fn format_val_with(
+    id: usize,
+    first: usize,
+    const_val: &[Option<u64>],
+    is_readonly: &[bool],
+    forwarded: Option<&[Option<String>]>,
+    prefix: &str,
+) -> String {
     if id == 0 {
-        "v0".to_owned()
+        format!("{prefix}0")
     } else if let Some(c) = const_val[id] {
         format!("{c}ULL")
-    } else if id < first && is_readonly[id - 1] {
-        format!("p[{}]", id - 1)
+    } else if id < first {
+        if let Some(Some(expr)) = forwarded.and_then(|f| f.get(id - 1)) {
+            expr.clone()
+        } else if is_readonly[id - 1] {
+            format!("p[{}]", id - 1)
+        } else {
+            format!("{prefix}{id}")
+        }
     } else {
-        format!("v{id}")
+        format!("{prefix}{id}")
     }
 }
 
-fn format_ssa_rhs(
+fn format_ssa_rhs_with(
     op: SsaOp,
     first: usize,
     const_val: &[Option<u64>],
     is_readonly: &[bool],
+    forwarded: Option<&[Option<String>]>,
+    prefix: &str,
 ) -> String {
-    let v = |id: usize| format_val(id, first, const_val, is_readonly);
+    let v = |id: usize| format_val_with(id, first, const_val, is_readonly, forwarded, prefix);
     match op {
         SsaOp::Const(n) => format!("{n}ULL"),
         SsaOp::Copy(s) => v(s),
@@ -1305,17 +1320,19 @@ fn format_ssa_rhs(
     }
 }
 
-fn format_guard_expr(
+fn format_guard_expr_with(
     guard: &Guard,
     first: usize,
     const_val: &[Option<u64>],
     is_readonly: &[bool],
+    forwarded: Option<&[Option<String>]>,
+    prefix: &str,
 ) -> String {
     if guard.0.iter().all(|t| t.active_high) {
         guard
             .0
             .iter()
-            .map(|t| format_val(t.id, first, const_val, is_readonly))
+            .map(|t| format_val_with(t.id, first, const_val, is_readonly, forwarded, prefix))
             .collect::<Vec<_>>()
             .join(" | ")
     } else {
@@ -1323,7 +1340,7 @@ fn format_guard_expr(
             .0
             .iter()
             .map(|t| {
-                let expr = format_val(t.id, first, const_val, is_readonly);
+                let expr = format_val_with(t.id, first, const_val, is_readonly, forwarded, prefix);
                 if t.active_high {
                     expr
                 } else {
@@ -1345,7 +1362,51 @@ pub(super) fn try_emit(
     outputs: &[u64],
     slot_masks: &[u64],
 ) -> bool {
-    if ops.is_empty() || ops.iter().any(|op| matches!(op, Op::Gather { .. })) {
+    emit_edge_core(c, ops, inputs, outputs, slot_masks, None, None)
+}
+
+/// Emit the inlined non-reset rising-edge body inside `syl_run_core`, directly
+/// substituting `forwarded[slot]` SSA values from the low phase and specializing
+/// `known_rst_slot == 0`. Uses `e`-prefixed SSA variables (`e0`, `e{id}`).
+pub(super) fn emit_batch_edge(
+    c: &mut String,
+    ops: &[Op],
+    inputs: &[u64],
+    outputs: &[u64],
+    slot_masks: &[u64],
+    known_rst_slot: usize,
+    forwarded: &[Option<String>],
+) -> bool {
+    emit_edge_core(
+        c,
+        ops,
+        inputs,
+        outputs,
+        slot_masks,
+        Some(known_rst_slot),
+        Some(forwarded),
+    )
+}
+
+fn emit_edge_core(
+    c: &mut String,
+    ops: &[Op],
+    inputs: &[u64],
+    outputs: &[u64],
+    slot_masks: &[u64],
+    known_rst_slot: Option<usize>,
+    forwarded: Option<&[Option<String>]>,
+) -> bool {
+    let inlined = forwarded.is_some();
+    let prefix = if inlined { "e" } else { "v" };
+    if ops.is_empty() {
+        if inlined {
+            c.push_str("U f=UINT64_MAX;\n");
+            return true;
+        }
+        return false;
+    }
+    if ops.iter().any(|op| matches!(op, Op::Gather { .. })) {
         return false;
     }
     let mut ram_ranges = Vec::new();
@@ -1365,7 +1426,11 @@ pub(super) fn try_emit(
     let n_slots = inputs.len();
     let first = n_slots + 1;
     let (raw_ssa, raw_final, raw_known_mask) = build_ssa(ops, inputs, slot_masks);
-    let rst_slot = detect_rst_slot(&raw_ssa, first, &raw_final, outputs, inputs, slot_masks);
+    let rst_slot = if inlined {
+        known_rst_slot
+    } else {
+        detect_rst_slot(&raw_ssa, first, &raw_final, outputs, inputs, slot_masks)
+    };
     let (ssa, final_ver, alias, const_val, known_mask) =
         specialize_ssa(&raw_ssa, first, &raw_final, &raw_known_mask, rst_slot);
 
@@ -1492,12 +1557,16 @@ pub(super) fn try_emit(
         }
     }
 
-    // Check if any optimization actually fires; otherwise fall back cleanly so
-    // tiny Scatter-only unit tests keep identical generic output.
+    // Check if any optimization actually fires when emitting standalone syl_edge.
     let any_sunk_scatter = op_place
         .iter()
         .any(|&p| matches!(p, Some(Place::Scatter(_))));
-    if rst_slot.is_none() && guard_groups.is_empty() && skipped_identity == 0 && !any_sunk_scatter {
+    if !inlined
+        && rst_slot.is_none()
+        && guard_groups.is_empty()
+        && skipped_identity == 0
+        && !any_sunk_scatter
+    {
         return false;
     }
 
@@ -1513,6 +1582,15 @@ pub(super) fn try_emit(
         }
     }
     let in_ram = |slot: usize| ram_ranges.iter().any(|&(lo, hi)| slot >= lo && slot < hi);
+    if let Some(fwd) = forwarded {
+        for (slot, expr) in fwd.iter().enumerate() {
+            if expr.is_some()
+                && (in_ram(slot) || written_uncond[slot] || written_by_guard[slot].is_some())
+            {
+                return false;
+            }
+        }
+    }
     let is_readonly: Vec<bool> = (0..n_slots)
         .map(|slot| !in_ram(slot) && !written_uncond[slot] && written_by_guard[slot].is_none())
         .collect();
@@ -1539,32 +1617,39 @@ pub(super) fn try_emit(
         }
     }
 
-    // Emit cold reset fallback helper when reset fast-path is active.
-    if rst_slot.is_some() {
-        emit::phase_helper(c, "syl_edge_cold", ops, inputs, outputs, slot_masks);
-    }
+    if !inlined {
+        // Emit cold reset fallback helper when reset fast-path is active.
+        if rst_slot.is_some() {
+            emit::phase_helper(c, "syl_edge_cold", ops, inputs, outputs, slot_masks);
+        }
 
-    writeln!(
-        c,
-        "__attribute__((visibility(\"default\"))) U syl_edge(U * __restrict p) {{"
-    )
-    .unwrap();
-    if let Some(rst) = rst_slot {
-        writeln!(c, "if (__builtin_expect(p[{rst}] != 0, 0)) return syl_edge_cold(p);").unwrap();
+        writeln!(
+            c,
+            "__attribute__((visibility(\"default\"))) U syl_edge(U * __restrict p) {{"
+        )
+        .unwrap();
+        if let Some(rst) = rst_slot {
+            writeln!(
+                c,
+                "if (__builtin_expect(p[{rst}] != 0, 0)) return syl_edge_cold(p);"
+            )
+            .unwrap();
+        }
     }
-    c.push_str("U f=UINT64_MAX;\nconst U v0=0;\n");
+    writeln!(c, "U f=UINT64_MAX;\nconst U {prefix}0=0;").unwrap();
 
     // 1) Unconditional live-in loads (only mutable slots needing pre-write snapshots).
     for (slot, &place) in live_in_place.iter().enumerate() {
         if place == Some(Place::Unconditional) {
-            writeln!(c, "const U v{}=p[{slot}];", slot + 1).unwrap();
+            writeln!(c, "const U {prefix}{}=p[{slot}];", slot + 1).unwrap();
         }
     }
     // 2) Unconditional pure SSA definitions.
     for (i, &place) in op_place.iter().enumerate() {
         if place == Some(Place::Unconditional) {
-            let rhs = format_ssa_rhs(ssa[i], first, &const_val, &is_readonly);
-            writeln!(c, "const U v{}={rhs};", first + i).unwrap();
+            let rhs =
+                format_ssa_rhs_with(ssa[i], first, &const_val, &is_readonly, forwarded, prefix);
+            writeln!(c, "const U {prefix}{}={rhs};", first + i).unwrap();
         }
     }
     // 3) Assertions (Checks).
@@ -1572,15 +1657,15 @@ pub(super) fn try_emit(
         let cv = if cond == 0 {
             "0ULL".to_owned()
         } else {
-            format_val(cond, first, &const_val, &is_readonly)
+            format_val_with(cond, first, &const_val, &is_readonly, forwarded, prefix)
         };
         writeln!(c, "if (!{cv} && f>{cid}ULL) f={cid}ULL;").unwrap();
     }
     // 4) Scatters with sunk dead-cones.
     for (sc_idx, &(base, depth, address, data, enable)) in scatters.iter().enumerate() {
-        let en = format_val(enable, first, &const_val, &is_readonly);
-        let addr = format_val(address, first, &const_val, &is_readonly);
-        let dat = format_val(data, first, &const_val, &is_readonly);
+        let en = format_val_with(enable, first, &const_val, &is_readonly, forwarded, prefix);
+        let addr = format_val_with(address, first, &const_val, &is_readonly, forwarded, prefix);
+        let dat = format_val_with(data, first, &const_val, &is_readonly, forwarded, prefix);
         let in_bounds = depth > 0 && known_mask[address] < depth as u64;
         let has_sunk = live_in_place.contains(&Some(Place::Scatter(sc_idx)))
             || op_place.contains(&Some(Place::Scatter(sc_idx)));
@@ -1594,13 +1679,20 @@ pub(super) fn try_emit(
             writeln!(c, "if ({en}) {{").unwrap();
             for (slot, &place) in live_in_place.iter().enumerate() {
                 if place == Some(Place::Scatter(sc_idx)) {
-                    writeln!(c, "const U v{}=p[{slot}];", slot + 1).unwrap();
+                    writeln!(c, "const U {prefix}{}=p[{slot}];", slot + 1).unwrap();
                 }
             }
             for (i, &place) in op_place.iter().enumerate() {
                 if place == Some(Place::Scatter(sc_idx)) {
-                    let rhs = format_ssa_rhs(ssa[i], first, &const_val, &is_readonly);
-                    writeln!(c, "const U v{}={rhs};", first + i).unwrap();
+                    let rhs = format_ssa_rhs_with(
+                        ssa[i],
+                        first,
+                        &const_val,
+                        &is_readonly,
+                        forwarded,
+                        prefix,
+                    );
+                    writeln!(c, "const U {prefix}{}={rhs};", first + i).unwrap();
                 }
             }
             if in_bounds {
@@ -1613,40 +1705,49 @@ pub(super) fn try_emit(
     }
     // 5) Unguarded scalar register stores.
     for &(slot, f_id) in &unguarded_outputs {
-        let rhs = format_val(f_id, first, &const_val, &is_readonly);
+        let rhs = format_val_with(f_id, first, &const_val, &is_readonly, forwarded, prefix);
         writeln!(c, "p[{slot}]={rhs};").unwrap();
     }
     // 6) Guarded self-hold register groups.
     for (g_idx, (guard, regs)) in guard_groups.iter().enumerate() {
-        let cond = format_guard_expr(guard, first, &const_val, &is_readonly);
+        let cond = format_guard_expr_with(guard, first, &const_val, &is_readonly, forwarded, prefix);
         writeln!(c, "if ({cond}) {{").unwrap();
         for (slot, &place) in live_in_place.iter().enumerate() {
             if place == Some(Place::Guard(g_idx)) {
-                writeln!(c, "const U v{}=p[{slot}];", slot + 1).unwrap();
+                writeln!(c, "const U {prefix}{}=p[{slot}];", slot + 1).unwrap();
             }
         }
         for (i, &place) in op_place.iter().enumerate() {
             if place == Some(Place::Guard(g_idx)) {
-                let rhs = format_ssa_rhs(ssa[i], first, &const_val, &is_readonly);
-                writeln!(c, "const U v{}={rhs};", first + i).unwrap();
+                let rhs = format_ssa_rhs_with(
+                    ssa[i],
+                    first,
+                    &const_val,
+                    &is_readonly,
+                    forwarded,
+                    prefix,
+                );
+                writeln!(c, "const U {prefix}{}={rhs};", first + i).unwrap();
             }
         }
         for &(slot, f_id) in regs {
-            let rhs = format_val(f_id, first, &const_val, &is_readonly);
+            let rhs = format_val_with(f_id, first, &const_val, &is_readonly, forwarded, prefix);
             writeln!(c, "p[{slot}]={rhs};").unwrap();
         }
         c.push_str("}\n");
     }
 
-    c.push_str("return f;\n}\n");
-    writeln!(
-        c,
-        "/* aot-edge rst={} gated-regs={gated_regs} guard-groups={} skipped-id={skipped_identity} */",
-        rst_slot.map_or(-1i64, |s| s as i64),
-        guard_groups.len(),
-    )
-    .unwrap();
-    #[cfg(feature = "aot-cone")]
-    writeln!(c, "/* aot-cone phase=syl_edge guards=0 */").unwrap();
+    if !inlined {
+        c.push_str("return f;\n}\n");
+        writeln!(
+            c,
+            "/* aot-edge rst={} gated-regs={gated_regs} guard-groups={} skipped-id={skipped_identity} */",
+            rst_slot.map_or(-1i64, |s| s as i64),
+            guard_groups.len(),
+        )
+        .unwrap();
+        #[cfg(feature = "aot-cone")]
+        writeln!(c, "/* aot-cone phase=syl_edge guards=0 */").unwrap();
+    }
     true
 }

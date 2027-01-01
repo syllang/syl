@@ -14,8 +14,8 @@ pub(super) use prefix::plan_prefix;
 mod tests;
 
 // Bound generated nesting and avoid adding a branch for every tiny select.
-const MAX_DEPTH: usize = 3;
-const MIN_WORK: usize = 64;
+pub(super) const MAX_DEPTH: usize = 3;
+pub(super) const MIN_WORK: usize = 64;
 
 // Bind the policy to the source-based cache key even if no gates are emitted.
 #[cfg(feature = "aot-cone")]
@@ -23,26 +23,26 @@ pub(super) fn write_header(c: &mut String) {
     writeln!(c, "/* aot-cone depth={MAX_DEPTH} min-work={MIN_WORK} */").unwrap();
 }
 
-struct Gate {
-    predicate: usize,
-    result: usize,
-    when_true: bool,
-    bit: bool,
+pub(super) struct Gate {
+    pub(super) predicate: usize,
+    pub(super) result: usize,
+    pub(super) when_true: bool,
+    pub(super) bit: bool,
 }
 
 #[derive(Default)]
-struct Scope {
-    parent: usize,
-    depth: usize,
-    work: usize,
-    gate: Option<Gate>,
-    definitions: Vec<usize>,
-    memo_loads: Vec<(usize, usize)>,
-    loads_at: Vec<Vec<(usize, usize)>>,
-    exit_loads: Vec<(usize, usize)>,
+pub(super) struct Scope {
+    pub(super) parent: usize,
+    pub(super) depth: usize,
+    pub(super) work: usize,
+    pub(super) gate: Option<Gate>,
+    pub(super) definitions: Vec<usize>,
+    pub(super) memo_loads: Vec<(usize, usize)>,
+    pub(super) loads_at: Vec<Vec<(usize, usize)>>,
+    pub(super) exit_loads: Vec<(usize, usize)>,
 }
 
-fn common(scopes: &[Scope], mut a: usize, mut b: usize) -> usize {
+pub(super) fn common(scopes: &[Scope], mut a: usize, mut b: usize) -> usize {
     while a != b {
         if scopes[a].depth >= scopes[b].depth {
             a = scopes[a].parent;
@@ -86,12 +86,12 @@ fn gate(op: Op, arg: usize, predicate: usize, result: usize) -> Option<Gate> {
 }
 
 pub(super) struct Plan {
-    first: usize,
-    scopes: Vec<Scope>,
-    arms: Vec<[usize; 2]>,
-    expressions: Vec<String>,
+    pub(super) first: usize,
+    pub(super) scopes: Vec<Scope>,
+    pub(super) arms: Vec<[usize; 2]>,
+    pub(super) expressions: Vec<String>,
     #[cfg(feature = "aot-prefix")]
-    memos: Vec<prefix::Memo>,
+    pub(super) memos: Vec<prefix::Memo>,
 }
 
 impl Plan {
@@ -192,7 +192,7 @@ impl Plan {
         self.expressions.push(rhs);
     }
 
-    fn is_in_any_memo(&self, op_idx: usize) -> bool {
+    pub(super) fn is_in_any_memo(&self, op_idx: usize) -> bool {
         #[cfg(feature = "aot-prefix")]
         {
             self.memos.iter().any(|m| m.body[op_idx])

@@ -56,6 +56,119 @@ fn hi_mask(max_val: u64) -> u64 {
     }
 }
 
+pub(super) fn format_comb_rhs(
+    op: Op,
+    ids: &[usize],
+    known_mask: &[u64],
+) -> Option<(String, u64)> {
+    let v = |slot: usize| format!("v{}", ids[slot]);
+    let res = match op {
+        Op::Const(_, n) => (format!("{n}ULL"), n),
+        Op::Copy(_, s) => (v(s), known_mask[ids[s]]),
+        Op::Bits {
+            dst,
+            source,
+            shift,
+            mask,
+            merge,
+        } => {
+            let token = if shift < 0 { ">>" } else { "<<" };
+            let n = shift.unsigned_abs();
+            assert!(n < 64);
+            let mut bits = format!("(({} {token} {n}) & {mask}ULL)", v(source));
+            let s_mask = known_mask[ids[source]];
+            let shifted = if shift >= 0 { s_mask << n } else { s_mask >> n };
+            let mut res_mask = shifted & mask;
+            if merge {
+                write!(bits, " | ({} & {}ULL)", v(dst), !mask).unwrap();
+                res_mask |= known_mask[ids[dst]] & !mask;
+            }
+            (bits, res_mask)
+        }
+        Op::Binary { a, b, op, mask, .. } => {
+            let ma = known_mask[ids[a]];
+            let mb = known_mask[ids[b]];
+            let res_mask = match op {
+                B::BitAnd => ma & mb & mask,
+                B::BitOr | B::BitXor => (ma | mb) & mask,
+                B::Eq | B::NotEq | B::Lt | B::LtEq | B::Gt | B::GtEq | B::AndAnd | B::OrOr => {
+                    1 & mask
+                }
+                B::Shr | B::Div => hi_mask(ma) & mask,
+                B::Rem => hi_mask(ma.min(mb)) & mask,
+                B::Add => ma.checked_add(mb).map_or(u64::MAX, hi_mask) & mask,
+                _ => mask,
+            };
+            (
+                format!("({}) & {mask}ULL", binary_expr(op, &v(a), &v(b), false)),
+                res_mask,
+            )
+        }
+        Op::SignedBinary {
+            a, b, op, width, ..
+        } => {
+            assert!((1..=64).contains(&width));
+            let n = 64 - width;
+            let extend = |s| format!("extend({},{n})", v(s));
+            let y = if op == B::AShr { v(b) } else { extend(b) };
+            let width_mask = u64::MAX >> n;
+            let res_mask = if matches!(op, B::Lt | B::LtEq | B::Gt | B::GtEq) {
+                1
+            } else {
+                width_mask
+            };
+            (
+                format!(
+                    "(U)({}) & {width_mask}ULL",
+                    binary_expr(op, &extend(a), &y, true),
+                ),
+                res_mask,
+            )
+        }
+        Op::MulHigh { a, b, .. } => (
+            format!("((__uint128_t){} * {}) >> 64", v(a), v(b)),
+            u64::MAX,
+        ),
+        Op::Mux { cond, a, b, .. } => (
+            format!("{} ? {} : {}", v(cond), v(a), v(b)),
+            known_mask[ids[a]] | known_mask[ids[b]],
+        ),
+        Op::Lookup { a, b, table, .. } => {
+            let bits = table.a_bits;
+            let key = format!(
+                "((({} & {}ULL) | ({} << {bits})) & {}ULL)",
+                v(a),
+                (1u64 << bits) - 1,
+                v(b),
+                table.input_mask
+            );
+            (
+                format!(
+                    "({}ULL >> ({key} << {})) & {}ULL",
+                    table.values, table.stride, table.output_mask
+                ),
+                table.output_mask,
+            )
+        }
+        Op::Gather {
+            base,
+            depth,
+            address,
+            ..
+        } => {
+            let addr = v(address);
+            let expr = if depth > 0 && known_mask[ids[address]] < depth as u64 {
+                format!("p[{base}+{addr}]")
+            } else {
+                format!("{addr}<{depth} ? p[{base}+{addr}] : 0")
+            };
+            (expr, u64::MAX)
+        }
+        Op::Scatter { .. } | Op::Check(..) | Op::Stop => return None,
+    };
+    Some(res)
+}
+
 #[cfg(test)]
 pub(super) fn phase(
     c: &mut String,
@@ -87,7 +200,32 @@ pub(super) fn phase_with_masks(
         inputs,
         outputs,
         slot_masks,
+        None,
     )
+}
+
+#[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
+pub(super) fn phase_with_masks_and_plan(
+    c: &mut String,
+    name: &str,
+    ops: &[Op],
+    inputs: &[u64],
+    outputs: &[u64],
+    slot_masks: &[u64],
+) -> (usize, Option<super::cone::Plan>) {
+    let mut saved_plan = None;
+    let memo_words = emit_phase_inner(
+        c,
+        name,
+        "__attribute__((visibility(\"default\")))",
+        true,
+        ops,
+        inputs,
+        outputs,
+        slot_masks,
+        Some(&mut saved_plan),
+    );
+    (memo_words, saved_plan)
 }
 
 pub(super) fn phase_helper(
@@ -107,6 +245,7 @@ pub(super) fn phase_helper(
         inputs,
         outputs,
         slot_masks,
+        None,
     );
 }
 
@@ -120,6 +259,10 @@ fn emit_phase_inner(
     inputs: &[u64],
     outputs: &[u64],
     slot_masks: &[u64],
+    #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
+    out_plan: Option<&mut Option<super::cone::Plan>>,
+    #[cfg(not(any(feature = "aot-cone", feature = "aot-prefix")))]
+    _out_plan: Option<&mut Option<()>>,
 ) -> usize {
     let mut fn_buf = String::new();
     let c_out = c;
@@ -223,134 +366,37 @@ fn emit_phase_inner(
             }
         }
         let v = |slot: usize| format!("v{}", ids[slot]);
-        let (rhs, out_mask) = match op {
-            Op::Const(_, n) => (format!("{n}ULL"), n),
-            Op::Copy(_, s) => (v(s), known_mask[ids[s]]),
-            Op::Bits {
-                dst,
-                source,
-                shift,
-                mask,
-                merge,
-            } => {
-                let token = if shift < 0 { ">>" } else { "<<" };
-                let n = shift.unsigned_abs();
-                assert!(n < 64);
-                let mut bits = format!("(({} {token} {n}) & {mask}ULL)", v(source));
-                let s_mask = known_mask[ids[source]];
-                let shifted = if shift >= 0 { s_mask << n } else { s_mask >> n };
-                let mut res_mask = shifted & mask;
-                if merge {
-                    write!(bits, " | ({} & {}ULL)", v(dst), !mask).unwrap();
-                    res_mask |= known_mask[ids[dst]] & !mask;
-                }
-                (bits, res_mask)
-            }
-            Op::Binary { a, b, op, mask, .. } => {
-                let ma = known_mask[ids[a]];
-                let mb = known_mask[ids[b]];
-                let res_mask = match op {
-                    B::BitAnd => ma & mb & mask,
-                    B::BitOr | B::BitXor => (ma | mb) & mask,
-                    B::Eq | B::NotEq | B::Lt | B::LtEq | B::Gt | B::GtEq | B::AndAnd | B::OrOr => {
-                        1 & mask
+        let (rhs, out_mask) = match format_comb_rhs(op, &ids, &known_mask) {
+            Some(pair) => pair,
+            None => match op {
+                Op::Scatter {
+                    base,
+                    depth,
+                    address,
+                    data,
+                    enable,
+                } => {
+                    let addr = v(address);
+                    if depth > 0 && known_mask[ids[address]] < depth as u64 {
+                        writeln!(c, "if ({}) p[{base}+{addr}]={};", v(enable), v(data)).unwrap();
+                    } else {
+                        writeln!(
+                            c,
+                            "if ({} && {addr}<{depth}) p[{base}+{addr}]={};",
+                            v(enable),
+                            v(data)
+                        )
+                        .unwrap();
                     }
-                    B::Shr | B::Div => hi_mask(ma) & mask,
-                    B::Rem => hi_mask(ma.min(mb)) & mask,
-                    B::Add => ma.checked_add(mb).map_or(u64::MAX, hi_mask) & mask,
-                    _ => mask,
-                };
-                (
-                    format!("({}) & {mask}ULL", binary_expr(op, &v(a), &v(b), false)),
-                    res_mask,
-                )
-            }
-            Op::SignedBinary {
-                a, b, op, width, ..
-            } => {
-                assert!((1..=64).contains(&width));
-                let n = 64 - width;
-                let extend = |s| format!("extend({},{n})", v(s));
-                let y = if op == B::AShr { v(b) } else { extend(b) };
-                let width_mask = u64::MAX >> n;
-                let res_mask = if matches!(op, B::Lt | B::LtEq | B::Gt | B::GtEq) {
-                    1
-                } else {
-                    width_mask
-                };
-                (
-                    format!(
-                        "(U)({}) & {width_mask}ULL",
-                        binary_expr(op, &extend(a), &y, true),
-                    ),
-                    res_mask,
-                )
-            }
-            Op::MulHigh { a, b, .. } => (
-                format!("((__uint128_t){} * {}) >> 64", v(a), v(b)),
-                u64::MAX,
-            ),
-            Op::Mux { cond, a, b, .. } => (
-                format!("{} ? {} : {}", v(cond), v(a), v(b)),
-                known_mask[ids[a]] | known_mask[ids[b]],
-            ),
-            Op::Lookup { a, b, table, .. } => {
-                let bits = table.a_bits;
-                let key = format!(
-                    "((({} & {}ULL) | ({} << {bits})) & {}ULL)",
-                    v(a),
-                    (1u64 << bits) - 1,
-                    v(b),
-                    table.input_mask
-                );
-                (
-                    format!(
-                        "({}ULL >> ({key} << {})) & {}ULL",
-                        table.values, table.stride, table.output_mask
-                    ),
-                    table.output_mask,
-                )
-            }
-            Op::Gather {
-                base,
-                depth,
-                address,
-                ..
-            } => {
-                let addr = v(address);
-                let expr = if depth > 0 && known_mask[ids[address]] < depth as u64 {
-                    format!("p[{base}+{addr}]")
-                } else {
-                    format!("{addr}<{depth} ? p[{base}+{addr}] : 0")
-                };
-                (expr, u64::MAX)
-            }
-            Op::Scatter {
-                base,
-                depth,
-                address,
-                data,
-                enable,
-            } => {
-                let addr = v(address);
-                if depth > 0 && known_mask[ids[address]] < depth as u64 {
-                    writeln!(c, "if ({}) p[{base}+{addr}]={};", v(enable), v(data)).unwrap();
-                } else {
-                    writeln!(
-                        c,
-                        "if ({} && {addr}<{depth}) p[{base}+{addr}]={};",
-                        v(enable),
-                        v(data)
-                    )
-                    .unwrap();
+                    continue;
                 }
-                continue;
-            }
-            Op::Check(s, id) => {
-                writeln!(c, "if (!{} && f>{id}ULL) f={id}ULL;", v(s)).unwrap();
-                continue;
-            }
-            Op::Stop => continue,
+                Op::Check(s, id) => {
+                    writeln!(c, "if (!{} && f>{id}ULL) f={id}ULL;", v(s)).unwrap();
+                    continue;
+                }
+                Op::Stop => continue,
+                _ => unreachable!(),
+            },
         };
         let id = inputs.len() + index + 1;
         known_mask[id] = out_mask;
@@ -366,9 +412,13 @@ fn emit_phase_inner(
         }
     }
     #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
-    let _guards = plan.map_or(0, |p| {
+    let _guards = plan.as_ref().map_or(0, |p| {
         p.write_helpers(c_out) + p.write(c, &early_stores)
     });
+    #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
+    if let Some(slot) = out_plan {
+        *slot = plan;
+    }
     for (slot, &id) in ids.iter().enumerate() {
         if outputs[slot] != 0 && id > inputs.len() && !emitted_store[slot] {
             writeln!(c, "p[{slot}]=v{id};").unwrap();

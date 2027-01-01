@@ -17,16 +17,16 @@ const MIN_RATIO: usize = 4;
 const MIN_WORK_PER_EXTRA_KEY: usize = 8;
 const COLD_OUTLINE_WORK: usize = 200;
 
-pub(super) struct Memo {
-    pub(super) home: usize,
-    pub(super) offset: usize,
-    pub(super) body: Vec<bool>,
-    pub(super) owned_scopes: Vec<bool>,
-    pub(super) keys: BTreeSet<usize>,
-    pub(super) outputs: BTreeSet<usize>,
-    pub(super) const_deps: Vec<(usize, u64)>,
-    pub(super) copy_key_deps: Vec<(usize, usize)>,
-    pub(super) work: usize,
+pub(in super::super) struct Memo {
+    pub(in super::super) home: usize,
+    pub(in super::super) offset: usize,
+    pub(in super::super) body: Vec<bool>,
+    pub(in super::super) owned_scopes: Vec<bool>,
+    pub(in super::super) keys: BTreeSet<usize>,
+    pub(in super::super) outputs: BTreeSet<usize>,
+    pub(in super::super) const_deps: Vec<(usize, u64)>,
+    pub(in super::super) copy_key_deps: Vec<(usize, usize)>,
+    pub(in super::super) work: usize,
 }
 
 pub(in super::super) fn plan_prefix(
@@ -468,20 +468,12 @@ fn build_memo(ctx: &Context<'_>, rf: &[usize], ineligible: &[bool]) -> Option<Me
     }
 
     // Identify child scopes completely contained inside this region. If a body
-    // op launches an active child scope that cannot be owned, exclude the op
-    // (and any downstream ops in body that depend on it).
+    // op launches an active child scope that cannot be owned, exclude the op;
+    // any invalid foreign dependency is rejected by the final closure check.
     let mut owned_scopes = vec![false; plan.scopes.len()];
-    let mut excluded = false;
     for i in 0..n {
         if !body[i] {
             continue;
-        }
-        if excluded
-            && ctx.args[i]
-                .iter()
-                .any(|&id| id >= first && !body[id - first] && !matches!(ctx.ops[id - first], Op::Const(..)))
-        {
-            // Keep checking dominance later; only clear if an active child cannot be owned.
         }
         let mut ok = true;
         for &child in &plan.arms[i] {
@@ -495,7 +487,6 @@ fn build_memo(ctx: &Context<'_>, rf: &[usize], ineligible: &[bool]) -> Option<Me
         }
         if !ok {
             body[i] = false;
-            excluded = true;
         } else {
             for &child in &plan.arms[i] {
                 if child != 0 && plan.scopes[child].work >= MIN_WORK {
@@ -862,8 +853,12 @@ fn build_memo_single_scope(ctx: &Context<'_>, rf: &[usize], ineligible: &[bool])
 }
 
 impl Memo {
-    pub(super) fn should_outline(&self, first: usize) -> bool {
+    pub(in super::super) fn should_outline(&self, first: usize) -> bool {
         self.work >= COLD_OUTLINE_WORK && self.keys.iter().all(|&id| id < first)
+    }
+
+    pub(in super::super) fn total_words(&self) -> usize {
+        1 + self.keys.len() + self.outputs.len()
     }
 
     /// Emit a standalone `noinline, cold` helper function for large raw-keyed
@@ -884,7 +879,37 @@ impl Memo {
         for &id in &self.keys {
             writeln!(c, "const U v{id}=p[{}];", id - 1).unwrap();
         }
-        let guards = self.write_miss_body(c, plan);
+        let guards = self.write_miss_body_to(c, plan, &format!("p+{}", self.offset));
+        c.push_str("}\n");
+        guards
+    }
+
+    /// Emit a standalone `noinline, cold` staged miss helper for batch mode
+    /// when a large raw-keyed memo region depends on driven inputs.
+    pub(in super::super) fn write_staged_cold_helper(
+        &self,
+        c: &mut String,
+        memo_idx: usize,
+        plan: &Plan,
+        driven_keys: &BTreeSet<usize>,
+    ) -> usize {
+        write!(
+            c,
+            "static __attribute__((noinline, cold)) void syl_batch_memo_{memo_idx}(const U * __restrict p, U * __restrict memo_out"
+        )
+        .unwrap();
+        for &id in &self.keys {
+            if driven_keys.contains(&id) {
+                write!(c, ", U v{id}").unwrap();
+            }
+        }
+        c.push_str(") {\nconst U v0=0;\n");
+        for &id in &self.keys {
+            if !driven_keys.contains(&id) {
+                writeln!(c, "const U v{id}=p[{}];", id - 1).unwrap();
+            }
+        }
+        let guards = self.write_miss_body_to(c, plan, "memo_out");
         c.push_str("}\n");
         guards
     }
@@ -902,13 +927,18 @@ impl Memo {
             writeln!(c, "syl_full_memo_{memo_idx}(p);").unwrap();
             0
         } else {
-            self.write_miss_body(c, plan)
+            self.write_miss_body_to(c, plan, &format!("p+{}", self.offset))
         };
         c.push_str("}\n}\n");
         guards
     }
 
-    fn write_miss_body(&self, c: &mut String, plan: &Plan) -> usize {
+    pub(in super::super) fn write_miss_body_to(
+        &self,
+        c: &mut String,
+        plan: &Plan,
+        out_expr: &str,
+    ) -> usize {
         let mut guards = 0;
         for &(id, val) in &self.const_deps {
             writeln!(c, "const U v{id}={val}ULL;").unwrap();
@@ -934,7 +964,9 @@ impl Memo {
             let id = plan.first + i;
             writeln!(c, "const U v{id}={};", plan.expressions[i]).unwrap();
         }
-        writeln!(c, "U *memo_out=p+{};", self.offset).unwrap();
+        if out_expr != "memo_out" {
+            writeln!(c, "U *memo_out={out_expr};").unwrap();
+        }
         for (k, id) in self.keys.iter().enumerate() {
             writeln!(c, "memo_out[{}]=v{id};", k + 1).unwrap();
         }

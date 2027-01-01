@@ -1,6 +1,10 @@
 //! Host-driven simulation. Generated settle functions never run edge operations.
 #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
 mod aot;
+#[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+pub use aot::batch::{
+    AotBatchBindingV1, AotBatchExitV1, AotBatchProgressV1, AotBatchTotalsV1,
+};
 #[cfg(feature = "jit-edgecut")]
 mod edgecut;
 mod reuse;
@@ -99,6 +103,12 @@ pub struct JitStepper {
     library: Option<aot::Library>,
     #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
     ico: Option<Phase>,
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    batch: Option<aot::batch::BatchRunFn>,
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    batch_binding: Option<aot::batch::ValidatedBinding>,
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    batch_poisoned: bool,
     module: Option<JITModule>,
     requests: Option<Phase>,
     reuse: Option<reuse::Cache>,
@@ -146,7 +156,14 @@ impl JitStepper {
         requests: Option<&[SignalId]>,
         options: JitStepOptions,
     ) -> Result<Self, RuntimeError> {
-        Self::build(d, requests, options, None)
+        Self::build(
+            d,
+            requests,
+            options,
+            None,
+            #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+            None,
+        )
     }
 
     #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
@@ -161,7 +178,35 @@ impl JitStepper {
         requests: Option<&[SignalId]>,
         cache: &Path,
     ) -> Result<Self, RuntimeError> {
-        Self::build(d, requests, JitStepOptions::default(), Some(cache))
+        Self::build(d, requests, JitStepOptions::default(), Some(cache), None)
+    }
+
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    /// Linux-only experiment. Compile and cache a host-native word program
+    /// together with a fused multi-cycle board kernel (`syl_run_v1`).
+    ///
+    /// # Safety
+    /// The cache directory, its ancestors and contents must remain trusted.
+    /// The host compiler, toolchain environment and generated shared libraries
+    /// execute with the caller's privileges.
+    pub unsafe fn with_aot_batch(
+        d: &SimDesign,
+        cache: &Path,
+        binding: AotBatchBindingV1,
+    ) -> Result<Self, RuntimeError> {
+        Self::build(
+            d,
+            None,
+            JitStepOptions::default(),
+            Some(cache),
+            Some(binding),
+        )
+    }
+
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    /// Returns true if this stepper includes a compiled fused multi-cycle batch kernel.
+    pub fn has_aot_batch(&self) -> bool {
+        self.batch.is_some()
     }
 
     fn build(
@@ -169,6 +214,8 @@ impl JitStepper {
         requests: Option<&[SignalId]>,
         options: JitStepOptions,
         _cache: Option<&Path>,
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        batch_roles: Option<AotBatchBindingV1>,
     ) -> Result<Self, RuntimeError> {
         if options.reuse && (requests.is_none_or(|ports| ports.is_empty()) || options.sparse) {
             return Err(invalid(
@@ -263,6 +310,10 @@ impl JitStepper {
         #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
         if let Some(cache) = _cache {
             validate_plane(&p)?;
+            let batch_binding = batch_roles
+                .as_ref()
+                .map(|roles| aot::batch::validate_binding(d, &p, roles))
+                .transpose()?;
             let program = aot::compile(
                 cache,
                 &p,
@@ -271,6 +322,7 @@ impl JitStepper {
                 &edge_ops,
                 &edge_inputs,
                 &state,
+                batch_binding.as_ref(),
             )?;
             for (sig_idx, &is_ico) in program.ico_signals.iter().enumerate() {
                 if is_ico && ports[sig_idx].kind == PORT_IN {
@@ -280,6 +332,9 @@ impl JitStepper {
             let mut sim = Self {
                 library: Some(program.library),
                 ico: program.ico,
+                batch: program.batch,
+                batch_binding,
+                batch_poisoned: false,
                 module: None,
                 requests: program.requests,
                 full: program.full,
@@ -290,7 +345,7 @@ impl JitStepper {
                 ports,
                 clock: p.clock,
                 initial: p.initial,
-                // Only syl_full can access the instance-private suffix.
+                // Only syl_full / syl_run_v1 can access the instance-private suffix.
                 // Restart zeros the entire allocation before applying initializers.
                 plane: vec![0; p.slots + program.memo_words],
                 prefix: 0,
@@ -400,6 +455,12 @@ impl JitStepper {
             library: None,
             #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
             ico: None,
+            #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+            batch: None,
+            #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+            batch_binding: None,
+            #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+            batch_poisoned: false,
             module: Some(module),
             bytes,
             names,
@@ -432,6 +493,10 @@ impl JitStepper {
         }
         self.failure = None;
         self.cycle = 0;
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        {
+            self.batch_poisoned = false;
+        }
     }
 
     /// Dynamic counts for multiply, high multiply, divide and remainder.
@@ -500,6 +565,10 @@ impl JitStepper {
         limb: usize,
         value: u64,
     ) -> Result<(), RuntimeError> {
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        if self.batch_poisoned {
+            return Err(invalid("stepper poisoned after batch observer failure; restart required"));
+        }
         let port = self.lookup(id)?;
         if port.kind & PORT_IN == 0 {
             return Err(invalid("expected a non-clock input"));
@@ -627,6 +696,10 @@ impl JitStepper {
     /// Read a settled output limb, least significant word first.
     #[inline(always)]
     pub fn read_word(&self, id: SignalId, limb: usize) -> Result<u64, RuntimeError> {
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        if self.batch_poisoned {
+            return Err(invalid("stepper poisoned after batch observer failure; restart required"));
+        }
         let port = self.lookup(id)?;
         if port.kind & self.readable_mask == 0 {
             return Err(invalid("expected a settled output"));
@@ -638,6 +711,10 @@ impl JitStepper {
     /// Apply one rising edge, record assertion failures and return the clock low.
     /// A new settle is required before observing the post-edge state.
     pub fn commit(&mut self) -> Result<(), RuntimeError> {
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        if self.batch_poisoned {
+            return Err(invalid("stepper poisoned after batch observer failure; restart required"));
+        }
         if self.status != Status::Settled {
             return Err(invalid("commit requires full settle"));
         }
@@ -669,6 +746,208 @@ impl JitStepper {
     /// First failing edge (one-based) and lowest failing assertion ID on that edge.
     pub fn failure(&self) -> Option<(u64, AssertId)> {
         self.failure
+    }
+
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    /// Execute up to `budget` non-reset DRAM cycles inside the fused AOT C kernel.
+    ///
+    /// Leaves the stepper in `Dirty` state with `clock = 0` and last-driven inputs
+    /// materialized in the plane whenever `progress.done > 0`.
+    pub fn run_batch_v1(
+        &mut self,
+        ram: &mut [u8],
+        totals: &mut AotBatchTotalsV1,
+        compare: u64,
+        budget: u64,
+        observer: Option<&mut dyn FnMut(&[u64], bool) -> std::io::Result<()>>,
+    ) -> Result<AotBatchProgressV1, RuntimeError> {
+        use std::ffi::c_void;
+        if self.batch_poisoned {
+            return Err(invalid(
+                "stepper poisoned after batch observer failure; restart required",
+            ));
+        }
+        let (Some(run), Some(binding)) = (self.batch, self.batch_binding) else {
+            return Err(invalid("stepper was not built with with_aot_batch"));
+        };
+        if self.library.is_none()
+            || self.prefix != 0
+            || self.requests.is_some()
+            || self.reuse.is_some()
+            || self.status != Status::Dirty
+            || self.readable_mask != 0
+            || self.failure.is_some()
+        {
+            return Err(invalid("batch run requires clean Dirty AOT full stepper"));
+        }
+        if budget == 0
+            || budget > 65536 - (self.cycle & 65535)
+            || self.cycle.checked_add(budget).is_none()
+            || ram.len() as u64 != binding.dram_len
+        {
+            return Err(invalid("invalid batch budget or RAM length"));
+        }
+        if self.plane[binding.clk] != 0
+            || self.plane[binding.boot] != binding.dram_base
+            || self.plane[binding.mem_ready] != 1
+            || self.plane[binding.mem_retry] != 0
+        {
+            return Err(invalid("batch plane protocol inputs mismatch"));
+        }
+
+        let mut io = [0u64; aot::batch::IO_WORDS];
+        io[0] = aot::batch::ABI_VERSION;
+        io[1] = aot::batch::IO_BYTES;
+        io[2] = self.cycle;
+        io[4] = compare;
+        io[5] = totals.checksum;
+        io[6] = totals.bus;
+        io[7] = totals.writes;
+        io[8] = totals.retired;
+        io[9] = totals.traps;
+        for (mode, entry) in totals.first_retire.iter().enumerate() {
+            if let Some((cycle, pc, insn)) = *entry {
+                io[10] |= 1u64 << mode;
+                io[11 + 3 * mode] = cycle;
+                io[12 + 3 * mode] = pc;
+                io[13 + 3 * mode] = insn;
+            }
+        }
+        io[23] = u64::MAX;
+
+        struct ObserverCtx<'a> {
+            cb: &'a mut dyn FnMut(&[u64], bool) -> std::io::Result<()>,
+            error: Option<String>,
+        }
+
+        unsafe extern "C" fn trampoline(
+            ctx: *mut c_void,
+            ptr: *const u64,
+            n: u32,
+            save: u32,
+        ) -> u32 {
+            if !matches!(n, 4 | 7 | 8) || ctx.is_null() || ptr.is_null() {
+                return 1;
+            }
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                // SAFETY: ctx points to live ObserverCtx for the synchronous FFI call;
+                // ptr points to a stack packet of `n` u64 words.
+                let state = unsafe { &mut *ctx.cast::<ObserverCtx<'_>>() };
+                let words = unsafe { std::slice::from_raw_parts(ptr, n as usize) };
+                match (state.cb)(words, save != 0) {
+                    Ok(()) => 0u32,
+                    Err(e) => {
+                        state.error = Some(e.to_string());
+                        1u32
+                    }
+                }
+            }));
+            match res {
+                Ok(code) => code,
+                Err(_) => {
+                    // SAFETY: ctx is valid and non-null.
+                    let state = unsafe { &mut *ctx.cast::<ObserverCtx<'_>>() };
+                    state.error = Some("batch observer panicked".to_owned());
+                    1u32
+                }
+            }
+        }
+
+        let mut obs_state;
+        let (sink, ctx): (Option<aot::batch::EventFn>, *mut c_void) = if let Some(cb) = observer {
+            obs_state = ObserverCtx { cb, error: None };
+            (
+                Some(trampoline as aot::batch::EventFn),
+                std::ptr::from_mut(&mut obs_state).cast::<c_void>(),
+            )
+        } else {
+            (None, std::ptr::null_mut())
+        };
+
+        // SAFETY: `self.plane`, `ram`, and `io` are disjoint exclusively-owned buffers;
+        // `library` outlives `run`; `sink` and `ctx` remain valid for the synchronous call.
+        let rc = unsafe {
+            run(
+                self.plane.as_mut_ptr(),
+                ram.as_mut_ptr(),
+                ram.len() as u64,
+                io.as_mut_ptr(),
+                budget,
+                sink,
+                ctx,
+            )
+        };
+
+        self.status = Status::Dirty;
+        self.readable_mask = 0;
+
+        if rc == 6 {
+            return Err(invalid("batch kernel rejected ABI or plane preconditions"));
+        }
+        let done = io[3];
+        if done > budget || rc > 5 {
+            return Err(invalid(format!(
+                "batch kernel returned invalid progress rc={rc} done={done} budget={budget}"
+            )));
+        }
+        self.cycle = self
+            .cycle
+            .checked_add(done)
+            .ok_or_else(|| invalid("cycle overflow"))?;
+
+        if rc == 5 {
+            self.batch_poisoned = true;
+            let detail = if !ctx.is_null() {
+                // SAFETY: ctx still points to `obs_state` on this stack frame.
+                unsafe { (*ctx.cast::<ObserverCtx<'_>>()).error.take() }
+            } else {
+                None
+            };
+            return Err(invalid(format!(
+                "batch observer failed: {}",
+                detail.unwrap_or_else(|| "unknown error".to_owned())
+            )));
+        }
+
+        totals.checksum = io[5];
+        totals.bus = io[6];
+        totals.writes = io[7];
+        totals.retired = io[8];
+        totals.traps = io[9];
+        for mode in 0..4 {
+            if io[10] & (1u64 << mode) != 0 {
+                totals.first_retire[mode] =
+                    Some((io[11 + 3 * mode], io[12 + 3 * mode], io[13 + 3 * mode]));
+            }
+        }
+
+        let exit = match rc {
+            0 => AotBatchExitV1::Budget,
+            1 => AotBatchExitV1::SlowBefore,
+            2 => AotBatchExitV1::RequestChanged {
+                before: io[27..32].try_into().unwrap(),
+                after: io[32..37].try_into().unwrap(),
+            },
+            3 => {
+                let id = AssertId(io[23] as usize);
+                self.failure = Some((self.cycle, id));
+                AotBatchExitV1::AssertionFailed {
+                    cycle: self.cycle,
+                    id,
+                }
+            }
+            4 => AotBatchExitV1::Chunk,
+            _ => unreachable!(),
+        };
+
+        Ok(AotBatchProgressV1 {
+            done,
+            exit,
+            last_ticks: io[39],
+            last_irq: io[24],
+            last_rdata: io[37],
+            last_error: io[38] != 0,
+        })
     }
 }
 
