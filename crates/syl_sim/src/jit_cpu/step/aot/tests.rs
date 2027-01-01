@@ -145,3 +145,106 @@ fn native_words_match_scalar_at_boundaries_and_reject_corruption() {
     fs::write(entries[0].path().join("sha256"), "invalid").unwrap();
     assert!(load(cache.path(), &c).is_err());
 }
+
+#[test]
+fn known_in_bounds_sram_elides_check_and_late_loads_localize() {
+    // slot 0: 4-bit address (mask 0xf -> max 15 < depth 16, NOT < depth 3)
+    // slot 1: 1-bit enable
+    // slot 2: data
+    // slot 3: out_pow2, slot 4: out_nonpow2
+    // slot 5..21: RAM pow2 (depth 16), slot 21..24: RAM nonpow2 (depth 3)
+    let comb_ops = vec![
+        Bits {
+            dst: 0,
+            source: 0,
+            shift: 0,
+            mask: 0xf,
+            merge: false,
+        },
+        Gather {
+            dst: 3,
+            base: 5,
+            depth: 16,
+            address: 0,
+        },
+        Gather {
+            dst: 4,
+            base: 21,
+            depth: 3,
+            address: 0,
+        },
+    ];
+    let mut c = emit::HEADER.to_owned();
+    let mut inputs = [0u64; 24];
+    inputs[0] = u64::MAX;
+    inputs[2] = u64::MAX; // unused live-in must NOT be emitted in late-load mode
+    let mut outputs = [0u64; 24];
+    outputs[3] = u64::MAX;
+    outputs[4] = u64::MAX;
+    emit::phase(&mut c, "syl_full", &comb_ops, &inputs, &outputs);
+    assert!(
+        c.contains("p[5+v25]"),
+        "expected unchecked pow2 gather:\n{c}"
+    );
+    assert!(
+        c.contains("v25<3 ? p[21+v25] : 0"),
+        "expected bounds-checked non-pow2 gather:\n{c}"
+    );
+    assert!(
+        !c.contains("p[2]"),
+        "unused live-in should not be loaded in Scatter-free phase:\n{c}"
+    );
+
+    // Scatter phase keeps upfront loads and elides bounds check only when known in bounds.
+    let edge_ops = vec![
+        Bits {
+            dst: 0,
+            source: 0,
+            shift: 0,
+            mask: 0xf,
+            merge: false,
+        },
+        Scatter {
+            base: 5,
+            depth: 16,
+            address: 0,
+            data: 2,
+            enable: 1,
+        },
+        Scatter {
+            base: 21,
+            depth: 3,
+            address: 0,
+            data: 2,
+            enable: 1,
+        },
+    ];
+    let mut edge_c = emit::HEADER.to_owned();
+    let mut edge_in = [0u64; 24];
+    edge_in[0] = u64::MAX;
+    edge_in[1] = u64::MAX;
+    edge_in[2] = u64::MAX;
+    emit::phase(&mut edge_c, "syl_edge", &edge_ops, &edge_in, &[0u64; 24]);
+    assert!(
+        edge_c.contains("if (v2) p[5+v25]=v3;"),
+        "expected unchecked pow2 scatter:\n{edge_c}"
+    );
+    assert!(
+        edge_c.contains("if (v2 && v25<3) p[21+v25]=v3;"),
+        "expected checked non-pow2 scatter:\n{edge_c}"
+    );
+}
+
+#[test]
+fn target_fingerprint_is_deterministic_for_selected_compiler() {
+    let cc = super::compiler();
+    let version = super::output(std::process::Command::new(cc).arg("--version")).unwrap();
+    let fp1 = super::target_fingerprint(cc, &version).unwrap();
+    let fp2 = super::target_fingerprint(cc, &version).unwrap();
+    assert_eq!(fp1, fp2);
+    assert!(!fp1.is_empty());
+    if version.contains("clang") {
+        assert!(fp1.contains("-target-cpu"));
+        assert!(!fp1.contains("/tmp/"));
+    }
+}

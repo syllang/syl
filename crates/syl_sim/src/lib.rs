@@ -7,6 +7,8 @@ mod design;
 mod fast_cpu;
 mod jit_cpu;
 pub use jit_cpu::{JitCpuSimulator, JitProgram, JitStepOptions, JitStepper};
+#[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+pub use jit_cpu::{AotBatchBindingV1, AotBatchExitV1, AotBatchProgressV1, AotBatchTotalsV1};
 pub mod gpu_cuda;
 pub mod live;
 mod lower;

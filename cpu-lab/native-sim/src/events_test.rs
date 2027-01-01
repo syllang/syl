@@ -38,3 +38,24 @@ fn detail_preserves_order_empty_chunks_and_final_partial_block() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn hot_and_detail_event_modes_match_checksums() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut detail = Events::detail(tmp.path(), 0..16)?;
+    let mut hot = Events::default();
+    let timer = [0_u64, 4, 0, 0];
+    let bus = [5, 1, 0x8000_0000, 8, 0, 0, 0x1234_5678_9abc_def0, 0];
+    let retire = [6, 2, 0x8000_0004, 3, 0x13, 1, 42];
+    let trap = [7, 3, 0x8000_0008, 3, 7, 0x8000_0100, 0x1000_0004, 0, 0];
+    detail.event_mode::<true, 4>(timer, false)?;
+    hot.event_mode::<false, 4>(timer, false)?;
+    detail.event_mode::<true, 8>(bus, false)?;
+    hot.event_mode::<false, 8>(bus, false)?;
+    detail.event_mode::<true, 7>(retire, true)?;
+    hot.event_mode::<false, 7>(retire, true)?;
+    detail.event_mode::<true, 9>(trap, true)?;
+    hot.event_mode::<false, 9>(trap, true)?;
+    assert_eq!(detail.finish(8)?, hot.finish(8)?);
+    Ok(())
+}

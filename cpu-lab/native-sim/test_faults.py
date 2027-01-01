@@ -2,7 +2,9 @@
 """Exercise real board faults in an isolated build of the integrated commit."""
 import argparse
 import json
+import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 
@@ -23,10 +25,10 @@ def fault_build(root):
     board = src / 'cpu-lab/native-sim/src/main.rs'
     text = board.read_text()
     replacements = {
-        'let ticks = cycle / 10;': '''let fault = std::env::var("TEST_FAULT").unwrap_or_default();
-        let ticks = cycle / 10 + u64::from(fault == "timer" && cycle >= 65539);''',
+        'let ticks = tick_count;': '''let fault = std::env::var("TEST_FAULT").unwrap_or_default();
+        let ticks = tick_count + u64::from(!s.has_aot_batch() && fault == "timer" && cycle >= 65539);''',
         'let (value, error) = board.respond(a, ticks);': '''let (value, error) = board.respond(a, ticks);
-            let value = value ^ u64::from(fault == "read" && !a.store && a.addr == BASE);''',
+            let value = value ^ u64::from(!s.has_aot_batch() && fault == "read" && !a.store && a.addr == BASE);''',
         'board.commit(a);': '''board.commit(a);
                 if fault == "duplicate" && a.addr == 0x1000_0000 {board.commit(a);}''',
     }
@@ -34,11 +36,50 @@ def fault_build(root):
         require(text.count(line) == 1, f'injection point changed: {line}')
         text = text.replace(line, replacement)
     board.write_text(text)
+
+    # Inject TEST_FAULT hooks and C-batch fast-edge witness logging ONLY into
+    # the isolated mutant's fused C kernel (`syl_run_v1`) and `run_batch_v1`
+    # entry. In fused mode (`s.has_aot_batch()`), `read` and `timer` faults are
+    # injected solely inside C `syl_run_core` (never scalar fallback).
+    step_rs = src / 'crates/syl_sim/src/jit_cpu/step.rs'
+    step_text = step_rs.read_text()
+    step_replacements = {
+        '        io[23] = u64::MAX;': '''        io[23] = u64::MAX;
+        io[25] = match std::env::var("TEST_FAULT").unwrap_or_default().as_str() {
+            "timer" => 1,
+            "read" => 2,
+            _ => 0,
+        };''',
+        '        let done = io[3];': '''        let done = io[3];
+        eprintln!("batch_witness start={} done={} rc={} fault_mask={}", io[2], done, rc, io[26]);''',
+    }
+    for anchor, repl in step_replacements.items():
+        require(step_text.count(anchor) == 1, f'step.rs fault anchor changed: {anchor}')
+        step_text = step_text.replace(anchor, repl)
+    step_rs.write_text(step_text)
+
+    batch_rs = src / 'crates/syl_sim/src/jit_cpu/step/aot/batch.rs'
+    batch_text = batch_rs.read_text()
+    batch_replacements = {
+        'writeln!(out, "    const U start=io[2], cmp=io[4];").unwrap();':
+            'writeln!(out, "    const U start=io[2], cmp=io[4], fault=io[25];").unwrap();',
+        'writeln!(out, "        const U ticks=tick_q;").unwrap();':
+            'writeln!(out, "        const U ticks=tick_q + (U)(fault == 1 && c >= 65539ULL);").unwrap();',
+        '"        const U response=valid ? (store ? 0 : syl_ram_get(ram, off, len, n)) : cur_rdata;"':
+            '"        const U response=valid ? (store ? 0 : syl_ram_get(ram, off, len, n) ^ (U)(fault == 2 && !store && !off)) : cur_rdata;"',
+        '"        cur_ticks=ticks; cur_irq=irq; cur_rdata=response; cur_err=error;"':
+            '"        io[26] |= (U)(fault == 1 && c == 65539ULL) | ((U)(fault == 2 && valid && !store && !off) << 1); cur_ticks=ticks; cur_irq=irq; cur_rdata=response; cur_err=error;"',
+    }
+    for line, replacement in batch_replacements.items():
+        require(batch_text.count(line) == 1, f'batch.rs fault anchor changed: {line}')
+        batch_text = batch_text.replace(line, replacement)
+    batch_rs.write_text(batch_text)
+
     target = root / 'target'
     with (root / 'build.log').open('wb') as log:
         subprocess.run(['cargo', 'build', '--locked', '--offline', '--release', '--target-dir',
-                        target, '-p', 'syl-linux-board'], cwd=src, stdout=log,
-                       stderr=subprocess.STDOUT, check=True)
+                        target, '-p', 'syl-linux-board', '--features', 'aot'], cwd=src,
+                       stdout=log, stderr=subprocess.STDOUT, check=True)
     return target / 'release/syl-linux-board'
 
 
@@ -89,10 +130,10 @@ def check_raw(path, summary):
     return list(records(raw))
 
 
-def exercise(output, images, commands, name):
+def exercise(output, images, commands, name, base_env=None):
     output.mkdir()
     limit = CHUNK + 32 if name == 'timer' else 512
-    env = {'TEST_FAULT': name}
+    env = {**(base_env or {}), 'TEST_FAULT': name}
     paths = [output / 'verilator', output / 'mutant']
     window = (0, limit)
     reference = run(commands[0], images, paths[0], limit, window=window)
@@ -104,7 +145,8 @@ def exercise(output, images, commands, name):
     check_raw(paths[1], actual)
     differences = compare(paths, False)
     hot = [output / 'hot-verilator', output / 'hot-mutant']
-    for cmd, path, count, run_env, s in zip(commands, hot, (limit, bad_limit), (None, env),
+    hot_env = {**env, 'SYL_BOARD_RESTART': '1'} if base_env and 'SYL_BOARD_AOT_DIR' in base_env else env
+    for cmd, path, count, run_env, s in zip(commands, hot, (limit, bad_limit), (None, hot_env),
                                               (reference, actual)):
         measured = run(cmd, images, path, count, mode='hot', extra_env=run_env)
         require(measured['checksum'] == s['checksum'], 'hot/detail inconsistency')
@@ -133,10 +175,11 @@ def exercise(output, images, commands, name):
     print(name, diff, flush=True)
 
 
-def invalid_store(output, images, commands):
+def invalid_store(output, images, commands, base_env=None):
     paths = [output / 'reference', output / 'candidate']
-    for cmd, path in zip(commands, paths):
-        summary = run(cmd, images, path, 128, window=(0, 128))
+    for idx, (cmd, path) in enumerate(zip(commands, paths)):
+        summary = run(cmd, images, path, 128, window=(0, 128),
+                      extra_env=base_env if idx == 1 else None)
         rows = check_raw(path, summary)
         error = next(r for r in rows if r[1] == 1 and r[2] == 0x10000004)
         require(error[3:] == (1, 1, 65, 0, 1), f'invalid write response {error}')
@@ -147,6 +190,64 @@ def invalid_store(output, images, commands):
     compare(paths, True)
 
 
+def check_native_summaries(root, engine, phase, expected_count):
+    count = 0
+    for path in sorted(root.rglob('summary.json')):
+        s = json.loads(path.read_text())
+        if s['engine'] == 'verilator':
+            continue
+        require(s['engine'] == engine, f'{path}: expected engine {engine}, got {s["engine"]}')
+        require(s['phase'] == phase, f'{path}: expected phase {phase}, got {s["phase"]}')
+        require(s['fallback'] is None, f'{path}: unexpected fallback {s["fallback"]}')
+        require(s['jit_edges'] == s['cycles'], f'{path}: jit_edges mismatch')
+        if engine == 'cpu-aot':
+            require(s.get('aot_edges') == s['cycles'], f'{path}: aot_edges mismatch')
+            require(s['jit_ns'] == 0, f'{path}: expected jit_ns == 0 for cpu-aot')
+        count += 1
+    require(count == expected_count,
+            f'{root}: expected {expected_count} native summaries, got {count}')
+
+
+def check_fused_witness(root, expected_count):
+    pat = re.compile(r'^batch_witness start=(\d+) done=(\d+) rc=(\d+) fault_mask=(\d+)$', re.M)
+    count = 0
+    for path in sorted(root.rglob('summary.json')):
+        s = json.loads(path.read_text())
+        if s['engine'] == 'verilator':
+            continue
+        count += 1
+        case_dir = path.parent
+        name = case_dir.parent.name.split('-')[-1]
+        stderr_text = (case_dir / 'stderr.log').read_text()
+        rows = [tuple(map(int, m)) for m in pat.findall(stderr_text)]
+        require(bool(rows), f'{case_dir}: missing C batch_witness lines (fell back to scalar?)')
+        runs = []
+        fast = slow = flags = 0
+        for start, done, rc, mask in rows:
+            if start == 4 and (fast + slow) > 0:
+                runs.append((4 + fast + slow, fast, slow, flags))
+                fast = slow = flags = 0
+            require(start == 4 + fast + slow,
+                    f'{case_dir}: witness gap start={start} expected={4 + fast + slow}')
+            require(rc in (0, 1, 4), f'{case_dir}: unexpected batch rc={rc}')
+            fast += done
+            slow += int(rc == 1)
+            flags |= mask
+        runs.append((4 + fast + slow, fast, slow, flags))
+        expected_runs = 1 + int(s['mode'] == 'hot')
+        require(len(runs) == expected_runs and all(r == runs[0] for r in runs),
+                f'{case_dir}: inconsistent fused witness runs={runs}')
+        total_cycles, fast_edges, _, fault_mask = runs[0]
+        require(fast_edges > 0, f'{case_dir}: zero C-batch fast edges')
+        require(total_cycles == s['cycles'],
+                f'{case_dir}: 4+fast+slow={total_cycles} != cycles={s["cycles"]}')
+        expected_mask = {'timer': 1, 'read': 2}.get(name, 0)
+        require(fault_mask == expected_mask,
+                f'{case_dir}: fault_mask={fault_mask} expected={expected_mask} for {name}')
+    require(count == expected_count,
+            f'{root}: expected {expected_count} fused witness summaries, got {count}')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('cpu_lab', type=Path)
@@ -155,18 +256,47 @@ def main():
     p.add_argument('verilator_false', type=Path)
     p.add_argument('output', type=Path)
     a = p.parse_args()
+    os.environ.pop('SYL_BOARD_AOT_DIR', None)
     root = a.output.resolve()
     root.mkdir(parents=True)
+    aot_cache_scalar = root / 'aot-cache-scalar'
+    aot_cache_scalar.mkdir(mode=0o700)
+    aot_cache_scalar.chmod(0o700)
+    aot_cache_fused = root / 'aot-cache-fused'
+    aot_cache_fused.mkdir(mode=0o700)
+    aot_cache_fused.chmod(0o700)
     check_images(a.images)
     mutant = fault_build(root)
     tiny = tiny_images(root / 'tiny')
     invalid = tiny_images(root / 'invalid', invalid=True)
-    for key, exe in [('true', a.verilator_true), ('false', a.verilator_false)]:
-        cmds = [[exe], [mutant, a.cpu_lab, key, 'requests']]
-        invalid_store(root / f'{key}-invalid', invalid, cmds)
-        for name, images in [('read', a.images), ('timer', a.images), ('duplicate', tiny),
-                             ('truncate', tiny)]:
-            exercise(root / f'{key}-{name}', images, cmds, name)
+    suites = [
+        ('jit-requests', 'cpu-jit', 'requests', None),
+        (
+            'aot-full-scalar',
+            'cpu-aot',
+            'full',
+            {'SYL_BOARD_AOT_DIR': str(aot_cache_scalar), 'SYL_BOARD_BATCH': 'off'},
+        ),
+        (
+            'aot-full-fused',
+            'cpu-aot',
+            'full',
+            {'SYL_BOARD_AOT_DIR': str(aot_cache_fused), 'SYL_BOARD_BATCH': 'v1'},
+        ),
+    ]
+    for suite_name, engine, phase, base_env in suites:
+        suite_root = root / suite_name
+        suite_root.mkdir()
+        for key, exe in [('true', a.verilator_true), ('false', a.verilator_false)]:
+            cmds = [[exe], [mutant, a.cpu_lab, key, phase]]
+            invalid_store(suite_root / f'{key}-invalid', invalid, cmds, base_env=base_env)
+            for name, images in [('read', a.images), ('timer', a.images), ('duplicate', tiny),
+                                 ('truncate', tiny)]:
+                exercise(suite_root / f'{key}-{name}', images, cmds, name, base_env=base_env)
+        check_native_summaries(suite_root, engine, phase, 24)
+        if suite_name == 'aot-full-fused':
+            check_fused_witness(suite_root, 24)
+        print(f'{suite_name}: verified 24 native summaries ({engine}/{phase})', flush=True)
 
 
 if __name__ == '__main__':

@@ -61,17 +61,50 @@ macro_rules! ports {
     };
 }
 ports!(
-    boot:64, rst:1, ticks:64, irq:12, mem_ready:1, mem_retry:1, mem_rdata:64, mem_error:1,
+    clk:1, boot:64, rst:1, ticks:64, irq:12, mem_ready:1, mem_retry:1, mem_rdata:64, mem_error:1,
     mem_valid:1, mem_store:1, mem_addr:64, mem_size:2, mem_wdata:64, retire:1, pc:64,
     insn:32, rd:5, data:64, mode:2, trap:1, reason:64, target:64, badaddr:64, satp:64, status:64
 );
 
 impl Ports {
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    pub fn batch_binding(&self) -> syl_sim::AotBatchBindingV1 {
+        syl_sim::AotBatchBindingV1 {
+            clk: self.clk,
+            rst: self.rst,
+            boot: self.boot,
+            ticks: self.ticks,
+            irq: self.irq,
+            mem_ready: self.mem_ready,
+            mem_retry: self.mem_retry,
+            mem_rdata: self.mem_rdata,
+            mem_error: self.mem_error,
+            mem_valid: self.mem_valid,
+            mem_store: self.mem_store,
+            mem_addr: self.mem_addr,
+            mem_size: self.mem_size,
+            mem_wdata: self.mem_wdata,
+            retire: self.retire,
+            pc: self.pc,
+            insn: self.insn,
+            rd: self.rd,
+            data: self.data,
+            mode: self.mode,
+            trap: self.trap,
+            dram_base: crate::device::BASE,
+            dram_len: crate::device::SIZE as u64,
+            reset_cycles: 4,
+            ticks_div: 10,
+            timer_irq_mask: 128,
+        }
+    }
+
     pub fn compile(
         &self,
         design: &SimDesign,
         plan: &Plan,
         cache: Option<&Path>,
+        use_batch: bool,
     ) -> Result<JitStepper> {
         let outputs = [
             self.mem_valid,
@@ -87,17 +120,28 @@ impl Ports {
                 if !plan.flags.is_empty() || plan.options.count_arithmetic {
                     return Err("cpu-aot requires empty SYL_BOARD_OPT and no profile".into());
                 }
+                if use_batch {
+                    // SAFETY: the user explicitly supplies a trusted local executable
+                    // cache, like the build directory containing this binary.
+                    return Ok(unsafe {
+                        JitStepper::with_aot_batch(design, _dir, self.batch_binding())?
+                    });
+                }
                 // SAFETY: the user explicitly supplies a trusted local executable
                 // cache, like the build directory containing this binary.
                 return Ok(unsafe { JitStepper::with_aot(design, requests, _dir)? });
             }
             #[cfg(not(all(feature = "aot", target_os = "linux", target_pointer_width = "64")))]
-            return Err("cpu-aot requires a 64-bit Linux build with feature aot".into());
+            {
+                let _ = use_batch;
+                return Err("cpu-aot requires a 64-bit Linux build with feature aot".into());
+            }
         }
+        let _ = use_batch;
         Ok(JitStepper::with_options(design, requests, plan.options)?)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn request(&self, s: &JitStepper) -> Result<Option<Access>> {
         if s.read(self.mem_valid)? == 0 {
             return Ok(None);

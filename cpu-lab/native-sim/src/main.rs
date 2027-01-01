@@ -3,6 +3,8 @@ mod device;
 mod events;
 mod frontend;
 mod plan;
+#[cfg(test)]
+mod batch_test;
 
 use device::{BASE, Board};
 use events::{Counts, Events, First};
@@ -28,6 +30,9 @@ struct Options {
     bytewise: bool,
     profile: bool,
     restart: bool,
+    batch_mode: String,
+    batch_cap_raw: String,
+    batch_cap: u64,
 }
 
 impl Options {
@@ -85,6 +90,9 @@ impl Options {
             profile,
             plan,
             restart,
+            batch_mode: var("SYL_BOARD_BATCH")?,
+            batch_cap_raw: var("SYL_BOARD_BATCH_CAP")?,
+            batch_cap: 65536,
         })
     }
 }
@@ -121,20 +129,26 @@ struct Run {
     uart: Vec<u8>,
 }
 
-fn run<const PROFILE: bool>(
+fn run<const PROFILE: bool, const DETAIL: bool>(
     opts: &Options,
     s: &mut JitStepper,
     p: &Ports,
     mut events: Events,
 ) -> Result<Run> {
     let mut board = Board::load(&opts.images, opts.bytewise)?;
+    let is_aot = s.backend() == "cpu-aot";
     s.drive(p.boot, BASE)?;
     s.drive(p.mem_ready, 1)?;
     s.drive(p.mem_retry, 0)?;
     s.drive(p.mem_error, 0)?;
     s.drive(p.mem_rdata, 0)?;
+    let mut cur_mem_error = false;
+    let mut cur_mem_rdata = 0u64;
     let requests = opts.phase == "requests";
-    let mut last_timer = None;
+    let mut cur_ticks = 0u64;
+    let mut cur_irq = 0u64;
+    let mut tick_count = 0u64;
+    let mut subtick = 0u8;
     let mut first_ns = 0;
     let mut profile = Profile::default();
     let start = Instant::now();
@@ -148,40 +162,167 @@ fn run<const PROFILE: bool>(
             }
         };
     }
-    let mut cycle = 0;
+    let mut cycle = 0u64;
     while cycle < opts.limit && board.shutdown.is_none() {
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        if !PROFILE && s.has_aot_batch() && cycle >= 4 {
+            use syl_sim::{AotBatchExitV1, AotBatchTotalsV1};
+            let budget = (opts.limit - cycle)
+                .min(65536 - (cycle & 65535))
+                .min(opts.batch_cap);
+            let mut totals = AotBatchTotalsV1 {
+                checksum: events.counts.checksum,
+                bus: events.counts.bus,
+                writes: events.counts.writes,
+                retired: events.counts.retired,
+                traps: events.counts.traps,
+                first_retire: std::array::from_fn(|k| {
+                    events.counts.first_retire[k]
+                        .as_ref()
+                        .map(|f| (f.cycle, f.pc, f.insn))
+                }),
+            };
+            let compare = board.compare;
+            let progress = if DETAIL {
+                let mut observer = |w: &[u64], save: bool| -> std::io::Result<()> {
+                    match w.len() {
+                        4 => events.event::<4>(w.try_into().unwrap(), save),
+                        7 => events.event::<7>(w.try_into().unwrap(), save),
+                        8 => events.event::<8>(w.try_into().unwrap(), save),
+                        _ => Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "unexpected batch event length",
+                        )),
+                    }
+                };
+                s.run_batch_v1(
+                    board.ram_mut(),
+                    &mut totals,
+                    compare,
+                    budget,
+                    Some(&mut observer),
+                )?
+            } else {
+                s.run_batch_v1(board.ram_mut(), &mut totals, compare, budget, None)?
+            };
+            if DETAIL && events.counts.checksum != totals.checksum {
+                return Err("Rust event digest differs from C batch kernel".into());
+            }
+            cycle = cycle
+                .checked_add(progress.done)
+                .ok_or("cycle overflow in batch progress")?;
+            if s.cycle() != cycle {
+                return Err("edge count mismatch after batch".into());
+            }
+            events.counts.checksum = totals.checksum;
+            events.counts.bus = totals.bus;
+            events.counts.writes = totals.writes;
+            events.counts.retired = totals.retired;
+            events.counts.traps = totals.traps;
+            for (dst, src) in events
+                .counts
+                .first_retire
+                .iter_mut()
+                .zip(totals.first_retire)
+            {
+                if let Some((fc, pc, insn)) = src {
+                    *dst = Some(First {
+                        cycle: fc,
+                        pc,
+                        insn,
+                    });
+                }
+            }
+            cur_ticks = progress.last_ticks;
+            cur_irq = progress.last_irq;
+            cur_mem_rdata = progress.last_rdata;
+            cur_mem_error = progress.last_error;
+            tick_count = cycle / 10;
+            subtick = (cycle % 10) as u8;
+            match progress.exit {
+                AotBatchExitV1::Budget | AotBatchExitV1::Chunk => {
+                    debug_assert_eq!(progress.done, budget);
+                    continue;
+                }
+                AotBatchExitV1::SlowBefore => {
+                    debug_assert!(progress.done < budget);
+                }
+                AotBatchExitV1::RequestChanged { before, after } => {
+                    return Err(format!(
+                        "cycle {cycle}: request changed after response: {before:?} -> {after:?}"
+                    )
+                    .into());
+                }
+                AotBatchExitV1::AssertionFailed { cycle: edge, id } => {
+                    return Err(format!("assertion {id:?} failed on rising edge {edge}").into());
+                }
+            }
+        }
         let reset = cycle < 4;
-        let ticks = cycle / 10;
+        let ticks = tick_count;
         let irq = if ticks >= board.compare { 128 } else { 0 };
-        s.drive(p.rst, reset.into())?;
-        s.drive(p.ticks, ticks)?;
-        s.drive(p.irq, irq)?;
+        let timer_changed = if cycle == 0 {
+            s.drive(p.rst, 1)?;
+            s.drive(p.ticks, ticks)?;
+            s.drive(p.irq, irq)?;
+            cur_ticks = ticks;
+            cur_irq = irq;
+            true
+        } else {
+            if cycle == 4 {
+                s.drive(p.rst, 0)?;
+            }
+            let ticks_changed = ticks != cur_ticks;
+            let irq_changed = irq != cur_irq;
+            if ticks_changed {
+                s.drive(p.ticks, ticks)?;
+                cur_ticks = ticks;
+            }
+            if irq_changed {
+                s.drive(p.irq, irq)?;
+                cur_irq = irq;
+            }
+            ticks_changed || irq_changed
+        };
         charge!(drive_ns);
         s.settle_requests();
         charge!(requests_ns);
 
         // Idle cycles retain the previous driven response exactly as in V2.
+        let mut resp_changed = false;
         let response = if !reset && let Some(a) = p.request(s)? {
             let (value, error) = board.respond(a, ticks);
-            s.drive(p.mem_error, error.into())?;
-            s.drive(p.mem_rdata, value)?;
+            if error != cur_mem_error {
+                s.drive(p.mem_error, error.into())?;
+                cur_mem_error = error;
+                resp_changed = true;
+            }
+            if value != cur_mem_rdata {
+                s.drive(p.mem_rdata, value)?;
+                cur_mem_rdata = value;
+                resp_changed = true;
+            }
             Some((a, value, error))
         } else {
             None
         };
         charge!(response_ns);
-        // Full mode already settled all outputs if the bus was idle.
-        if requests || response.is_some() {
+        // Full mode already settled all outputs when idle, and in cpu-aot also
+        // when the response matches the already-settled plane inputs.
+        let need_settle = requests || (response.is_some() && (resp_changed || !is_aot));
+        if need_settle {
             s.settle();
         }
         charge!(settle_ns);
         if let Some((a, _, error)) = response {
-            let after = p.request(s)?;
-            if after != Some(a) {
-                return Err(format!(
-                    "cycle {cycle}: request changed after response: {a:?} -> {after:?}"
-                )
-                .into());
+            if need_settle {
+                let after = p.request(s)?;
+                if after != Some(a) {
+                    return Err(format!(
+                        "cycle {cycle}: request changed after response: {a:?} -> {after:?}"
+                    )
+                    .into());
+                }
             }
             if !error && a.store {
                 board.commit(a);
@@ -190,13 +331,12 @@ fn run<const PROFILE: bool>(
         }
         charge!(device_ns);
 
-        if last_timer != Some((ticks, irq)) {
-            events.event([cycle, 4, ticks, irq], false)?;
-            last_timer = Some((ticks, irq));
+        if timer_changed {
+            events.event_mode::<DETAIL, 4>([cycle, 4, ticks, irq], false)?;
         }
         if let Some((a, value, error)) = response {
             events.counts.bus += 1;
-            events.event(
+            events.event_mode::<DETAIL, 8>(
                 [
                     cycle,
                     1,
@@ -207,23 +347,24 @@ fn run<const PROFILE: bool>(
                     value,
                     error.into(),
                 ],
-                !a.dram() || error,
+                DETAIL && (!a.dram() || error),
             )?;
         }
         if !reset && s.read(p.retire)? != 0 {
             events.counts.retired += 1;
             let (pc, mode, insn) = (s.read(p.pc)?, s.read(p.mode)?, s.read(p.insn)?);
             let first = &mut events.counts.first_retire[mode as usize];
-            let save = first.is_none() || events.counts.retired.is_multiple_of(1_000_000);
+            let save =
+                DETAIL && (first.is_none() || events.counts.retired.is_multiple_of(1_000_000));
             first.get_or_insert(First { cycle, pc, insn });
-            events.event(
+            events.event_mode::<DETAIL, 7>(
                 [cycle, 2, pc, mode, insn, s.read(p.rd)?, s.read(p.data)?],
                 save,
             )?;
         }
         if !reset && s.read(p.trap)? != 0 {
             events.counts.traps += 1;
-            events.event(
+            events.event_mode::<DETAIL, 9>(
                 [
                     cycle,
                     3,
@@ -247,6 +388,11 @@ fn run<const PROFILE: bool>(
             return Err(format!("assertion {id:?} failed on rising edge {edge}").into());
         }
         cycle += 1;
+        subtick += 1;
+        if subtick == 10 {
+            subtick = 0;
+            tick_count += 1;
+        }
         charge!(commit_ns);
     }
     let hot_ns = start.elapsed().as_nanos() as u64;
@@ -278,7 +424,20 @@ fn run<const PROFILE: bool>(
 }
 
 fn main() -> Result<()> {
-    let opts = Options::parse()?;
+    let mut opts = Options::parse()?;
+    let cache = std::env::var_os("SYL_BOARD_AOT_DIR").map(std::path::PathBuf::from);
+    if cache.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
+        return Err("empty SYL_BOARD_AOT_DIR".into());
+    }
+    let (use_batch, batch_cap) = opts.plan.parse_batch(
+        &opts.batch_mode,
+        &opts.batch_cap_raw,
+        &opts.phase,
+        opts.bytewise,
+        opts.profile,
+        cache.is_some(),
+    )?;
+    opts.batch_cap = batch_cap;
     fs::create_dir_all(&opts.out)?;
     let summary = opts.out.join("summary.json");
     if summary.try_exists()? {
@@ -287,10 +446,6 @@ fn main() -> Result<()> {
     let start = Instant::now();
     let design = frontend::load(&opts.lab, opts.cache)?;
     let ports = Ports::bind(&design)?;
-    let cache = std::env::var_os("SYL_BOARD_AOT_DIR").map(std::path::PathBuf::from);
-    if cache.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
-        return Err("empty SYL_BOARD_AOT_DIR".into());
-    }
     let engine = if cache.is_some() {
         "cpu-aot"
     } else {
@@ -298,7 +453,7 @@ fn main() -> Result<()> {
     };
     let jit = Instant::now();
     let mut s = ports
-        .compile(&design, &opts.plan, cache.as_deref())
+        .compile(&design, &opts.plan, cache.as_deref(), use_batch)
         .map_err(|e| format!("forced {engine} (no fallback): {e}"))?;
     let jit_ns = jit.elapsed().as_nanos() as u64;
     let frontend_ns = (jit - start).as_nanos() as u64;
@@ -306,21 +461,23 @@ fn main() -> Result<()> {
         return Err(format!("unexpected engine {}", s.backend()).into());
     }
     let warmup = if opts.restart {
-        let result = run::<false>(&opts, &mut s, &ports, Events::default())?;
+        let result = run::<false, false>(&opts, &mut s, &ports, Events::default())?;
         s.restart();
         Some(result)
     } else {
         None
     };
-    let events = if opts.mode == "detail" {
+    let detail = opts.mode == "detail";
+    let events = if detail {
         Events::detail(&opts.out, opts.raw.clone())?
     } else {
         Events::default()
     };
-    let result = if opts.profile {
-        run::<true>(&opts, &mut s, &ports, events)?
-    } else {
-        run::<false>(&opts, &mut s, &ports, events)?
+    let result = match (opts.profile, detail) {
+        (true, true) => run::<true, true>(&opts, &mut s, &ports, events)?,
+        (true, false) => run::<true, false>(&opts, &mut s, &ports, events)?,
+        (false, true) => run::<false, true>(&opts, &mut s, &ports, events)?,
+        (false, false) => run::<false, false>(&opts, &mut s, &ports, events)?,
     };
     if let Some(w) = &warmup
         && (w.counts != result.counts

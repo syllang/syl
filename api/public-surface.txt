@@ -3482,6 +3482,7 @@ syl_sim|enum|syl_sim::design::SimLoadError|public
 syl_sim|enum|syl_sim::gpu_cuda::CudaAvailability|public
 syl_sim|enum|syl_sim::gpu_cuda::KernelMode|public
 syl_sim|enum|syl_sim::gpu_cuda::cache::CudaCache|public
+syl_sim|enum|syl_sim::jit_cpu::step::aot::batch::AotBatchExitV1|public
 syl_sim|enum|syl_sim::runtime::ClockEvent|public
 syl_sim|enum|syl_sim::runtime::RuntimeError|public
 syl_sim|enum|syl_sim::runtime::StateMode|public
@@ -3707,6 +3708,44 @@ syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::pending|bool
 syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::reuse|bool
 syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::sparse|bool
 syl_sim|field|syl_sim::jit_cpu::step::JitStepOptions::writeback|bool
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::boot|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::clk|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::data|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::dram_base|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::dram_len|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::insn|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::irq|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::mem_addr|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::mem_error|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::mem_rdata|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::mem_ready|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::mem_retry|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::mem_size|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::mem_store|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::mem_valid|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::mem_wdata|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::mode|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::pc|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::rd|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::reset_cycles|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::retire|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::rst|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::ticks_div|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::ticks|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::timer_irq_mask|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1::trap|crate::SignalId
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchProgressV1::done|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchProgressV1::exit|AotBatchExitV1
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchProgressV1::last_error|bool
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchProgressV1::last_irq|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchProgressV1::last_rdata|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchProgressV1::last_ticks|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchTotalsV1::bus|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchTotalsV1::checksum|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchTotalsV1::first_retire|[Option<(u64, u64, u64)>; 4]
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchTotalsV1::retired|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchTotalsV1::traps|u64
+syl_sim|field|syl_sim::jit_cpu::step::aot::batch::AotBatchTotalsV1::writes|u64
 syl_sim|field|syl_sim::runtime::AssertionFailure::assert_id|AssertId
 syl_sim|field|syl_sim::runtime::AssertionFailure::cycle|u64
 syl_sim|field|syl_sim::runtime::AssertionFailure::message|String
@@ -3833,6 +3872,7 @@ syl_sim|method|syl_sim::jit_cpu::step::JitStepper::cycle|fn(self: &Self) -> u64
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::drive_word|fn(self: &mut Self, id: SignalId, limb: usize, value: u64) -> Result<(), RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::drive|fn(self: &mut Self, id: SignalId, value: u64) -> Result<(), RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::failure|fn(self: &Self) -> Option<(u64, AssertId)>
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::has_aot_batch|fn(self: &Self) -> bool
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::new|fn(design: &SimDesign) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::pending_counts|fn(self: &Self) -> [u64; 6]
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::port|fn(self: &Self, name: &str) -> Result<SignalId, RuntimeError>
@@ -3840,8 +3880,10 @@ syl_sim|method|syl_sim::jit_cpu::step::JitStepper::read_word|fn(self: &Self, id:
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::read|fn(self: &Self, id: SignalId) -> Result<u64, RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::restart|fn(self: &mut Self)
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::reuse_counts|fn(self: &Self) -> (u64, u64)
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::run_batch_v1|fn(self: &mut Self, ram: &mut [u8], totals: &mut AotBatchTotalsV1, compare: u64, budget: u64, observer: Option<&mut dyn FnMut(&[u64], bool) -> std::io::Result<()>>) -> Result<AotBatchProgressV1, RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::settle_requests|fn(self: &mut Self)
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::settle|fn(self: &mut Self)
+syl_sim|method|syl_sim::jit_cpu::step::JitStepper::with_aot_batch|fn(d: &SimDesign, cache: &Path, binding: AotBatchBindingV1) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::with_aot|fn(d: &SimDesign, requests: Option<&[SignalId]>, cache: &Path) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::with_options|fn(d: &SimDesign, requests: Option<&[SignalId]>, options: JitStepOptions) -> Result<Self, RuntimeError>
 syl_sim|method|syl_sim::jit_cpu::step::JitStepper::with_requests|fn(design: &SimDesign, outputs: &[SignalId]) -> Result<Self, RuntimeError>
@@ -3968,6 +4010,9 @@ syl_sim|struct|syl_sim::jit_cpu::JitCpuSimulator|public
 syl_sim|struct|syl_sim::jit_cpu::JitProgram|public
 syl_sim|struct|syl_sim::jit_cpu::step::JitStepOptions|public
 syl_sim|struct|syl_sim::jit_cpu::step::JitStepper|public
+syl_sim|struct|syl_sim::jit_cpu::step::aot::batch::AotBatchBindingV1|public
+syl_sim|struct|syl_sim::jit_cpu::step::aot::batch::AotBatchProgressV1|public
+syl_sim|struct|syl_sim::jit_cpu::step::aot::batch::AotBatchTotalsV1|public
 syl_sim|struct|syl_sim::live::MemoryPaths|public
 syl_sim|struct|syl_sim::live::SignalPaths|public
 syl_sim|struct|syl_sim::runtime::AssertionFailure|public
@@ -3989,6 +4034,18 @@ syl_sim|struct|syl_sim::vcd::reader::VcdStream|public
 syl_sim|struct|syl_sim::vcd::reader::VcdTick|public
 syl_sim|trait_method|syl_sim::runtime::ExternModel::eval|fn(self: &mut Self, inputs: &BTreeMap<String, Value>) -> std::result::Result<BTreeMap<String, Value>, String>
 syl_sim|trait|syl_sim::runtime::ExternModel|public
+syl_sim|use|AotBatchBindingV1|named|source=aot::batch::AotBatchBindingV1
+syl_sim|use|AotBatchBindingV1|named|source=jit_cpu::AotBatchBindingV1
+syl_sim|use|AotBatchBindingV1|named|source=step::AotBatchBindingV1
+syl_sim|use|AotBatchExitV1|named|source=aot::batch::AotBatchExitV1
+syl_sim|use|AotBatchExitV1|named|source=jit_cpu::AotBatchExitV1
+syl_sim|use|AotBatchExitV1|named|source=step::AotBatchExitV1
+syl_sim|use|AotBatchProgressV1|named|source=aot::batch::AotBatchProgressV1
+syl_sim|use|AotBatchProgressV1|named|source=jit_cpu::AotBatchProgressV1
+syl_sim|use|AotBatchProgressV1|named|source=step::AotBatchProgressV1
+syl_sim|use|AotBatchTotalsV1|named|source=aot::batch::AotBatchTotalsV1
+syl_sim|use|AotBatchTotalsV1|named|source=jit_cpu::AotBatchTotalsV1
+syl_sim|use|AotBatchTotalsV1|named|source=step::AotBatchTotalsV1
 syl_sim|use|AssertId|named|source=design::AssertId
 syl_sim|use|AssertionFailure|named|source=runtime::AssertionFailure
 syl_sim|use|BackendRequest|named|source=backend::BackendRequest
@@ -4128,6 +4185,11 @@ syl_sim|variant|syl_sim::gpu_cuda::KernelMode::InstanceFamilyParallel|unit
 syl_sim|variant|syl_sim::gpu_cuda::cache::CudaCache::Default|unit
 syl_sim|variant|syl_sim::gpu_cuda::cache::CudaCache::Directory|(&std::path::Path)
 syl_sim|variant|syl_sim::gpu_cuda::cache::CudaCache::Disabled|unit
+syl_sim|variant|syl_sim::jit_cpu::step::aot::batch::AotBatchExitV1::AssertionFailed|{ cycle: u64, id: crate::AssertId }
+syl_sim|variant|syl_sim::jit_cpu::step::aot::batch::AotBatchExitV1::Budget|unit
+syl_sim|variant|syl_sim::jit_cpu::step::aot::batch::AotBatchExitV1::Chunk|unit
+syl_sim|variant|syl_sim::jit_cpu::step::aot::batch::AotBatchExitV1::RequestChanged|{ before: [u64; 5], after: [u64; 5] }
+syl_sim|variant|syl_sim::jit_cpu::step::aot::batch::AotBatchExitV1::SlowBefore|unit
 syl_sim|variant|syl_sim::runtime::ClockEvent::Falling|(DomainId)
 syl_sim|variant|syl_sim::runtime::ClockEvent::Rising|(DomainId)
 syl_sim|variant|syl_sim::runtime::RuntimeError::Assertion|(AssertionFailure)

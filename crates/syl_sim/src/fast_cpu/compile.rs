@@ -274,6 +274,16 @@ impl Builder<'_> {
     }
 }
 pub(super) fn compile(d: &SimDesign) -> Result<FastProgram> {
+    validate_design(d)?;
+    compile_flat(d, &d.comb_eval_order, |_| true, true)
+}
+
+pub(super) fn compile_raw(d: &SimDesign) -> Result<FastProgram> {
+    validate_design(d)?;
+    compile_flat(d, &d.comb_eval_order, |_| true, false)
+}
+
+fn validate_design(d: &SimDesign) -> Result<()> {
     if d.clocks.len() > 1
         || !d.externs.is_empty()
         || d.resets.iter().any(|r| r.mode == HwResetMode::Async)
@@ -287,13 +297,14 @@ pub(super) fn compile(d: &SimDesign) -> Result<FastProgram> {
             "requires a single synchronous clock, two-state nets and native cells",
         ));
     }
-    compile_flat(d, &d.comb_eval_order, |_| true)
+    Ok(())
 }
 
 pub(super) fn compile_flat(
     d: &SimDesign,
     order: &[crate::CombId],
     owns: impl Fn(crate::InstanceId) -> bool,
+    optimize: bool,
 ) -> Result<FastProgram> {
     let mut members = BTreeMap::new();
     for (i, s) in d.signals.iter().enumerate() {
@@ -307,7 +318,7 @@ pub(super) fn compile_flat(
         .iter()
         .flat_map(|f| &f.members)
         .flat_map(|id| members.get(id).into_iter().flatten().copied());
-    compile_scope(d, order, signals, owns, true)
+    compile_scope(d, order, signals, owns, true, optimize)
 }
 
 /// Subtrees use identical local slot numbers even when their concrete arena
@@ -318,6 +329,7 @@ pub(super) fn compile_scope(
     signals: impl Iterator<Item = usize>,
     owns: impl Fn(crate::InstanceId) -> bool,
     whole: bool,
+    optimize: bool,
 ) -> Result<FastProgram> {
     let mut b = Builder {
         d,
@@ -336,6 +348,7 @@ pub(super) fn compile_scope(
         return Err(invalid("missing instance family or zero-width signal"));
     }
     let mut initial = Vec::new();
+    let mut mem_limbs = Vec::new();
     for m in &d.memories {
         if !owns(m.source.instance) {
             // Keep the scalar parent RAM offsets identical to the flat layout.
@@ -345,8 +358,29 @@ pub(super) fn compile_scope(
             b.mem.push(usize::MAX);
             continue;
         }
-        initial.extend(m.initial_words().map(|(addr, n)| (b.next + addr, n)));
-        b.mem.push(b.next);
+        let base = b.next;
+        let depth = m.depth as usize;
+        let limbs = m.width.div_ceil(64) as usize;
+        let first_limb = mem_limbs.len();
+        for limb in 0..limbs {
+            let bits = (m.width - limb as u32 * 64).min(64);
+            mem_limbs.push(super::opt::MemLimb {
+                base: base + limb * depth,
+                valid_mask: mask(bits),
+                has_nonzero_init: false,
+            });
+        }
+        for (addr, n) in m.initial_words() {
+            initial.push((base + addr, n));
+            if n != 0 && depth > 0 {
+                let limb = addr / depth;
+                if let Some(info) = mem_limbs.get_mut(first_limb + limb) {
+                    info.has_nonzero_init = true;
+                    info.valid_mask |= n;
+                }
+            }
+        }
+        b.mem.push(base);
         b.next += m.storage_words();
     }
     b.zero = b.alloc(64);
@@ -366,7 +400,7 @@ pub(super) fn compile_scope(
         b.next = fixed;
         comb_ends.push(b.ops.len());
     }
-    let comb = std::mem::take(&mut b.ops);
+    let mut comb = std::mem::take(&mut b.ops);
     let mut commit = Vec::new();
     for reg in d.regs.iter().filter(|r| owns(r.source.instance)) {
         let next = b.assigned_expr(&reg.next, reg.width)?;
@@ -455,6 +489,18 @@ pub(super) fn compile_scope(
     if d.clocks.first().is_some_and(|c| !inputs[c.signal.0]) {
         return Err(invalid("requires an external top clock"));
     }
+    let signals: Vec<(usize, u32)> = b.signals.into_iter().map(|v| (v.slot, v.width)).collect();
+    if whole && optimize {
+        super::opt::optimize(
+            &mut comb,
+            &mut b.ops,
+            &signals,
+            &mem_limbs,
+            b.zero.slot,
+            fixed,
+            b.peak,
+        );
+    }
     Ok(FastProgram {
         #[cfg(feature = "jit-const-zero")]
         zero_slot: b.zero.slot,
@@ -465,7 +511,7 @@ pub(super) fn compile_scope(
         edge: b.ops,
         slots: b.peak,
         clock,
-        signals: b.signals.into_iter().map(|v| (v.slot, v.width)).collect(),
+        signals,
         inputs,
     })
 }
