@@ -1,20 +1,26 @@
-# Salsa preflight record
+# Salsa Query Preflight Record
 
-Retrospective record for the query cutover already on `epic/query-driven`. It does not treat Rust 1.85 as a verified floor.
+This document records the Salsa dependency pins, Minimum Supported Rust Version (MSRV) verification, concurrency model, and session cutover invariants established on `epic/query-driven`.
 
-## Versions
+## Dependency Pins and Rust Toolchain Floor
 
-Workspace pin in `Cargo.toml` and the locked crates in `Cargo.lock`:
+`Cargo.toml` and `Cargo.lock` pin the Salsa query engine at an exact patch revision to preserve macro compatibility across proc-macro and declarative-macro crates:
 
-- `salsa` `=0.28.2`
-- `salsa-macro-rules` `=0.28.2` (pinned because `salsa-macros` 0.28.2 is source-incompatible with `salsa-macro-rules` 0.28.3+)
-- `salsa-macros` `0.28.2` (locked dependency of `salsa` 0.28.2)
+- **`salsa = "=0.28.2"`**
+- **`salsa-macro-rules = "=0.28.2"`** — pinned explicitly because `salsa-macros 0.28.2` is source-incompatible with `salsa-macro-rules 0.28.3+`
+- **`salsa-macros 0.28.2`** — locked transitive dependency of `salsa 0.28.2`
 
-Declared floor: `workspace.package.rust-version` is `1.88`. `CONTRIBUTING.md` documents that floor. `rust-toolchain.toml` stays on stable, which is newer than 1.88.
+The workspace declares **`workspace.package.rust-version = "1.88"`** (documented in `CONTRIBUTING.md`), while `rust-toolchain.toml` tracks the `stable` channel (`>= 1.88`).
 
-## Toolchain check
+### Toolchain Floor Verification
 
-`cargo +1.85.0 check --workspace --all-targets` does not succeed. rustc 1.85.0 (4d91de4e4 2025-02-17) exits 101 before compiling:
+Checking the workspace against `rustc 1.88.0 (6b00bc388 2025-06-23)` passes cleanly (`exit 0`):
+
+```sh
+cargo +1.88.0 check --workspace --all-targets
+```
+
+Earlier toolchains such as `rustc 1.85.0 (4d91de4e4 2025-02-17)` fail during Cargo version resolution (`exit 101`) because lockfile ICU dependencies require `rustc 1.86` and every workspace crate enforces `rust-version = "1.88"`:
 
 ```text
 error: rustc 1.85.0 is not supported by the following packages:
@@ -23,20 +29,16 @@ error: rustc 1.85.0 is not supported by the following packages:
   syl_session@0.1.0 requires rustc 1.88
 ```
 
-ICU crates in the lockfile require rustc 1.86. Every workspace package requires rustc 1.88 through `rust-version.workspace`.
+## Snapshot Concurrency Model and Verified Invariants
 
-`cargo +1.88.0 check --workspace --all-targets` succeeds. rustc 1.88.0 (6b00bc388 2025-06-23) finished the dev check with exit 0.
+`AnalysisSnapshot` implements `Send + Sync` so language-server and CLI worker threads can evaluate queries concurrently. Because a Salsa database handle holds thread-local state that is `Send` without being `Sync`, `AnalysisHost` stores the active database generation behind a `Mutex` paired with an in-flight read/write lock. Concurrent queries clone a database handle out of the `Mutex` while holding a read guard, and input publication acquires the write guard before mutating state.
 
-## Behavior already covered by tests
+The `syl_session` cutover test suite exercises the production snapshot and query pipeline across seven concurrency and isolation properties:
 
-These `syl_session` tests are the evidence for the decisions the preflight was meant to lock. They run the production snapshot and query path.
-
-- Snapshot isolation: `older_snapshot_answers_from_its_own_inputs` in `crates/syl_session/src/cutover_tests.rs`.
-- Input refresh: `disk_import_root_config_std_and_documents_refresh_inputs` in the same file.
-- Same-key cancellation: `cancelled_owner_does_not_store_while_same_key_waiter_finishes` in `crates/syl_session/src/cutover_tests/cancel_tests.rs`. Cancelling one in-flight `workspace_elaboration` does not store a success memo; the other request for that key finishes, and a later retry reuses the complete result.
-- Request isolation without sharing one key claim: `cancelling_one_request_does_not_stop_another` in `crates/syl_session/src/cutover_tests.rs`.
-- Overlapping revisions: `overlapping_revisions_read_their_own_text_and_spans` and `overlapping_revisions_keep_their_diagnostic_spans` in `crates/syl_session/src/cutover_tests/concurrency_tests.rs`. Each revision arms its own gate inside `workspace_elaboration`. The test releases both only after both queries have entered that gate and neither has returned. On the elaborating fixture, the assignment literal's AST span uses that revision's `SourceId`, and its byte range slices to `1` or `0`. On the unresolved-name fixture, the AST identifier span and the semantic diagnostic span both use that revision's `SourceId`, and their byte ranges slice to `old_name` or `new_name`.
-- Snapshot drop: `dropping_the_old_snapshot_does_not_cancel_the_new_revision` and `dropping_the_new_snapshot_does_not_cancel_the_old_revision` in the same file. One snapshot is dropped while the other revision is inside `workspace_elaboration`. The running revision still returns its own hardware result.
-- Language recursion versus a query cycle: `language_recursion_returns_deterministic_diagnostics` and `salsa_query_cycle_is_not_a_language_diagnostic` in `crates/syl_session/src/cutover_tests/cycle_tests.rs`. The probe query calls itself and panics with `dependency graph cycle`.
-
-`AnalysisSnapshot` is `Send + Sync`. The Salsa database's thread-local state is `Send` and not `Sync`, so the generation stays behind a `Mutex`. Two queries share one database by cloning it out of that mutex and holding an in-flight read guard. Publish takes the write guard first.
+- **Snapshot isolation** (`older_snapshot_answers_from_its_own_inputs` in `crates/syl_session/src/cutover_tests.rs`): an existing snapshot continues returning results derived from its captured revision after newer edits are published to the host.
+- **Workspace input refresh** (`disk_import_root_config_std_and_documents_refresh_inputs` in `crates/syl_session/src/cutover_tests.rs`): changes to on-disk imports, project roots, configuration, standard-library roots, and in-memory document overlays invalidate and refresh their corresponding Salsa inputs.
+- **Same-key cooperative cancellation** (`cancelled_owner_does_not_store_while_same_key_waiter_finishes` in `crates/syl_session/src/cutover_tests/cancel_tests.rs`): cancelling one in-flight `workspace_elaboration` request never commits a partial memo; a concurrent request waiting on the same key completes normally, and subsequent retries reuse the completed memo.
+- **Independent request cancellation** (`cancelling_one_request_does_not_stop_another` in `crates/syl_session/src/cutover_tests.rs`): cancelling a token for one request leaves unrelated concurrent requests uninterrupted.
+- **Overlapping revision span isolation** (`overlapping_revisions_read_their_own_text_and_spans` and `overlapping_revisions_keep_their_diagnostic_spans` in `crates/syl_session/src/cutover_tests/concurrency_tests.rs`): two revisions arm independent synchronization gates inside `workspace_elaboration` and release only once both revisions are simultaneously in flight. On the elaborating fixture, each revision's assignment literal AST span carries its own `SourceId` and slices to `"1"` or `"0"`; on the unresolved-name fixture, both the AST identifier span and the semantic diagnostic span carry that revision's `SourceId` and slice to `"old_name"` or `"new_name"`.
+- **Snapshot drop safety** (`dropping_the_old_snapshot_does_not_cancel_the_new_revision` and `dropping_the_new_snapshot_does_not_cancel_the_old_revision` in `crates/syl_session/src/cutover_tests/concurrency_tests.rs`): dropping either the older or newer `AnalysisSnapshot` while the other revision is paused inside `workspace_elaboration` allows the surviving revision to finish and return its hardware design.
+- **Language recursion vs. Salsa dependency cycle** (`language_recursion_returns_deterministic_diagnostics` and `salsa_query_cycle_is_not_a_language_diagnostic` in `crates/syl_session/src/cutover_tests/cycle_tests.rs`): user-level recursion produces deterministic `E_MIDDLE_*` diagnostics, whereas a self-recursive Salsa probe query panics immediately with `dependency graph cycle`.

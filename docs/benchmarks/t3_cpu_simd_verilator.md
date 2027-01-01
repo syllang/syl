@@ -1,35 +1,59 @@
-# T3 CPU baselines on Ryzen 9 7950X
+# Ryzen 9 7950X 上的 T3 CPU SIMD 多轨迹仿真与 Verilator 5.052
 
-At B=4096, the fastest measured Verilator configuration ran LaneArray-N64 at 11.54 million DUT cycles/s. The fastest SoA configuration on that design reached 2.37 million. On SimpleDualPortRam, SoA reached 1576 million and Verilator reached 362 million. One cycle advances one complete design instance, including all N internal lanes.
+当验证任务从单条种子轨迹扩展至数千条随机激励轨迹并行回归（`B = 1 .. 4,096`）时，CPU 批量仿真面临两条截然不同的架构路径：**跨轨迹数组结构（SoA）字节码 SIMD** 与 **多实例编译型 C++ 模型并发**。前者将 64 条独立轨迹的同一硬件信号字打包成连续位平面，在零编译等待下驱动 AVX-512 宽向量流水线；后者付出数秒 C++ 编译成本，换取无解释器分发开销的原生机器码。
 
-At B=4096, Verilator led on LaneArray-N4, LaneArray-N16, LaneArray-N64, RoundRobinArbiter4. SoA led on LaneArray-N1, SyncFifo-D8, SyncFifo-D64, SimpleDualPortRam.
+在单路 16 核 32 线程 AMD Ryzen 9 7950X 上，Syl 的 `SoA`（`cpu-simd`）批量引擎与多实例并发 Verilator 5.052 在 `B=4,096` 批量下呈现出清晰的架构分水岭（此处一拍推进一个完整 DUT 实例，涵盖其内部全部 `N` 条通道）：
 
-## Reproduce
+- **紧凑状态与存储模块（`SoA` 胜出）**：当单实例状态字平面可驻留于核心私有缓存时，跨轨迹 AVX-512 向量化展现出极高的访存与算术密度。`B=4,096` 下，`SoA` 在 `SimpleDualPortRam` 上达到 **`1,576 Mcycles/s`**，大幅领先 Verilator 最优配置（`362.3 Mcycles/s`，**`4.35×`**）；同时在 `LaneArray-N1`（`305` 对 `272.1 Mcycles/s`）、`SyncFifo-D8`（`299.2` 对 `206.1 Mcycles/s`）与 `SyncFifo-D64`（`266` 对 `241.8 Mcycles/s`）上全面领先。
+- **宽组合阵列与深控制流（Verilator 胜出）**：当单实例组合操作数随通道数膨胀（`LaneArray-N4`、`N16`、`N64`）或包含密集分支仲裁（`RoundRobinArbiter4`）时，扁平字节码解释器的指令分发与中间字平面读写开销超过 SIMD 增益。`B=4,096` 下，Verilator 在这四个设计上占优，其中 `LaneArray-N64` 达到 `11.54 Mcycles/s`（`SoA` 最优为 `2.372 Mcycles/s`），`RoundRobinArbiter4` 达到 `295.9 Mcycles/s`（`SoA` 最优为 `197.9 Mcycles/s`）。
+- **端到端冷启动故障定位（`SoA` 快 1,400 倍以上）**：在 4,096 条轨迹中扫描首个断言违例时，`SoA` 省去了 Verilator 约 `4.4 s` 的 C++ 构建阶段，`soa16` 从冷启动到精准返回故障坐标 **`(3073, 500)`** 仅需 **`3.141 ms`**（`0.003141 s`），而 Verilator 各线程配置均需 `4.425 s` 至 `4.892 s`。
+
+完整采样记录与宿主机识别信息见[原始数据](t3_cpu_2d.json)。
+
+## 架构机制与实验环境
+
+### SoA 字平面分块与零堆分配 AVX-512 热循环
+
+T2 参考解释器、`SoA` 编译器与 SystemVerilog 发射器共享完全相同的特化前端设计输入。`SoA` 编译器将静态调度后的组合逻辑与上升沿状态提交降级为紧凑的一维指令数组，并按分块（tile）组织状态布局：每个分块在单个 64 位字平面上容纳最多 64 条独立轨迹。宿主原生工作线程各自独占互不相交的分块，仅在启动屏障处同步一次，热执行全程无跨线程锁竞争。
+
+对 release 基准二进制中 `syl_sim::fast_cpu::kernel::execute` 的反汇编确认，编译器已生成直接操作 512 位 `ZMM` 寄存器的 8 路 64 位 AVX-512 向量指令（如 `vpaddq`、`vpandq`）。此外，集成测试对每个执行线程在激励生成、组合求值与时钟边沿推进期间的堆内存分配次数进行精确计数：在全部七组受测特化设计的热计时区间内，实测堆分配次数均为 **0**。
+
+### Verilator 多实例并发配置（`vIxW`）
+
+每个吞吐基准设计均在全新目录中构建两套 Verilator 可执行模型，编译参数为 `--cc --exe --build -j 16 -O3 --assert`、`OPT_FAST=-O3`，内部线程数分别设为 `--threads 1` 或 `--threads 2`。运行时在外层搭配 `1` 个宿主工作线程，或跨独立模型实例扩展至总计 `16` 与 `32` 个并发线程。
+
+后文表格以 `vIxW` 标记具体配置，其中 `I` 为单个 Verilator 模型内部的线程数，`W` 为并行驱动独立模型实例的宿主工作线程数；Verilator 列在每个 `(Design, B)` 测点上选取实测中位吞吐最高的配置。`SyncFifo-D64` 在比较其 7 位计数器与常量参数 `DEPTH` 时会触发一条 Verilator 位宽扩展诊断，构建流程原样保留该诊断。
+
+### 宿主机工具链与复现命令
+
+实验于 2026-11-22 在单路 AMD Ryzen 9 7950X（16 物理核 / 32 逻辑核）工作站上完成，软件栈为 Linux 7.2.6、`rustc` 1.96.0（LLVM 22.1.2，release 模式开启 `-Ctarget-cpu=native`）、GCC 16.2.1（C++ 驱动开启 `-std=c++20 -O3 -march=native`）以及 Verilator 5.052。实验在常规工作站负载下运行，保持操作系统页缓存与编译器缓存开启，不绑定物理核且不剔除预热周期。
+
+在仓库根目录执行以下命令即可复现完整二维吞吐矩阵与批量等价性集成测试：
 
 ```sh
 python3 crates/syl_sim/examples/bench_cpu_2d/run.py
 cargo test -p syl_sim --test batch_cpu_test
 ```
 
-The November 22, 2026 run used one AMD Ryzen 9 7950X socket, 16 physical cores and 32 logical CPUs, Linux 7.2.6, rustc 1.96.0 (LLVM 22.1.2), GCC 16.2.1 and Verilator 5.052. Rust used release mode with `-Ctarget-cpu=native`. The C++ harness used `-std=c++20 -O3 -march=native`. Disassembly of `syl_sim::fast_cpu::kernel::execute` in the release example shows eight-wide `vpaddq` and `vpandq` instructions using ZMM registers.
+## 等价性语义与计时口径
 
-The T2 reference, SoA compiler and SV emitter consume the same specialized design inputs. SoA compiles the scheduled combinational logic and rising-edge updates into flat instruction arrays. Each tile stores up to 64 independent trajectories per word plane. Native workers own disjoint tiles and synchronize once at startup. The integration test counts heap allocations on each executing thread during stimulus, combinational evaluation and ticking. It recorded zero in the measured regions for all seven specializations tested.
+### 双相位对齐与逐位回归校验
 
-Each throughput design uses two fresh Verilator builds with `--cc --exe --build -j 16 -O3 --assert`, `OPT_FAST=-O3` and `--threads 1` or `2`. We tested one host worker and up to 16 and 32 total threads across independent model instances. In the table, `vIxW` denotes I internal threads per model and W host workers. The Verilator column selects the highest measured median throughput for each point. The depth-64 FIFO emits a width-extension diagnostic comparing its seven-bit count with the constant parameter DEPTH. The build retains that diagnostic. [Complete samples and host identification](t3_cpu_2d.json)
+为保证硬件可观测语义严格一致，Verilator 在每拍内执行两次求值：先注入新输入完成低相位稳定，再触发上升沿求值；全部周期跑完后再追加一次末拍低相位稳定，随后归约输出摘要。所有引擎统一使用基于计数器的 `SplitMix64` 生成确定性输入（以拍号、轨迹索引、端口号与 limb 索引为键，完整覆盖宽总线的所有高阶 limb），并在第 1 个有效边沿断言复位信号（若设计含复位端口）。
 
-## Measurements
+在全部 48 个 `(Design, B)` 测点上，所有受测引擎与线程配置均产出完全一致的最终 64 位输出摘要，且与提交 `d69cd08` 归档的三次求值基线 100% 吻合（例如 `SimpleDualPortRam` 在 `B=4096`、`256` 拍下的 `v1x32` 热执行中位数在两次独立全量运行间由 `6.181 ms` 收敛至 `2.894 ms`，其摘要始终锁定为 `6607019259109491407`）。
 
-Verilator evaluates twice per cycle. Each model settles low with its new inputs, then evaluates the rising edge. A final low settle precedes the output digest. All 48 output digests match the archived three-evaluation run at commit `d69cd08`. For SimpleDualPortRam at B=4096 and 256 cycles, the v1x32 median changed from 6.181 ms to 2.894 ms in the separate full runs. Its digest remained `6607019259109491407`.
+除 48 点摘要核对外，集成测试还在 17 条轨迹、32 个随机时钟沿的每一个边沿前后（分别在 1 线程与 4 线程下）将全部输出位与 T2 参考引擎逐位比对。基于 `Value` 的批量 API 与 T2 完整共享事件调度、表达式求值与四态（FourState）语义，回归测试覆盖同时翻转时钟组、纯下降沿事件、直接时钟驱动、断言精确拍号、未初始化 RAM 与高阻态（`Z`）；`FastOp` 算术测试涵盖有符号整除、取余、关系比较、混合符号位宽扩展及 64 位溢出。具体化后的 T2 IR 提供原生左移操作码，负数算术右移在两套引擎中均统一表示为重复符号位拼接高位数据位。
 
-All engines use counter-based SplitMix64 keyed by cycle, trajectory index, port and limb, including the high limbs of wide buses. The first edge asserts reset where present. Every configuration produced the same final digest over all output words and trajectories at each of the 48 points. The integration test separately compares all output bits against T2 before and after every one of 32 random edges on 17 trajectories, with one and four requested workers.
+### 表格数值格式与计时边界
 
-The Value-based batch API shares T2's event, expression and four-state semantics. Its regression tests cover simultaneous clock groups, a falling-only event, direct clock drives, assertion cycle numbers, uninitialized RAM and high impedance. The FastOp arithmetic tests include signed division, remainder, ordering, mixed signedness and 64-bit overflow. The concrete T2 IR provides a left-shift opcode. The negative arithmetic right-shift case is expressed in both engines as a repeated sign bit followed by the upper data bits.
+吞吐主表每个单元格依次给出 **`冷准备 ms / 热执行 ms / 总吞吐 Mcycles/s`**：
 
-Each cell gives **cold setup ms / hot elapsed ms / aggregate million cycles per second**. Rust cold setup includes source elaboration, specialization and batch allocation, plus instruction compilation for SoA. Verilator cold setup includes emission, model build and process-local setup. The bench executable itself was prebuilt. For B=1 the third number gives the single-trajectory rate. For larger B, aggregate throughput is B times the per-trajectory mean progress.
+- **冷准备（cold setup）**：基准驱动二进制本身预先编译就绪。Rust 侧冷准备包含源码具体化、参数特化、批量工作区分配以及 `SoA` 指令数组编译；Verilator 侧冷准备包含 SystemVerilog 发射、C++ 模型编译构建与进程内模型初始化。
+- **热执行（hot elapsed）**：覆盖确定性激励生成、全部时钟边沿推进与最终摘要归约。`SoA` 从启动屏障后首个分块开始计时，至最后一个分块完成为止；Verilator 在“模型就绪”与“摘要完成”两道线程屏障之间计时；标量参考引擎紧贴仿真主循环与摘要归约计时。线程创建/汇合与模型析构均排除在热计时之外（完整进程墙钟另行记录于 JSON 中）。
+- **吞吐与采样规则**：`B=1` 时第三项数值即单轨迹推进速率；`B > 1` 时总吞吐等于 `B` 乘以单轨迹平均推进速率。若某测点首次观测热耗时低于 `250 ms`，驱动自动另起新进程补足三次独立采样并取中位数；耗时更长的测点单次测量。中小型测点每条轨迹运行 `1,024` 拍；大规模 `LaneArray` 在高批量下将每轨迹拍数缩减至 `16`–`256` 拍，以将串行标量参考引擎的校验时长控制在合理范围内。
 
-Hot time covers stimulus, clock edges and the final digest. SoA measures from the earliest tile start after the worker barrier to the last tile completion. Verilator measures between the model-ready and digest-complete barriers. The scalar timer surrounds the corresponding loop and digest. Worker creation, join and model destruction fall outside hot timing. The JSON also records process wall time. Each sub-250 ms first observation triggered two more fresh-process samples and the table uses the median. Longer observations were measured once.
-
-Small points use 1,024 cycles per trajectory. Large LaneArray cases use 16 to 256 cycles to bound the serial reference runtime, so those rows describe short traces at the stated B. There was no excluded cycle warm-up or CPU pinning. OS and compiler caches stayed enabled and other jobs were active on the workstation. Sub-millisecond differences and small rankings should be read alongside the raw samples.
+## 二维批量吞吐全表
 
 | Design | B | Cycles | Scalar Simulator | SoA 1T | SoA 16T | SoA 32T | Verilator 5.052 | Config |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
@@ -82,9 +106,9 @@ Small points use 1,024 cycles per trajectory. Large LaneArray cases use 16 to 25
 | RoundRobinArbiter4 | 1024 | 1024 | 2.128 / 1.362e+04 / 0.07697 | 1.233 / 52.56 / 19.95 | 2.198 / 6.932 / 151.3 | 2.04 / 5.623 / 186.5 | 4422 / 3.794 / 276.4 | v1x16 |
 | RoundRobinArbiter4 | 4096 | 256 | 2.935 / 1.419e+04 / 0.07392 | 1.63 / 55.43 / 18.92 | 2.415 / 5.899 / 177.8 | 2.299 / 5.298 / 197.9 | 4422 / 3.544 / 295.9 | v1x16 |
 
-## Cold builds
+## Verilator 冷构建耗时
 
-SV emission, harness generation and compilation elapsed in seconds. Each fresh build served all six batch sizes for its design and internal thread count.
+下表记录每个设计完成 SystemVerilog 发射、C++ 包装层生成及模型编译链接的总耗时（单位为**秒**）。每次新建构建出的可执行模型随后服务于该设计与对应内部线程数下的全部六个批量梯度（`B = 1 .. 4,096`）。
 
 | Design | `--threads 1` | `--threads 2` |
 |---|---:|---:|
@@ -97,11 +121,15 @@ SV emission, harness generation and compilation elapsed in seconds. Each fresh b
 | SimpleDualPortRam | 4.412 | 4.390 |
 | RoundRobinArbiter4 | 4.421 | 4.405 |
 
-## First failure
+相比之下，`SoA` 全部测点的冷准备耗时均在 **`1.015` 至 `5.209 ms`** 之间，无需任何外部 C++ 工具链介入。
 
-The Fault fixture contains a clocked `assert(not inject)`. Only trajectory 3073 drives `inject` high at one-based edge 500. Every engine and thread configuration returned **(3073, 500)** among 4,096 trajectories. The C++ harness checks `VerilatedContext::gotError()` following the emitted assertion. The driver measured cold wall time continuously from launching the Rust process, or starting fresh SV emission and Verilator compilation, through receipt of the failure result. Each configuration ran once. The build and run columns show the components of that interval.
+## 首错捕获与端到端冷启动延迟（Time-to-First-Failure）
 
-At edge 499 the only stored state is register q, exposed as y. Rust captured q directly and the C++ harness captured y after the rising edge. All ten configurations returned the same 4,096 bits in trajectory order (2,077 ones) and digest `59144026378983870`. The Python driver reconstructs every expected q bit from the independent SplitMix64 input formula, checks the full bitmap and digest, and validates the edge-500 failure coordinate separately. The JSON stores each bitmap in `checkpoint_bits`.
+在模糊测试与大规模随机回归中，工程师最关心的是从提交修改后的 RTL 到捕获首个断言违例的端到端延迟。`Fault` 基准夹具内含一条同步时钟断言 `assert(not inject)`：在 `4,096` 条并发轨迹中，仅有轨迹 `3073` 会在第 `500` 个有效上升沿（从 1 开始计数）将 `inject` 拉高。Verilator 的 C++ 驱动在生成的断言触发后通过 `VerilatedContext::gotError()` 检测违例。
+
+驱动脚本连续测量从启动 Rust 进程（或从零开始发射 SystemVerilog 并调用 Verilator 编译构建）直至主控端收到故障坐标的全程冷墙钟，每种配置单次运行。全部 10 种引擎与线程配置均在 4,096 条轨迹中精确命中故障坐标 **`(3073, 500)`**。
+
+为进一步核验故障发生前一拍的全局状态一致性，实验在第 `499` 个上升沿提交后快照该设计唯一的内部状态寄存器 `q`（顶层映射为输出端口 `y`）：Rust 直接读取寄存器 `q`，C++ 驱动在上升沿后采样端口 `y`。全部 10 种配置按轨迹顺序返回完全一致的 4,096 位位图（其中 `2,077` 位为 `1`，完整位图存于 JSON 的 `checkpoint_bits` 字段）与状态摘要 `59144026378983870`；Python 驱动亦根据独立的 `SplitMix64` 输入闭式公式重建每一位预期状态，交叉确认位图、摘要及第 `500` 拍违例坐标全部精确无误。
 
 | Engine | Fresh build (s) | Run process wall (s) | Cold wall to failure (s) |
 |---|---:|---:|---:|

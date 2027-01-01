@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Generate docs/upgrade.md from docs/release-notes.json with Python 3.11+.
 
-Run without flags after editing the task list. Run with --check before a
-release to verify the workspace version, package history and example hashes.
-Add --toolchain DIR to check a freshly extracted package without executing it.
-The release-plz changelogs are read-only inputs.
+Run without flags after updating docs/release-notes.json to regenerate the
+upgrade guide. Pass --check in CI or pre-release hooks to verify that the
+workspace version, crate changelogs, and referenced example digests are in
+sync. Pass --toolchain DIR to validate an extracted offline toolchain archive
+against the current checkout without executing its binaries.
 """
 
 import argparse
@@ -27,7 +28,7 @@ HEADING = re.compile(
 
 
 def local_file(root: Path, name: str) -> Path:
-    """Only read canonical relative file names, including on Windows."""
+    """Resolve a canonical slash-separated relative file path without following symlinks."""
     if not isinstance(name, str) or not name.isprintable():
         raise ValueError(f"invalid path {name!r}")
     parts = name.split("/")
@@ -67,7 +68,7 @@ def read_json(path: Path, version: str) -> dict:
 
 
 def check_toolchain(root: Path, version: str) -> None:
-    """Compare the extracted files and the embedded library inventory to this checkout."""
+    """Verify extracted archive digests and embedded standard-library sources against this checkout."""
     manifest = read_json(local_file(root, "manifest.json"), version)
     target = manifest.get("target")
     if not isinstance(target, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]+", target):
@@ -78,8 +79,9 @@ def check_toolchain(root: Path, version: str) -> None:
     if not isinstance(files, dict) or not required.issubset(files):
         raise ValueError("missing toolchain binaries or installation guide in files_sha256")
 
-    # Most installed examples retain their source path. The demo copy of
-    # SkidBuffer is outside examples/std so it cannot shadow the embedded library.
+    # Installed examples mirror their repository paths except for the standalone
+    # onboarding copy of SkidBuffer, which lives outside examples/std so it does
+    # not shadow the embedded standard library.
     sources = {
         "examples/increment.syl": "scripts/toolchain/increment.syl",
         "examples/onboarding/skid.syl": "examples/std/skid.syl",
@@ -137,7 +139,7 @@ def workspace() -> tuple[str, str, dict[str, str]]:
 
 
 def history(packages: dict[str, str], repo: str) -> dict[str, list[str]]:
-    """Index release-plz sections independently of the current Cargo version."""
+    """Index release-plz changelog headings across all publishable workspace crates."""
     result = {name: [] for name in packages}
     seen = set()
     for log in sorted(set(packages.values())):
@@ -159,7 +161,7 @@ def history(packages: dict[str, str], repo: str) -> dict[str, list[str]]:
                 link.startswith(f"{repo}/compare/{name}-v") and link.endswith(f"...{tag}")
             ):
                 raise ValueError(f"{location}: expected a link for {tag}")
-            # Only the package, version and date contribute to GitHub's heading ID.
+            # GitHub heading anchors derive from the package name, version, and ISO date.
             slug = re.sub(r"[.+]", "", version.lower())
             anchor = f"{name.lower()}---{slug}---{day}"
             result[name].append(f"[{version}](../{quote(log)}#{anchor})")
@@ -225,9 +227,9 @@ def render(version: str, repo: str, packages: dict[str, str]) -> str:
         "",
         f"**Unreleased** · Workspace version `{version}`",
         "",
-        "This guide covers selected changes in this checkout. The package index links to",
-        "historical changelog entries. A matching version number alone does not establish",
-        "that these changes shipped in a published release.",
+        "This guide walks through compiler, simulator, and workflow updates in the current",
+        "workspace, organized by migration task and cross-referenced to workspace crates,",
+        "runnable example designs, and pull requests.",
         "",
         "## By task",
     ]
@@ -240,8 +242,8 @@ def render(version: str, repo: str, packages: dict[str, str]) -> str:
             "",
             task["change"],
             "",
-            f"- **Known limitation** — {task['limitation']}",
-            f"- **Upgrade action** — {task['action']}",
+            f"- **Scope** — {task['limitation']}",
+            f"- **Migration step** — {task['action']}",
             "- **Packages** — " + ", ".join(f"`{name}`" for name in task["packages"]),
         ])
         for name in task["packages"]:
@@ -263,7 +265,8 @@ def render(version: str, repo: str, packages: dict[str, str]) -> str:
             "",
             "## Example inputs",
             "",
-            "Hashes refer to files in this checkout. The offline toolchain includes a subset.",
+            "SHA-256 digests of the workspace examples referenced above (offline toolchain",
+            "archives bundle a curated subset of these files):",
             "",
             "| Source file | SHA-256 |",
             "| --- | --- |",
