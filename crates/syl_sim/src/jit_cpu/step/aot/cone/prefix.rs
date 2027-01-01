@@ -13,7 +13,7 @@ const MIN_RATIO: usize = 4;
 pub(super) struct Memo {
     pub(super) home: usize,
     pub(super) body: Vec<bool>,
-    keys: BTreeSet<usize>,
+    pub(super) keys: BTreeSet<usize>,
     outputs: BTreeSet<usize>,
 }
 

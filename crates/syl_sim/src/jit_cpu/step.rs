@@ -14,25 +14,52 @@ type Phase = unsafe extern "C" fn(*mut u64) -> u64;
 #[derive(Clone, Copy, PartialEq)]
 enum Status {
     Dirty,
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    InputDirty,
     Requests,
     Settled,
 }
 
+const PORT_NONE: u8 = 0;
+const PORT_IN: u8 = 1;
+const PORT_OUT: u8 = 2;
+const PORT_REQ: u8 = 4;
+const PORT_CLK: u8 = 8;
+#[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+const PORT_ICO: u8 = 16;
+
 #[derive(Clone, Copy)]
 struct Port {
     base: usize,
-    width: u32,
-    direction: HwDirection,
-    request: bool,
+    mask0: u64,
+    top_mask: u64,
+    limbs: usize,
+    kind: u8,
 }
 
 impl Port {
+    const EMPTY: Self = Self {
+        base: 0,
+        mask0: 0,
+        top_mask: 0,
+        limbs: 0,
+        kind: PORT_NONE,
+    };
+
+    #[inline(always)]
     fn word(self, limb: usize) -> Result<(usize, u64), RuntimeError> {
-        if limb >= self.width.div_ceil(64) as usize {
+        if limb == 0 {
+            return Ok((self.base, self.mask0));
+        }
+        if limb >= self.limbs {
             return Err(invalid("port limb out of range"));
         }
-        let bits = (self.width - limb as u32 * 64).min(64);
-        Ok((self.base + limb, u64::MAX >> (64 - bits)))
+        let mask = if limb + 1 == self.limbs {
+            self.top_mask
+        } else {
+            u64::MAX
+        };
+        Ok((self.base + limb, mask))
     }
 }
 
@@ -66,6 +93,8 @@ pub struct JitStepOptions {
 pub struct JitStepper {
     #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
     library: Option<aot::Library>,
+    #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+    ico: Option<Phase>,
     module: Option<JITModule>,
     requests: Option<Phase>,
     reuse: Option<reuse::Cache>,
@@ -73,12 +102,13 @@ pub struct JitStepper {
     edge: Phase,
     bytes: usize,
     names: BTreeMap<String, SignalId>,
-    ports: Vec<Option<Port>>,
+    ports: Vec<Port>,
     clock: Option<usize>,
     initial: Vec<(usize, u64)>,
     plane: Vec<u64>,
     prefix: usize,
     count_pending: bool,
+    readable_mask: u8,
     status: Status,
     cycle: u64,
     failure: Option<(u64, AssertId)>,
@@ -154,7 +184,7 @@ impl JitStepper {
         }
         let prefix = if options.count_arithmetic { 4 } else { 0 };
         let p = FastProgram::new(d)?;
-        let mut ports = vec![None; d.signals.len()];
+        let mut ports = vec![Port::EMPTY; d.signals.len()];
         let mut names = BTreeMap::new();
         let mut outputs = vec![0; p.slots];
         let mark = |live: &mut [u64], id: SignalId| {
@@ -164,25 +194,36 @@ impl JitStepper {
         for port in d.top_ports() {
             names.insert(port.name.clone(), port.signal);
             let (base, width) = p.signals[port.signal.0];
-            ports[port.signal.0] = Some(Port {
-                base,
-                width,
-                direction: port.direction,
-                request: false,
-            });
+            let limbs = width.div_ceil(64) as usize;
+            let mask0 = u64::MAX >> (64 - width.min(64));
+            let top_bits = ((width - 1) % 64) + 1;
+            let top_mask = u64::MAX >> (64 - top_bits);
+            let kind = match port.direction {
+                HwDirection::In if p.clock == Some(base) => PORT_CLK,
+                HwDirection::In => PORT_IN,
+                HwDirection::Out => PORT_OUT,
+                _ => PORT_NONE,
+            };
+            ports[port.signal.0] = Port {
+                base: prefix + base,
+                mask0,
+                top_mask,
+                limbs,
+                kind,
+            };
             if port.direction == HwDirection::Out {
                 mark(&mut outputs, port.signal);
             }
         }
         let mut request_words = vec![0; p.slots];
         for &id in requests.unwrap_or_default() {
-            let Some(Some(port)) = ports.get_mut(id.0) else {
+            let Some(port) = ports.get_mut(id.0).filter(|p| p.kind != PORT_NONE) else {
                 return Err(invalid("unknown request port"));
             };
-            if port.direction != HwDirection::Out {
+            if port.kind & PORT_OUT == 0 {
                 return Err(invalid("request must be an output"));
             }
-            port.request = true;
+            port.kind |= PORT_REQ;
             mark(&mut request_words, id);
         }
         let mut state = vec![0; p.slots];
@@ -227,8 +268,14 @@ impl JitStepper {
                 &edge_inputs,
                 &state,
             )?;
+            for (sig_idx, &is_ico) in program.ico_signals.iter().enumerate() {
+                if is_ico && ports[sig_idx].kind == PORT_IN {
+                    ports[sig_idx].kind |= PORT_ICO;
+                }
+            }
             let mut sim = Self {
                 library: Some(program.library),
+                ico: program.ico,
                 module: None,
                 requests: program.requests,
                 full: program.full,
@@ -244,6 +291,7 @@ impl JitStepper {
                 plane: vec![0; p.slots + program.memo_words],
                 prefix: 0,
                 count_pending: false,
+                readable_mask: 0,
                 status: Status::Dirty,
                 cycle: 0,
                 failure: None,
@@ -346,6 +394,8 @@ impl JitStepper {
             edge: phase(edge),
             #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
             library: None,
+            #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+            ico: None,
             module: Some(module),
             bytes,
             names,
@@ -355,6 +405,7 @@ impl JitStepper {
             plane: vec![0; slots + prefix],
             prefix,
             count_pending: options.count_pending,
+            readable_mask: 0,
             status: Status::Dirty,
             cycle: 0,
             failure: None,
@@ -370,6 +421,7 @@ impl JitStepper {
             self.plane[self.prefix + slot] = value;
         }
         self.status = Status::Dirty;
+        self.readable_mask = 0;
         if let Some(cache) = &mut self.reuse {
             cache.pending = None;
             cache.counts = (0, 0);
@@ -421,23 +473,23 @@ impl JitStepper {
             .ok_or_else(|| invalid(format!("unknown port {name}")))
     }
 
-    #[inline]
+    #[inline(always)]
     fn lookup(&self, id: SignalId) -> Result<Port, RuntimeError> {
-        self.ports
-            .get(id.0)
-            .copied()
-            .flatten()
-            .ok_or_else(|| invalid("unknown port ID"))
+        let port = self.ports.get(id.0).copied().unwrap_or(Port::EMPTY);
+        if port.kind == PORT_NONE {
+            return Err(invalid("unknown port ID"));
+        }
+        Ok(port)
     }
 
     /// Drive the least significant word, leaving other words unchanged.
-    #[inline]
+    #[inline(always)]
     pub fn drive(&mut self, id: SignalId, value: u64) -> Result<(), RuntimeError> {
         self.drive_word(id, 0, value)
     }
 
     /// Write one little-endian input limb. Unused high bits are masked.
-    #[inline]
+    #[inline(always)]
     pub fn drive_word(
         &mut self,
         id: SignalId,
@@ -445,24 +497,42 @@ impl JitStepper {
         value: u64,
     ) -> Result<(), RuntimeError> {
         let port = self.lookup(id)?;
-        if port.direction != HwDirection::In || self.clock == Some(port.base) {
+        if port.kind & PORT_IN == 0 {
             return Err(invalid("expected a non-clock input"));
         }
         let (slot, mask) = port.word(limb)?;
-        let word = &mut self.plane[self.prefix + slot];
         let value = value & mask;
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        if self.library.is_some() {
+            let word = &mut self.plane[slot];
+            if *word == value {
+                return Ok(());
+            }
+            *word = value;
+            self.readable_mask = 0;
+            self.status = if (self.status == Status::Settled || self.status == Status::InputDirty)
+                && port.kind & PORT_ICO != 0
+            {
+                Status::InputDirty
+            } else {
+                Status::Dirty
+            };
+            return Ok(());
+        }
+        let word = &mut self.plane[slot];
         if let Some(cache) = &mut self.reuse
             && cache.pending == Some(true)
-            && (value ^ *word) & cache.guard[slot] != 0
+            && (value ^ *word) & cache.guard[slot - self.prefix] != 0
         {
             cache.pending = Some(false);
         }
         *word = value;
+        self.readable_mask = 0;
         self.status = Status::Dirty;
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, phase: Phase) -> u64 {
         // SAFETY: validate_plane checked static offsets, generated RAM accesses
         // guard dynamic indices, and the plane is exclusively owned for the call.
@@ -479,6 +549,7 @@ impl JitStepper {
                 cache.pending = Some(true);
             }
             self.status = Status::Requests;
+            self.readable_mask = PORT_REQ;
         } else {
             self.settle();
         }
@@ -486,6 +557,24 @@ impl JitStepper {
 
     /// Evaluate all outputs and prepare for commit at clock low.
     pub fn settle(&mut self) {
+        #[cfg(all(feature = "aot", target_os = "linux", target_pointer_width = "64"))]
+        if self.library.is_some() {
+            match self.status {
+                Status::Settled => return,
+                Status::InputDirty => {
+                    self.run(self.ico.unwrap());
+                    self.status = Status::Settled;
+                    self.readable_mask = PORT_OUT;
+                    return;
+                }
+                Status::Dirty | Status::Requests => {
+                    self.run(self.full);
+                    self.status = Status::Settled;
+                    self.readable_mask = PORT_OUT;
+                    return;
+                }
+            }
+        }
         let mut phase = self.full;
         if let Some(cache) = &mut self.reuse
             && let Some(valid) = cache.pending.take()
@@ -499,25 +588,23 @@ impl JitStepper {
         }
         self.run(phase);
         self.status = Status::Settled;
+        self.readable_mask = PORT_OUT;
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn read(&self, id: SignalId) -> Result<u64, RuntimeError> {
         self.read_word(id, 0)
     }
 
     /// Read a settled output limb, least significant word first.
-    #[inline]
+    #[inline(always)]
     pub fn read_word(&self, id: SignalId, limb: usize) -> Result<u64, RuntimeError> {
         let port = self.lookup(id)?;
-        if port.direction != HwDirection::Out
-            || self.status == Status::Dirty
-            || (self.status == Status::Requests && !port.request)
-        {
+        if port.kind & self.readable_mask == 0 {
             return Err(invalid("expected a settled output"));
         }
         let (slot, mask) = port.word(limb)?;
-        Ok(self.plane[self.prefix + slot] & mask)
+        Ok(self.plane[slot] & mask)
     }
 
     /// Apply one rising edge, record assertion failures and return the clock low.
@@ -542,6 +629,7 @@ impl JitStepper {
         }
         self.cycle = cycle;
         self.status = Status::Dirty;
+        self.readable_mask = 0;
         Ok(())
     }
 

@@ -37,6 +37,8 @@ struct Scope {
     work: usize,
     gate: Option<Gate>,
     definitions: Vec<usize>,
+    memo_loads: Vec<usize>,
+    loads_at: Vec<Vec<usize>>,
 }
 
 fn common(scopes: &[Scope], mut a: usize, mut b: usize) -> usize {
@@ -189,12 +191,109 @@ impl Plan {
         self.expressions.push(rhs);
     }
 
-    // Count emitted guards, not proposed scopes or runtime branch executions.
-    pub(super) fn write(&self, c: &mut String) -> usize {
-        self.block(c, 0)
+    /// Schedule each live-in `v{id}` (`1..self.first`) inside the common
+    /// enclosing scope of all its uses, immediately before its first use
+    /// (or before `memo` when used as a memo key in `memo.home`).
+    pub(super) fn plan_late_loads(&mut self, ops: &[Op], inputs: &[usize]) {
+        let first = self.first;
+        let mut version = inputs.to_vec();
+        let mut args = Vec::with_capacity(ops.len());
+        for (i, &op) in ops.iter().enumerate() {
+            args.push(op.operands().map(|s| s.map_or(0, |slot| version[slot])));
+            version[op.dst().unwrap()] = first + i;
+        }
+
+        let mut final_scope = vec![0usize; ops.len()];
+        let mut pos_in_scope = vec![0usize; ops.len()];
+        let mut launched_by_pos = vec![0usize; self.scopes.len()];
+        for (sid, scope) in self.scopes.iter().enumerate() {
+            for (pos, &i) in scope.definitions.iter().enumerate() {
+                final_scope[i] = sid;
+                pos_in_scope[i] = pos;
+                for child in self.arms[i] {
+                    if child != 0 && self.scopes[child].work >= MIN_WORK {
+                        launched_by_pos[child] = pos;
+                    }
+                }
+            }
+        }
+        for scope in &mut self.scopes {
+            scope.memo_loads.clear();
+            scope.loads_at = vec![Vec::new(); scope.definitions.len()];
+        }
+
+        let mut input_home = vec![None::<usize>; first];
+        for (i, deps) in args.iter().enumerate() {
+            let s = final_scope[i];
+            for &id in deps {
+                if id != 0 && id < first {
+                    let home = &mut input_home[id];
+                    *home = Some(home.map_or(s, |old| common(&self.scopes, old, s)));
+                }
+            }
+        }
+        #[cfg(feature = "aot-prefix")]
+        if let Some(memo) = &self.memo {
+            for &id in &memo.keys {
+                if id != 0 && id < first {
+                    let home = &mut input_home[id];
+                    *home =
+                        Some(home.map_or(memo.home, |old| common(&self.scopes, old, memo.home)));
+                }
+            }
+        }
+
+        let mut min_pos = vec![usize::MAX; first];
+        for (i, deps) in args.iter().enumerate() {
+            for &id in deps {
+                if id != 0 && id < first {
+                    let home = input_home[id].unwrap();
+                    let mut cur_scope = final_scope[i];
+                    let mut cur_pos = pos_in_scope[i];
+                    while cur_scope != home {
+                        cur_pos = launched_by_pos[cur_scope];
+                        cur_scope = self.scopes[cur_scope].parent;
+                    }
+                    min_pos[id] = min_pos[id].min(cur_pos);
+                }
+            }
+        }
+
+        for id in 1..first {
+            let Some(home) = input_home[id] else {
+                continue;
+            };
+            #[cfg(feature = "aot-prefix")]
+            if self
+                .memo
+                .as_ref()
+                .is_some_and(|m| m.home == home && m.keys.contains(&id))
+            {
+                self.scopes[home].memo_loads.push(id);
+                continue;
+            }
+            let pos = min_pos[id];
+            debug_assert!(pos < self.scopes[home].loads_at.len());
+            self.scopes[home].loads_at[pos].push(id);
+        }
     }
 
-    fn block(&self, c: &mut String, id: usize) -> usize {
+    /// Returns true if `op_idx` is emitted unconditionally in root scope 0
+    /// (outside any guarded branch or prefix memo body).
+    pub(super) fn is_unconditional_root_def(&self, op_idx: usize) -> bool {
+        #[cfg(feature = "aot-prefix")]
+        if self.memo.as_ref().is_some_and(|m| m.body[op_idx]) {
+            return false;
+        }
+        self.scopes[0].definitions.binary_search(&op_idx).is_ok()
+    }
+
+    // Count emitted guards, not proposed scopes or runtime branch executions.
+    pub(super) fn write(&self, c: &mut String, early_stores: &[Vec<usize>]) -> usize {
+        self.block(c, 0, early_stores)
+    }
+
+    fn block(&self, c: &mut String, id: usize, early_stores: &[Vec<usize>]) -> usize {
         let mut guards = 0;
         let scope = &self.scopes[id];
         // A scope has one outgoing use, the selected operand of its gate.
@@ -210,20 +309,28 @@ impl Plan {
             )
             .unwrap();
         }
+        for &load_id in &scope.memo_loads {
+            writeln!(c, "const U v{load_id}=p[{}];", load_id - 1).unwrap();
+        }
         #[cfg(feature = "aot-prefix")]
         if let Some(memo) = &self.memo
             && memo.home == id
         {
             memo.write(c, self.first, &self.expressions);
         }
-        for &i in &scope.definitions {
+        for (pos, &i) in scope.definitions.iter().enumerate() {
+            if let Some(loads) = scope.loads_at.get(pos) {
+                for &load_id in loads {
+                    writeln!(c, "const U v{load_id}=p[{}];", load_id - 1).unwrap();
+                }
+            }
             #[cfg(feature = "aot-prefix")]
             if self.memo.as_ref().is_some_and(|m| m.body[i]) {
                 continue;
             }
             for child in self.arms[i] {
                 if child != 0 && self.scopes[child].work >= MIN_WORK {
-                    guards += self.block(c, child);
+                    guards += self.block(c, child, early_stores);
                 }
             }
             let value = self.first + i;
@@ -233,6 +340,11 @@ impl Plan {
                 "const U "
             };
             writeln!(c, "{ty}v{value}={};", self.expressions[i]).unwrap();
+            if id == 0 {
+                for &slot in &early_stores[i] {
+                    writeln!(c, "p[{slot}]=v{value};").unwrap();
+                }
+            }
         }
         if scope.gate.is_some() {
             c.push_str("}\n");

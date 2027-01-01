@@ -97,8 +97,8 @@ fn aot_matches_jit_across_feedback_restart_and_failure() {
                 source.matches("/* aot-cone depth=3 min-work=64 */").count(),
                 1
             );
-            for name in ["syl_requests", "syl_full", "syl_edge"] {
-                let phase = format!("U {name}(U *p)");
+            for name in ["syl_requests", "syl_full", "syl_ico", "syl_edge"] {
+                let phase = format!("U {name}(U * __restrict p)");
                 let marker = format!("/* aot-cone phase={name} guards=");
                 assert_eq!(
                     source.matches(&phase).count(),
@@ -109,5 +109,98 @@ fn aot_matches_jit_across_feedback_restart_and_failure() {
         } else {
             assert!(!source.contains("/* aot-cone"));
         }
+    }
+}
+
+#[test]
+fn aot_ico_feedback_slice_and_unchanged_input_skip_match_jit() {
+    // Design with a large input-independent register cone and a small input-dependent feedback cone,
+    // guaranteeing syl_ico is emitted and exercised across back-to-back feedback updates.
+    let mut source = String::from(
+        "cell IcoTest<D: Domain>(clk: in Clock<D>, rst: in Reset<D>, fb: in UInt<32>, out_heavy: out UInt<32>, out_fb: out UInt<32>) {\n",
+    );
+    source.push_str("    reg acc: UInt<32> reset(rst, 1)\n");
+    source.push_str("    signal s0: UInt<32>\n");
+    source.push_str("    s0 := acc + 3\n");
+    for i in 1..40 {
+        source.push_str(&format!(
+            "    signal s{i}: UInt<32>\n    s{i} := (s{} xor (s{} >> 3)) + {}\n",
+            i - 1,
+            i - 1,
+            i * 7 + 1
+        ));
+    }
+    source.push_str("    signal fb_val: UInt<32>\n");
+    source.push_str("    fb_val := (s39 xor fb) + 1\n");
+    source.push_str("    out_heavy := s39\n");
+    source.push_str("    out_fb := fb_val\n");
+    source.push_str("    next acc := fb_val\n");
+    source.push_str("}\n");
+
+    let ir = workload::compile(&[("ico", &source)]);
+    let design = SimDesign::lower(&ir, "IcoTest", &Default::default()).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    fs::set_permissions(cache.path(), fs::Permissions::from_mode(0o700)).unwrap();
+
+    let mut reference = JitStepper::new(&design).unwrap();
+    // SAFETY: test-owned private temporary directory, trusted local compiler.
+    let mut candidate = unsafe { JitStepper::with_aot(&design, None, cache.path()) }.unwrap();
+
+    let entries: Vec<_> = fs::read_dir(cache.path())
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    let model_c = fs::read_to_string(entries[0].path().join("model.c")).unwrap();
+    assert!(
+        model_c.contains("U syl_ico(U * __restrict p)"),
+        "expected syl_ico to be emitted in model.c"
+    );
+
+    let rst = candidate.port("rst").unwrap();
+    let fb = candidate.port("fb").unwrap();
+    let out_heavy = candidate.port("out_heavy").unwrap();
+    let out_fb = candidate.port("out_fb").unwrap();
+
+    for cycle in 0..24u64 {
+        let rst_val = u64::from(cycle < 2);
+        reference.drive(rst, rst_val).unwrap();
+        candidate.drive(rst, rst_val).unwrap();
+        reference.settle();
+        candidate.settle();
+        assert_eq!(
+            candidate.read(out_heavy).unwrap(),
+            reference.read(out_heavy).unwrap()
+        );
+        assert_eq!(
+            candidate.read(out_fb).unwrap(),
+            reference.read(out_fb).unwrap()
+        );
+
+        // Exercise unchanged-input skip (same value), changed feedback (syl_ico),
+        // read/commit rejection while InputDirty, and back-to-back syl_ico!
+        for step in [0u64, 0, cycle * 17 + 5, cycle * 17 + 5, cycle * 31 + 9] {
+            let prev = reference.read(out_fb).unwrap();
+            let fb_val = step & 0xffff_ffff;
+            let changed = candidate.drive(fb, fb_val).is_ok();
+            assert!(changed);
+            reference.drive(fb, fb_val).unwrap();
+            reference.settle();
+            let expected_fb = reference.read(out_fb).unwrap();
+            if expected_fb != prev {
+                // While InputDirty, read and commit must fail before settle().
+                assert!(candidate.read(out_fb).is_err());
+                assert!(candidate.commit().is_err());
+            }
+            candidate.settle();
+            assert_eq!(
+                candidate.read(out_heavy).unwrap(),
+                reference.read(out_heavy).unwrap()
+            );
+            assert_eq!(candidate.read(out_fb).unwrap(), expected_fb);
+        }
+
+        reference.commit().unwrap();
+        candidate.commit().unwrap();
     }
 }

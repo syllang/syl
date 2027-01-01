@@ -44,6 +44,15 @@ fn binary(op: B, x: &str, y: &str, signed: bool) -> String {
     format!("{x} {token} {y}")
 }
 
+fn hi_mask(max_val: u64) -> u64 {
+    if max_val == 0 {
+        0
+    } else {
+        u64::MAX >> max_val.leading_zeros()
+    }
+}
+
+#[cfg(test)]
 pub(super) fn phase(
     c: &mut String,
     name: &str,
@@ -51,12 +60,32 @@ pub(super) fn phase(
     inputs: &[u64],
     outputs: &[u64],
 ) -> usize {
-    writeln!(c, "U {name}(U *p) {{\nU f=UINT64_MAX;\nconst U v0=0;").unwrap();
+    phase_with_masks(c, name, ops, inputs, outputs, &[])
+}
+
+pub(super) fn phase_with_masks(
+    c: &mut String,
+    name: &str,
+    ops: &[Op],
+    inputs: &[u64],
+    outputs: &[u64],
+    slot_masks: &[u64],
+) -> usize {
+    writeln!(
+        c,
+        "__attribute__((visibility(\"default\"))) U {name}(U * __restrict p) {{\nU f=UINT64_MAX;\nconst U v0=0;"
+    )
+    .unwrap();
+    let late_load = !ops.iter().any(|op| matches!(op, Op::Scatter { .. }));
     let mut ids = vec![0; inputs.len()];
+    let mut known_mask = vec![0u64; inputs.len() + ops.len() + 1];
     for (slot, &live) in inputs.iter().enumerate() {
         if live != 0 {
             ids[slot] = slot + 1;
-            writeln!(c, "const U v{}=p[{slot}];", slot + 1).unwrap();
+            known_mask[slot + 1] = slot_masks.get(slot).copied().unwrap_or(u64::MAX);
+            if !late_load {
+                writeln!(c, "const U v{}=p[{slot}];", slot + 1).unwrap();
+            }
         }
     }
     #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
@@ -69,11 +98,81 @@ pub(super) fn phase(
     };
     #[cfg(not(feature = "aot-prefix"))]
     let memo_words = 0;
+    #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
+    let use_plan = if let Some(plan) = &mut plan {
+        if late_load {
+            plan.plan_late_loads(ops, &ids);
+        }
+        true
+    } else {
+        false
+    };
+    #[cfg(not(any(feature = "aot-cone", feature = "aot-prefix")))]
+    let use_plan = false;
+
+    // Schedule early output writebacks right after each output's canonical root
+    // definition to collapse register live ranges and stack spills.
+    let mut ram_ranges = Vec::new();
+    let mut sim_ids = ids.clone();
+    let mut canon: Vec<usize> = (0..=inputs.len() + ops.len()).collect();
     for (index, &op) in ops.iter().enumerate() {
+        match op {
+            Op::Gather { base, depth, .. } | Op::Scatter { base, depth, .. } if depth > 0 => {
+                ram_ranges.push((base, base + depth));
+            }
+            _ => {}
+        }
+        if let Some(dst) = op.dst() {
+            let id = inputs.len() + index + 1;
+            if let Op::Copy(_, src) = op {
+                canon[id] = canon[sim_ids[src]];
+            }
+            sim_ids[dst] = id;
+        }
+    }
+    let mut early_stores = vec![Vec::new(); ops.len()];
+    let mut emitted_store = vec![false; outputs.len()];
+    for (slot, &final_id) in sim_ids.iter().enumerate() {
+        if outputs[slot] == 0 || final_id <= inputs.len() {
+            continue;
+        }
+        if ram_ranges.iter().any(|&(lo, hi)| slot >= lo && slot < hi) {
+            continue;
+        }
+        if late_load && inputs[slot] != 0 {
+            continue;
+        }
+        let root_id = canon[final_id];
+        if root_id <= inputs.len() {
+            continue;
+        }
+        let root_idx = root_id - inputs.len() - 1;
+        #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
+        let ok = plan
+            .as_ref()
+            .is_none_or(|p| p.is_unconditional_root_def(root_idx));
+        #[cfg(not(any(feature = "aot-cone", feature = "aot-prefix")))]
+        let ok = true;
+        if ok {
+            early_stores[root_idx].push(slot);
+            emitted_store[slot] = true;
+        }
+    }
+
+    let mut loaded = vec![!late_load; inputs.len()];
+    for (index, &op) in ops.iter().enumerate() {
+        if late_load && !use_plan {
+            for slot in op.operands().into_iter().flatten() {
+                if ids[slot] == slot + 1 && !loaded[slot] {
+                    writeln!(c, "const U v{}=p[{slot}];", slot + 1).unwrap();
+                    loaded[slot] = true;
+                }
+            }
+        }
         let v = |slot: usize| format!("v{}", ids[slot]);
-        let rhs = match op {
-            Op::Const(_, n) => format!("{n}ULL"),
-            Op::Copy(_, s) => v(s),
+        let (rhs, out_mask) = match op {
+            Op::Const(_, n) => (format!("{n}ULL"), n),
+            Op::Copy(_, s) => (v(s), known_mask[ids[s]]),
             Op::Bits {
                 dst,
                 source,
@@ -85,13 +184,33 @@ pub(super) fn phase(
                 let n = shift.unsigned_abs();
                 assert!(n < 64);
                 let mut bits = format!("(({} {token} {n}) & {mask}ULL)", v(source));
+                let s_mask = known_mask[ids[source]];
+                let shifted = if shift >= 0 { s_mask << n } else { s_mask >> n };
+                let mut res_mask = shifted & mask;
                 if merge {
                     write!(bits, " | ({} & {}ULL)", v(dst), !mask).unwrap();
+                    res_mask |= known_mask[ids[dst]] & !mask;
                 }
-                bits
+                (bits, res_mask)
             }
             Op::Binary { a, b, op, mask, .. } => {
-                format!("({}) & {mask}ULL", binary(op, &v(a), &v(b), false))
+                let ma = known_mask[ids[a]];
+                let mb = known_mask[ids[b]];
+                let res_mask = match op {
+                    B::BitAnd => ma & mb & mask,
+                    B::BitOr | B::BitXor => (ma | mb) & mask,
+                    B::Eq | B::NotEq | B::Lt | B::LtEq | B::Gt | B::GtEq | B::AndAnd | B::OrOr => {
+                        1 & mask
+                    }
+                    B::Shr | B::Div => hi_mask(ma) & mask,
+                    B::Rem => hi_mask(ma.min(mb)) & mask,
+                    B::Add => ma.checked_add(mb).map_or(u64::MAX, hi_mask) & mask,
+                    _ => mask,
+                };
+                (
+                    format!("({}) & {mask}ULL", binary(op, &v(a), &v(b), false)),
+                    res_mask,
+                )
             }
             Op::SignedBinary {
                 a, b, op, width, ..
@@ -100,14 +219,28 @@ pub(super) fn phase(
                 let n = 64 - width;
                 let extend = |s| format!("extend({},{n})", v(s));
                 let y = if op == B::AShr { v(b) } else { extend(b) };
-                format!(
-                    "(U)({}) & {}ULL",
-                    binary(op, &extend(a), &y, true),
-                    u64::MAX >> n
+                let width_mask = u64::MAX >> n;
+                let res_mask = if matches!(op, B::Lt | B::LtEq | B::Gt | B::GtEq) {
+                    1
+                } else {
+                    width_mask
+                };
+                (
+                    format!(
+                        "(U)({}) & {width_mask}ULL",
+                        binary(op, &extend(a), &y, true),
+                    ),
+                    res_mask,
                 )
             }
-            Op::MulHigh { a, b, .. } => format!("((__uint128_t){} * {}) >> 64", v(a), v(b)),
-            Op::Mux { cond, a, b, .. } => format!("{} ? {} : {}", v(cond), v(a), v(b)),
+            Op::MulHigh { a, b, .. } => (
+                format!("((__uint128_t){} * {}) >> 64", v(a), v(b)),
+                u64::MAX,
+            ),
+            Op::Mux { cond, a, b, .. } => (
+                format!("{} ? {} : {}", v(cond), v(a), v(b)),
+                known_mask[ids[a]] | known_mask[ids[b]],
+            ),
             Op::Lookup { a, b, table, .. } => {
                 let bits = table.a_bits;
                 let key = format!(
@@ -117,9 +250,12 @@ pub(super) fn phase(
                     v(b),
                     table.input_mask
                 );
-                format!(
-                    "({}ULL >> ({key} << {})) & {}ULL",
-                    table.values, table.stride, table.output_mask
+                (
+                    format!(
+                        "({}ULL >> ({key} << {})) & {}ULL",
+                        table.values, table.stride, table.output_mask
+                    ),
+                    table.output_mask,
                 )
             }
             Op::Gather {
@@ -129,7 +265,12 @@ pub(super) fn phase(
                 ..
             } => {
                 let addr = v(address);
-                format!("{addr}<{depth} ? p[{base}+{addr}] : 0")
+                let expr = if depth > 0 && known_mask[ids[address]] < depth as u64 {
+                    format!("p[{base}+{addr}]")
+                } else {
+                    format!("{addr}<{depth} ? p[{base}+{addr}] : 0")
+                };
+                (expr, u64::MAX)
             }
             Op::Scatter {
                 base,
@@ -139,13 +280,17 @@ pub(super) fn phase(
                 enable,
             } => {
                 let addr = v(address);
-                writeln!(
-                    c,
-                    "if ({} && {addr}<{depth}) p[{base}+{addr}]={};",
-                    v(enable),
-                    v(data)
-                )
-                .unwrap();
+                if depth > 0 && known_mask[ids[address]] < depth as u64 {
+                    writeln!(c, "if ({}) p[{base}+{addr}]={};", v(enable), v(data)).unwrap();
+                } else {
+                    writeln!(
+                        c,
+                        "if ({} && {addr}<{depth}) p[{base}+{addr}]={};",
+                        v(enable),
+                        v(data)
+                    )
+                    .unwrap();
+                }
                 continue;
             }
             Op::Check(s, id) => {
@@ -155,6 +300,7 @@ pub(super) fn phase(
             Op::Stop => continue,
         };
         let id = inputs.len() + index + 1;
+        known_mask[id] = out_mask;
         ids[op.dst().unwrap()] = id;
         #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
         if let Some(plan) = &mut plan {
@@ -162,11 +308,14 @@ pub(super) fn phase(
             continue;
         }
         writeln!(c, "const U v{id}={rhs};").unwrap();
+        for &slot in &early_stores[index] {
+            writeln!(c, "p[{slot}]=v{id};").unwrap();
+        }
     }
     #[cfg(any(feature = "aot-cone", feature = "aot-prefix"))]
-    let _guards = plan.map_or(0, |p| p.write(c));
+    let _guards = plan.map_or(0, |p| p.write(c, &early_stores));
     for (slot, &id) in ids.iter().enumerate() {
-        if outputs[slot] != 0 && id > inputs.len() {
+        if outputs[slot] != 0 && id > inputs.len() && !emitted_store[slot] {
             writeln!(c, "p[{slot}]=v{id};").unwrap();
         }
     }

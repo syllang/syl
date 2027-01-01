@@ -52,13 +52,13 @@ impl FastFamilyProgram {
                 return Err(invalid("additional sibling subtree"));
             }
         }
-        let flat = FastProgram::new(d)?;
+        let flat = compile::compile_raw(d)?;
         let root = |instance: InstanceId| owner[instance.0].is_none();
         let parent_edge = if d.regs.iter().any(|r| root(r.source.instance))
             || d.memories.iter().any(|m| root(m.source.instance))
             || d.assertions.iter().any(|a| root(a.source.instance))
         {
-            compile::compile_flat(d, &[], root)?.edge
+            compile::compile_flat(d, &[], root, false)?.edge
         } else {
             Vec::new()
         };
@@ -169,7 +169,7 @@ impl FastFamilyProgram {
                     .enumerate()
                     .filter_map(|(i, s)| owns(s.source.instance).then_some(i)),
             );
-            let p = compile::compile_scope(d, order, slots, owns, false)?;
+            let p = compile::compile_scope(d, order, slots, owns, false, false)?;
             if let Some(ref sample) = first
                 && (p.comb != sample.comb
                     || p.edge != sample.edge

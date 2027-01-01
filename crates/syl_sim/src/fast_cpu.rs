@@ -1,6 +1,9 @@
 //! Word-plane execution for single-clock, synchronous, known two-state designs.
 mod compile;
 mod family;
+mod opt;
+#[cfg(test)]
+mod opt_test;
 mod table;
 pub use family::FastFamilyProgram;
 pub(crate) mod kernel;
@@ -25,7 +28,7 @@ pub struct FastProgram {
     pub(crate) slots: usize,
     pub(crate) clock: Option<usize>,
     pub(crate) signals: Vec<(usize, u32)>,
-    inputs: Vec<bool>,
+    pub(crate) inputs: Vec<bool>,
     /// A change in clock level can change a combinational assignment.
     pub clock_used_in_comb: bool,
 }
