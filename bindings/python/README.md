@@ -1,9 +1,10 @@
-# syltest for Python
+# `syltest` for Python
 
-Write ordinary Python tests against a live Syl design and run formal checks on the same
-selection. Python 3.10 or newer is required. The package has no runtime Python dependencies.
-Use a matching `sylc` executable. Build and install from the root of this checkout in a virtual
-environment.
+`syltest` brings cycle-accurate four-state Syl simulation and SMT-backed formal verification into standard Python test suites (`pytest` or `unittest`). The package requires Python 3.10 or newer, has zero runtime third-party Python dependencies, and communicates directly with a matching `sylc` compiler binary.
+
+## Installation and Project Layout
+
+From the root of the Syl checkout, build `sylc` and install the Python package into an active virtual environment:
 
 ```sh
 cargo build --locked -p sylc
@@ -11,18 +12,13 @@ python -m pip install ./bindings/python
 export SYLC="$PWD/target/debug/sylc"
 ```
 
-Leave `SYLC` unset to find `sylc` on PATH, or pass `sylc=` to `Design`. The following examples
-use source paths relative to the repository root. `Design` keeps its working directory in
-`design.cwd`, defaulting to the Python working directory when you construct the design.
-Relative paths for sources, recordings, solver output, witnesses and VCDs all use that
-directory. If you set `cwd=` to a separate hardware checkout, pass absolute paths such as
-`Path("artifacts").resolve() / "run.jsonl"` to keep output in your test project.
+`Design` locates the compiler through `sylc=` if passed explicitly, falls back to the `SYLC` environment variable, and otherwise searches `PATH`.
 
-## Check a two-entry buffer under backpressure
+When you instantiate `Design(...)`, it records a base working directory in `design.cwd` (defaulting to Python's current working directory at construction time). All relative paths—including hardware sources, session recordings, solver output folders, counterexample witnesses, and VCD exports—resolve against `design.cwd`. The examples in this guide run relative to the Syl repository root. If your test project sets `cwd=` to point at a separate hardware repository, pass resolved absolute paths (such as `Path("artifacts").resolve() / "run.jsonl"`) whenever you want output artifacts written inside your test repository.
 
-This example is a complete Python test. It reads registers in a child instance, checks the
-interface contract and waits for the buffer to drain. No debug ports or waveform files are
-needed.
+## Writing a Hardware Test
+
+A `syltest` simulation test looks like ordinary Python code. It can drive top-level interfaces, inspect internal registers inside child modules without extra debug pins, and assert protocol behavior directly without scraping VCD waveforms:
 
 ```python
 from syltest import Design
@@ -47,52 +43,26 @@ def test_two_writes():
         dut.down.valid.wait_until(0, timeout=1)
 ```
 
-Call `test_two_writes()` directly, or save it as `test_buffer.py` for pytest. Each `with` opens an
-independent reference simulator process for the chosen design. Use the session on its owning
-thread. An exception leaves no simulator running. A new session starts with uninitialized
-state and no implicit reset. The [seeded queue test](tests/test_sim.py) uses a standard-library
-`deque` to check 200 adaptive cycles against an independent model.
+You can call `test_two_writes()` directly or save it as `test_buffer.py` and run `pytest`. Each `with skid.sim() as dut:` block launches a dedicated reference simulator subprocess owned by the current thread and shuts it down cleanly when the block exits, even if an assertion raises an exception. Every new session starts in its raw four-state uninitialized state without an implicit reset. For a larger model-checking example, see the [seeded queue test](tests/test_sim.py), which validates 200 cycles of adaptive backpressure against a Python `collections.deque` reference model.
 
-## Sample a design
+## Driving, Sampling, and Stepping a Design
 
-Syl expands a top-level Stream into physical ports such as `up_payload` and `down_valid`.
-Look up widths with `dut.ports["up_payload"]`. Interactive reads and writes also accept
-exact dotted source paths, so `dut.up.payload` and `dut["up_payload"]` refer to the same
-input. Internal paths such as `buffered.head` are read-only.
+When Syl elaborates a top-level `Stream` bundle, it expands the interface into physical ports such as `up_payload` and `down_valid` (available in `dut.ports["up_payload"]`). Interactive simulation accepts both physical port names and exact dotted source paths, so `dut["up_payload"]` and `dut.up.payload` address the same top-level input. Internal hierarchy signals such as `buffered.head` are always read-only.
 
-- `dut.poke("up_payload", 17)`, `dut.up.payload.poke(17)` and `dut.poke(up_payload=17)`
-  drive the same top input. A mapping or keyword arguments drive a group simultaneously.
-  Only top inputs and inouts accept drives. Clock edges use `step`.
-- `dut.peek("buffered.head")` and `dut.buffered.head.peek()` return a `Value`. Read its exact
-  MSB-first `.bits` string, check `.is_known`, call `int(sample)` for an unsigned value, or use
-  `.signed` for two's complement. Conversions and integer comparisons raise `UnknownValue` on
-  X or Z. For a literal comparison, `sample == "10XZ"` requires four bits and accepts either
-  case for X and Z. The `.bits` string is always lowercase. A known sample with bits `"0001"`
-  equals the integer `1` and differs from the one-character string `"1"`.
-- `dut.read("up_ready", "down_valid", "buffered.full")` returns one coherent dictionary
-  snapshot. The first signal read on an untouched session settles the design once.
-  Subsequent reads observe the last stable sample without advancing time.
-- `dut.step(5)` sends one transaction that pulses the only clock five times.
-  `dut.step(clock=["a", "b"])` pulses two domains as a simultaneous group.
-  `dut.reset(2, clock="a", signal="rst_n")` asserts the selected reset according to its
-  declared polarity, clocks twice and releases without an extra pulse. Select a reset with
-  `signal=` if several are available. For clocked resets, select `clock=` if several exist.
-- `dut.expect("buffered.head", 17)` settles and checks without a pulse. `dut.step(expect=...)`
-  checks after the chosen pulse group. `dut.wait_until("down_payload", 34, timeout=8)`
-  checks now and after each pulse, returning the pulse count or raising `WaitTimeout`.
-  This form keeps waiting through unknown samples. A predicate comparing a sample with
-  an integer should first check `.is_known` to avoid `UnknownValue`.
-- `dut.steps` counts simulator steps including clock-free settles. `dut.cycle` counts committed
-  rising-edge groups. `dut.logs` holds messages from the last step transaction. Check
-  `dut.logs_truncated` when a step or repeat generated more than the engine's log budget.
-  `dut.warnings` and `dut.warnings_truncated` similarly report nonfatal diagnostics, such as
-  overlapping `select unique` guards. Use `sim(strict_unique=True)` to stop at the first overlap.
-- Drive and expect unsigned integers of arbitrary width, booleans, sampled values or
-  strings containing `01xz` in either case. The simulator extends known shorter values with
-  zeros. X/Z values require the full signal width. A value too wide for its signal is rejected.
+### Driving Inputs and Reading Four-State Values
 
-To wait for a register that starts unknown, guard the sample in the predicate. Here the
-first reset edge makes the payload known. The next edge accepts a new payload.
+- **Driving pins (`poke`):** `dut.poke("up_payload", 17)`, `dut.up.payload.poke(17)`, and `dut.poke(up_payload=17)` all drive the same top-level input. Passing a dictionary or multiple keyword arguments drives an entire group of top inputs or inouts simultaneously. Clock pins advance exclusively via `step`, `reset`, or `transaction`.
+- **Sampling four-state logic (`peek` and `Value`):** `dut.peek("buffered.head")` and `dut.buffered.head.peek()` return a `Value` object. Inspect `.bits` for its lowercase MSB-first four-state string, check `.is_known` to verify no `x` or `z` bits are present, convert unsigned values with `int(sample)`, or read two's-complement signed integers via `.signed`. Integer conversions and numeric comparisons raise `UnknownValue` if any bit is `x` or `z`. Comparing a `Value` against a bit-string literal (such as `sample == "10XZ"`) performs an exact-width, case-insensitive four-state check, whereas integer equality compares numeric values (`"0001"` equals `1`, not the single-bit string `"1"`).
+- **Coherent multi-signal snapshots (`read`):** `dut.read("up_ready", "down_valid", "buffered.full")` samples several paths in a single request and returns a dictionary. Reading a signal on an untouched session settles combinational logic once; subsequent reads observe the current settled state without advancing simulation time.
+- **Accepted literal encodings:** Drive and expect operations accept arbitrary-width unsigned integers, booleans, previously sampled `Value` instances, or case-insensitive `01xz` strings. Known literals narrower than the target signal are zero-extended automatically, literals containing `x` or `z` must match the exact signal width, and values wider than the signal are rejected.
+
+### Clock Pulses, Resets, Expectations, and Diagnostics
+
+- **Stepping and resetting:** `dut.step(5)` batches five rising/falling pulses of a single-clock design in one simulator round-trip, while `dut.step(clock=["a", "b"])` pulses multiple clock domains simultaneously as a single group. `dut.reset(2, clock="a", signal="rst_n")` asserts the reset signal using its declared active polarity, pulses the clock twice, and releases reset without an extra clock pulse. Specify `signal=` when a module declares multiple resets, and `clock=` when driving a synchronous reset across multiple clock domains.
+- **Assertions and bounded waits:** `dut.expect("buffered.head", 17)` settles combinational logic and verifies the value immediately without pulsing a clock, whereas `dut.step(expect=...)` verifies expectations after pulsing the selected clock group. `dut.wait_until("down_payload", 34, timeout=8)` checks the current state and steps up to eight clock pulses until the match succeeds, returning the elapsed pulse count or raising `WaitTimeout`. Value-based `wait_until` automatically keeps waiting across unknown (`x`/`z`) samples.
+- **Step counters and runtime diagnostics:** `dut.steps` counts all simulator transactions (including clock-free settles), whereas `dut.cycle` counts committed rising-edge clock groups. After any step, `dut.logs` and `dut.warnings` expose `$display`-style messages and nonfatal runtime warnings (such as overlapping `select unique` guards), paired with `dut.logs_truncated` and `dut.warnings_truncated` flags if output exceeded the engine's per-transaction budget. Pass `sim(strict_unique=True)` to promote `select unique` overlap warnings into immediate simulation failures.
+
+When writing a custom predicate lambda for `wait_until` against a register that powers up unknown, guard integer comparisons with `.is_known` so unknown startup cycles continue waiting rather than raising `UnknownValue`:
 
 ```python
 with skid.sim() as dut:
@@ -106,8 +76,9 @@ with skid.sim() as dut:
     dut.wait_until("down_payload", 34, timeout=1)
 ```
 
-Use brackets for paths that collide with Python methods, contain generated components or
-include `$local`. Signal discovery is lazy and only reads metadata.
+### Hierarchy Discovery and Escaped Paths
+
+Use subscript syntax (`dut[...]`) for hierarchy paths that collide with Python method names, contain generated scopes, or include `$local` identifiers. Port and signal discovery queries metadata lazily without settling or advancing the circuit:
 
 ```python
 with skid.sim() as dut:
@@ -117,11 +88,9 @@ with skid.sim() as dut:
     print(dut["buffered.$local.valid"].info)
 ```
 
-For high-throughput loops combine input, clock, read and check in one request. Each repetition
-applies the drives together, settles, and pulses all selected clocks. Omit `clocks` to settle
-a combinational design. The final repetition produces the returned sample and checks
-expectations. In-design assertions can fail earlier. Each request has its own wall-clock
-deadline, set with `sim(timeout=30)` in seconds.
+### Batched Transactions and Parameterized Designs
+
+For high-throughput test loops, `dut.transaction(...)` fuses input drives, multi-cycle clock pulses, signal reads, and post-step expectations into a single protocol exchange. Each iteration applies `drive` atomically, settles combinational logic, and pulses `clocks` (omit `clocks` to perform a pure combinational settle). The final repetition produces the returned sample dictionary and checks `expect`, while hardware assertions inside the Syl design remain active on every intermediate clock edge. Configure the per-request wall-clock deadline in seconds via `sim(timeout=30)`:
 
 ```python
 with skid.sim() as dut:
@@ -135,20 +104,11 @@ with skid.sim() as dut:
     assert int(sample["buffered.head"]) == 17
 ```
 
-Pass parameter bindings as `Design(path, top="SkidBuffer", params={"T_WIDTH": 97})` or load a
-saved choice with `Design(path, instance="skid97.json")`. These options are mutually exclusive.
-If moving a single source file changes the top's canonical path, the SDK asks
-`sylc inspect --instance` to confirm that path before accepting a formal report.
-`manifest`, `std_root`, `no_std` and `resources` select project inputs. Simulation also accepts
-`strict_unique`, `fail_on_x` and `mem_init`. Use the same flags for replay.
+To instantiate parameterized modules, pass `params={"T_WIDTH": 97}` to `Design(path, top="SkidBuffer", ...)` or load a pre-resolved instance configuration with `Design(path, instance="skid97.json")` (`top`/`params` and `instance` are mutually exclusive; if a standalone source file was relocated, the SDK confirms its canonical top path via `sylc inspect --instance` before accepting formal reports). `Design` also accepts project configuration options (`manifest`, `std_root`, `no_std`, and `resources`), while `sim(...)` and session replay share runtime verification options (`strict_unique`, `fail_on_x`, and `mem_init`).
 
-## Assert and release an asynchronous reset
+## Asynchronous Resets
 
-Use `dut.reset(cycles=0)` for two clock-free settles. The first asserts the reset at its
-declared polarity and applies any other inputs in `drive`. The second releases the reset
-and leaves those inputs in place. Omit `clock=` even on a multi-clock design. Passing a
-nonempty clock group raises `ValueError`. Synchronous registers need a clock edge to
-sample reset, so use one or more cycles for them. `dut.step(0)` remains invalid.
+Calling `dut.reset(cycles=0)` executes an asynchronous reset sequence using two clock-free combinational settles: the first asserts reset at its declared active polarity alongside any inputs in `drive`, and the second deasserts reset while leaving those `drive` inputs held. Omit `clock=` even on multi-clock modules—passing a non-empty clock group with `cycles=0` raises `ValueError`. Because synchronous registers sample reset only on an active clock edge, always use one or more cycles for synchronous resets (`dut.step(0)` is invalid):
 
 ```python
 from syltest import Design
@@ -163,12 +123,9 @@ with sync.sim() as dut:
     dut.step(expect={"sync_out": 1})
 ```
 
-## Inspect a FIFO's storage
+## Direct Memory Inspection
 
-Memory reads use an exact full or top-relative path and a zero-based, unsigned 32-bit word
-address. Read up to 256 consecutive words at a time. You can inspect initialized data or
-unknown words before reset, even with `fail_on_x=True`. A memory read never settles the
-design, pulses a clock or changes memory. The first signal `peek` still settles once.
+`dut.memory(path, addr)` and `dut.read_memory(path, start, count)` inspect RAM and FIFO storage directly without disturbing circuit state. Supply an exact full or top-relative memory path and a zero-based unsigned 32-bit word address, reading up to 256 consecutive words per request. Memory reads work immediately at cycle 0—even on uninitialized `x` contents when `fail_on_x=True`—and never settle combinational logic, pulse clocks, or increment `steps` and `cycle` (whereas the first signal `peek` still performs an initial settle):
 
 ```python
 from syltest import Design
@@ -184,17 +141,11 @@ with fifo.sim() as dut:
     assert [word.bits for word in words] == ["00010001", "xxxxxxxx", "xxxxxxxx", "xxxxxxxx"]
 ```
 
-## Record once, check again
+## Recording and Replaying Portable Sessions
 
-Recording and replay both resolve relative paths under `design.cwd`. Choose a new file
-and create its parent directory first. For a recording in a separate test project, set
-`record = Path("artifacts/run.jsonl").resolve()`, call
-`record.parent.mkdir(parents=True, exist_ok=True)`, then pass `record` to both calls.
+Passing `record="buffer.jsonl"` to `sim(...)` captures every simulator interaction in the portable JSON Lines v1 session format, resolving relative filenames under `design.cwd`. Always choose a fresh file path whose parent directory already exists; when saving recordings inside an external test repository, resolve an absolute path first (`record = Path("artifacts/run.jsonl").resolve(); record.parent.mkdir(parents=True, exist_ok=True)`).
 
-This example deliberately gets the first byte wrong. `Mismatch`
-and `AssertionFailed` are assertion errors and preserve simulation context. After a terminal
-failure use a new session. A preflight rejection is a `SimulationError` with `terminal=False`
-and leaves state unchanged.
+Preflight validation errors (such as driving a nonexistent port) raise `SimulationError` with `terminal=False` and leave simulator state untouched. Expectation failures (`Mismatch`) and hardware assertion violations (`AssertionFailed`) subclass `AssertionError`, carry structured failure context, finalize the recording, and terminate the session:
 
 ```python
 from syltest import Mismatch
@@ -213,29 +164,13 @@ replayed = skid.replay_session("buffer.jsonl")
 assert replayed.failure["code"] == "mismatch"
 ```
 
-The JSON Lines v1 recording also works with the Rust and Scala clients. Select the design
-explicitly before replaying any recording. The client checks the complete greeting including
-source and memory digests, every recorded response and the final count. A successful
-verification returns `ReplayReport` with `requests`, `steps`, `cycle` and the recorded `failure`
-(or `None`). A different observation or incomplete record raises `ReplayError`. The log captures
-interactions with Syl, so host-side Python assertions and callbacks must be run separately.
-The simulator must finish within the final request's timeout, without extra stdout bytes.
-The client requires exit status 0 for a clean close and 1 for a terminal design failure.
-An unexpected exit, extra output or a timeout leaves the recording incomplete.
+Recordings created in Python replay identically in the Rust and Scala SDKs (and vice versa). When you call `design.replay_session(path)` on the matching `Design`, the client launches a fresh simulator and verifies the full handshake greeting (including source and memory digests), every recorded response, the final exchange count, clean EOF on stdout within the final request's timeout, and the process exit code (`0` for normal close, `1` for a terminal hardware/expectation failure). Any divergent observation, unexpected exit, trailing stdout data, or truncated log raises `ReplayError`. Verified runs return a `ReplayReport` containing `requests`, `steps`, `cycle`, and `failure` (`None` on clean sessions). Because the session log records protocol exchanges with `sylc`, host-side Python callbacks and `assert` statements execute when running the Python test itself.
 
-## Write and prove a property
+## Formal Property Verification
 
-Install SymbiYosys, Yosys with `yosys-smtbmc`, and a solver on PATH. The default
-`solver="yices"` requires the `yices-smt2` executable. If you installed only Z3, pass
-`solver="z3"` to each job as shown below.
+Formal jobs require SymbiYosys (`sby`), Yosys with `yosys-smtbmc`, and an SMT solver on `PATH`. `sylc` defaults to `solver="yices"` (using `yices-smt2`); pass `solver="z3"` when running with Z3.
 
-Use physical data port names with `port()`. For example, the interactive
-`dut.down.payload` on CheckedSkid corresponds to `dut.ports["down_payload"]` and
-`port("down_payload")`. Formal expressions have no dotted source aliases.
-
-The compiler checks widths against the selected top. Formal checks sample just before
-each active rising edge after reset. `past()` refers to the previous active sample and
-skips the first active edge for that property.
+Unlike interactive simulation, formal expressions refer exclusively to physical top-level data ports via `port("...")` (for example, `port("down_payload")` rather than the interactive alias `dut.down.payload`). `sylc` type-checks all port names and bit widths against the elaborated top module. Properties sample signals immediately before each active rising clock edge after reset; calling `.past()` references the value from the preceding active edge and skips checking that property on the first active post-reset edge:
 
 ```python
 from syltest import Design, assume, bits, check, cover, port
@@ -260,39 +195,23 @@ print(failed.failure, failed.out_dir)
 failed.replay().expect("reproduced")
 ```
 
-For integer comparisons in formal expressions, write `delayed == bits(17, width=8)`.
-A bare integer such as `delayed == 17` raises `TypeError`. Explicit `bits(17)` uses the
-minimum width of five bits. One-bit comparisons also accept `True` and `False`. Simulation
-still accepts integers directly, for example `dut.down.payload.expect(17)`.
+### Symbolic Expression Rules
 
-Combine expressions with `==`, `!=`, `&`, `|`, `~` and `.implies(...)`. Parenthesize comparisons.
-Python boolean operators cannot build symbolic expressions. One layer of `past()` is supported. Assumptions and their
-enables are limited to inputs. Keep clocks, resets and internal hierarchy out of host
-expressions. Assertions written in Syl remain part of the job.
+- **Explicit bit widths:** Compare multi-bit ports against explicit `bits(value, width=...)` constants, such as `delayed == bits(17, width=8)`. Comparing a port against a bare Python `int` (`delayed == 17`) raises `TypeError`; omitting `width=` (`bits(17)`) encodes the minimum unsigned width (`5` bits for `17`). Single-bit signals also accept `True` and `False`.
+- **Symbolic operators:** Combine expressions with `==`, `!=`, `&`, `|`, `~`, and `.implies(...)`, parenthesizing comparisons when combining them with `&` or `|` (Python's `and`, `or`, and `not` short-circuit to booleans and cannot build symbolic ASTs).
+- **Scope rules:** `past()` supports one cycle of lookback. Assumptions and their `enable=` guards may reference only top-level inputs. Keep clocks, resets, and internal hierarchy out of host expressions; inline hardware assertions written inside the Syl RTL automatically participate in every formal job.
 
-For an existing protocol monitor you can run `skid.prove(assume_stream="up", **options)`
-or `skid.cover(stream="down", assume_stream="up", **options)`. Select one cover property,
-one `goal=` output, or one `stream=`. Depth includes reset edges. Choose a fresh
-`out_dir=` for persistent solver artifacts, or let Syl create one. The command's `timeout=`
-is in seconds. `reset_cycles=` controls the synchronous reset prefix where applicable.
-Relative paths in `out_dir=`, `stage.replay(...)`, `vcd=` and `stimulus_out=` use `stage.cwd`.
+### Protocol Monitors, Verdicts, and Witness Replay
 
-Always check an exact `.status` or call `.expect(...)`. Formal jobs preserve the nine verdicts
-`proved`, `bounded`, `covered`, `failed`, `unreached`, `unknown`, `timeout`, `missing_tool` and
-`error`, including structured reports on nonzero exit. `.report`, `.diagnostics`, `.exit_code`
-and `.out_dir` provide the corresponding evidence. A failed assertion can have native replay
-status `unavailable`. Only a reproduced failure supplies `.counterexample` and supports
-`failed.replay()`. To rerun a saved counterexample, call
-`stage.replay("counterexample.json", vcd="failure.vcd").expect("reproduced")`.
-Replay outcomes also include `invalid`, `mismatch` and `error`. Startup errors or a missing
-report raise `SylcError` with the compiler diagnostics. The SDK checks the reported design,
-properties, assumptions, solver settings and goal against the request. A missing property
-document or a different bound raises `ProtocolError` even if the tool printed `proved`.
+For modules using standard `Stream` interfaces, you can constrain upstream producers or cover downstream handshakes directly—for example, `skid.prove(assume_stream="up", **options)` or `skid.cover(stream="down", assume_stream="up", **options)`. Each `cover` invocation accepts exactly one target: a single `cover(...)` property, one `goal=` output port, or one `stream=` interface. `depth` counts total rising edges including synchronous `reset_cycles=`, `timeout=` sets the solver wall-clock limit in seconds, and relative paths in `out_dir=`, `stage.replay(...)`, `vcd=`, and `stimulus_out=` resolve under `design.cwd` (provide a fresh `out_dir=` to persist solver files or omit it to let `sylc` allocate one).
 
-## Run this package's tests
+Always assert an exact outcome via `.expect(...)` or inspect `.status`. Formal runs return structured reports across all nine verdicts—`proved`, `bounded`, `covered`, `failed`, `unreached`, `unknown`, `timeout`, `missing_tool`, and `error`—exposing `.report`, `.diagnostics`, `.exit_code`, and `.out_dir` even when the solver exits nonzero:
+- **Counterexample confirmation:** When an assertion fails, `sylc` replays the solver witness in its native four-state simulator. If native confirmation is `unavailable` (for instance, due to uninitialized state mismatch), `.counterexample` is omitted; once natively `reproduced`, `failed.counterexample` is populated and `failed.replay()` is enabled. You can also replay a saved witness directly with `stage.replay("counterexample.json", vcd="failure.vcd").expect("reproduced")`, which distinguishes `reproduced`, `invalid`, `mismatch`, and `error`.
+- **Report integrity checks:** Compiler startup errors or missing report files raise `SylcError` with compiler diagnostics. Before returning any formal verdict, the SDK validates the echoed design identity, property definitions, assumptions, solver settings, and coverage goal against your request, raising `ProtocolError` if any field or bound differs.
 
-From the repository root with a matching `SYLC`, run either the simulator suite or the
-complete suite including real SBY/Z3 jobs.
+## Running the Python SDK Test Suite
+
+From the repository root with `SYLC` pointing at a matching compiler build, run the fast simulation test suite or enable `SYL_REQUIRE_FORMAL=1` to include live SymbiYosys/Z3 integration tests:
 
 ```sh
 PYTHONPATH=bindings/python/src python -B -m unittest discover -s bindings/python/tests -p '*test*.py' -v
