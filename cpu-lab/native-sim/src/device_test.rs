@@ -124,4 +124,15 @@ fn direct_and_bytewise_ram_match_across_offsets_and_sizes() {
         assert_eq!(direct.respond(load, 0), bytewise.respond(load, 0));
     }
     assert_eq!(direct.ram, bytewise.ram);
+    for bad_bytes in [0, 3, 5, 16, SIZE + 8] {
+        let bad = Access {
+            addr: BASE,
+            bytes: bad_bytes,
+            store: false,
+            data: 0,
+        };
+        assert!(!bad.dram());
+        assert_eq!(direct.respond(bad, 0), (0, true));
+        assert_eq!(bytewise.respond(bad, 0), (0, true));
+    }
 }

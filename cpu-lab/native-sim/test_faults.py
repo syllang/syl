@@ -2,6 +2,7 @@
 """Exercise real board faults in an isolated build of the integrated commit."""
 import argparse
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -37,8 +38,8 @@ def fault_build(root):
     target = root / 'target'
     with (root / 'build.log').open('wb') as log:
         subprocess.run(['cargo', 'build', '--locked', '--offline', '--release', '--target-dir',
-                        target, '-p', 'syl-linux-board'], cwd=src, stdout=log,
-                       stderr=subprocess.STDOUT, check=True)
+                        target, '-p', 'syl-linux-board', '--features', 'aot'], cwd=src,
+                       stdout=log, stderr=subprocess.STDOUT, check=True)
     return target / 'release/syl-linux-board'
 
 
@@ -89,10 +90,10 @@ def check_raw(path, summary):
     return list(records(raw))
 
 
-def exercise(output, images, commands, name):
+def exercise(output, images, commands, name, base_env=None):
     output.mkdir()
     limit = CHUNK + 32 if name == 'timer' else 512
-    env = {'TEST_FAULT': name}
+    env = {**(base_env or {}), 'TEST_FAULT': name}
     paths = [output / 'verilator', output / 'mutant']
     window = (0, limit)
     reference = run(commands[0], images, paths[0], limit, window=window)
@@ -104,7 +105,8 @@ def exercise(output, images, commands, name):
     check_raw(paths[1], actual)
     differences = compare(paths, False)
     hot = [output / 'hot-verilator', output / 'hot-mutant']
-    for cmd, path, count, run_env, s in zip(commands, hot, (limit, bad_limit), (None, env),
+    hot_env = {**env, 'SYL_BOARD_RESTART': '1'} if base_env and 'SYL_BOARD_AOT_DIR' in base_env else env
+    for cmd, path, count, run_env, s in zip(commands, hot, (limit, bad_limit), (None, hot_env),
                                               (reference, actual)):
         measured = run(cmd, images, path, count, mode='hot', extra_env=run_env)
         require(measured['checksum'] == s['checksum'], 'hot/detail inconsistency')
@@ -133,10 +135,11 @@ def exercise(output, images, commands, name):
     print(name, diff, flush=True)
 
 
-def invalid_store(output, images, commands):
+def invalid_store(output, images, commands, base_env=None):
     paths = [output / 'reference', output / 'candidate']
-    for cmd, path in zip(commands, paths):
-        summary = run(cmd, images, path, 128, window=(0, 128))
+    for idx, (cmd, path) in enumerate(zip(commands, paths)):
+        summary = run(cmd, images, path, 128, window=(0, 128),
+                      extra_env=base_env if idx == 1 else None)
         rows = check_raw(path, summary)
         error = next(r for r in rows if r[1] == 1 and r[2] == 0x10000004)
         require(error[3:] == (1, 1, 65, 0, 1), f'invalid write response {error}')
@@ -147,6 +150,24 @@ def invalid_store(output, images, commands):
     compare(paths, True)
 
 
+def check_native_summaries(root, engine, phase, expected_count):
+    count = 0
+    for path in sorted(root.rglob('summary.json')):
+        s = json.loads(path.read_text())
+        if s['engine'] == 'verilator':
+            continue
+        require(s['engine'] == engine, f'{path}: expected engine {engine}, got {s["engine"]}')
+        require(s['phase'] == phase, f'{path}: expected phase {phase}, got {s["phase"]}')
+        require(s['fallback'] is None, f'{path}: unexpected fallback {s["fallback"]}')
+        require(s['jit_edges'] == s['cycles'], f'{path}: jit_edges mismatch')
+        if engine == 'cpu-aot':
+            require(s.get('aot_edges') == s['cycles'], f'{path}: aot_edges mismatch')
+            require(s['jit_ns'] == 0, f'{path}: expected jit_ns == 0 for cpu-aot')
+        count += 1
+    require(count == expected_count,
+            f'{root}: expected {expected_count} native summaries, got {count}')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('cpu_lab', type=Path)
@@ -155,18 +176,31 @@ def main():
     p.add_argument('verilator_false', type=Path)
     p.add_argument('output', type=Path)
     a = p.parse_args()
+    os.environ.pop('SYL_BOARD_AOT_DIR', None)
     root = a.output.resolve()
     root.mkdir(parents=True)
+    aot_cache = root / 'aot-cache'
+    aot_cache.mkdir(mode=0o700)
+    aot_cache.chmod(0o700)
     check_images(a.images)
     mutant = fault_build(root)
     tiny = tiny_images(root / 'tiny')
     invalid = tiny_images(root / 'invalid', invalid=True)
-    for key, exe in [('true', a.verilator_true), ('false', a.verilator_false)]:
-        cmds = [[exe], [mutant, a.cpu_lab, key, 'requests']]
-        invalid_store(root / f'{key}-invalid', invalid, cmds)
-        for name, images in [('read', a.images), ('timer', a.images), ('duplicate', tiny),
-                             ('truncate', tiny)]:
-            exercise(root / f'{key}-{name}', images, cmds, name)
+    suites = [
+        ('jit-requests', 'cpu-jit', 'requests', None),
+        ('aot-full', 'cpu-aot', 'full', {'SYL_BOARD_AOT_DIR': str(aot_cache)}),
+    ]
+    for suite_name, engine, phase, base_env in suites:
+        suite_root = root / suite_name
+        suite_root.mkdir()
+        for key, exe in [('true', a.verilator_true), ('false', a.verilator_false)]:
+            cmds = [[exe], [mutant, a.cpu_lab, key, phase]]
+            invalid_store(suite_root / f'{key}-invalid', invalid, cmds, base_env=base_env)
+            for name, images in [('read', a.images), ('timer', a.images), ('duplicate', tiny),
+                                 ('truncate', tiny)]:
+                exercise(suite_root / f'{key}-{name}', images, cmds, name, base_env=base_env)
+        check_native_summaries(suite_root, engine, phase, 24)
+        print(f'{suite_name}: verified 24 native summaries ({engine}/{phase})', flush=True)
 
 
 if __name__ == '__main__':

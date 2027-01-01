@@ -23,7 +23,8 @@ pub struct Access {
 impl Access {
     #[inline(always)]
     pub fn dram(self) -> bool {
-        self.addr.wrapping_sub(BASE) <= (SIZE - self.bytes) as u64
+        matches!(self.bytes, 1 | 2 | 4 | 8)
+            && self.addr.wrapping_sub(BASE) <= (SIZE - self.bytes) as u64
     }
 }
 
@@ -64,7 +65,7 @@ impl Board {
     /// responds with its old value, affecting subsequent idle cycles.
     #[inline(always)]
     pub fn respond(&self, a: Access, ticks: u64) -> (u64, bool) {
-        if a.addr & (a.bytes as u64 - 1) != 0 {
+        if !matches!(a.bytes, 1 | 2 | 4 | 8) || a.addr & (a.bytes as u64 - 1) != 0 {
             return (0, true);
         }
         if !a.dram() {
@@ -83,14 +84,18 @@ impl Board {
         } else {
             debug_assert!(self.ram.len() == SIZE);
             debug_assert!(i + a.bytes <= self.ram.len());
-            // SAFETY: `self.ram` has length `SIZE`, `a.dram()` proved
-            // `i + a.bytes <= SIZE`, and `[u8; N]` has alignment 1.
-            let ptr = unsafe { self.ram.as_ptr().add(i) };
             match a.bytes {
-                1 => u64::from(unsafe { *ptr }),
-                2 => u64::from(u16::from_le_bytes(unsafe { *ptr.cast::<[u8; 2]>() })),
-                4 => u64::from(u32::from_le_bytes(unsafe { *ptr.cast::<[u8; 4]>() })),
-                8 => u64::from_le_bytes(unsafe { *ptr.cast::<[u8; 8]>() }),
+                // SAFETY: `self.ram` has length `SIZE`, `a.dram()` proved
+                // `i + a.bytes <= SIZE` for `a.bytes` in `1 | 2 | 4 | 8`, and
+                // `[u8; N]` has alignment 1.
+                1 => u64::from(unsafe { *self.ram.as_ptr().add(i) }),
+                2 => u64::from(u16::from_le_bytes(unsafe {
+                    *self.ram.as_ptr().add(i).cast::<[u8; 2]>()
+                })),
+                4 => u64::from(u32::from_le_bytes(unsafe {
+                    *self.ram.as_ptr().add(i).cast::<[u8; 4]>()
+                })),
+                8 => u64::from_le_bytes(unsafe { *self.ram.as_ptr().add(i).cast::<[u8; 8]>() }),
                 _ => unreachable!(),
             }
         };
@@ -112,6 +117,7 @@ impl Board {
     #[inline(always)]
     pub fn commit(&mut self, a: Access) {
         debug_assert!(a.store && !self.respond(a, 0).1);
+        assert!(matches!(a.bytes, 1 | 2 | 4 | 8));
         if a.dram() {
             let i = (a.addr - BASE) as usize;
             if self.bytewise {
@@ -121,14 +127,22 @@ impl Board {
             } else {
                 debug_assert!(self.ram.len() == SIZE);
                 debug_assert!(i + a.bytes <= self.ram.len());
-                // SAFETY: `self.ram` has length `SIZE`, `a.dram()` proved
-                // `i + a.bytes <= SIZE`, and `[u8; N]` has alignment 1.
-                let ptr = unsafe { self.ram.as_mut_ptr().add(i) };
                 match a.bytes {
-                    1 => unsafe { *ptr = a.data as u8 },
-                    2 => unsafe { *ptr.cast::<[u8; 2]>() = (a.data as u16).to_le_bytes() },
-                    4 => unsafe { *ptr.cast::<[u8; 4]>() = (a.data as u32).to_le_bytes() },
-                    8 => unsafe { *ptr.cast::<[u8; 8]>() = a.data.to_le_bytes() },
+                    // SAFETY: `self.ram` has length `SIZE`, `a.dram()` proved
+                    // `i + a.bytes <= SIZE` for `a.bytes` in `1 | 2 | 4 | 8`, and
+                    // `[u8; N]` has alignment 1.
+                    1 => unsafe { *self.ram.as_mut_ptr().add(i) = a.data as u8 },
+                    2 => unsafe {
+                        *self.ram.as_mut_ptr().add(i).cast::<[u8; 2]>() =
+                            (a.data as u16).to_le_bytes();
+                    },
+                    4 => unsafe {
+                        *self.ram.as_mut_ptr().add(i).cast::<[u8; 4]>() =
+                            (a.data as u32).to_le_bytes();
+                    },
+                    8 => unsafe {
+                        *self.ram.as_mut_ptr().add(i).cast::<[u8; 8]>() = a.data.to_le_bytes();
+                    },
                     _ => unreachable!(),
                 }
             }
