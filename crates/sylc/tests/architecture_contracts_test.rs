@@ -432,6 +432,13 @@ fn crate_contracts() -> &'static [CrateContract] {
             readme_mentions: &[],
         },
         CrateContract {
+            name: "syl-linux-board",
+            rank: 9,
+            dependencies: &["syl_session", "syl_sim", "syl_span"],
+            dev_dependencies: &[],
+            readme_mentions: &[],
+        },
+        CrateContract {
             name: "sylc",
             rank: 9,
             dependencies: &[
