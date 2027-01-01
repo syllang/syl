@@ -1,164 +1,88 @@
-# Syl standard library
+# Syl Standard Library (`std`)
 
-Import a declaration with `use std.<package>.<name>`. From the repository root, pass
-`--std-root examples/std` to `sylc` to select this directory explicitly. Without an explicit
-standard library root, `sylc` checks `SYL_STD_ROOT`, searches ancestor directories of
-workspace roots and the compiler executable for `share/syl/std` or `examples/std`, and falls
-back to the embedded standard library.
+The Syl standard library consists of **25 composable hardware modules** under `examples/std`, written entirely in ordinary Syl without compiler magic. Together they provide ready-valid streaming primitives, elastic pipelines, arbiters, protocol verification contracts, AXI4/AXI4-Lite and `SimpleBus` interconnects, serial peripherals, fixed-point arithmetic, FIFOs, clock-domain crossing (CDC) synchronizers, and synthesizable memories.
 
-Use `--no-std` to disable implicit discovery while keeping any explicit roots.
+## Resolving `std` & parameterizing generic payloads
 
-A payload parameter `T` takes a hardware type such as `UInt<12>`, an enum or a bundle. When
-simulating a generic cell directly, specify the packed bit count with `--param T_WIDTH=12`.
-Instantiating the cell in Syl derives that width from the type.
+Import standard library items with `use std.<package>.<name>` (for example, `use std.stream.Stream` or `use std.contract.axi.CheckedAxi4Lite`).
 
-## Transfers and pipelines
+- **Discovery order**: Unless `--std-root <DIR>` is passed explicitly (such as `--std-root examples/std` from the repository root), `sylc` checks `SYL_STD_ROOT`, searches ancestor directories of the workspace roots and compiler executable for `share/syl/std` or `examples/std`, and otherwise loads the copy embedded inside the compiler binary.
+- **Disabling implicit discovery**: Pass `--no-std` to disable automatic lookup while keeping any explicitly supplied `--std-root` paths.
+- **Generic payload types (`T`)**: Stream, FIFO, arbiter, and pipeline cells accept arbitrary packed hardware types `T`—including `UInt<12>`, enums, and nested `bundle` definitions. Inside Syl code, instantiating a cell derives `T`'s packed bit width automatically from its type. When targeting a generic `T` cell directly as a top module on the CLI (`sylc instance`, `sylc sim`, or `sylc emit`), bind its packed bit count with `--param T_WIDTH=12`.
 
-- `std.bundle` defines `Maybe<T>` and `ReadyValid<T>` snapshots. `std.stream.Stream<T>`
-  provides `source`, `sink` and `tap` views. Hold `valid` and `payload` stable until the
-  rising edge with `ready` high.
-- `std.stream.FallThroughBuffer` bypasses an empty slot. `std.skid.SkidBuffer` has two slots
-  and registered backpressure.
-- `std.selection.MatchVector<N,W>` returns all enabled lanes matching the key.
-  `MaskedOr4<W>` combines four selected words in two OR levels. One-hot
-  selects a single word and zero-hot returns zero. `SelectGrant<N,RR,D>`
-  holds a stalled grant, using low-index priority or round-robin when RR
-  is true. Hold requests and payloads through acceptance.
-- Combinational `PriorityArbiter` gives lane zero highest priority. Both stream arbiters take
-  a clock and synchronous reset, hold a stalled winner and assert `ready` only for the winning
-  lane on acceptance. Round-robin priority rotates only on acceptance. Drive `OneHotMux` with
-  a one-hot or zero grant. Each asserted grant bit enables a separate driver on the shared
-  bus. A zero grant returns `zero<T>()`. In Yosys use `proc; flatten; tribuf -logic` to lower
-  that bus to ordinary logic.
-- `std.stage` in [stage.syl](stage.syl) defines `Stage<T>` with `payload`, `valid`, `ready`
-  and `cancel` signals across `source`, `sink` and `tap` views, helper maps `fire` and
-  `moving`, and stream adapters `stage_from_stream` and `stage_to_stream`.
-- `std.pipeline` in [pipeline.syl](pipeline.syl) provides combinational and registered stage
-  links (`direct_link`, `map_stage`, `stage_link`, `halt_link` and `drop_link`) together with
-  typed delay cells.
-- `Delay<T, LATENCY, D>` builds a lockstep pipeline from `DelayStage<T, D>` with exactly
-  `LATENCY` (`LATENCY >= 1`) advancing edges across `payload`, `present`, `stall`, `flush`,
-  `delayed` and `valid`. `flush` takes priority over `stall` and invalidates the slot. Sample
-  `delayed` on an advancing edge when `valid` is high and `flush` is low.
-- `ElasticDelay<T, LATENCY, D>` builds a `Stage<T>` pipeline of `LATENCY >= 1` slots where
-  each stage holds its own valid bit so earlier bubbles can fill under backpressure. `stall`
-  stops admission and internal motion, a pending output stays valid until accepted or
-  cancelled, `cancel` retires that output even without `ready`, and synchronous reset or
-  `flush` masks both handshakes and clears every slot.
+## Module directory
 
-## Verification contracts
+| Category | Modules |
+| --- | --- |
+| Streams, buffers & pipelines | [`bundle.syl`](bundle.syl), [`stream.syl`](stream.syl), [`skid.syl`](skid.syl), [`stage.syl`](stage.syl), [`pipeline.syl`](pipeline.syl) |
+| Selection, arbitration & logic helpers | [`selection.syl`](selection.syl), [`arbiter.syl`](arbiter.syl), [`logic.syl`](logic.syl), [`pulse.syl`](pulse.syl) |
+| Verification contracts & vendor boundaries | [`contract.syl`](contract.syl), [`contract/arbiter.syl`](contract/arbiter.syl), [`contract/fifo.syl`](contract/fifo.syl), [`contract/pipeline.syl`](contract/pipeline.syl), [`contract/axi.syl`](contract/axi.syl), [`assert.syl`](assert.syl), [`vendor.syl`](vendor.syl) |
+| Buses & AXI interconnects | [`bus.syl`](bus.syl), [`axi.syl`](axi.syl) |
+| Serial peripherals | [`uart.syl`](uart.syl), [`spi.syl`](spi.syl), [`i2c.syl`](i2c.syl) |
+| Fixed-point arithmetic | [`fixed.syl`](fixed.syl) |
+| FIFOs, CDC & memories | [`fifo.syl`](fifo.syl), [`cdc.syl`](cdc.syl), [`mem.syl`](mem.syl) |
 
-- `std.contract` in [contract.syl](contract.syl) provides single-clock safety checks
-  `StreamStable<T, D>`, `StreamContract<T, D>` on `Stream<T>.tap`, and zero-cycle pass-through
-  `CheckedStream<T, D>` from `Stream<T>.sink` to `Stream<T>.source`.
-- Each cell asserts that whenever an edge samples `valid` high and `ready` low, `valid` stays
-  high and `payload` stays constant until acceptance. The receiver may change `ready` freely
-  or stall indefinitely.
-- Apply synchronous reset for at least one edge before traffic. Assertions sample before each
-  rising-edge state update and are masked during reset. Drive known controls and valid
-  payloads because `X` or `Z` can make comparisons inconclusive in four-state simulation.
-  These cells make no formal assumptions.
+---
 
-Related safety checks are available in four subpackages.
+## Streams, buffers & pipelines
 
-- [`std.contract.arbiter`](contract/arbiter.syl) checks request persistence, grant validity
-  and stream transfers. Use `ArbiterContract` to observe the winning lane when two lanes carry
-  the same data.
-- [`std.contract.fifo`](contract/fifo.syl) provides `QueueOrder`, `SyncFifoContract` and
-  `StreamSyncFifoContract` for accepted transfers and queue behavior.
-- [`std.contract.pipeline`](contract/pipeline.syl) checks stage stability, cancellation,
-  dropping and elastic delay. `FrozenSlotContract<T, D>` checks a clock-enabled slot where
-  freeze blocks transfers in both directions. Include any identity fields in `T`. Cancel
-  still removes the current item while frozen. An unfrozen slot allows replacement on
-  the cancellation edge.
-- [`std.contract.axi`](contract/axi.syl) provides `Axi4LiteContract` for a passive tap and
-  `CheckedAxi4Lite` for a zero-cycle connection. `CHECK_MASTER` and `CHECK_SLAVE` select which
-  roles to assert.
+- **`std.bundle` & `std.stream`** ([`bundle.syl`](bundle.syl), [`stream.syl`](stream.syl)): `std.bundle` defines value snapshots `Maybe<T>` and `ReadyValid<T>`. `std.stream.Stream<T>` defines directional `source`, `sink`, and passive `tap` interface views. Senders must hold `valid` high and `payload` stable once asserted until a rising clock edge samples `ready` high. `std.stream.FallThroughBuffer` provides a single-slot buffer with zero-cycle combinational bypass when empty.
+- **`std.skid`** ([`skid.syl`](skid.syl)): `SkidBuffer<T, D>` provides a two-entry elastic buffer with fully registered upstream `ready` backpressure, breaking long combinational `ready` chains without losing throughput.
+- **`std.stage` & `std.pipeline`** ([`stage.syl`](stage.syl), [`pipeline.syl`](pipeline.syl)): `Stage<T>` extends ready-valid handshaking with an explicit `cancel` signal across `source`, `sink`, and `tap` views, paired with helper maps `fire` and `moving` and stream adapters `stage_from_stream` and `stage_to_stream`. `std.pipeline` builds on `Stage<T>` with combinational and registered stage connectors (`direct_link`, `map_stage`, `stage_link`, `halt_link`, and `drop_link`) alongside two parameterized multi-cycle delay lines (`LATENCY >= 1`):
+  - `Delay<T, LATENCY, D>` chains `DelayStage<T, D>` registers in lockstep across `payload`, `present`, `stall`, `flush`, `delayed`, and `valid`. `flush` overrides `stall` and invalidates every slot; sample `delayed` on advancing edges when `valid` is high and `flush` is low.
+  - `ElasticDelay<T, LATENCY, D>` chains `LATENCY` independent `Stage<T>` slots so upstream bubbles compress under downstream backpressure. `stall` freezes admission and internal advancement, `cancel` retires a pending output word even while `ready` is low, and synchronous reset or `flush` masks both handshakes and clears all slots.
 
-## Buses and AXI
+## Selection, arbitration & pulse helpers
 
-- `std.bus` in [bus.syl](bus.syl) defines `Axi4Lite<ADDR_W, DATA_W>` with `master`, `slave`
-  and `tap` views across five independent `VALID` and `READY` channels with 32- or 64-bit data
-  and `wstrb` bit zero qualifying the low byte.
-- `std.bus.SimpleBus<ADDR_W, DATA_W>` separates request and response handshakes with `master`
-  and `slave` views and one response per request, including writes.
-  `SimpleBusDecoder<ADDR_W, DATA_W, N, D>` uses `AddressMatch` and `AddressDecode` to support
-  one outstanding transfer, including a same-cycle response, choosing the lowest matching
-  **lane index** when masked address regions overlap. An unmapped access returns `err`.
-- `std.axi` in [axi.syl](axi.syl) defines `Axi4<ADDR_W, DATA_W>` with `master`, `slave` and
-  `tap` views for single implicit ID AXI4 channels (`awlen`, `awsize`, `awburst`, `awprot`,
-  `wlast`, `arlen`, `arsize`, `arburst`, `arprot`, `rlast` and `wstrb` bit zero for the low
-  byte).
-- `std.axi.AxiLiteTarget<ADDR_W, DATA_W, D>` bridges `Axi4Lite<ADDR_W, DATA_W>.slave` (32- or
-  64-bit data) to `SimpleBus<ADDR_W, DATA_W>.master` with one read slot and one write slot. It
-  captures `AW` and `W` in either order, serializes complete requests on `SimpleBus`, parks
-  `B` and `R` independently, forwards byte addresses unchanged, ignores `awprot` and `arprot`,
-  and maps `err` to `SLVERR`. Reset the target together with this bridge to discard pending
-  responses.
+- **`std.selection`** ([`selection.syl`](selection.syl)): `MatchVector<N, W>` produces a bitmask of all enabled lanes matching a search key. `MaskedOr4<W>` reduces four selected `W`-bit words across a balanced two-level OR tree (returning the chosen word for one-hot masks and zero for zero-hot masks). `SelectGrant<N, RR, D>` arbitrates `N` requesters and locks a stalled grant until acceptance, selecting low-index priority when `RR=false` or rotating round-robin priority when `RR=true`; requesters hold requests and payloads stable through acceptance.
+- **`std.arbiter`** ([`arbiter.syl`](arbiter.syl)): Combinational `PriorityArbiter<N>` grants lane `0` highest priority via two's-complement least-significant-bit isolation. Clocked `RoundRobinArbiter`, `StreamPriorityArbiter`, and `StreamRoundRobinArbiter` take a clock and synchronous reset, hold a stalled winner across backpressure cycles, assert `ready` exclusively to the winning lane upon acceptance, and advance the round-robin mask only when a transfer fires. `OneHotMux<T, N>` multiplexes arbitrary `T` values (including bundles and enums) onto an internal shared `inout` bus driven by one-hot or zero grants (returning `zero<T>()` on a zero grant); when synthesizing with Yosys, run `proc; flatten; tribuf -logic` to fold the internal tri-state drivers into standard combinational mux logic.
+- **`std.logic` & `std.pulse`** ([`logic.syl`](logic.syl), [`pulse.syl`](pulse.syl)): `std.logic` provides pure combinational maps (`bit_mux`, `bit_enable`, and generic `word_increment<W>`). `std.pulse` provides clocked `RisingEdgeDetector`, `FallingEdgeDetector`, combined `EdgeDetector`, and `PulseStretcher<CYCLES, CNT_W, D>` (which holds `pulse` high for `CYCLES >= 1` cycles inclusive of the trigger cycle, with `CNT_W` defaulting to a safe `clog2` width).
 
-## Serial blocks
+## Verification contracts & vendor boundaries
 
-- `std.uart.UartTx<CLOCKS_PER_BIT, D>` in [uart.syl](uart.syl) sends 8N1 bytes LSB first with
-  `1 <= CLOCKS_PER_BIT <= 65536`. Present `start` and `data` together on an edge with `ready`
-  high, and `start` is ignored while busy. All state, including `tx`, is registered on `clk`,
-  and the full stop bit expires before `ready` rises again.
-- `std.spi.SpiController<MODE, HALF_PERIOD, D>` in [spi.syl](spi.syl) runs full-duplex 8-bit
-  MSB-first transfers for `MODE` from 0 through 3 (`2 * CPOL + CPHA`) and
-  `1 <= HALF_PERIOD <= 65536`. Hold `req_valid`, `tx_data` and `last` until `req_ready`. Each
-  response stays valid until `rsp_ready`. Set `last` only on the final byte of a transaction
-  so `cs_n` stays low across intervening stalls with `sck` at its idle level. Synchronous
-  reset aborts the transaction and discards any pending response.
-- `std.i2c` in [i2c.syl](i2c.syl) provides single-controller byte-oriented
-  `I2cController<HALF_PERIOD, WAIT_LIMIT, D>` (`2 <= HALF_PERIOD <= 65536` and
-  `HALF_PERIOD + 4 <= WAIT_LIMIT <= 16777216`),
-  `I2cRegisterController<HALF_PERIOD, WAIT_LIMIT, D>` and pin adapter `I2cPads`.
-- `I2cController` accepts `I2cOperation` values (`Start`, `Write`, `ReadAck`, `ReadNack`,
-  `Stop`) and reports `I2cStatus` (`Success`, `Nack`, `Timeout`, `Conflict`, `Invalid`).
-  Connect `scl_low` and `sda_low` to open-drain pulldowns and feed external pull-up bus levels
-  back to `scl_in` and `sda_in`. Timing starts from the synchronized bus levels across clock
-  stretching, and `WAIT_LIMIT` bounds each phase in system clocks. `Timeout` and `Conflict`
-  release both lines immediately, with no claim of a completed STOP. Multi-controller
-  arbitration and bus-clear procedures are omitted.
-- `I2cRegisterController` accesses one 8-bit register per request on a 7-bit target address,
-  using a repeated START for reads and issuing `Stop` after a target `Nack`. `I2cPads` drives
-  `0` or high-Z on `inout Bit` pins for boards with external pull-ups.
+Protocol contract cells encode reusable handshake assertions for both dynamic simulation (`sylc test` / `syltest`) and formal verification (`sby` / `yosys-smtbmc`). Assert synchronous reset for at least one active clock edge before starting traffic; assertions sample immediately before each rising-edge state update and are masked while reset is active. In four-state simulation, drive known `0`/`1` control signals and valid payloads so comparisons evaluate deterministically.
+
+- **`std.contract`** ([`contract.syl`](contract.syl)): Provides `StreamStable<T, D>`, passive tap monitor `StreamContract<T, D>` (`Stream<T>.tap`), and inline zero-cycle pass-through `CheckedStream<T, D>` (`Stream<T>.sink` to `Stream<T>.source`). Each cell asserts that whenever a rising edge observes `valid` high with `ready` low, `valid` remains high and `payload` remains unchanged on the following edge, while allowing the receiver to toggle `ready` freely.
+- **`std.contract.arbiter`** ([`contract/arbiter.syl`](contract/arbiter.syl)): Verifies request persistence, one-hot grant validity, and stream arbitration transfers; `ArbiterContract` tracks the winning lane index explicitly even when multiple lanes carry identical payload data.
+- **`std.contract.fifo`** ([`contract/fifo.syl`](contract/fifo.syl)): Provides `QueueOrder`, `SyncFifoContract`, and `StreamSyncFifoContract` to verify strict FIFO data ordering, occupancy counts, and overflow/underflow safety across accepted transfers.
+- **`std.contract.pipeline`** ([`contract/pipeline.syl`](contract/pipeline.syl)): Checks `Stage<T>` payload stability, cancellation, drop links, and elastic delays. `FrozenSlotContract<T, D>` verifies clock-enabled slots where `freeze` blocks transfers in both directions while still allowing `cancel` to retire the held item (and permitting same-edge replacement when unfrozen); include any packet identity tags inside `T`.
+- **`std.contract.axi`** ([`contract/axi.syl`](contract/axi.syl)): Provides passive monitor `Axi4LiteContract` and zero-cycle pass-through `CheckedAxi4Lite`, parameterized by `CHECK_MASTER` and `CHECK_SLAVE` booleans to assert initiator rules, target rules, or both simultaneously.
+- **`std.assert` & `std.vendor`** ([`assert.syl`](assert.syl), [`vendor.syl`](vendor.syl)): `std.vendor` models external RTL blackboxes (`extern cell VendorReadyValidSlice` and `VendorAssertBit`) whose port/domain summaries participate in semantic capability and opaque-library checks, while `std.assert` pairs stream fire observers (`assert_pass`, `observe_stream`) with `vendor_assert_stream_fire`.
+
+## Buses & AXI interconnects
+
+- **`std.bus`** ([`bus.syl`](bus.syl)):
+  - `Axi4Lite<ADDR_W, DATA_W>` defines `master`, `slave`, and `tap` views across all five independent `VALID`/`READY` channels (`AW`, `W`, `B`, `AR`, `R`) for 32-bit or 64-bit data buses, with `wstrb[0]` qualifying the least significant byte.
+  - `SimpleBus<ADDR_W, DATA_W>` defines decoupled request and response channels (`master` and `slave` views) with exactly one response per accepted request for both reads and writes.
+  - `SimpleBusDecoder<ADDR_W, DATA_W, N, D>` pairs `AddressMatch` and `AddressDecode` to route a single outstanding transaction (supporting zero-latency same-cycle target responses), selecting the **lowest matching lane index** when masked regions overlap and returning `err` on unmapped addresses.
+- **`std.axi`** ([`axi.syl`](axi.syl)):
+  - `Axi4<ADDR_W, DATA_W>` defines `master`, `slave`, and `tap` views for burst-capable single-implicit-ID AXI4 channels (`awlen`, `awsize`, `awburst`, `awprot`, `wlast`, `arlen`, `arsize`, `arburst`, `arprot`, `rlast`, and `wstrb[0]` for the low byte).
+  - `AxiLiteTarget<ADDR_W, DATA_W, D>` bridges an `Axi4Lite<ADDR_W, DATA_W>.slave` (32- or 64-bit data) onto a `SimpleBus<ADDR_W, DATA_W>.master` using one read slot and one write slot. It accepts `AW` and `W` beats in any arrival order, serializes complete requests onto `SimpleBus`, buffers `B` and `R` responses independently, passes byte addresses unchanged, ignores `awprot`/`arprot`, and maps `SimpleBus` `err` responses to AXI `SLVERR`. Reset the downstream `SimpleBus` target together with `AxiLiteTarget` so pending responses clear in lockstep.
+
+## Serial peripherals
+
+- **`std.uart`** ([`uart.syl`](uart.syl)): `UartTx<CLOCKS_PER_BIT, D>` transmits 8N1 serial frames LSB-first for `1 <= CLOCKS_PER_BIT <= 65536`. Assert `start` with `data` on a rising edge while `ready` is high (`start` is ignored while busy); `tx` is registered directly on `clk`, and `ready` reasserts only after the full stop bit completes.
+- **`std.spi`** ([`spi.syl`](spi.syl)): `SpiController<MODE, HALF_PERIOD, D>` executes full-duplex 8-bit MSB-first transfers across SPI modes `0..=3` (`MODE = 2 * CPOL + CPHA`) with `1 <= HALF_PERIOD <= 65536`. Hold `req_valid`, `tx_data`, and `last` stable until `req_ready`; each received byte remains valid until `rsp_ready`. Keep `last` low on multi-byte frames so `cs_n` remains asserted across inter-byte stalls with `sck` parked at its idle polarity, and set `last` high on the final byte. Synchronous reset aborts any active transfer and clears pending responses.
+- **`std.i2c`** ([`i2c.syl`](i2c.syl)): Targets single-controller 7-bit I2C buses with `2 <= HALF_PERIOD <= 65536` and `HALF_PERIOD + 4 <= WAIT_LIMIT <= 16777216`:
+  - `I2cController<HALF_PERIOD, WAIT_LIMIT, D>` executes byte-level `I2cOperation` commands (`Start`, `Write`, `ReadAck`, `ReadNack`, `Stop`) and returns `I2cStatus` (`Success`, `Nack`, `Timeout`, `Conflict`, `Invalid`). Wire `scl_low` and `sda_low` to open-drain pulldowns and feed external pull-up bus levels back into `scl_in` and `sda_in`. Phase timers count from synchronized bus levels to honor target clock stretching up to `WAIT_LIMIT` system clocks; on `Timeout` or `Conflict`, both open-drain drivers release immediately without emitting a `STOP` sequence.
+  - `I2cRegisterController<HALF_PERIOD, WAIT_LIMIT, D>` performs complete single-byte register reads (using a repeated `START`) and writes against a 7-bit target address, automatically issuing `Stop` if the target NACKs.
+  - `I2cPads` adapts `scl_low`/`sda_low` and `scl_in`/`sda_in` directly to bidirectional `inout Bit` board pins (`0` or high-Z `z`).
 
 ## Fixed-point arithmetic
 
-- `std.fixed` in [fixed.syl](fixed.syl) defines packed bundles `SFixed<W, F>` (wrapping
-  `SInt<W>` with `F < W`) and `UFixed<W, F>` (wrapping `UInt<W>` with `F <= W`). Each value
-  represents `raw / 2^F`, and the binary point is part of the type.
-- `SFixedAdd`, `UFixedAdd`, `SFixedMul` and `UFixedMul` keep full precision and require the
-  exact output format (`OUT_W` and `OUT_F`).
-- `SFixedRescale` and `UFixedRescale` convert between `(W, F)` and `(OUT_W, OUT_F)` using
-  static parameters `ROUND_EVEN` (`ROUND_NEAREST_EVEN` or `ROUND_TOWARD_ZERO`) and `SATURATE`
-  (`SATURATE_OVERFLOW` or `WRAP_OVERFLOW`), rounding before reducing integer range.
+- **`std.fixed`** ([`fixed.syl`](fixed.syl)): Encodes binary-point scaling directly in the type system via packed bundles `SFixed<W, F>` (wrapping `SInt<W>` with `F < W`) and `UFixed<W, F>` (wrapping `UInt<W>` with `F <= W`), representing the real value $\text{raw} / 2^F$.
+- Full-precision arithmetic cells `SFixedAdd`, `UFixedAdd`, `SFixedMul`, and `UFixedMul` enforce exact output widths and fractional bit counts (`OUT_W`, `OUT_F`) at compile time.
+- Format-conversion cells `SFixedRescale` and `UFixedRescale` map `(W, F)` to `(OUT_W, OUT_F)` under compile-time `ROUND_EVEN` (`ROUND_NEAREST_EVEN` vs. `ROUND_TOWARD_ZERO`) and `SATURATE` (`SATURATE_OVERFLOW` vs. `WRAP_OVERFLOW`) policies, rounding fractional bits before clamping or wrapping the integer range.
 
-## Storage and clock domains
+## Storage & clock-domain crossing (CDC)
 
-- `SyncFifo<T, DEPTH, ADDR_W, CNT_W, D>` presents the oldest word before the edge. Full blocks
-  writes and empty blocks reads, including simultaneous requests. Both widths must be
-  positive, the address must fit `DEPTH - 1`, and the count must fit `DEPTH`. For six entries
-  use `6, 3, 3`.
-- `AsyncFifo<T, DEPTH, ADDR_W, W_DOM, R_DOM>` requires `DEPTH == 2^ADDR_W` with at least two
-  entries. Assert both synchronous resets together for at least two edges in each domain.
-  Flush both sides on any restart. Full and empty reflect delayed remote pointers. Constrain
-  Gray bus skew to less than a source period and place each register pair together. Digital
-  simulation checks latency and order only.
-- For checks at a concrete Syl call site, use `inplace CheckSyncFifo<6, 3, 3>()` or
-  `inplace CheckAsyncFifo<8, 3>()` from `std.fifo`. Both FIFO cores include these guards. The
-  explicit `inplace` form evaluates the constraints at a concrete call site during
-  `sylc check` and `sylc emit`.
-- In [`std.cdc`](cdc.syl), `PulseSynchronizer` needs isolated events at least three
-  destination edges apart. Reset both domains together to discard pending events.
-  `ResetSynchronizer<D>` asserts asynchronously and releases a synchronous active-high
-  `Reset<D>` after two destination clock edges.
-- The RAM cells in [`std.mem`](mem.syl) start with uninitialized contents. Use in-range
-  addresses. Avoid collisions across unrelated clocks. `ByteMaskedRam` maps bit zero of the
-  write mask to byte zero, the low byte. Flatten before memory inference so Yosys can fold the
-  disabled-byte feedback paths into write enables.
+- **`std.fifo`** ([`fifo.syl`](fifo.syl)):
+  - `SyncFifo<T, DEPTH, ADDR_W, CNT_W, D>` exposes the oldest queued word combinationally before the clock edge (`first-word-fall-through`). `full` blocks writes and `empty` blocks reads even under simultaneous push/pop requests. Both `ADDR_W` and `CNT_W` must be at least `1`, `ADDR_W` must address `DEPTH - 1`, and `CNT_W` must represent `DEPTH` (for example, `DEPTH=6, ADDR_W=3, CNT_W=3`).
+  - `AsyncFifo<T, DEPTH, ADDR_W, W_DOM, R_DOM>` crosses unrelated clock domains using Gray-coded pointers and requires a power-of-two depth `DEPTH == 2^ADDR_W` with `DEPTH >= 2`. Assert both domain synchronous resets concurrently for at least two clock edges in each domain (and flush both sides together on any restart). `full` and `empty` conservatively reflect synchronized remote pointers; in physical implementation, constrain Gray pointer skew below one source clock period and co-place two-stage synchronizer flip-flops.
+  - Both FIFO cores embed static parameter validation (`CheckSyncFifo` and `CheckAsyncFifo`), which callers can also invoke explicitly at concrete call sites via `inplace CheckSyncFifo<6, 3, 3>()` or `inplace CheckAsyncFifo<8, 3>()` during `sylc check` and `sylc emit`.
+- **`std.cdc`** ([`cdc.syl`](cdc.syl)): `PulseSynchronizer` transfers isolated single-cycle pulses across clock domains when input pulses are separated by at least three destination clock edges (reset both domains together to clear in-flight toggles). `ResetSynchronizer<D>` asserts reset asynchronously and deasserts an active-high synchronous `Reset<D>` cleanly after two destination rising edges.
+- **`std.mem`** ([`mem.syl`](mem.syl)): Provides uninitialized synchronous and distributed RAM cells alongside `ByteMaskedRam` (where `wmask[0]` enables low byte `0`). Keep addresses in range and avoid simultaneous write/access collisions on shared addresses across asynchronous clocks. When targeting FPGA block RAM inference in Yosys, run `flatten` prior to memory inference so disabled-byte feedback paths fold cleanly into hardware byte-write enables.
 
-[SerialLogger](../soc/serial_logger.syl) combines two packet streams, a six-entry FIFO, a UART
-and a host-accessible circular log. From the repository root, run
-`./scripts/check_examples.sh` to simulate it and check FPGA memory mapping when Yosys is
-available.
+## End-to-end composition example
+
+[`examples/soc/serial_logger.syl`](../soc/serial_logger.syl) composes `StreamPriorityArbiter`, a six-entry `SyncFifo`, `UartTx`, and a host-readable circular `ByteMaskedRam` log into a complete packet-logging subsystem. Run `./scripts/check_examples.sh` from the repository root to elaborate, simulate, and (when Yosys is installed) verify FPGA block-RAM inference across the standard library and reference designs.
