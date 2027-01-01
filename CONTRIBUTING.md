@@ -1,71 +1,44 @@
-# Contributing
+# Contributing to Syl
 
-Contributions to Syl are welcome through GitHub issues and pull requests.
+Thank you for your interest in contributing to Syl! We welcome bug reports, feature proposals, architectural discussions, and pull requests through GitHub.
 
-## Issues
+## Reporting issues & proposing designs
 
-Use issues to report bugs, request features, or discuss design questions.
+Open a GitHub issue to report defects, request tooling or language improvements, or discuss design tradeoffs before starting a large change.
 
-When reporting a bug, include:
+- **Bug reports** are easiest to act on when they include the observed behavior, expected behavior, a minimal standalone `.syl` reproduction (or CLI command sequence), compiler/OS details, and full diagnostic or backtrace output.
+- **Design proposals** should state the hardware or developer workflow problem clearly, list concrete language or backend constraints, and weigh the tradeoffs of the proposed approach against simpler alternatives.
 
-- a clear description of the observed behavior
-- the behavior you expected
-- the smallest reproduction you can provide
-- relevant environment details
-- any diagnostics, logs, or generated output that help explain the problem
+## Pull requests & code review
 
-For design discussions, describe the problem, the constraints, and the tradeoffs
-behind the proposed direction.
+Keep pull requests focused on a single coherent change and leave unrelated refactoring or formatting sweeps out of the diff. In your pull request description:
 
-## Pull Requests
+1. Explain *what* changed and *why*.
+2. Summarize how you validated the change (unit/integration tests, conformance fixtures, simulation runs, or quality gates).
+3. Highlight any user-visible CLI, diagnostic, SystemVerilog emission, or public Rust API changes.
+4. Exclude generated build or simulation outputs unless they are intentionally tracked snapshots.
 
-Keep pull requests focused. A pull request should address one coherent change
-and avoid unrelated cleanup.
+Break multi-step work into small, self-contained commits where each step builds cleanly and tells a clear part of the story. Code review prioritizes soundness, diagnostic clarity, architectural boundaries, and long-term maintainability—keep feedback technical, specific, and constructive.
 
-Before opening a pull request:
+## Commit message & scope policy
 
-- explain what changed and why
-- describe how the change was validated
-- call out user-visible behavior changes
-- call out public API or compatibility impact
-- keep generated files out of the diff unless they are intentionally tracked
+Every commit header must use [Conventional Commits](https://www.conventionalcommits.org/) with an explicit responsibility scope validated against [`.commit-scope.json`](.commit-scope.json):
 
-Prefer small, reviewable commits with clear commit messages. If a change needs
-multiple steps, make each step independently understandable.
+```text
+type(scope): subject
+type(scope)!: subject
+```
 
-Commit headers must follow Conventional Commits with an explicit scope:
+Scope selection enforces accurate blame and clean release notes across the 17-crate workspace:
 
-- `type(scope): subject`
-- `type(scope)!: subject`
-
-This repository enforces scope coverage with [`.commit-scope.json`](.commit-scope.json).
-The scope must be the narrowest valid responsibility boundary that covers the
-changed paths for each commit.
-
-Allowed scope forms:
-
-- a single atomic scope such as `syl_syntax`, `docs`, or `workspace-config`
-- a scope expression with `+`, such as `syl_query+syl_lsp`
-- a configured composite scope such as `frontend`, `ide`, or `toolchain`
-
-The following broad escape-hatch scopes are forbidden:
-
-- `.`
-- `workspace`
-- `repo`
-- `all`
-- `misc`
-- `multi`
-- `cross`
-
-Additional rules:
-
-- use the narrowest covering scope; if `syl_syntax` covers the change, do not use `frontend`
-- use at most three scope members in a `+` expression
-- if no valid scope cleanly covers the change, split the commit instead of widening the scope
-- breaking-change commits written as `type(scope)!: subject` may include supporting edits outside the declared scope, but the scope must still cover at least one changed path and remain the narrowest valid description of the primary breaking area
-
-For squash merges, the pull request title is still linted as a Conventional Commit header with a valid scope, but it is not checked against the aggregate diff. Commit-level scope validation remains the authoritative rule because large refactors and multi-step PRs often span several otherwise-valid commit scopes once squashed.
+- **Choose the narrowest valid scope** covering all paths modified in the commit:
+  - A single atomic crate or directory scope (such as `syl_syntax`, `syl_sim`, `cpu-lab`, `docs`, `project`, or `workspace-config`).
+  - An explicit `+` combination of up to **three** scopes (such as `syl_query+syl_lsp` or `docs+project`).
+  - A configured composite domain scope (`frontend`, `backend`, `ide`, `cli`, `quality`, `toolchain`, or `language`) when more than three atomic scopes within that domain change together.
+- **Never widen a scope unnecessarily**: If `syl_syntax` alone covers the diff, use `syl_syntax` rather than `frontend`. If no valid scope covers a mixed diff cleanly, split the work into separate commits.
+- **Broad escape-hatch scopes are rejected**: `.`, `workspace`, `repo`, `all`, `misc`, `multi`, and `cross` are forbidden.
+- **Breaking changes (`type(scope)!: subject`)**: May include supporting updates outside the declared scope, provided the scope covers at least one changed path and remains the narrowest accurate name for the primary breaking boundary.
+- **Squash merges**: Pull request titles are linted as Conventional Commit headers with a valid scope name, while per-commit path coverage remains enforced on the individual commits inside multi-step branches.
 
 Examples:
 
@@ -74,42 +47,34 @@ Examples:
 - `chore(toolchain): enforce commit scope policy in CI`
 - `chore(workspace-config): add repository scope policy`
 
-## Toolchain Policy
+## Test organization
 
-- MSRV: Rust 1.88, declared by `workspace.package.rust-version`. `rust-toolchain.toml` and CI track stable, which stays at or above that floor.
-- Edition: Rust 2024 for all workspace crates
-- Feature policy: default builds must include the full parser, semantic, elaboration, backend,
-  session, query, LSP, CLI, and quality-gate harnesses. New optional features must document
-  their consumer, default state, and semver impact before merging
-- Release metadata: every publishable crate must carry description, license, readme, repository
-  or documentation URL, and workspace MSRV metadata
+Syl strictly separates implementation files from test modules (per `AGENTS.md`):
 
-## Quality Gates
+- **Zero inline Rust tests**: Never place inline `#[cfg(test)] mod tests { ... }` blocks inside production source files.
+- **Unit tests**: Place unit tests in a dedicated sibling submodule file—for example, `foo/tests.rs` alongside `foo/mod.rs` (or `foo/bar_test.rs`).
+- **Integration tests**: Place crate and workspace integration suites under dedicated `tests/` directories (such as `crates/sylc/tests/` or top-level `tests/`), and add language/backend regression fixtures under [`conformance/`](conformance/README.md).
+- **Test file naming**: Every test filename must contain the substring `test` (for example, `tests.rs`, `conformance_test.rs`, or `test_public_api.py`).
 
-Run `scripts/quality_gate.sh` before release work or broad API changes. It is the shared local
-and CI entrypoint for formatting, clippy, workspace tests, parser fuzz smoke, example
-parse/sema/elab/emit checks, Verilator smoke, documentation syntax checks, and public API surface
-review.
+## Toolchain & architectural standards
 
-## Review
+- **Rust version & edition**: All workspace crates use **Rust 2024 edition** with a Minimum Supported Rust Version (MSRV) of **Rust 1.88** (`workspace.package.rust-version`). `rust-toolchain.toml` and CI track stable Rust at or above that floor.
+- **Complete default builds**: Default `cargo build` and `cargo test` invocations build the complete parser, semantic analyzer, elaborator, SystemVerilog emitter, simulator, session/query layers, LSP server, CLI, and quality harnesses. Any new optional Cargo feature must document its consumer, default state, and SemVer impact before merging.
+- **Crate metadata & boundaries**: Publishable crates carry `description`, `license`, `readme`, `repository`/`homepage`, and workspace MSRV metadata. Respect the one-way dependency DAG enforced by `crates/sylc/tests/architecture_contracts_test.rs`: expose explicit public exports, avoid broad wildcard re-exports, keep diagnostics structured with stable codes, keep source files concise, and never commit unresolved debt markers.
+- **Documentation snippets**: Every fenced ```` ```syl ```` block across all Markdown files in the repository is parsed during CI by `scripts/check_docs_syl.py`. Use ```` ```syl ```` only for complete, valid Syl declarations, and use ```` ```text ```` when illustrating invalid syntax or partial pseudocode.
 
-Review focuses on correctness, maintainability, diagnostics, and long-term
-architecture. Be prepared to justify design choices and simplify changes when a
-smaller solution is enough.
+## Running the quality gates
 
-Comments should be technical, specific, and respectful. Assume good intent, but
-do not hide concrete concerns.
+Before opening a pull request for release work, cross-crate refactors, or public API changes, run the repository quality gate from the workspace root:
 
-## Project Standards
+```sh
+./scripts/quality_gate.sh
+```
 
-- Preserve clear responsibility boundaries.
-- Prefer explicit public exports.
-- Avoid broad compatibility re-exports.
-- Keep diagnostics structured.
-- Keep source files reasonably small and easy to review.
-- Avoid unresolved debt markers in committed code.
+`quality_gate.sh` mirrors CI in a single pass: Python harness tests, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --all-targets --no-fail-fast`, parser fuzz smoke, example compilation and Verilator simulation checks, Markdown Syl snippet parsing, public API surface checks (`scripts/check_public_api.py --check`), rustdoc builds, whitespace diff checks, and debt-marker/artifact scans.
+
+When modifying synthesis, formal verification, equivalence, or FPGA board flows, run the hardware gate as well (see `python3 scripts/hardware_gate.py --help` to target specific EDA tool groups).
 
 ## License
 
-By contributing, you agree that your contribution is licensed under the Apache
-License, Version 2.0.
+By contributing to Syl, you agree that your contributions are licensed under the Apache License, Version 2.0 ([LICENSE](LICENSE)).
